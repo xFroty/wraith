@@ -1,0 +1,57 @@
+{
+  "$comment": "Copy to agent.config.json and edit. Run `agent models remote` to see what a provider offers.",
+
+  "providers": {
+    "openrouter": {
+      "type": "openrouter",
+      "apiKeyEnv": "OPENROUTER_API_KEY"
+    },
+    "ollama": {
+      "type": "openai-compatible",
+      "baseURL": "http://localhost:11434/v1"
+    },
+    "work-gateway": {
+      "type": "openai-compatible",
+      "baseURL": "https://gateway.internal/v1",
+      "apiKeyEnv": "WORK_GATEWAY_TOKEN",
+      "headers": { "X-Team": "platform" }
+    }
+  },
+
+  "models": {
+    "default": {
+      "model": "openrouter:anthropic/claude-opus-5",
+      "reasoning": "high"
+    },
+    "cheap": "openrouter:google/gemini-3.7-flash",
+    "local": "ollama:llama3.2",
+    "reviewer": {
+      "model": "openrouter:anthropic/claude-fable-5",
+      "reasoning": "xhigh",
+      "temperature": 0.1,
+      "maxOutputTokens": 16000,
+      "providerOptions": {
+        "openrouter": { "transforms": ["middle-out"] }
+      }
+    }
+  },
+
+  "defaultModel": "default",
+
+  "limits": {
+    "maxSteps": 20,
+    "toolTimeoutMs": 120000
+  },
+
+  "permissions": {
+    "mode": "ask",
+    "rules": [
+      { "tool": "read_file", "decision": "allow" },
+      { "tool": "write_file", "path": "src/**", "decision": "allow" },
+      { "path": ".git/**", "decision": "deny" },
+      { "tool": "bash", "command": "git *", "decision": "allow" }
+    ]
+  },
+
+  "logLevel": "info"
+}

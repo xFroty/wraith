@@ -1,0 +1,130 @@
+import { z } from "zod";
+
+/**
+ * The single source of truth for everything configurable. Defaults live here
+ * and nowhere else, so `loadConfig` only has to merge partial inputs.
+ *
+ * Deliberately absent: model identifiers. Which models exist is the provider's
+ * business and it changes weekly — baking slugs into the code would make them
+ * stale and would tie the template to one vendor. Providers are declared in
+ * config, models are discovered with `agent models`.
+ */
+
+export const logLevelSchema = z.enum(["silent", "error", "warn", "info", "debug"]);
+
+export const permissionModeSchema = z.enum(["ask", "auto", "deny"]);
+
+export const permissionDecisionSchema = z.enum(["allow", "ask", "deny"]);
+
+export const permissionRuleSchema = z.object({
+  tool: z.string().optional(),
+  path: z.string().optional(),
+  command: z.string().optional(),
+  decision: permissionDecisionSchema,
+});
+
+/**
+ * Portable reasoning effort. AI SDK 7 maps these onto each vendor's native
+ * knob, so the same setting works across providers.
+ */
+export const reasoningEffortSchema = z.enum([
+  "provider-default",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+]);
+
+/**
+ * `type` selects the factory that builds the provider. Built-ins cover
+ * OpenRouter and anything speaking the OpenAI wire format (Ollama, LM Studio,
+ * vLLM, gateways); a host can register more without changing the core.
+ */
+export const providerSchema = z.object({
+  type: z.string().min(1),
+  /** Inline key. Prefer `apiKeyEnv` so secrets stay out of the config file. */
+  apiKey: z.string().optional(),
+  /** Environment variable holding the key. Defaults to `<NAME>_API_KEY`. */
+  apiKeyEnv: z.string().optional(),
+  baseURL: z.string().optional(),
+  headers: z.record(z.string(), z.string()).default({}),
+  /** Passed verbatim to the provider factory. */
+  options: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const modelProfileSchema = z.object({
+  /** "provider:model", or a bare model id when only one provider is configured. */
+  model: z.string().min(1),
+  reasoning: reasoningEffortSchema.optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  topP: z.number().min(0).max(1).optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
+  /** Escape hatch for vendor-specific settings, passed straight through. */
+  providerOptions: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+});
+
+/** A profile may be written as a bare string when it needs no settings. */
+export const modelProfileInputSchema = z
+  .union([z.string().min(1), modelProfileSchema])
+  .transform((value) => (typeof value === "string" ? { model: value } : value));
+
+export const configSchema = z.object({
+  providers: z
+    .record(z.string(), providerSchema)
+    .prefault({ openrouter: { type: "openrouter", headers: {}, options: {} } }),
+  /** Named profiles the application refers to. Empty until the user picks one. */
+  models: z.record(z.string(), modelProfileInputSchema).prefault({}),
+  /** Which profile (or "provider:model") to use when none is named. */
+  defaultModel: z.string().optional(),
+  limits: z
+    .object({
+      maxSteps: z.number().int().positive().max(1000).default(20),
+      toolTimeoutMs: z.number().int().positive().default(120_000),
+    })
+    .prefault({}),
+  tools: z
+    .object({
+      allow: z.array(z.string()).optional(),
+      deny: z.array(z.string()).default([]),
+    })
+    .prefault({}),
+  permissions: z
+    .object({
+      mode: permissionModeSchema.default("ask"),
+      rules: z.array(permissionRuleSchema).default([]),
+    })
+    .prefault({}),
+  session: z
+    .object({
+      store: z.enum(["memory", "file"]).default("file"),
+      dir: z.string().optional(),
+    })
+    .prefault({}),
+  logLevel: logLevelSchema.default("info"),
+});
+
+export type Config = z.infer<typeof configSchema>;
+export type ConfigInput = z.input<typeof configSchema>;
+export type LogLevelName = z.infer<typeof logLevelSchema>;
+export type PermissionMode = z.infer<typeof permissionModeSchema>;
+export type PermissionRule = z.infer<typeof permissionRuleSchema>;
+export type ProviderConfig = z.infer<typeof providerSchema>;
+export type ModelProfile = z.infer<typeof modelProfileSchema>;
+export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
+
+/** Conventional environment variable for a provider that declares none. */
+export function defaultApiKeyEnv(providerName: string): string {
+  return `${providerName.replace(/[^a-zA-Z0-9]+/g, "_").toUpperCase()}_API_KEY`;
+}
+
+/**
+ * Renders a secret for display. Never returns enough to reconstruct the value,
+ * but enough to tell two keys apart.
+ */
+export function maskSecret(value: string | undefined): string {
+  if (value === undefined || value.length === 0) return "(not set)";
+  if (value.length <= 8) return "*".repeat(value.length);
+  return `${value.slice(0, 4)}${"*".repeat(6)}${value.slice(-4)}`;
+}

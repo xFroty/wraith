@@ -1,0 +1,52 @@
+/**
+ * Every failure the core raises is an AgentError with a stable `code`.
+ * Front ends branch on the code, never on the message text, so messages stay
+ * free to change without breaking a UI.
+ */
+
+export type AgentErrorCode =
+  | "config/invalid"
+  | "config/unreadable"
+  | "config/missing-api-key"
+  | "provider/unknown"
+  | "provider/request-failed"
+  | "model/unknown-alias"
+  | "model/not-configured";
+
+export interface AgentErrorOptions {
+  cause?: unknown;
+  details?: Record<string, unknown>;
+}
+
+export class AgentError extends Error {
+  override readonly name = "AgentError";
+  readonly code: AgentErrorCode;
+  readonly details: Record<string, unknown>;
+
+  constructor(code: AgentErrorCode, message: string, options: AgentErrorOptions = {}) {
+    super(message, { cause: options.cause });
+    this.code = code;
+    this.details = options.details ?? {};
+  }
+}
+
+export function isAgentError(value: unknown): value is AgentError {
+  return value instanceof AgentError;
+}
+
+/** JSON-safe shape carried by events and printed by front ends. */
+export interface SerializedError {
+  code: AgentErrorCode | "unknown";
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export function serializeError(value: unknown): SerializedError {
+  if (isAgentError(value)) {
+    return { code: value.code, message: value.message, details: value.details };
+  }
+  if (value instanceof Error) {
+    return { code: "unknown", message: value.message, details: {} };
+  }
+  return { code: "unknown", message: String(value), details: {} };
+}

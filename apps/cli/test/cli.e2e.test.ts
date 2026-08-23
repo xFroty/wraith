@@ -48,4 +48,36 @@ describe("agent CLI", () => {
     const { code } = await runAgent(["--definitely-not-a-flag"]);
     expect(code).toBe(2);
   });
+
+  test("config show prints the merged config and never the key", async () => {
+    const { stdout, code } = await runAgent(["config", "show"]);
+    expect(code).toBe(0);
+    expect(stdout).toContain("\"providers\"");
+    expect(stdout).toContain("sources: defaults");
+    expect(stdout).toContain("provider keys:");
+    expect(stdout).not.toContain("sk-or-v1");
+  });
+
+  test("config path prints every candidate location", async () => {
+    const { stdout, code } = await runAgent(["config", "path"]);
+    expect(code).toBe(0);
+    expect(stdout).toContain("project:");
+    expect(stdout).toContain("user:");
+    expect(stdout).toContain("data:");
+  });
+
+  test("models lists providers and reports that no profile is configured", async () => {
+    const { stdout, code } = await runAgent(["models"]);
+    expect(code).toBe(0);
+    expect(stdout).toContain("providers:");
+    expect(stdout).toContain("openrouter");
+    expect(stdout).toContain("model profiles:");
+    expect(stdout).toContain("default: (not set)");
+  });
+
+  test("an unknown subcommand exits with the usage error code", async () => {
+    const { stderr, code } = await runAgent(["config", "nope"]);
+    expect(stderr).toContain("Unknown subcommand");
+    expect(code).toBe(2);
+  });
 });

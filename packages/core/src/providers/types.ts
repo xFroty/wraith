@@ -1,0 +1,58 @@
+import type { LanguageModel } from "ai";
+import type { ModelProfile, ProviderConfig, ReasoningEffort } from "../config/schema";
+
+/**
+ * AI SDK 7 accepts either a model object or a bare id string. Factories always
+ * build the object, and narrowing here keeps `modelId` available to callers.
+ */
+export type AgentLanguageModel = Exclude<LanguageModel, string>;
+
+/**
+ * A provider factory turns one config entry into something that can hand out
+ * language models. Registering a new vendor means adding a factory — nothing
+ * above this file changes.
+ */
+
+export interface ProviderFactoryContext {
+  /** Provider name as written in config, e.g. "openrouter". */
+  name: string;
+  /** Key already resolved from `apiKey` or `apiKeyEnv`; empty when unset. */
+  apiKey: string;
+  config: ProviderConfig;
+}
+
+export interface ProviderInstance {
+  languageModel(modelId: string): AgentLanguageModel;
+  /** Endpoint used to list available models, when the vendor exposes one. */
+  readonly modelsEndpoint?: string;
+}
+
+export type ProviderFactory = (context: ProviderFactoryContext) => ProviderInstance;
+
+/** Everything needed to make one call, assembled from a profile. */
+export interface ResolvedModel {
+  /** Profile name when one was used, otherwise the raw reference. */
+  readonly ref: string;
+  readonly providerName: string;
+  readonly modelId: string;
+  readonly model: AgentLanguageModel;
+  readonly settings: ModelCallSettings;
+}
+
+export interface ModelCallSettings {
+  reasoning?: ReasoningEffort;
+  temperature?: number;
+  topP?: number;
+  maxOutputTokens?: number;
+  providerOptions?: Record<string, Record<string, unknown>>;
+}
+
+export function settingsFromProfile(profile: ModelProfile): ModelCallSettings {
+  const settings: ModelCallSettings = {};
+  if (profile.reasoning !== undefined) settings.reasoning = profile.reasoning;
+  if (profile.temperature !== undefined) settings.temperature = profile.temperature;
+  if (profile.topP !== undefined) settings.topP = profile.topP;
+  if (profile.maxOutputTokens !== undefined) settings.maxOutputTokens = profile.maxOutputTokens;
+  if (profile.providerOptions !== undefined) settings.providerOptions = profile.providerOptions;
+  return settings;
+}

@@ -6,3 +6,68 @@
  */
 
 export const CORE_VERSION = "0.0.0";
+
+export {
+  AgentError,
+  isAgentError,
+  serializeError,
+  type AgentErrorCode,
+  type AgentErrorOptions,
+  type SerializedError,
+} from "./errors";
+
+export {
+  noopLogger,
+  withLevel,
+  type LogFields,
+  type Logger,
+  type LogLevel,
+} from "./logger";
+
+export {
+  CONFIG_FILE_NAME,
+  resolveConfigPaths,
+  type ConfigPaths,
+  type PathEnvironment,
+} from "./config/paths";
+
+export {
+  configSchema,
+  defaultApiKeyEnv,
+  maskSecret,
+  type Config,
+  type ConfigInput,
+  type ModelProfile,
+  type PermissionMode,
+  type PermissionRule,
+  type ProviderConfig,
+  type ReasoningEffort,
+} from "./config/schema";
+
+export {
+  loadConfig,
+  redactConfig,
+  type ConfigOrigin,
+  type LoadConfigOptions,
+  type LoadedConfig,
+} from "./config/load";
+
+export {
+  PROVIDER_SEPARATOR,
+  createProviderRegistry,
+  type ProviderRegistry,
+  type ProviderRegistryOptions,
+} from "./providers/registry";
+
+export { parseModelCatalog, type CatalogModel } from "./providers/catalog";
+
+export { builtinProviderFactories } from "./providers/factories";
+
+export {
+  settingsFromProfile,
+  type ModelCallSettings,
+  type ProviderFactory,
+  type ProviderFactoryContext,
+  type ProviderInstance,
+  type ResolvedModel,
+} from "./providers/types";
