@@ -72,7 +72,7 @@ bun run wraith --help
 | `apps/cli` | command line entrypoint, compiled to a single binary |
 | `apps/tui` | Ink front end (milestone M7) |
 
-## Documentation
+## Configuration reference
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md) — design, contracts and the milestone plan
-- [CLAUDE.md](./CLAUDE.md) — working agreements for this repository
+See [`examples/config.json`](./examples/config.json) for a worked example covering
+several providers, model profiles with reasoning effort, and permission rules.
