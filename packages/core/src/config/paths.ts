@@ -1,8 +1,20 @@
 import { posix, win32 } from "node:path";
+import {
+  APP_NAME,
+  CONFIG_FILE_NAME,
+  LOCAL_CONFIG_FILE_NAME,
+  PROJECT_DIR_NAME,
+  PROMPT_FILE_NAME,
+} from "../app";
 
 /**
- * Path resolution takes the environment as an argument instead of reading it,
- * so a test can resolve Windows paths on Linux and vice versa.
+ * Where the CLI and TUI look for their files.
+ *
+ * The environment is an argument instead of being read, so a test can resolve
+ * Windows paths on Linux and vice versa.
+ *
+ * A library host never calls this: it builds a Config object itself. Reading
+ * a home directory from a serverless function would make no sense.
  */
 
 export interface PathEnvironment {
@@ -12,44 +24,61 @@ export interface PathEnvironment {
   env: Record<string, string | undefined>;
 }
 
-export interface ConfigPaths {
-  /** Per-project config, checked first. */
-  project: string;
-  /** Per-user fallback. */
-  user: string;
-  /** Where sessions and caches live. */
-  data: string;
+export interface AppPaths {
+  /** `<cwd>/.wraith` — per project, shared with the team. */
+  projectDir: string;
+  projectConfig: string;
+  /** Personal overrides, git-ignored. */
+  projectLocalConfig: string;
+  projectPrompt: string;
+
+  /** Per user, applies to every project. */
+  userDir: string;
+  userConfig: string;
+  userPrompt: string;
+
+  /** Sessions, caches — data rather than configuration. */
+  dataDir: string;
+  sessionsDir: string;
 }
 
-export const CONFIG_FILE_NAME = "agent.config.json";
-const APP_DIR_NAME = "agent";
-
-export function resolveConfigPaths(environment: PathEnvironment): ConfigPaths {
+export function resolveAppPaths(environment: PathEnvironment): AppPaths {
   const windows = environment.platform === "win32";
   const path = windows ? win32 : posix;
 
-  const project = path.join(environment.cwd, CONFIG_FILE_NAME);
+  const projectDir = path.join(environment.cwd, PROJECT_DIR_NAME);
 
-  if (windows) {
-    const roaming =
-      environment.env.APPDATA ?? path.join(environment.home, "AppData", "Roaming");
-    const local =
-      environment.env.LOCALAPPDATA ?? path.join(environment.home, "AppData", "Local");
-    return {
-      project,
-      user: path.join(roaming, APP_DIR_NAME, CONFIG_FILE_NAME),
-      data: path.join(local, APP_DIR_NAME),
-    };
-  }
+  const userDir = windows
+    ? path.join(
+        environment.env.APPDATA ?? path.join(environment.home, "AppData", "Roaming"),
+        APP_NAME,
+      )
+    : path.join(
+        environment.env.XDG_CONFIG_HOME ?? path.join(environment.home, ".config"),
+        APP_NAME,
+      );
 
-  const configHome =
-    environment.env.XDG_CONFIG_HOME ?? path.join(environment.home, ".config");
-  const dataHome =
-    environment.env.XDG_DATA_HOME ?? path.join(environment.home, ".local", "share");
+  const dataDir = windows
+    ? path.join(
+        environment.env.LOCALAPPDATA ?? path.join(environment.home, "AppData", "Local"),
+        APP_NAME,
+      )
+    : path.join(
+        environment.env.XDG_DATA_HOME ?? path.join(environment.home, ".local", "share"),
+        APP_NAME,
+      );
 
   return {
-    project,
-    user: path.join(configHome, APP_DIR_NAME, CONFIG_FILE_NAME),
-    data: path.join(dataHome, APP_DIR_NAME),
+    projectDir,
+    projectConfig: path.join(projectDir, CONFIG_FILE_NAME),
+    projectLocalConfig: path.join(projectDir, LOCAL_CONFIG_FILE_NAME),
+    projectPrompt: path.join(projectDir, PROMPT_FILE_NAME),
+
+    userDir,
+    userConfig: path.join(userDir, CONFIG_FILE_NAME),
+    userPrompt: path.join(userDir, PROMPT_FILE_NAME),
+
+    dataDir,
+    sessionsDir: path.join(dataDir, "sessions"),
   };
 }

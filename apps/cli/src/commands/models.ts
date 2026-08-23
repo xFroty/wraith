@@ -1,4 +1,4 @@
-import { createProviderRegistry, loadConfig } from "@agent/core";
+import { APP_NAME, PROJECT_DIR_NAME, createProviderRegistry, loadConfig } from "@wraith-ai/core";
 
 /**
  * Two views, because they answer different questions: what did I configure,
@@ -19,7 +19,7 @@ export function modelsList(): string {
   const profiles = registry.profileNames();
   lines.push("", "model profiles:");
   if (profiles.length === 0) {
-    lines.push("  (none configured — add them under \"models\" in agent.config.json)");
+    lines.push(`  (none configured — add them under "models" in ${PROJECT_DIR_NAME}/config.json)`);
   }
   for (const name of profiles) {
     const profile = config.models[name];
@@ -29,7 +29,7 @@ export function modelsList(): string {
   }
 
   lines.push("", `default: ${config.defaultModel ?? "(not set)"}`);
-  lines.push('run "agent models remote [provider]" to list what a provider offers');
+  lines.push(`run "${APP_NAME} models remote [provider]" to list what a provider offers`);
   return lines.join("\n");
 }
 

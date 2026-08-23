@@ -10,26 +10,27 @@
       },
     },
     "apps/cli": {
-      "name": "@agent/cli",
+      "name": "@wraith-ai/cli",
       "version": "0.0.0",
       "bin": {
-        "agent": "./src/main.ts",
+        "wraith": "./src/main.ts",
+        "wr": "./src/main.ts",
       },
       "dependencies": {
-        "@agent/core": "workspace:*",
-        "@agent/ui-kit": "workspace:*",
+        "@wraith-ai/core": "workspace:*",
+        "@wraith-ai/ui-kit": "workspace:*",
       },
     },
     "apps/tui": {
-      "name": "@agent/tui",
+      "name": "@wraith-ai/tui",
       "version": "0.0.0",
       "dependencies": {
-        "@agent/core": "workspace:*",
-        "@agent/ui-kit": "workspace:*",
+        "@wraith-ai/core": "workspace:*",
+        "@wraith-ai/ui-kit": "workspace:*",
       },
     },
     "packages/core": {
-      "name": "@agent/core",
+      "name": "@wraith-ai/core",
       "version": "0.0.0",
       "dependencies": {
         "@ai-sdk/openai-compatible": "^3.0.35",
@@ -39,31 +40,21 @@
       },
     },
     "packages/testing": {
-      "name": "@agent/testing",
+      "name": "@wraith-ai/testing",
       "version": "0.0.0",
       "dependencies": {
-        "@agent/core": "workspace:*",
+        "@wraith-ai/core": "workspace:*",
       },
     },
     "packages/ui-kit": {
-      "name": "@agent/ui-kit",
+      "name": "@wraith-ai/ui-kit",
       "version": "0.0.0",
       "dependencies": {
-        "@agent/core": "workspace:*",
+        "@wraith-ai/core": "workspace:*",
       },
     },
   },
   "packages": {
-    "@agent/cli": ["@agent/cli@workspace:apps/cli"],
-
-    "@agent/core": ["@agent/core@workspace:packages/core"],
-
-    "@agent/testing": ["@agent/testing@workspace:packages/testing"],
-
-    "@agent/tui": ["@agent/tui@workspace:apps/tui"],
-
-    "@agent/ui-kit": ["@agent/ui-kit@workspace:packages/ui-kit"],
-
     "@ai-sdk/gateway": ["@ai-sdk/gateway@4.0.62", "", { "dependencies": { "@ai-sdk/provider": "4.0.7", "@ai-sdk/provider-utils": "5.0.29", "@vercel/oidc": "3.2.0" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-zR3pustGWhw5eUZHG+fJZx/V/PBe+LxdDpc5hDFWxozG/3MB/+eY62jn+YiR+9uOH+Hx63e5zJoeKLfZfPktWQ=="],
 
     "@ai-sdk/openai-compatible": ["@ai-sdk/openai-compatible@3.0.35", "", { "dependencies": { "@ai-sdk/provider": "4.0.7", "@ai-sdk/provider-utils": "5.0.29" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-zXN7FtaUALqE677kLjUf+CwvXCrLdGP+1MnZZVmHEHTmcAAcovescUF0Iy8APds7+aZOT29rMS90ClXvBf8PGA=="],
@@ -83,6 +74,16 @@
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
     "@workflow/serde": ["@workflow/serde@4.1.0", "", {}, "sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ=="],
+
+    "@wraith-ai/cli": ["@wraith-ai/cli@workspace:apps/cli"],
+
+    "@wraith-ai/core": ["@wraith-ai/core@workspace:packages/core"],
+
+    "@wraith-ai/testing": ["@wraith-ai/testing@workspace:packages/testing"],
+
+    "@wraith-ai/tui": ["@wraith-ai/tui@workspace:apps/tui"],
+
+    "@wraith-ai/ui-kit": ["@wraith-ai/ui-kit@workspace:packages/ui-kit"],
 
     "ai": ["ai@7.0.77", "", { "dependencies": { "@ai-sdk/gateway": "4.0.62", "@ai-sdk/provider": "4.0.7", "@ai-sdk/provider-utils": "5.0.29" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-muLtBSTAUCreR77L16w4AFBiX2gK/RNt84EKp8m03SN9+MfNlC5EGqYYttRjYKV3xe0a33yj1Zawj1EnjejIWw=="],
 

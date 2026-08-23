@@ -1,26 +1,32 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { envVar } from "../app";
 import { AgentError } from "../errors";
-import { type ConfigPaths, resolveConfigPaths } from "./paths";
+import { type AppPaths, resolveAppPaths } from "./paths";
 import { type Config, type ConfigInput, configSchema } from "./schema";
 
 /**
- * Precedence, lowest to highest: schema defaults, config file, environment,
- * explicit overrides. Everything arrives here as a partial input; the schema
- * fills the gaps exactly once.
+ * Precedence, lowest to highest:
+ *   schema defaults → user config → project config → project local config
+ *   → environment → explicit overrides
  *
- * This is the only module in the core allowed to read process.env (§4).
+ * Everything arrives here as a partial input; the schema fills the gaps
+ * exactly once. This is the only module in the core allowed to read
+ * process.env (§4).
+ *
+ * A library host skips all of this and parses its own object with
+ * `configSchema` — no disk, no home directory, no environment.
  */
 
-export type ConfigOrigin = "defaults" | "file" | "env" | "overrides";
+export type ConfigOrigin = "defaults" | "user" | "project" | "local" | "env" | "overrides";
 
 export interface LoadedConfig {
   config: Config;
-  paths: ConfigPaths;
-  /** Which layers actually contributed, for `agent config show`. */
+  paths: AppPaths;
+  /** Which layers actually contributed, for `wraith config show`. */
   origins: ConfigOrigin[];
-  /** The config file that was read, if any. */
-  configFile: string | null;
+  /** Config files that were read, in the order they were applied. */
+  configFiles: string[];
 }
 
 export interface LoadConfigOptions {
@@ -63,7 +69,9 @@ function deepMerge(
 function parseFile(path: string, contents: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(contents);
+    // Windows editors and PowerShell happily save JSON with a byte order mark,
+    // which JSON.parse rejects. Dropping it is kinder than blaming the user.
+    parsed = JSON.parse(contents.replace(/^﻿/, ""));
   } catch (cause) {
     throw new AgentError("config/unreadable", `Config file is not valid JSON: ${path}`, {
       cause,
@@ -99,18 +107,28 @@ function fromEnvironment(env: Record<string, string | undefined>): Record<string
   const session: Record<string, unknown> = {};
   const root: Record<string, unknown> = {};
 
-  if (env.AGENT_MODEL) root.defaultModel = env.AGENT_MODEL;
-  if (env.AGENT_LOG_LEVEL) root.logLevel = env.AGENT_LOG_LEVEL;
+  const read = (name: string): string | undefined => env[envVar(name)];
 
-  if (env.AGENT_MAX_STEPS) limits.maxSteps = readNumber(env.AGENT_MAX_STEPS, "AGENT_MAX_STEPS");
-  if (env.AGENT_TOOL_TIMEOUT_MS) {
-    limits.toolTimeoutMs = readNumber(env.AGENT_TOOL_TIMEOUT_MS, "AGENT_TOOL_TIMEOUT_MS");
-  }
+  const model = read("MODEL");
+  if (model) root.defaultModel = model;
 
-  if (env.AGENT_PERMISSIONS_MODE) permissions.mode = env.AGENT_PERMISSIONS_MODE;
+  const logLevel = read("LOG_LEVEL");
+  if (logLevel) root.logLevel = logLevel;
 
-  if (env.AGENT_SESSION_STORE) session.store = env.AGENT_SESSION_STORE;
-  if (env.AGENT_SESSION_DIR) session.dir = env.AGENT_SESSION_DIR;
+  const maxSteps = read("MAX_STEPS");
+  if (maxSteps) limits.maxSteps = readNumber(maxSteps, envVar("MAX_STEPS"));
+
+  const toolTimeout = read("TOOL_TIMEOUT_MS");
+  if (toolTimeout) limits.toolTimeoutMs = readNumber(toolTimeout, envVar("TOOL_TIMEOUT_MS"));
+
+  const permissionsMode = read("PERMISSIONS_MODE");
+  if (permissionsMode) permissions.mode = permissionsMode;
+
+  const sessionStore = read("SESSION_STORE");
+  if (sessionStore) session.store = sessionStore;
+
+  const sessionDir = read("SESSION_DIR");
+  if (sessionDir) session.dir = sessionDir;
 
   if (Object.keys(limits).length > 0) root.limits = limits;
   if (Object.keys(permissions).length > 0) root.permissions = permissions;
@@ -123,7 +141,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const env = options.env ?? process.env;
   const readFile = options.readFile ?? defaultReadFile;
 
-  const paths = resolveConfigPaths({
+  const paths = resolveAppPaths({
     cwd: options.cwd ?? process.cwd(),
     home: options.home ?? homedir(),
     platform: options.platform ?? process.platform,
@@ -131,16 +149,21 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   });
 
   const origins: ConfigOrigin[] = ["defaults"];
+  const configFiles: string[] = [];
   let merged: Record<string, unknown> = {};
-  let configFile: string | null = null;
 
-  for (const candidate of [paths.project, paths.user]) {
-    const contents = readFile(candidate);
+  const layers: { path: string; origin: ConfigOrigin }[] = [
+    { path: paths.userConfig, origin: "user" },
+    { path: paths.projectConfig, origin: "project" },
+    { path: paths.projectLocalConfig, origin: "local" },
+  ];
+
+  for (const layer of layers) {
+    const contents = readFile(layer.path);
     if (contents === null) continue;
-    merged = deepMerge(merged, parseFile(candidate, contents));
-    configFile = candidate;
-    origins.push("file");
-    break;
+    merged = deepMerge(merged, parseFile(layer.path, contents));
+    configFiles.push(layer.path);
+    origins.push(layer.origin);
   }
 
   const fromEnv = fromEnvironment(env);
@@ -166,15 +189,14 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     });
   }
 
-  return { config: parsed.data, paths, origins, configFile };
+  return { config: parsed.data, paths, origins, configFiles };
 }
 
 /** Config with any inline provider keys masked, safe to print or log. */
 export function redactConfig(config: Config): Config {
   const providers: Config["providers"] = {};
   for (const [name, provider] of Object.entries(config.providers)) {
-    providers[name] =
-      provider.apiKey === undefined ? provider : { ...provider, apiKey: "***" };
+    providers[name] = provider.apiKey === undefined ? provider : { ...provider, apiKey: "***" };
   }
   return { ...config, providers };
 }

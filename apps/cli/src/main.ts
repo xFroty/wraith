@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { CORE_VERSION, isAgentError } from "@agent/core";
+import { APP_NAME, CORE_VERSION, isAgentError } from "@wraith-ai/core";
 import { configPath, configShow } from "./commands/config";
 import { modelsList, modelsRemote } from "./commands/models";
 
@@ -12,10 +12,10 @@ export const EXIT = {
   interrupted: 130,
 } as const;
 
-const USAGE = `agent — universal AI agent
+const USAGE = `${APP_NAME} — universal AI agent
 
 Usage:
-  agent <command> [options]
+  ${APP_NAME} <command> [options]     (alias: wr)
 
 Commands:
   config show            Print the merged configuration and where it came from

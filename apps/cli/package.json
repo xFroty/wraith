@@ -1,13 +1,14 @@
 {
-  "name": "@agent/cli",
+  "name": "@wraith-ai/cli",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "bin": {
-    "agent": "./src/main.ts"
+    "wraith": "./src/main.ts",
+    "wr": "./src/main.ts"
   },
   "dependencies": {
-    "@agent/core": "workspace:*",
-    "@agent/ui-kit": "workspace:*"
+    "@wraith-ai/core": "workspace:*",
+    "@wraith-ai/ui-kit": "workspace:*"
   }
 }

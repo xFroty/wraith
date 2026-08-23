@@ -1,5 +1,5 @@
 {
-  "name": "ai-agent",
+  "name": "wraith",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "test:live": "bun test --test-name-pattern live",
-    "agent": "bun run apps/cli/src/main.ts"
+    "wraith": "bun run apps/cli/src/main.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

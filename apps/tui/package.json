@@ -1,5 +1,5 @@
 {
-  "name": "@agent/tui",
+  "name": "@wraith-ai/tui",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -7,7 +7,7 @@
     ".": "./src/main.ts"
   },
   "dependencies": {
-    "@agent/core": "workspace:*",
-    "@agent/ui-kit": "workspace:*"
+    "@wraith-ai/core": "workspace:*",
+    "@wraith-ai/ui-kit": "workspace:*"
   }
 }

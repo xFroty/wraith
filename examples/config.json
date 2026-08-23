@@ -1,5 +1,5 @@
 {
-  "$comment": "Copy to agent.config.json and edit. Run `agent models remote` to see what a provider offers.",
+  "$comment": "Copy to .wraith/config.json and edit. Run `wraith models remote` to see what a provider offers. Personal overrides belong in .wraith/config.local.json, which is git-ignored.",
 
   "providers": {
     "openrouter": {

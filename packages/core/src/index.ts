@@ -8,6 +8,16 @@
 export const CORE_VERSION = "0.0.0";
 
 export {
+  APP_NAME,
+  CONFIG_FILE_NAME,
+  ENV_PREFIX,
+  LOCAL_CONFIG_FILE_NAME,
+  PROJECT_DIR_NAME,
+  PROMPT_FILE_NAME,
+  envVar,
+} from "./app";
+
+export {
   AgentError,
   isAgentError,
   serializeError,
@@ -24,12 +34,7 @@ export {
   type LogLevel,
 } from "./logger";
 
-export {
-  CONFIG_FILE_NAME,
-  resolveConfigPaths,
-  type ConfigPaths,
-  type PathEnvironment,
-} from "./config/paths";
+export { resolveAppPaths, type AppPaths, type PathEnvironment } from "./config/paths";
 
 export {
   configSchema,

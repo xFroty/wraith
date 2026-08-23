@@ -8,6 +8,10 @@ import { maskSecret } from "../../src/config/schema";
  * to beat the one below it — and only that one.
  */
 
+const USER = "/home/dev/.config/wraith/config.json";
+const PROJECT = "/work/project/.wraith/config.json";
+const LOCAL = "/work/project/.wraith/config.local.json";
+
 function load(options: Partial<LoadConfigOptions> = {}) {
   return loadConfig({
     cwd: "/work/project",
@@ -19,17 +23,18 @@ function load(options: Partial<LoadConfigOptions> = {}) {
   });
 }
 
-function fileAt(path: string, contents: unknown) {
-  return (candidate: string) => (candidate === path ? JSON.stringify(contents) : null);
+function files(contents: Record<string, unknown>) {
+  return (candidate: string) =>
+    candidate in contents ? JSON.stringify(contents[candidate]) : null;
 }
 
 describe("loadConfig precedence", () => {
   test("falls back to schema defaults", () => {
-    const { config, origins, configFile } = load();
+    const { config, origins, configFiles } = load();
     expect(config.limits.maxSteps).toBe(20);
     expect(config.permissions.mode).toBe("ask");
     expect(origins).toEqual(["defaults"]);
-    expect(configFile).toBeNull();
+    expect(configFiles).toEqual([]);
   });
 
   test("ships one provider and no models — slugs are never hardcoded", () => {
@@ -39,46 +44,51 @@ describe("loadConfig precedence", () => {
     expect(config.defaultModel).toBeUndefined();
   });
 
-  test("the project file beats the defaults", () => {
-    const { config, configFile, origins } = load({
-      readFile: fileAt("/work/project/agent.config.json", { limits: { maxSteps: 7 } }),
+  test("applies all three files, lowest to highest", () => {
+    const { config, origins, configFiles } = load({
+      readFile: files({
+        [USER]: { logLevel: "warn", limits: { maxSteps: 5 } },
+        [PROJECT]: { limits: { maxSteps: 10 } },
+        [LOCAL]: { limits: { maxSteps: 99 } },
+      }),
     });
-    expect(config.limits.maxSteps).toBe(7);
-    expect(configFile).toBe("/work/project/agent.config.json");
-    expect(origins).toEqual(["defaults", "file"]);
-  });
 
-  test("the project file wins over the user file", () => {
-    const { configFile } = load({
-      readFile: (candidate) =>
-        candidate === "/work/project/agent.config.json"
-          ? JSON.stringify({ logLevel: "debug" })
-          : JSON.stringify({ logLevel: "silent" }),
-    });
-    expect(configFile).toBe("/work/project/agent.config.json");
-  });
-
-  test("the user file is used when the project has none", () => {
-    const { config, configFile } = load({
-      readFile: fileAt("/home/dev/.config/agent/agent.config.json", { logLevel: "warn" }),
-    });
+    expect(config.limits.maxSteps).toBe(99);
     expect(config.logLevel).toBe("warn");
-    expect(configFile).toBe("/home/dev/.config/agent/agent.config.json");
+    expect(origins).toEqual(["defaults", "user", "project", "local"]);
+    expect(configFiles).toEqual([USER, PROJECT, LOCAL]);
   });
 
-  test("the environment beats the file", () => {
+  test("the project file beats the user file", () => {
+    const { config } = load({
+      readFile: files({ [USER]: { logLevel: "silent" }, [PROJECT]: { logLevel: "debug" } }),
+    });
+    expect(config.logLevel).toBe("debug");
+  });
+
+  test("personal overrides beat the shared project file", () => {
+    const { config } = load({
+      readFile: files({
+        [PROJECT]: { defaultModel: "openrouter:team/model" },
+        [LOCAL]: { defaultModel: "ollama:my-local" },
+      }),
+    });
+    expect(config.defaultModel).toBe("ollama:my-local");
+  });
+
+  test("the environment beats every file", () => {
     const { config, origins } = load({
-      readFile: fileAt("/work/project/agent.config.json", { limits: { maxSteps: 7 } }),
-      env: { AGENT_MAX_STEPS: "3", AGENT_MODEL: "openrouter:vendor/model" },
+      readFile: files({ [LOCAL]: { limits: { maxSteps: 7 } } }),
+      env: { WRAITH_MAX_STEPS: "3", WRAITH_MODEL: "openrouter:vendor/model" },
     });
     expect(config.limits.maxSteps).toBe(3);
     expect(config.defaultModel).toBe("openrouter:vendor/model");
-    expect(origins).toEqual(["defaults", "file", "env"]);
+    expect(origins).toEqual(["defaults", "local", "env"]);
   });
 
   test("explicit overrides beat the environment", () => {
     const { config, origins } = load({
-      env: { AGENT_MAX_STEPS: "3" },
+      env: { WRAITH_MAX_STEPS: "3" },
       overrides: { limits: { maxSteps: 99 } },
     });
     expect(config.limits.maxSteps).toBe(99);
@@ -87,8 +97,10 @@ describe("loadConfig precedence", () => {
 
   test("merging is deep — a sibling key survives an override", () => {
     const { config } = load({
-      readFile: fileAt("/work/project/agent.config.json", {
-        models: { fast: "openrouter:vendor/small", smart: "openrouter:vendor/big" },
+      readFile: files({
+        [PROJECT]: {
+          models: { fast: "openrouter:vendor/small", smart: "openrouter:vendor/big" },
+        },
       }),
       overrides: { models: { fast: "openrouter:vendor/tiny" } },
     });
@@ -98,7 +110,7 @@ describe("loadConfig precedence", () => {
 
   test("arrays are replaced, not concatenated", () => {
     const { config } = load({
-      readFile: fileAt("/work/project/agent.config.json", { tools: { deny: ["bash"] } }),
+      readFile: files({ [PROJECT]: { tools: { deny: ["bash"] } } }),
       overrides: { tools: { deny: ["write_file"] } },
     });
     expect(config.tools.deny).toEqual(["write_file"]);
@@ -107,9 +119,7 @@ describe("loadConfig precedence", () => {
 
 describe("model profiles", () => {
   test("a string profile is normalised to an object", () => {
-    const { config } = load({
-      overrides: { models: { quick: "openrouter:vendor/small" } },
-    });
+    const { config } = load({ overrides: { models: { quick: "openrouter:vendor/small" } } });
     expect(config.models.quick).toEqual({ model: "openrouter:vendor/small" });
   });
 
@@ -149,14 +159,22 @@ describe("model profiles", () => {
 describe("loadConfig failures", () => {
   test("malformed JSON reports config/unreadable with the path", () => {
     try {
-      load({ readFile: () => "{ not json" });
+      load({ readFile: (candidate) => (candidate === PROJECT ? "{ not json" : null) });
       throw new Error("expected loadConfig to throw");
     } catch (error) {
       expect(isAgentError(error)).toBe(true);
       if (!isAgentError(error)) return;
       expect(error.code).toBe("config/unreadable");
-      expect(error.details.path).toBe("/work/project/agent.config.json");
+      expect(error.details.path).toBe(PROJECT);
     }
+  });
+
+  test("a file saved with a byte order mark still parses", () => {
+    const { config } = load({
+      readFile: (candidate) =>
+        candidate === PROJECT ? `﻿${JSON.stringify({ logLevel: "debug" })}` : null,
+    });
+    expect(config.logLevel).toBe("debug");
   });
 
   test("a non-object config file is rejected", () => {
@@ -182,13 +200,13 @@ describe("loadConfig failures", () => {
 
   test("a non-numeric numeric env var names the variable", () => {
     try {
-      load({ env: { AGENT_MAX_STEPS: "many" } });
+      load({ env: { WRAITH_MAX_STEPS: "many" } });
       throw new Error("expected loadConfig to throw");
     } catch (error) {
       expect(isAgentError(error)).toBe(true);
       if (!isAgentError(error)) return;
       expect(error.code).toBe("config/invalid");
-      expect(error.details.variable).toBe("AGENT_MAX_STEPS");
+      expect(error.details.variable).toBe("WRAITH_MAX_STEPS");
     }
   });
 });

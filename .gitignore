@@ -6,7 +6,10 @@ coverage/
 
 .env
 .env.local
-agent.config.json
+
+# Personal overrides and local agent state; the shared config is committed.
+.wraith/config.local.json
+.wraith/sessions/
 
 .DS_Store
 Thumbs.db

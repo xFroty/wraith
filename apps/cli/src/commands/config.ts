@@ -1,13 +1,13 @@
-import { defaultApiKeyEnv, loadConfig, maskSecret, redactConfig } from "@agent/core";
+import { defaultApiKeyEnv, loadConfig, maskSecret, redactConfig } from "@wraith-ai/core";
 
 /**
- * `agent config show` answers "which settings is the agent actually running
- * with" — merged result, where each layer came from, and whether every
- * provider can find its key. Never the key itself.
+ * `wraith config show` answers "which settings is the agent actually running
+ * with" — merged result, which layers contributed, and whether every provider
+ * can find its key. Never the key itself.
  */
 
 export function configShow(): string {
-  const { config, origins, configFile } = loadConfig();
+  const { config, origins, configFiles } = loadConfig();
 
   const keyStatus = Object.entries(config.providers).map(([name, provider]) => {
     const variable = provider.apiKeyEnv ?? defaultApiKeyEnv(name);
@@ -19,7 +19,8 @@ export function configShow(): string {
     JSON.stringify(redactConfig(config), null, 2),
     "",
     `sources: ${origins.join(" < ")}`,
-    `config file: ${configFile ?? "(none)"}`,
+    "config files:",
+    ...(configFiles.length === 0 ? ["  (none — using defaults)"] : configFiles.map((f) => `  ${f}`)),
     "",
     "provider keys:",
     ...keyStatus,
@@ -27,12 +28,20 @@ export function configShow(): string {
 }
 
 export function configPath(): string {
-  const { paths, configFile } = loadConfig();
+  const { paths, configFiles } = loadConfig();
 
   return [
-    `project: ${paths.project}`,
-    `user:    ${paths.user}`,
-    `data:    ${paths.data}`,
-    `in use:  ${configFile ?? "(none — using defaults)"}`,
+    "project:",
+    `  config       ${paths.projectConfig}`,
+    `  local        ${paths.projectLocalConfig}`,
+    `  prompt       ${paths.projectPrompt}`,
+    "user:",
+    `  config       ${paths.userConfig}`,
+    `  prompt       ${paths.userPrompt}`,
+    "data:",
+    `  directory    ${paths.dataDir}`,
+    `  sessions     ${paths.sessionsDir}`,
+    "",
+    `in use: ${configFiles.length === 0 ? "(none — using defaults)" : configFiles.join(", ")}`,
   ].join("\n");
 }

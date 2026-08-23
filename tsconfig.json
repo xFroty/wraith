@@ -3,10 +3,10 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@agent/core": ["./packages/core/src/index.ts"],
-      "@agent/ui-kit": ["./packages/ui-kit/src/index.ts"],
-      "@agent/testing": ["./packages/testing/src/index.ts"],
-      "@agent/tui": ["./apps/tui/src/main.ts"]
+      "@wraith-ai/core": ["./packages/core/src/index.ts"],
+      "@wraith-ai/ui-kit": ["./packages/ui-kit/src/index.ts"],
+      "@wraith-ai/testing": ["./packages/testing/src/index.ts"],
+      "@wraith-ai/tui": ["./apps/tui/src/main.ts"]
     }
   },
   "include": [

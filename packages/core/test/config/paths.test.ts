@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolveConfigPaths } from "../../src/config/paths";
+import { resolveAppPaths } from "../../src/config/paths";
 
 /**
  * The environment is an argument, so both platforms are covered from any CI
@@ -20,38 +20,59 @@ const linux = {
   env: {},
 };
 
-describe("resolveConfigPaths", () => {
-  test("prefers the project config in the working directory", () => {
-    expect(resolveConfigPaths(linux).project).toBe("/work/project/agent.config.json");
-    expect(resolveConfigPaths(windows).project).toBe("C:\\work\\project\\agent.config.json");
+describe("project paths", () => {
+  test("live in a dot directory beside the code, not loose in the root", () => {
+    const paths = resolveAppPaths(linux);
+    expect(paths.projectDir).toBe("/work/project/.wraith");
+    expect(paths.projectConfig).toBe("/work/project/.wraith/config.json");
+    expect(paths.projectLocalConfig).toBe("/work/project/.wraith/config.local.json");
+    expect(paths.projectPrompt).toBe("/work/project/.wraith/prompt.md");
   });
 
-  test("falls back to the XDG location on unix", () => {
-    const paths = resolveConfigPaths(linux);
-    expect(paths.user).toBe("/home/dev/.config/agent/agent.config.json");
-    expect(paths.data).toBe("/home/dev/.local/share/agent");
+  test("use windows separators on windows", () => {
+    expect(resolveAppPaths(windows).projectConfig).toBe(
+      "C:\\work\\project\\.wraith\\config.json",
+    );
+  });
+});
+
+describe("user paths", () => {
+  test("follow XDG on unix", () => {
+    const paths = resolveAppPaths(linux);
+    expect(paths.userDir).toBe("/home/dev/.config/wraith");
+    expect(paths.userConfig).toBe("/home/dev/.config/wraith/config.json");
+    expect(paths.userPrompt).toBe("/home/dev/.config/wraith/prompt.md");
   });
 
-  test("honours XDG overrides", () => {
-    const paths = resolveConfigPaths({
+  test("honour XDG overrides", () => {
+    const paths = resolveAppPaths({
       ...linux,
       env: { XDG_CONFIG_HOME: "/etc/xdg", XDG_DATA_HOME: "/var/data" },
     });
-    expect(paths.user).toBe("/etc/xdg/agent/agent.config.json");
-    expect(paths.data).toBe("/var/data/agent");
+    expect(paths.userConfig).toBe("/etc/xdg/wraith/config.json");
+    expect(paths.dataDir).toBe("/var/data/wraith");
   });
 
-  test("uses AppData on windows", () => {
-    const paths = resolveConfigPaths({
+  test("use AppData on windows", () => {
+    const paths = resolveAppPaths({
       ...windows,
       env: { APPDATA: "C:\\Users\\dev\\AppData\\Roaming" },
     });
-    expect(paths.user).toBe("C:\\Users\\dev\\AppData\\Roaming\\agent\\agent.config.json");
+    expect(paths.userConfig).toBe("C:\\Users\\dev\\AppData\\Roaming\\wraith\\config.json");
   });
 
-  test("derives AppData when the variable is missing", () => {
-    const paths = resolveConfigPaths(windows);
-    expect(paths.user).toBe("C:\\Users\\dev\\AppData\\Roaming\\agent\\agent.config.json");
-    expect(paths.data).toBe("C:\\Users\\dev\\AppData\\Local\\agent");
+  test("derive AppData when the variable is missing", () => {
+    const paths = resolveAppPaths(windows);
+    expect(paths.userDir).toBe("C:\\Users\\dev\\AppData\\Roaming\\wraith");
+    expect(paths.dataDir).toBe("C:\\Users\\dev\\AppData\\Local\\wraith");
+  });
+});
+
+describe("data paths", () => {
+  test("separate data from configuration", () => {
+    const paths = resolveAppPaths(linux);
+    expect(paths.dataDir).toBe("/home/dev/.local/share/wraith");
+    expect(paths.sessionsDir).toBe("/home/dev/.local/share/wraith/sessions");
+    expect(paths.dataDir).not.toBe(paths.userDir);
   });
 });
