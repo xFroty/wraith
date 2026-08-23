@@ -150,6 +150,8 @@ export { createPermissionPolicy, type PolicyOptions } from "./permissions/policy
 
 export { describeRule, matchPattern, ruleMatches, type RuleTarget } from "./permissions/match";
 
+export { analyzeCommand, type CommandAnalysis } from "./permissions/command";
+
 export type {
   ApprovalDecision,
   ApprovalHandler,

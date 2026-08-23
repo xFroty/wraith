@@ -1,6 +1,8 @@
 import { isInsideWorkspace, workspaceRelative } from "../paths";
+import { analyzeCommand } from "./command";
 import { describeRule, ruleMatches, type RuleTarget } from "./match";
 import type {
+  PermissionDecision,
   PermissionMode,
   PermissionPolicy,
   PermissionPolicyConfig,
@@ -9,7 +11,11 @@ import type {
 } from "./types";
 
 /**
- * Rules first, in order, first match wins. When none matches, `mode` decides.
+ * Every rule is consulted, and the strictest verdict wins: deny beats ask beats
+ * allow. Order does not matter and specificity does not matter — a deny rule
+ * cannot carry an allowlist exception, which is the same trade every shipped
+ * agent permission system makes, because the alternative is a rule that quietly
+ * loses to one written above it.
  *
  * `mode: "ask"` does not ask about everything: `safe` and `read` calls are
  * allowed, only `write`, `exec` and `network` stop for a human. An agent that
@@ -26,14 +32,32 @@ export interface PolicyOptions {
   cwd: string;
 }
 
+const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny: 2 };
+
 export function createPermissionPolicy(
   config: PermissionPolicyConfig,
   options: PolicyOptions,
 ): PermissionPolicy {
+  const decideOne = (target: RuleTarget, query: PermissionQuery): PermissionVerdict => {
+    let strictest: PermissionVerdict | undefined;
+
+    for (const rule of config.rules) {
+      if (!ruleMatches(rule, target)) continue;
+      const verdict: PermissionVerdict = {
+        decision: rule.decision,
+        rule,
+        reason: `${describeRule(rule)} says ${rule.decision}`,
+      };
+      if (strictest === undefined || STRICTNESS[verdict.decision] > STRICTNESS[strictest.decision]) {
+        strictest = verdict;
+      }
+    }
+
+    return strictest ?? defaultVerdict(config.mode, query);
+  };
+
   return {
     decide(query: PermissionQuery): PermissionVerdict {
-      const target = toTarget(query, options.cwd);
-
       // Not overridable by a rule: rules are written relative to the workspace,
       // so `**` would otherwise reach the whole disk. The file tools refuse the
       // same paths — this is the second lock on the same door.
@@ -44,12 +68,34 @@ export function createPermissionPolicy(
         return { decision: "deny", reason: `"${escaping}" is outside the workspace` };
       }
 
-      for (const rule of config.rules) {
-        if (!ruleMatches(rule, target)) continue;
-        return { decision: rule.decision, rule, reason: `${describeRule(rule)} says ${rule.decision}` };
+      const target = toTarget(query, options.cwd);
+      if (query.claim.command === undefined) return decideOne(target, query);
+
+      // A shell line is several commands wearing one coat. Judge each of them.
+      const { segments, concerns } = analyzeCommand(query.claim.command);
+      let strictest: PermissionVerdict | undefined;
+
+      for (const segment of segments) {
+        const verdict = decideOne({ ...target, command: segment }, query);
+        if (strictest === undefined || STRICTNESS[verdict.decision] > STRICTNESS[strictest.decision]) {
+          strictest = verdict;
+        }
       }
 
-      return defaultVerdict(config.mode, query);
+      const combined = strictest ?? defaultVerdict(config.mode, query);
+
+      // What the text does not reveal, a rule may not approve. This never
+      // hardens a mode the user chose on purpose: with no rule matched, `auto`
+      // still means auto.
+      if (combined.decision === "allow" && combined.rule !== undefined && concerns.length > 0) {
+        return {
+          decision: "ask",
+          rule: combined.rule,
+          reason: `${combined.reason}, but the command uses ${concerns.join(", ")}`,
+        };
+      }
+
+      return combined;
     },
   };
 }

@@ -159,9 +159,17 @@ will not tell you.
 12. **An "ask" verdict with no `approval` handler is a refusal.** A head-less host
     that wants tools to run must either supply a handler or configure a policy
     that allows them (`mode: "auto"`, or explicit rules).
-13. **A source that sets `namespace` has its tools renamed** to
+13. **The strictest matching rule wins, not the first.** Every rule is consulted
+    and `deny` beats `ask` beats `allow`, so a deny rule cannot be given a
+    narrower allow as an exception. Write the exception as a tighter deny.
+14. **A shell command rule is matched per sub-command.** `git *` does not permit
+    `git status && rm -rf src`; each segment is judged on its own. Anything the
+    text cannot settle — `$(…)`, backticks, `$VAR`, `>` redirection, wrappers
+    like `sudo`, `xargs`, `sh -c`, `find -delete` — downgrades a rule-based
+    allow to an ask. Do not treat the allowlist as a sandbox; it is a filter.
+15. **A source that sets `namespace` has its tools renamed** to
     `<namespace>__<tool>`; without it the plain names are used and a clash with
     another source is an error rather than a silent rename. Write permission
     rules against the name the model sees.
-14. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
+16. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
     purpose: a search with different semantics would be worse than a clear error.
