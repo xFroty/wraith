@@ -40,6 +40,23 @@ Configuration is merged lowest to highest:
 API keys never enter a config file: each provider names an environment variable
 (`apiKeyEnv`, defaulting to `<PROVIDER>_API_KEY`). See [`.env.example`](./.env.example).
 
+## Tools and permissions
+
+The agent ships with `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`,
+`grep` (ripgrep) and `bash`. Every call is checked against a policy before it
+runs: rules match on tool name, path glob and command glob, and the fallback is
+`permissions.mode` — `ask`, `auto` or `deny`.
+
+```bash
+wraith tools                                   # what the model sees, and what the policy says
+wraith tools call grep '{"pattern":"TODO"}'    # one call, through the same policy
+wraith tools call bash '{"command":"ls"}' --yolo
+```
+
+A refusal is never an exception: the model is told it was denied and takes
+another route. Nothing can touch a path outside the workspace, whatever the
+rules say.
+
 ## Using it as a library
 
 A host that already has its settings skips file discovery entirely:
@@ -76,3 +93,10 @@ bun run wraith --help
 
 See [`examples/config.json`](./examples/config.json) for a worked example covering
 several providers, model profiles with reasoning effort, and permission rules.
+
+## Building on it
+
+[`USING-WRAITH.md`](./USING-WRAITH.md) is a self-contained guide for writing code
+against the core — a minimal working agent, a tool of your own, and the rules the
+types do not tell you. [`examples/custom-tool.ts`](./examples/custom-tool.ts) is
+the same thing as a file that compiles.

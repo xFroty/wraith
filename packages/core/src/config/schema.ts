@@ -7,7 +7,7 @@ import { z } from "zod";
  * Deliberately absent: model identifiers. Which models exist is the provider's
  * business and it changes weekly — baking slugs into the code would make them
  * stale and would tie the template to one vendor. Providers are declared in
- * config, models are discovered with `agent models`.
+ * config, models are discovered with `wraith models`.
  */
 
 export const logLevelSchema = z.enum(["silent", "error", "warn", "info", "debug"]);
@@ -109,7 +109,9 @@ export type Config = z.infer<typeof configSchema>;
 export type ConfigInput = z.input<typeof configSchema>;
 export type LogLevelName = z.infer<typeof logLevelSchema>;
 export type PermissionMode = z.infer<typeof permissionModeSchema>;
+export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
 export type PermissionRule = z.infer<typeof permissionRuleSchema>;
+export type PermissionPolicyConfig = z.infer<typeof configSchema>["permissions"];
 export type ProviderConfig = z.infer<typeof providerSchema>;
 export type ModelProfile = z.infer<typeof modelProfileSchema>;
 export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;

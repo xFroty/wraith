@@ -1,0 +1,144 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { makeTempDir, toolContext } from "@wraith-ai/testing";
+import { isAgentError } from "../../../src/errors";
+import { runProcess } from "../../../src/tools/bin";
+import { grepTool, parseRipgrepJson } from "../../../src/tools/fs/grep";
+
+/**
+ * L3 — parsing is tested against captured output so it runs everywhere, and the
+ * end-to-end path runs only where ripgrep is installed. The point of §7.1 is
+ * that we do not substitute something else when it is missing.
+ */
+
+const hasRipgrep = ((): boolean => {
+  try {
+    return spawnSync("rg", ["--version"]).status === 0;
+  } catch {
+    return false;
+  }
+})();
+
+const dir = makeTempDir("wraith-grep-");
+afterAll(() => dir.cleanup());
+
+dir.write({
+  ".gitignore": "ignored/\n",
+  "src/a.ts": "const needle = 1;\nconst other = 2;\n",
+  "src/b.ts": "// no match here\n",
+  "src/deep/c.ts": "const needle = 3;\n",
+  "ignored/d.ts": "const needle = 4;\n",
+});
+
+const context = toolContext({ cwd: dir.path });
+
+async function grep(input: unknown) {
+  return (await grepTool.execute(input, context)) as {
+    matches: { path: string; line: number; column: number; text: string }[];
+    matchCount: number;
+    truncated: boolean;
+  };
+}
+
+describe("parseRipgrepJson", () => {
+  const line = (data: unknown) => `${JSON.stringify({ type: "match", data })}\n`;
+
+  const output = [
+    `${JSON.stringify({ type: "begin", data: { path: { text: "src/a.ts" } } })}\n`,
+    line({
+      path: { text: "src/a.ts" },
+      lines: { text: "const needle = 1;\n" },
+      line_number: 1,
+      submatches: [{ match: { text: "needle" }, start: 6, end: 12 }],
+    }),
+    `${JSON.stringify({ type: "summary", data: {} })}\n`,
+  ].join("");
+
+  test("keeps the data and drops the rendering", () => {
+    const parsed = parseRipgrepJson(output, 10);
+    expect(parsed.matches).toEqual([
+      { path: "src/a.ts", line: 1, column: 7, text: "const needle = 1;" },
+    ]);
+    expect(parsed.truncated).toBe(false);
+  });
+
+  test("stops at the limit and says so", () => {
+    const many = Array.from({ length: 5 }, (_, index) =>
+      line({
+        path: { text: "src/a.ts" },
+        lines: { text: `hit ${String(index)}\n` },
+        line_number: index + 1,
+        submatches: [{ start: 0 }],
+      }),
+    ).join("");
+
+    const parsed = parseRipgrepJson(many, 2);
+    expect(parsed.matches).toHaveLength(2);
+    expect(parsed.truncated).toBe(true);
+  });
+
+  test("ignores event types it does not know and unparsable lines", () => {
+    const parsed = parseRipgrepJson(`not json\n${JSON.stringify({ type: "future" })}\n`, 10);
+    expect(parsed.matches).toEqual([]);
+  });
+});
+
+describe("a missing binary", () => {
+  test("is a readable error, not a stack trace", async () => {
+    try {
+      await runProcess({
+        command: "wraith-no-such-binary",
+        cwd: dir.path,
+        timeoutMs: 5_000,
+        maxOutputBytes: 1_024,
+        install: "Install it first.",
+      });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(isAgentError(error) && error.code).toBe("tool/missing-binary");
+      expect(isAgentError(error) && error.message).toContain("Install it first.");
+    }
+  });
+});
+
+describe.if(hasRipgrep)("grep against ripgrep", () => {
+  test("finds matches and reports where they are", async () => {
+    const result = await grep({ pattern: "needle" });
+
+    expect(result.matches.map((match) => match.path).sort()).toEqual([
+      "src/a.ts",
+      "src/deep/c.ts",
+    ]);
+
+    // ripgrep searches in parallel, so the order of files is not ours to assume.
+    const first = result.matches.find((match) => match.path === "src/a.ts");
+    expect(first?.line).toBe(1);
+    expect(first?.column).toBe(7);
+    expect(first?.text).toBe("const needle = 1;");
+  });
+
+  test("respects .gitignore by default and not when told otherwise", async () => {
+    expect((await grep({ pattern: "needle" })).matchCount).toBe(2);
+    expect((await grep({ pattern: "needle", no_ignore: true })).matchCount).toBe(3);
+  });
+
+  test("narrows to a subdirectory and to a glob", async () => {
+    expect((await grep({ pattern: "needle", path: "src/deep" })).matchCount).toBe(1);
+    expect((await grep({ pattern: "needle", glob: "b.ts" })).matchCount).toBe(0);
+  });
+
+  test("no match is an empty result, not an error", async () => {
+    const result = await grep({ pattern: "haystack" });
+    expect(result.matches).toEqual([]);
+    expect(result.truncated).toBe(false);
+  });
+
+  test("a broken pattern fails with the reason ripgrep gave", async () => {
+    try {
+      await grep({ pattern: "([unclosed" });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(isAgentError(error) && error.code).toBe("tool/failed");
+    }
+  });
+});

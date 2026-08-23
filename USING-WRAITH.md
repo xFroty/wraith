@@ -1,0 +1,167 @@
+# Using Wraith
+
+A single file you can drop next to `CLAUDE.md` in a project that depends on
+`@wraith-ai/core`. It is written for an agent that has to produce working code on
+the first try, so every snippet is complete and every rule is stated outright.
+
+Sections 3, 5 and 6 (the seams, the anti-patterns and the source map) arrive with
+the milestones that make them true. What is here is true today.
+
+---
+
+## 1. What it is, and what it is not
+
+Wraith is a small core for building an AI agent: a provider registry, a tool
+loop, a tool registry with a permission policy, and a typed event stream. It is
+a library. It has no opinion about your terminal, your server or your UI.
+
+**It is:**
+
+- multi-provider — providers are declared in configuration, never in code
+- a tool loop you own — tools reach the model without an `execute` function, so
+  execution, approval and history stay on your side
+- a permission policy — allow / ask / deny, with rules on tool names, path globs
+  and command globs
+- an event stream — `AsyncGenerator<AgentEvent, RunResult>`, every event plain
+  JSON, so the same run drives a terminal, an SSE endpoint or a log file
+
+**It is not** (do not look for these, and do not invent them):
+
+- memory, RAG or embeddings
+- workflows, graphs or state machines
+- evaluations, tracing or observability
+- an MCP client (planned), sub-agents (planned), session files on disk (planned)
+
+If you need one of those, build it above the core. The core will not grow it for
+you.
+
+**Where it runs:** any Node host — a CLI, a Next.js Route Handler on the Node
+runtime, Express, a worker, a VS Code extension. Not an Edge runtime: an agent
+run lasts minutes and the file tools need `node:fs`. Put the agent on Node and
+only the HTTP layer on the edge.
+
+---
+
+## 2. A minimal working agent
+
+One complete file. It reads configuration from disk, resolves a model, gives the
+agent the built-in tools, asks before anything is written, and prints the answer.
+
+```ts
+import {
+  agentForModel,
+  builtinToolSource,
+  createPermissionPolicy,
+  createProviderRegistry,
+  createSession,
+  createToolRegistry,
+  loadConfig,
+  run,
+  type ApprovalDecision,
+  type ApprovalRequest,
+} from "@wraith-ai/core";
+
+async function approve(request: ApprovalRequest): Promise<ApprovalDecision> {
+  // Your UI decides. A server may leave this promise pending for minutes.
+  console.log(`allow: ${request.summary}?`);
+  return "approved";
+}
+
+export async function ask(prompt: string): Promise<void> {
+  const cwd = process.cwd();
+  const { config } = loadConfig();
+
+  const providers = createProviderRegistry(config, (name) => process.env[name]);
+  const model = await providers.resolve(config.defaultModel); // async — see rule 1
+
+  const tools = await createToolRegistry({
+    sources: [builtinToolSource()],
+    cwd,
+    policy: createPermissionPolicy(config.permissions, { cwd }),
+    approval: approve,
+    deny: config.tools.deny,
+  });
+
+  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const session = createSession(`session-${String(Date.now())}`);
+
+  const stream = run(agent, { session, prompt });
+
+  let next = await stream.next();
+  while (!next.done) {
+    if (next.value.type === "text-delta") process.stdout.write(next.value.text);
+    next = await stream.next();
+  }
+
+  session.messages = next.value.messages; // the run result, kept for the next turn
+  await tools.close();
+}
+```
+
+A tool of your own is an async function with a schema. It never talks to the
+model, never prints, and never asks for permission — the policy does that:
+
+```ts
+import { defineTool, type ToolSource } from "@wraith-ai/core";
+import { z } from "zod";
+
+const countWords = defineTool({
+  name: "count_words",
+  description: "Count the words in a piece of text.",
+  danger: "safe",
+  inputSchema: z.object({ text: z.string() }),
+  execute: async (input) => ({ words: input.text.split(/\s+/).length }),
+});
+
+const myTools: ToolSource = { id: "example", list: async () => [countWords] };
+// then: createToolRegistry({ sources: [builtinToolSource(), myTools], ... })
+```
+
+A complete, compiled version of both lives in `examples/custom-tool.ts`.
+
+---
+
+## 4. Rules and traps
+
+Numbered because they are rules, not advice. Each one is something the types
+will not tell you.
+
+1. **`providers.resolve()` is asynchronous.** Provider SDKs are loaded lazily, so
+   resolving a model returns a promise. `await` it.
+2. **`for await` throws away the run result.** `run()` is a generator whose
+   *return* value carries the messages, usage and finish reason. Drive it with
+   `while (!next.done) { … next = await stream.next(); }` and read `next.value`
+   at the end, or you will silently lose the conversation history.
+3. **Tools go to the model without `execute`.** Never pass a tool with an
+   `execute` function to `streamText` yourself; the registry hands the model
+   `{ description, inputSchema }` and runs the tool on our side. That is what
+   makes approval possible at all.
+4. **Permissions live in the tool runner, never in the loop.** Do not check
+   permissions inside a tool's `execute` and do not throw from one to block a
+   call. Declare `danger` and `resources`, and let the policy decide.
+5. **A refusal is a tool result, not an exception.** Denied calls come back as
+   `tool-error` events and reach the model as tool output, so it can take another
+   route. Do not turn a refusal into a thrown error; it would end the run.
+6. **Never hard-code a model id.** Catalogues change weekly. Models come from
+   configuration profiles, resolved by name.
+7. **Every path a tool touches goes through `resolveInWorkspace(cwd, path)`.** It
+   is what keeps the agent inside its workspace, and the policy denies anything
+   outside it regardless of the rules.
+8. **Branch on `AgentError.code`, never on the message.** Codes are stable and
+   tested; messages are free to change.
+9. **The core never writes to a terminal.** No `console.*`, no colours, no
+   `process.exit` in `@wraith-ai/core`. Rendering is the host's job.
+10. **Every event is plain JSON, and a renderer must ignore types it does not
+    know.** Always write a `default:` case. New event types are additive and
+    will appear.
+11. **A tool returns data, not formatted text.** Return an object; format it in
+    the UI layer. The model reads the JSON perfectly well.
+12. **An "ask" verdict with no `approval` handler is a refusal.** A head-less host
+    that wants tools to run must either supply a handler or configure a policy
+    that allows them (`mode: "auto"`, or explicit rules).
+13. **A source that sets `namespace` has its tools renamed** to
+    `<namespace>__<tool>`; without it the plain names are used and a clash with
+    another source is an error rather than a silent rename. Write permission
+    rules against the name the model sees.
+14. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
+    purpose: a search with different semantics would be worse than a clear error.

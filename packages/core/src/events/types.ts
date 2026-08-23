@@ -1,4 +1,5 @@
 import type { SerializedError } from "../errors";
+import type { DangerLevel } from "../tools/define";
 
 /**
  * The contract between the core and every front end.
@@ -48,6 +49,7 @@ export type AgentEvent = EventBase &
         toolCallId: string;
         toolName: string;
         input: unknown;
+        danger: DangerLevel;
         summary: string;
       }
     | { type: "tool-approval-resolved"; approvalId: string; decision: "approved" | "denied" }

@@ -75,6 +75,37 @@ describe("agent CLI", () => {
     expect(stdout).toContain("default: (not set)");
   });
 
+  test("tools lists the builtin set with what the policy says about each", async () => {
+    const { stdout, code } = await runAgent(["tools"]);
+    expect(code).toBe(0);
+    for (const name of ["read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "bash"]) {
+      expect(stdout).toContain(name);
+    }
+    expect(stdout).toContain("permission mode: ask");
+  });
+
+  test("tools call runs a tool and prints its data", async () => {
+    const { stdout, code } = await runAgent([
+      "tools",
+      "call",
+      "read_file",
+      '{"path":"package.json","limit":1}',
+    ]);
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ path: "package.json", lineCount: 1 });
+  });
+
+  test("a call the policy will not allow fails with the agent error code", async () => {
+    const { stderr, code } = await runAgent([
+      "tools",
+      "call",
+      "write_file",
+      '{"path":"never-written.txt","content":"no"}',
+    ]);
+    expect(code).toBe(1);
+    expect(stderr).toContain("tool/denied");
+  });
+
   test("an unknown subcommand exits with the usage error code", async () => {
     const { stderr, code } = await runAgent(["config", "nope"]);
     expect(stderr).toContain("Unknown subcommand");

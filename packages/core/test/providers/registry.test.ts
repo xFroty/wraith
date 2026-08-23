@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { APP_NAME, PROJECT_DIR_NAME } from "../../src/app";
 import { type ConfigInput, configSchema } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
 import { capabilitiesFromTable } from "../../src/providers/capabilities";
@@ -107,7 +108,9 @@ describe("model reference resolution", () => {
       expect(isAgentError(error)).toBe(true);
       if (!isAgentError(error)) return;
       expect(error.code).toBe("model/not-configured");
-      expect(error.message).toContain("agent models");
+      // The message spells the command and the config file, both from APP_NAME.
+      expect(error.message).toContain(`${APP_NAME} models`);
+      expect(error.message).toContain(PROJECT_DIR_NAME);
     }
   });
 

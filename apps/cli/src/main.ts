@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { APP_NAME, CORE_VERSION, isAgentError } from "@wraith-ai/core";
 import { configPath, configShow } from "./commands/config";
 import { modelsList, modelsRemote } from "./commands/models";
+import { toolsCall, toolsList, type ToolsOptions } from "./commands/tools";
 
 /** Exit codes are part of the CLI contract (ARCHITECTURE.md §8.2). */
 export const EXIT = {
@@ -22,10 +23,14 @@ Commands:
   config path            Print the config and data file locations
   models                 List configured providers and model profiles
   models remote [name]   Ask a provider which models it currently offers
+  tools                  List the tools the model can see, and what the policy says
+  tools call <name> [json]  Run one tool directly, through the same policy
 
 Options:
-  -v, --version   Print the version and exit
-  -h, --help      Print this help and exit
+      --cwd <dir>   Workspace root for tools (default: current directory)
+      --yolo        Allow every tool call without asking
+  -v, --version     Print the version and exit
+  -h, --help        Print this help and exit
 `;
 
 export interface CliResult {
@@ -33,8 +38,8 @@ export interface CliResult {
   code: number;
 }
 
-async function dispatch(positionals: string[]): Promise<CliResult> {
-  const [command, subcommand, argument] = positionals;
+async function dispatch(positionals: string[], tools: ToolsOptions): Promise<CliResult> {
+  const [command, subcommand, argument, extra] = positionals;
 
   switch (command) {
     case "config":
@@ -62,6 +67,21 @@ async function dispatch(positionals: string[]): Promise<CliResult> {
             code: EXIT.usageError,
           };
       }
+    case "tools":
+      switch (subcommand) {
+        case undefined:
+        case "list":
+          return { output: await toolsList(tools), code: EXIT.ok };
+        case "call": {
+          const result = await toolsCall(argument, extra, tools);
+          return { output: result.output, code: result.failed ? EXIT.agentError : EXIT.ok };
+        }
+        default:
+          return {
+            output: `Unknown subcommand: tools ${subcommand}\n\n${USAGE}`,
+            code: EXIT.usageError,
+          };
+      }
     default:
       return { output: `Unknown command: ${command}\n\n${USAGE}`, code: EXIT.usageError };
   }
@@ -75,6 +95,8 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       options: {
         version: { type: "boolean", short: "v" },
         help: { type: "boolean", short: "h" },
+        cwd: { type: "string" },
+        yolo: { type: "boolean" },
       },
       allowPositionals: true,
       strict: true,
@@ -88,8 +110,13 @@ export async function runCli(argv: string[]): Promise<CliResult> {
   if (parsed.values.help) return { output: USAGE, code: EXIT.ok };
   if (parsed.positionals.length === 0) return { output: USAGE, code: EXIT.ok };
 
+  const tools: ToolsOptions = {
+    cwd: parsed.values.cwd ?? process.cwd(),
+    yolo: parsed.values.yolo === true,
+  };
+
   try {
-    return await dispatch(parsed.positionals);
+    return await dispatch(parsed.positionals, tools);
   } catch (error) {
     if (isAgentError(error)) {
       return { output: `${error.code}: ${error.message}`, code: EXIT.agentError };

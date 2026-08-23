@@ -1,3 +1,4 @@
+import { APP_NAME, CONFIG_FILE_NAME, PROJECT_DIR_NAME } from "../app";
 import { type Config, defaultApiKeyEnv } from "../config/schema";
 import { AgentError } from "../errors";
 import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
@@ -176,7 +177,7 @@ export function createProviderRegistry(
       if (requested === undefined || requested === "") {
         throw new AgentError(
           "model/not-configured",
-          'No model selected. Run "agent models" to see what your providers offer, then set "defaultModel" in agent.config.json or pass --model.',
+          `No model selected. Run "${APP_NAME} models remote" to see what your providers offer, then set "defaultModel" in ${PROJECT_DIR_NAME}/${CONFIG_FILE_NAME} or pass --model.`,
           { details: { profiles: Object.keys(config.models), providers: providerNames } },
         );
       }

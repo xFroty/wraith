@@ -167,8 +167,16 @@ export async function* run(
 
     const outcomes: ToolOutcome[] = [];
     for (const call of calls) {
-      const outcome = await agent.tools.execute(call, signal);
+      const outcome = await agent.tools.execute(call, {
+        signal,
+        sessionId: input.session.id,
+        runId,
+      });
       outcomes.push(outcome);
+
+      // Approvals happen inside the runner, out of band; these are the record
+      // of them, stamped with the run identity on the way out.
+      for (const payload of outcome.events ?? []) yield event(payload);
 
       if (outcome.error === undefined) {
         yield event({

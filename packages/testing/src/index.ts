@@ -16,3 +16,7 @@ export { collect, eventsOfType, type Collected } from "./collect";
 export { fixedClock, sequentialIds } from "./determinism";
 
 export { stubToolRunner, type StubToolOptions, type StubToolRunner } from "./stub-tools";
+
+export { makeTempDir, posixPath, type TempDir } from "./tmp-dir";
+
+export { toolContext, type ToolContextOptions } from "./tool-context";

@@ -18,6 +18,14 @@ export type AgentErrorCode =
   | "model/not-configured"
   | "run/aborted"
   | "tool/not-found"
+  | "tool/duplicate-name"
+  | "tool/invalid-input"
+  | "tool/denied"
+  | "tool/timeout"
+  | "tool/path-escape"
+  | "tool/too-large"
+  | "tool/binary-file"
+  | "tool/missing-binary"
   | "tool/failed";
 
 export interface AgentErrorOptions {

@@ -1,5 +1,5 @@
 /**
- * Public API of @agent/core.
+ * Public API of @wraith-ai/core.
  *
  * Everything a host (CLI, TUI, HTTP server, worker) is allowed to touch is
  * re-exported here. Importing from deeper paths is not supported.
@@ -43,6 +43,7 @@ export {
   type Config,
   type ConfigInput,
   type ModelProfile,
+  type PermissionDecision,
   type PermissionMode,
   type PermissionRule,
   type ProviderConfig,
@@ -108,8 +109,56 @@ export {
   emptyToolRunner,
   type ToolCall,
   type ToolOutcome,
+  type ToolRunContext,
   type ToolRunner,
 } from "./agent/tools";
+
+export { couldMatchInside, globToRegExp, matchGlob } from "./glob";
+
+export {
+  defineTool,
+  type AgentTool,
+  type AgentToolDefinition,
+  type DangerLevel,
+  type ResourceClaim,
+  type ToolContext,
+} from "./tools/define";
+
+export { BUILTIN_SOURCE_ID, exposedName, type ToolSource } from "./tools/source";
+
+export { builtinToolSource, builtinTools } from "./tools/builtin";
+
+export {
+  createToolRegistry,
+  type ToolRegistry,
+  type ToolRegistryEntry,
+  type ToolRegistryOptions,
+} from "./tools/registry";
+
+export { toModelTool, toModelTools, type ModelToolDefinition } from "./tools/to-model";
+
+export { runProcess, type ProcessResult, type RunProcessOptions } from "./tools/bin";
+
+export {
+  isInsideWorkspace,
+  resolveInWorkspace,
+  toPosix,
+  workspaceRelative,
+} from "./paths";
+
+export { createPermissionPolicy, type PolicyOptions } from "./permissions/policy";
+
+export { describeRule, matchPattern, ruleMatches, type RuleTarget } from "./permissions/match";
+
+export type {
+  ApprovalDecision,
+  ApprovalHandler,
+  ApprovalRequest,
+  PermissionPolicy,
+  PermissionPolicyConfig,
+  PermissionQuery,
+  PermissionVerdict,
+} from "./permissions/types";
 
 export {
   createSession,

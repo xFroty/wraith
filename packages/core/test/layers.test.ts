@@ -79,6 +79,18 @@ const rules: Rule[] = [
     roots: ["packages/core/src", "packages/ui-kit/src", "packages/testing/src"],
     pattern: /(?:from|import)\s*\(?\s*["'](?:react|react\/[^"']+|ink|ink\/[^"']+)["']/,
   },
+  {
+    // The filesystem and the process table are the two APIs a non-Node host
+    // (an Edge runtime, a browser worker) does not have. Keeping them in two
+    // directories is what makes a portable/Node-only split a package.json
+    // change one day instead of an archaeology project (§5.10).
+    name: "the filesystem and child processes stay in tools/ and config/",
+    roots: ["packages/core/src"],
+    pattern: /(?:from|import)\s*\(?\s*["']node:(?:fs|fs\/promises|child_process)["']/,
+    exempt: (path) =>
+      path.startsWith("packages/core/src/tools/") ||
+      path.startsWith("packages/core/src/config/"),
+  },
 ];
 
 describe("L0 architectural guard", () => {
