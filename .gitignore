@@ -1,0 +1,12 @@
+node_modules/
+bin/
+dist/
+coverage/
+*.tsbuildinfo
+
+.env
+.env.local
+agent.config.json
+
+.DS_Store
+Thumbs.db

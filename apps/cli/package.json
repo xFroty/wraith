@@ -1,0 +1,13 @@
+{
+  "name": "@agent/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agent": "./src/main.ts"
+  },
+  "dependencies": {
+    "@agent/core": "workspace:*",
+    "@agent/ui-kit": "workspace:*"
+  }
+}

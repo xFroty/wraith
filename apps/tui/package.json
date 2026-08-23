@@ -1,0 +1,13 @@
+{
+  "name": "@agent/tui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/main.ts"
+  },
+  "dependencies": {
+    "@agent/core": "workspace:*",
+    "@agent/ui-kit": "workspace:*"
+  }
+}

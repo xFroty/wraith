@@ -1,0 +1,5 @@
+[test]
+coverage = true
+coverageSkipTestFiles = true
+# Próg pokrycia włączamy w M1, gdy w rdzeniu jest realny kod (§10).
+# coverageThreshold = { line = 0.8 }

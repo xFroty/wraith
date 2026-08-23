@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@agent/core": ["./packages/core/src/index.ts"],
+      "@agent/ui-kit": ["./packages/ui-kit/src/index.ts"],
+      "@agent/testing": ["./packages/testing/src/index.ts"],
+      "@agent/tui": ["./apps/tui/src/main.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*",
+    "packages/*/test/**/*",
+    "apps/*/src/**/*",
+    "apps/*/test/**/*",
+    "scripts/**/*"
+  ]
+}
