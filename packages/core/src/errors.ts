@@ -9,6 +9,10 @@ export type AgentErrorCode =
   | "config/unreadable"
   | "config/missing-api-key"
   | "provider/unknown"
+  | "provider/load-failed"
+  | "provider/unauthorized"
+  | "provider/rate-limited"
+  | "provider/unsupported-parameter"
   | "provider/request-failed"
   | "model/unknown-alias"
   | "model/not-configured";

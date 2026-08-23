@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type ConfigInput, configSchema } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
+import { capabilitiesFromTable } from "../../src/providers/capabilities";
 import { createProviderRegistry } from "../../src/providers/registry";
 import type { ProviderFactory } from "../../src/providers/types";
 
@@ -16,9 +17,14 @@ const stubFactory: ProviderFactory = (context) => ({
   modelsEndpoint: "https://example.test/models",
 });
 
-function registryFor(input: ConfigInput, env: Record<string, string> = {}) {
+function registryFor(
+  input: ConfigInput,
+  env: Record<string, string> = {},
+  extra: Parameters<typeof createProviderRegistry>[2] = {},
+) {
   return createProviderRegistry(configSchema.parse(input), (name) => env[name], {
-    factories: { stub: stubFactory },
+    factories: { stub: async () => stubFactory },
+    ...extra,
   });
 }
 
@@ -30,7 +36,7 @@ const twoProviders: ConfigInput = {
 };
 
 describe("model reference resolution", () => {
-  test("a profile name resolves to its provider, model and settings", () => {
+  test("a profile name resolves to its provider, model and settings", async () => {
     const registry = registryFor({
       providers: { main: { type: "stub" } },
       models: {
@@ -38,43 +44,43 @@ describe("model reference resolution", () => {
       },
     });
 
-    const resolved = registry.resolve("careful");
+    const resolved = await registry.resolve("careful");
     expect(resolved.ref).toBe("careful");
     expect(resolved.providerName).toBe("main");
     expect(resolved.modelId).toBe("vendor/big");
     expect(resolved.settings).toEqual({ reasoning: "high", temperature: 0.1 });
   });
 
-  test("a profile may be written as a bare string", () => {
+  test("a profile may be written as a bare string", async () => {
     const registry = registryFor({
       providers: { main: { type: "stub" } },
       models: { quick: "main:vendor/small" },
     });
 
-    const resolved = registry.resolve("quick");
+    const resolved = await registry.resolve("quick");
     expect(resolved.modelId).toBe("vendor/small");
     expect(resolved.settings).toEqual({});
   });
 
-  test("provider:model works without any profile", () => {
-    const resolved = registryFor(twoProviders).resolve("local:llama3.2");
+  test("provider:model works without any profile", async () => {
+    const resolved = await registryFor(twoProviders).resolve("local:llama3.2");
     expect(resolved.providerName).toBe("local");
     expect(resolved.modelId).toBe("llama3.2");
   });
 
-  test("model ids keep their slashes — only the first colon splits", () => {
-    const resolved = registryFor(twoProviders).resolve("main:anthropic/claude-opus-5");
+  test("model ids keep their slashes — only the first colon splits", async () => {
+    const resolved = await registryFor(twoProviders).resolve("main:anthropic/claude-opus-5");
     expect(resolved.modelId).toBe("anthropic/claude-opus-5");
   });
 
-  test("a bare model id is allowed when exactly one provider is configured", () => {
+  test("a bare model id is allowed when exactly one provider is configured", async () => {
     const registry = registryFor({ providers: { only: { type: "stub" } } });
-    expect(registry.resolve("vendor/model").providerName).toBe("only");
+    expect((await registry.resolve("vendor/model")).providerName).toBe("only");
   });
 
-  test("a bare model id is rejected when several providers exist", () => {
+  test("a bare model id is rejected when several providers exist", async () => {
     try {
-      registryFor(twoProviders).resolve("vendor/model");
+      await registryFor(twoProviders).resolve("vendor/model");
       throw new Error("expected resolve to throw");
     } catch (error) {
       expect(isAgentError(error)).toBe(true);
@@ -84,18 +90,18 @@ describe("model reference resolution", () => {
     }
   });
 
-  test("defaultModel is used when no reference is given", () => {
+  test("defaultModel is used when no reference is given", async () => {
     const registry = registryFor({
       providers: { main: { type: "stub" } },
       models: { standard: "main:vendor/model" },
       defaultModel: "standard",
     });
-    expect(registry.resolve().modelId).toBe("vendor/model");
+    expect((await registry.resolve()).modelId).toBe("vendor/model");
   });
 
-  test("no model anywhere yields an actionable error, not a guess", () => {
+  test("no model anywhere yields an actionable error, not a guess", async () => {
     try {
-      registryFor({ providers: { main: { type: "stub" } } }).resolve();
+      await registryFor({ providers: { main: { type: "stub" } } }).resolve();
       throw new Error("expected resolve to throw");
     } catch (error) {
       expect(isAgentError(error)).toBe(true);
@@ -105,9 +111,9 @@ describe("model reference resolution", () => {
     }
   });
 
-  test("an unknown provider names the ones that are configured", () => {
+  test("an unknown provider names the ones that are configured", async () => {
     try {
-      registryFor(twoProviders).resolve("nope:model");
+      await registryFor(twoProviders).resolve("nope:model");
       throw new Error("expected resolve to throw");
     } catch (error) {
       expect(isAgentError(error)).toBe(true);
@@ -117,45 +123,116 @@ describe("model reference resolution", () => {
     }
   });
 
-  test("an unknown provider type lists the available types", () => {
+  test("an unknown provider type lists the available types", async () => {
     try {
-      registryFor({ providers: { weird: { type: "no-such-type" } } }).resolve("weird:model");
+      await registryFor({ providers: { weird: { type: "no-such-type" } } }).resolve("weird:model");
       throw new Error("expected resolve to throw");
     } catch (error) {
-      expect(isAgentError(error) && error.code).toBe("provider/unknown");
+      expect(isAgentError(error)).toBe(true);
+      if (!isAgentError(error)) return;
+      expect(error.code).toBe("provider/unknown");
+      expect(error.details.available).toContain("openrouter");
+    }
+  });
+});
+
+describe("lazy factory loading", () => {
+  test("a provider SDK is only loaded when its provider is used", async () => {
+    let loaded = 0;
+    const registry = registryFor(
+      { providers: { main: { type: "counted" }, unused: { type: "counted" } } },
+      {},
+      {
+        factories: {
+          counted: async () => {
+            loaded += 1;
+            return stubFactory;
+          },
+        },
+      },
+    );
+
+    expect(loaded).toBe(0);
+    await registry.resolve("main:model");
+    expect(loaded).toBe(1);
+
+    await registry.resolve("main:other");
+    expect(loaded).toBe(1);
+  });
+
+  test("a loader that throws reports a missing package, not a stack trace", async () => {
+    const registry = registryFor({ providers: { main: { type: "broken" } } }, {}, {
+      factories: {
+        broken: async () => {
+          throw new Error("Cannot find module '@ai-sdk/nope'");
+        },
+      },
+    });
+
+    try {
+      await registry.resolve("main:model");
+      throw new Error("expected resolve to throw");
+    } catch (error) {
+      expect(isAgentError(error)).toBe(true);
+      if (!isAgentError(error)) return;
+      expect(error.code).toBe("provider/load-failed");
+      expect(error.message).toContain("SDK package");
     }
   });
 });
 
 describe("api key resolution", () => {
-  test("falls back to the conventional <NAME>_API_KEY variable", () => {
+  test("falls back to the conventional <NAME>_API_KEY variable", async () => {
     const registry = registryFor({ providers: { main: { type: "stub" } } }, {
       MAIN_API_KEY: "from-convention",
     });
-    expect(registry.resolve("main:model").model).toMatchObject({ apiKey: "from-convention" });
+    expect((await registry.resolve("main:model")).model).toMatchObject({
+      apiKey: "from-convention",
+    });
   });
 
-  test("honours an explicit apiKeyEnv", () => {
+  test("honours an explicit apiKeyEnv", async () => {
     const registry = registryFor(
       { providers: { main: { type: "stub", apiKeyEnv: "CUSTOM_TOKEN" } } },
       { CUSTOM_TOKEN: "from-custom", MAIN_API_KEY: "ignored" },
     );
-    expect(registry.resolve("main:model").model).toMatchObject({ apiKey: "from-custom" });
+    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "from-custom" });
   });
 
-  test("an inline key wins over the environment", () => {
+  test("an inline key wins over the environment", async () => {
     const registry = registryFor(
       { providers: { main: { type: "stub", apiKey: "inline" } } },
       { MAIN_API_KEY: "from-env" },
     );
-    expect(registry.resolve("main:model").model).toMatchObject({ apiKey: "inline" });
+    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "inline" });
   });
 
-  test("a broken provider does not prevent using a healthy one", () => {
+  test("a broken provider does not prevent using a healthy one", async () => {
     const registry = registryFor({
       providers: { good: { type: "stub" }, broken: { type: "no-such-type" } },
     });
-    expect(registry.resolve("good:model").modelId).toBe("model");
+    expect((await registry.resolve("good:model")).modelId).toBe("model");
+  });
+});
+
+describe("capabilities", () => {
+  test("resolution reports nothing by default, and blocks nothing", async () => {
+    const registry = registryFor({ providers: { main: { type: "stub" } } });
+    expect((await registry.resolve("main:anything")).info).toBeNull();
+  });
+
+  test("a capability source is surfaced on the resolved model", async () => {
+    const registry = registryFor({ providers: { main: { type: "stub" } } }, {}, {
+      capabilities: capabilitiesFromTable({
+        main: { "vendor/big": { contextLimit: 1_000_000, reasoningEfforts: ["low", "max"] } },
+      }),
+    });
+
+    expect((await registry.resolve("main:vendor/big")).info).toEqual({
+      contextLimit: 1_000_000,
+      reasoningEfforts: ["low", "max"],
+    });
+    expect((await registry.resolve("main:vendor/unknown")).info).toBeNull();
   });
 });
 
@@ -164,17 +241,35 @@ describe("listModels", () => {
     const seen: { url: string; auth: unknown }[] = [];
     const registry = registryFor({ providers: { main: { type: "stub", apiKey: "secret" } } });
 
-    const models = await registry.listModels("main", (async (url, init) => {
-      seen.push({
-        url: String(url),
-        auth: (init?.headers as Record<string, string> | undefined)?.Authorization,
-      });
+    const models = await registry.listModels("main", (async (
+      url: string,
+      init?: { headers?: Record<string, string> },
+    ) => {
+      seen.push({ url: String(url), auth: init?.headers?.Authorization });
       return new Response(JSON.stringify({ data: [{ id: "vendor/model" }] }), { status: 200 });
-    }) as typeof globalThis.fetch);
+    }) as unknown as typeof globalThis.fetch);
 
     expect(models).toEqual([{ id: "vendor/model" }]);
     expect(seen[0]?.url).toBe("https://example.test/models");
     expect(seen[0]?.auth).toBe("Bearer secret");
+  });
+
+  test("an unreachable provider names the endpoint instead of a socket error", async () => {
+    const registry = registryFor({ providers: { main: { type: "stub" } } });
+    const refused = (async () => {
+      throw new TypeError("Unable to connect");
+    }) as unknown as typeof globalThis.fetch;
+
+    try {
+      await registry.listModels("main", refused);
+      throw new Error("expected listModels to throw");
+    } catch (error) {
+      expect(isAgentError(error)).toBe(true);
+      if (!isAgentError(error)) return;
+      expect(error.code).toBe("provider/request-failed");
+      expect(error.message).toContain("https://example.test/models");
+      expect(error.details.provider).toBe("main");
+    }
   });
 
   test("a failing catalogue request reports the status", async () => {

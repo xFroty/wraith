@@ -1,9 +1,10 @@
 import { type Config, defaultApiKeyEnv } from "../config/schema";
 import { AgentError } from "../errors";
+import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
-import { builtinProviderFactories } from "./factories";
+import { builtinProviderFactories } from "./factories/index";
 import {
-  type ProviderFactory,
+  type ProviderFactoryLoader,
   type ProviderInstance,
   type ResolvedModel,
   settingsFromProfile,
@@ -24,21 +25,22 @@ import {
 export const PROVIDER_SEPARATOR = ":";
 
 export interface ProviderRegistryOptions {
-  /** Extra factories, merged over the built-ins. Lets a host add vendors. */
-  factories?: Record<string, ProviderFactory>;
+  /** Extra loaders, merged over the built-ins. Lets a host add vendors. */
+  factories?: Record<string, ProviderFactoryLoader>;
+  /** Where capability data comes from. Permissive by default (see M4). */
+  capabilities?: ModelCapabilities;
 }
 
 export interface ProviderRegistry {
   providerNames(): string[];
   profileNames(): string[];
-  provider(name: string): ProviderInstance;
-  resolve(ref?: string): ResolvedModel;
+  provider(name: string): Promise<ProviderInstance>;
+  resolve(ref?: string): Promise<ResolvedModel>;
   /** Asks the provider which models it currently offers. Never cached here. */
   listModels(name: string, fetchImpl?: typeof globalThis.fetch): Promise<CatalogModel[]>;
 }
 
 interface ProviderEntry {
-  name: string;
   apiKey: string;
   instance: ProviderInstance | null;
 }
@@ -48,21 +50,20 @@ export function createProviderRegistry(
   resolveEnv: (variable: string) => string | undefined,
   options: ProviderRegistryOptions = {},
 ): ProviderRegistry {
-  const factories = { ...builtinProviderFactories, ...options.factories };
+  const loaders = { ...builtinProviderFactories, ...options.factories };
+  const capabilities = options.capabilities ?? permissiveCapabilities;
   const providerNames = Object.keys(config.providers);
   const entries = new Map<string, ProviderEntry>();
 
   for (const [name, providerConfig] of Object.entries(config.providers)) {
-    const envVar = providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name);
     entries.set(name, {
-      name,
-      apiKey: providerConfig.apiKey ?? resolveEnv(envVar) ?? "",
+      apiKey: providerConfig.apiKey ?? resolveEnv(providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name)) ?? "",
       instance: null,
     });
   }
 
   /** Built lazily: a misconfigured provider must not break an unrelated one. */
-  function instantiate(name: string): ProviderInstance {
+  async function instantiate(name: string): Promise<ProviderInstance> {
     const entry = entries.get(name);
     const providerConfig = config.providers[name];
     if (entry === undefined || providerConfig === undefined) {
@@ -74,12 +75,23 @@ export function createProviderRegistry(
     }
     if (entry.instance !== null) return entry.instance;
 
-    const factory = factories[providerConfig.type];
-    if (factory === undefined) {
+    const loader = loaders[providerConfig.type];
+    if (loader === undefined) {
       throw new AgentError(
         "provider/unknown",
-        `Provider "${name}" has unknown type "${providerConfig.type}". Available types: ${Object.keys(factories).join(", ")}.`,
-        { details: { provider: name, type: providerConfig.type } },
+        `Provider "${name}" has unknown type "${providerConfig.type}". Available types: ${Object.keys(loaders).join(", ")}.`,
+        { details: { provider: name, type: providerConfig.type, available: Object.keys(loaders) } },
+      );
+    }
+
+    let factory: Awaited<ReturnType<ProviderFactoryLoader>>;
+    try {
+      factory = await loader();
+    } catch (cause) {
+      throw new AgentError(
+        "provider/load-failed",
+        `Could not load the "${providerConfig.type}" provider. Its SDK package may not be installed.`,
+        { cause, details: { provider: name, type: providerConfig.type } },
       );
     }
 
@@ -119,7 +131,7 @@ export function createProviderRegistry(
     provider: instantiate,
 
     async listModels(name, fetchImpl = globalThis.fetch): Promise<CatalogModel[]> {
-      const endpoint = instantiate(name).modelsEndpoint;
+      const endpoint = (await instantiate(name)).modelsEndpoint;
       if (endpoint === undefined) {
         throw new AgentError(
           "provider/request-failed",
@@ -129,12 +141,24 @@ export function createProviderRegistry(
       }
 
       const apiKey = entries.get(name)?.apiKey ?? "";
-      const response = await fetchImpl(endpoint, {
-        headers: {
-          ...config.providers[name]?.headers,
-          ...(apiKey === "" ? {} : { Authorization: `Bearer ${apiKey}` }),
-        },
-      });
+
+      let response: Response;
+      try {
+        response = await fetchImpl(endpoint, {
+          headers: {
+            ...config.providers[name]?.headers,
+            ...(apiKey === "" ? {} : { Authorization: `Bearer ${apiKey}` }),
+          },
+        });
+      } catch (cause) {
+        // A local runtime that is not running is the common case here, so the
+        // message names the endpoint rather than surfacing a socket error.
+        throw new AgentError(
+          "provider/request-failed",
+          `Could not reach "${name}" at ${endpoint}. Is it running and reachable?`,
+          { cause, details: { provider: name, endpoint } },
+        );
+      }
 
       if (!response.ok) {
         throw new AgentError(
@@ -147,7 +171,7 @@ export function createProviderRegistry(
       return parseModelCatalog(await response.json());
     },
 
-    resolve(ref?: string): ResolvedModel {
+    async resolve(ref?: string): Promise<ResolvedModel> {
       const requested = ref ?? config.defaultModel;
       if (requested === undefined || requested === "") {
         throw new AgentError(
@@ -167,12 +191,15 @@ export function createProviderRegistry(
         });
       }
 
+      const provider = await instantiate(providerName);
+
       return {
         ref: requested,
         providerName,
         modelId,
-        model: instantiate(providerName).languageModel(modelId),
+        model: provider.languageModel(modelId),
         settings: profile === undefined ? {} : settingsFromProfile(profile),
+        info: capabilities.lookup(providerName, modelId),
       };
     },
   };

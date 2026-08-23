@@ -1,5 +1,6 @@
 import type { LanguageModel } from "ai";
 import type { ModelProfile, ProviderConfig, ReasoningEffort } from "../config/schema";
+import type { ModelInfo } from "./capabilities";
 
 /**
  * AI SDK 7 accepts either a model object or a bare id string. Factories always
@@ -29,6 +30,13 @@ export interface ProviderInstance {
 
 export type ProviderFactory = (context: ProviderFactoryContext) => ProviderInstance;
 
+/**
+ * Factories are reached through a loader so a vendor SDK is imported only when
+ * its provider is used, keeping unused SDKs out of the binary and out of
+ * startup. This is why resolving a model is asynchronous.
+ */
+export type ProviderFactoryLoader = () => Promise<ProviderFactory>;
+
 /** Everything needed to make one call, assembled from a profile. */
 export interface ResolvedModel {
   /** Profile name when one was used, otherwise the raw reference. */
@@ -37,6 +45,8 @@ export interface ResolvedModel {
   readonly modelId: string;
   readonly model: AgentLanguageModel;
   readonly settings: ModelCallSettings;
+  /** What the capability source knows, or null when it knows nothing. */
+  readonly info: ModelInfo | null;
 }
 
 export interface ModelCallSettings {

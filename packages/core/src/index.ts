@@ -61,13 +61,27 @@ export {
 
 export { parseModelCatalog, type CatalogModel } from "./providers/catalog";
 
-export { builtinProviderFactories } from "./providers/factories";
+export { builtinProviderFactories } from "./providers/factories/index";
+
+export {
+  capabilitiesFromTable,
+  permissiveCapabilities,
+  type ModelCapabilities,
+  type ModelInfo,
+} from "./providers/capabilities";
+
+export {
+  findRejectedParameter,
+  mapProviderError,
+  type ProviderErrorContext,
+} from "./providers/errors";
 
 export {
   settingsFromProfile,
   type ModelCallSettings,
   type ProviderFactory,
   type ProviderFactoryContext,
+  type ProviderFactoryLoader,
   type ProviderInstance,
   type ResolvedModel,
 } from "./providers/types";
