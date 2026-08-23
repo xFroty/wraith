@@ -1,6 +1,18 @@
 /**
- * Fixtures shared across test suites: scripted models, temporary directories,
- * event collectors and fake ports.
+ * Fixtures shared across test suites: scripted models, event collectors and
+ * deterministic clocks. Kept in its own package so a test never reaches into
+ * another package's internals to build one.
  */
 
-export const TESTING_VERSION = "0.0.0";
+export {
+  scriptedModel,
+  type ScriptedModel,
+  type ScriptedStep,
+  type ScriptedToolCall,
+} from "./mock-model";
+
+export { collect, eventsOfType, type Collected } from "./collect";
+
+export { fixedClock, sequentialIds } from "./determinism";
+
+export { stubToolRunner, type StubToolOptions, type StubToolRunner } from "./stub-tools";

@@ -38,12 +38,17 @@
         "ai": "^7.0.77",
         "zod": "^4.4.3",
       },
+      "devDependencies": {
+        "@wraith-ai/testing": "workspace:*",
+      },
     },
     "packages/testing": {
       "name": "@wraith-ai/testing",
       "version": "0.0.0",
       "dependencies": {
         "@wraith-ai/core": "workspace:*",
+        "ai": "^7.0.77",
+        "zod": "^4.4.3",
       },
     },
     "packages/ui-kit": {

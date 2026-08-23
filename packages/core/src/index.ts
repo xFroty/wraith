@@ -82,6 +82,51 @@ export {
 } from "./providers/errors";
 
 export {
+  addUsage,
+  type AgentEvent,
+  type AgentEventType,
+  type FinishReason,
+  type Usage,
+} from "./events/types";
+
+export { createAgent, agentForModel, type Agent, type AgentOptions } from "./agent/agent";
+
+export { run, type RunDeps, type RunInput, type RunResult } from "./agent/loop";
+
+export { toolResultMessage, userMessage, withUserPrompt } from "./agent/messages";
+
+export {
+  anyOf,
+  hasToolCall,
+  isStepCount,
+  isTokenCount,
+  type LoopState,
+  type StopCondition,
+} from "./agent/stop";
+
+export {
+  emptyToolRunner,
+  type ToolCall,
+  type ToolOutcome,
+  type ToolRunner,
+} from "./agent/tools";
+
+export {
+  createSession,
+  summarize,
+  type CreateSessionInit,
+  type Session,
+  type SessionSummary,
+} from "./session/session";
+
+export type { SessionStore } from "./session/store";
+
+export {
+  createMemorySessionStore,
+  type MemorySessionStoreOptions,
+} from "./session/memory-store";
+
+export {
   settingsFromProfile,
   type ModelCallSettings,
   type ProviderFactory,

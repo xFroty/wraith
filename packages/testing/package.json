@@ -7,6 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@wraith-ai/core": "workspace:*"
+    "@wraith-ai/core": "workspace:*",
+    "ai": "^7.0.77",
+    "zod": "^4.4.3"
   }
 }

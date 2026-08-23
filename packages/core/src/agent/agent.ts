@@ -1,0 +1,79 @@
+import type { ModelCallSettings, ResolvedModel } from "../providers/types";
+import { type Logger, noopLogger } from "../logger";
+import { type StopCondition, isStepCount } from "./stop";
+import { type ToolRunner, emptyToolRunner } from "./tools";
+import type { AgentLanguageModel } from "../providers/types";
+
+/**
+ * Everything the loop needs, assembled once and reused.
+ *
+ * Clock and id generator are injected rather than reached for, because events
+ * carry both — a test that cannot pin them cannot assert on an event stream.
+ */
+
+export interface AgentOptions {
+  model: AgentLanguageModel;
+  modelId: string;
+  providerName: string;
+  system?: string;
+  settings?: ModelCallSettings;
+  tools?: ToolRunner;
+  maxSteps?: number;
+  stopWhen?: StopCondition;
+  logger?: Logger;
+  now?: () => number;
+  newId?: (prefix: string) => string;
+}
+
+export interface Agent {
+  readonly model: AgentLanguageModel;
+  readonly modelId: string;
+  readonly providerName: string;
+  readonly system: string | undefined;
+  readonly settings: ModelCallSettings;
+  readonly tools: ToolRunner;
+  readonly maxSteps: number;
+  readonly stopWhen: StopCondition;
+  readonly logger: Logger;
+  readonly now: () => number;
+  readonly newId: (prefix: string) => string;
+}
+
+const DEFAULT_MAX_STEPS = 20;
+
+function defaultIdGenerator(): (prefix: string) => string {
+  let counter = 0;
+  return (prefix) => `${prefix}-${++counter}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function createAgent(options: AgentOptions): Agent {
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+
+  return {
+    model: options.model,
+    modelId: options.modelId,
+    providerName: options.providerName,
+    system: options.system,
+    settings: options.settings ?? {},
+    tools: options.tools ?? emptyToolRunner,
+    maxSteps,
+    stopWhen: options.stopWhen ?? isStepCount(maxSteps),
+    logger: options.logger ?? noopLogger,
+    now: options.now ?? Date.now,
+    newId: options.newId ?? defaultIdGenerator(),
+  };
+}
+
+/** Builds an agent straight from a resolved model, carrying its call settings. */
+export function agentForModel(
+  resolved: ResolvedModel,
+  options: Omit<AgentOptions, "model" | "modelId" | "providerName" | "settings"> = {},
+): Agent {
+  return createAgent({
+    ...options,
+    model: resolved.model,
+    modelId: resolved.modelId,
+    providerName: resolved.providerName,
+    settings: resolved.settings,
+  });
+}

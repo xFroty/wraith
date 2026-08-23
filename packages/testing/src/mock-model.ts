@@ -1,0 +1,97 @@
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+
+/**
+ * A model whose answers are written in advance.
+ *
+ * Our loop calls the model once per step, so a scripted model needs a
+ * different reply per call — that is what makes multi-step behaviour testable
+ * without a network, a key, or a bill.
+ *
+ * The chunk shapes here are the provider-side ones, confirmed against the SDK:
+ * `finishReason` is an object, and usage counts are nested under `total`.
+ */
+
+export interface ScriptedToolCall {
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+}
+
+export interface ScriptedStep {
+  text?: string;
+  reasoning?: string;
+  toolCalls?: readonly ScriptedToolCall[];
+  inputTokens?: number;
+  outputTokens?: number;
+  /** Defaults to "tool-calls" when the step calls tools, "stop" otherwise. */
+  finishReason?: string;
+}
+
+function chunksFor(step: ScriptedStep, index: number): unknown[] {
+  const chunks: unknown[] = [{ type: "stream-start", warnings: [] }];
+
+  if (step.reasoning !== undefined) {
+    const id = `r${index}`;
+    chunks.push(
+      { type: "reasoning-start", id },
+      { type: "reasoning-delta", id, delta: step.reasoning },
+      { type: "reasoning-end", id },
+    );
+  }
+
+  if (step.text !== undefined) {
+    const id = `t${index}`;
+    chunks.push(
+      { type: "text-start", id },
+      { type: "text-delta", id, delta: step.text },
+      { type: "text-end", id },
+    );
+  }
+
+  for (const call of step.toolCalls ?? []) {
+    chunks.push({
+      type: "tool-call",
+      toolCallId: call.toolCallId,
+      toolName: call.toolName,
+      input: JSON.stringify(call.input),
+    });
+  }
+
+  const calledTools = (step.toolCalls ?? []).length > 0;
+  chunks.push({
+    type: "finish",
+    finishReason: {
+      unified: step.finishReason ?? (calledTools ? "tool-calls" : "stop"),
+      raw: undefined,
+    },
+    usage: {
+      inputTokens: { total: step.inputTokens ?? 0 },
+      outputTokens: { total: step.outputTokens ?? 0 },
+    },
+  });
+
+  return chunks;
+}
+
+export interface ScriptedModel {
+  model: MockLanguageModelV4;
+  /** Prompts the model was called with, in order — for asserting on history. */
+  readonly calls: unknown[];
+}
+
+export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
+  const calls: unknown[] = [];
+  let index = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async (options: { prompt: unknown }) => {
+      calls.push(options.prompt);
+      const step = steps[Math.min(index, steps.length - 1)];
+      index += 1;
+      if (step === undefined) throw new Error("scriptedModel needs at least one step");
+      return { stream: simulateReadableStream({ chunks: chunksFor(step, index) as never[] }) };
+    },
+  });
+
+  return { model, calls };
+}

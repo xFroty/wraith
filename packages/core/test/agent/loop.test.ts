@@ -1,0 +1,266 @@
+import { describe, expect, test } from "bun:test";
+import {
+  collect,
+  eventsOfType,
+  fixedClock,
+  scriptedModel,
+  sequentialIds,
+  stubToolRunner,
+} from "@wraith-ai/testing";
+import { createAgent } from "../../src/agent/agent";
+import { run } from "../../src/agent/loop";
+import { isStepCount } from "../../src/agent/stop";
+import { createSession } from "../../src/session/session";
+
+/**
+ * L2 — the heart of the milestone.
+ *
+ * Assertions are on the sequence of event types plus chosen fields, never on
+ * whole objects: an event gaining a field must not break the suite.
+ */
+
+function agentWith(
+  steps: Parameters<typeof scriptedModel>[0],
+  overrides: Partial<Parameters<typeof createAgent>[0]> = {},
+) {
+  const scripted = scriptedModel(steps);
+  const agent = createAgent({
+    model: scripted.model as never,
+    modelId: "vendor/model",
+    providerName: "stub",
+    now: fixedClock(),
+    newId: sequentialIds(),
+    ...overrides,
+  });
+  return { agent, scripted };
+}
+
+function session() {
+  return createSession("session-1", {}, 0);
+}
+
+const recordingTools = (output: unknown = "ok") => stubToolRunner({ output });
+
+describe("a plain answer", () => {
+  test("emits the whole lifecycle and no tool events", async () => {
+    const { agent } = agentWith([{ text: "Hello there.", inputTokens: 10, outputTokens: 4 }]);
+
+    const { types, events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(types).toEqual([
+      "run-start",
+      "step-start",
+      "text-delta",
+      "step-finish",
+      "run-finish",
+    ]);
+    expect(result.text).toBe("Hello there.");
+    expect(result.reason).toBe("stop");
+    expect(eventsOfType(events, "run-finish")[0]?.usage).toEqual({
+      inputTokens: 10,
+      outputTokens: 4,
+      totalTokens: 14,
+    });
+  });
+
+  test("every event is JSON-serialisable and carries the run identity", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const { events } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    for (const event of events) {
+      expect(JSON.parse(JSON.stringify(event))).toEqual(event);
+      expect(event.runId).toBe("run-1");
+      expect(event.parentRunId).toBeNull();
+      expect(typeof event.ts).toBe("number");
+    }
+  });
+
+  test("a sub-agent run is marked with its parent", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const { events } = await collect(
+      run(agent, { session: session(), prompt: "hi" }, { parentRunId: "run-parent" }),
+    );
+    expect(events.every((event) => event.parentRunId === "run-parent")).toBe(true);
+  });
+});
+
+describe("one tool call", () => {
+  test("runs the tool and feeds the result back for a second step", async () => {
+    const tools = recordingTools("file contents");
+    const { agent, scripted } = agentWith(
+      [
+        {
+          text: "Looking. ",
+          toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } }],
+        },
+        { text: "It says hello." },
+      ],
+      { tools },
+    );
+
+    const { types, result } = await collect(
+      run(agent, { session: session(), prompt: "read a.txt" }),
+    );
+
+    expect(types).toEqual([
+      "run-start",
+      "step-start",
+      "text-delta",
+      "tool-call",
+      "step-finish",
+      "tool-result",
+      "step-start",
+      "text-delta",
+      "step-finish",
+      "run-finish",
+    ]);
+
+    expect(tools.seen).toEqual([
+      { toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } },
+    ]);
+    expect(result.text).toBe("Looking. It says hello.");
+    expect(scripted.calls).toHaveLength(2);
+  });
+
+  test("the second call carries the assistant turn and our tool result", async () => {
+    const { agent, scripted } = agentWith(
+      [
+        {
+          toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } }],
+        },
+        { text: "done" },
+      ],
+      { tools: recordingTools("file contents") },
+    );
+
+    await collect(run(agent, { session: session(), prompt: "read a.txt" }));
+
+    const secondPrompt = JSON.stringify(scripted.calls[1]);
+    expect(secondPrompt).toContain("tool-call");
+    expect(secondPrompt).toContain("file contents");
+    expect(secondPrompt).toContain("c1");
+  });
+
+  test("usage accumulates across steps", async () => {
+    const { agent } = agentWith(
+      [
+        {
+          inputTokens: 10,
+          outputTokens: 2,
+          toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }],
+        },
+        { text: "done", inputTokens: 20, outputTokens: 5 },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
+    expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 7, totalTokens: 37 });
+  });
+});
+
+describe("parallel tool calls", () => {
+  test("all of them run and all results land in one message", async () => {
+    const tools = recordingTools();
+    const { agent, scripted } = agentWith(
+      [
+        {
+          toolCalls: [
+            { toolCallId: "c1", toolName: "read_file", input: { path: "a" } },
+            { toolCallId: "c2", toolName: "read_file", input: { path: "b" } },
+          ],
+        },
+        { text: "both read" },
+      ],
+      { tools },
+    );
+
+    const { types } = await collect(run(agent, { session: session(), prompt: "read both" }));
+
+    expect(types.filter((type) => type === "tool-call")).toHaveLength(2);
+    expect(types.filter((type) => type === "tool-result")).toHaveLength(2);
+    expect(tools.seen.map((call) => call.toolCallId)).toEqual(["c1", "c2"]);
+
+    // One tool message, not two — splitting them teaches the model to stop
+    // calling tools in parallel.
+    const sent = scripted.calls[1] as { role: string }[];
+    expect(sent.filter((message) => message.role === "tool")).toHaveLength(1);
+  });
+});
+
+describe("a failing tool", () => {
+  test("is reported to the model as a result, and the run continues", async () => {
+    const failing = stubToolRunner({
+      error: { code: "tool/failed", message: "disk on fire", details: {} },
+    });
+
+    const { agent, scripted } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
+        { text: "I could not read it." },
+      ],
+      { tools: failing },
+    );
+
+    const { types, result } = await collect(run(agent, { session: session(), prompt: "read" }));
+
+    expect(types).toContain("tool-error");
+    expect(types).not.toContain("tool-result");
+    expect(types.at(-1)).toBe("run-finish");
+    expect(result.reason).toBe("stop");
+    expect(JSON.stringify(scripted.calls[1])).toContain("disk on fire");
+  });
+
+  test("an unknown tool is answered rather than crashing the run", async () => {
+    const { agent } = agentWith([
+      { toolCalls: [{ toolCallId: "c1", toolName: "nope", input: {} }] },
+      { text: "no such tool" },
+    ]);
+
+    const { types } = await collect(run(agent, { session: session(), prompt: "go" }));
+    expect(types).toContain("tool-error");
+    expect(types.at(-1)).toBe("run-finish");
+  });
+});
+
+describe("stopping", () => {
+  test("maxSteps ends the run instead of looping forever", async () => {
+    const { agent } = agentWith(
+      [{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }],
+      { tools: recordingTools(), maxSteps: 3 },
+    );
+
+    const { types, result } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(result.reason).toBe("max-steps");
+    expect(types.filter((type) => type === "step-start")).toHaveLength(3);
+    expect(types.at(-1)).toBe("run-finish");
+  });
+
+  test("a custom stop condition is honoured", async () => {
+    const { agent } = agentWith(
+      [{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }],
+      { tools: recordingTools(), maxSteps: 10, stopWhen: isStepCount(1) },
+    );
+
+    const { types, result } = await collect(run(agent, { session: session(), prompt: "go" }));
+    expect(result.reason).toBe("max-steps");
+    expect(types.filter((type) => type === "step-start")).toHaveLength(1);
+  });
+});
+
+describe("cancellation", () => {
+  test("an already-aborted signal ends the run with an error event, not a throw", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { agent } = agentWith([{ text: "should not be seen" }]);
+
+    const { types, events, result } = await collect(
+      run(agent, { session: session(), prompt: "hi" }, { signal: controller.signal }),
+    );
+
+    expect(result.reason).toBe("aborted");
+    expect(types.at(-1)).toBe("error");
+    expect(eventsOfType(events, "error")[0]?.error.code).toBe("run/aborted");
+  });
+});

@@ -15,7 +15,10 @@ export type AgentErrorCode =
   | "provider/unsupported-parameter"
   | "provider/request-failed"
   | "model/unknown-alias"
-  | "model/not-configured";
+  | "model/not-configured"
+  | "run/aborted"
+  | "tool/not-found"
+  | "tool/failed";
 
 export interface AgentErrorOptions {
   cause?: unknown;
