@@ -23,6 +23,9 @@ export interface ScriptedStep {
   toolCalls?: readonly ScriptedToolCall[];
   inputTokens?: number;
   outputTokens?: number;
+  /** Prompt-cache counters, as a provider reports them under input tokens. */
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   /** Defaults to "tool-calls" when the step calls tools, "stop" otherwise. */
   finishReason?: string;
 }
@@ -65,7 +68,11 @@ function chunksFor(step: ScriptedStep, index: number): unknown[] {
       raw: undefined,
     },
     usage: {
-      inputTokens: { total: step.inputTokens ?? 0 },
+      inputTokens: {
+        total: step.inputTokens ?? 0,
+        ...(step.cacheReadTokens === undefined ? {} : { cacheRead: step.cacheReadTokens }),
+        ...(step.cacheWriteTokens === undefined ? {} : { cacheWrite: step.cacheWriteTokens }),
+      },
       outputTokens: { total: step.outputTokens ?? 0 },
     },
   });
@@ -73,10 +80,18 @@ function chunksFor(step: ScriptedStep, index: number): unknown[] {
   return chunks;
 }
 
+/** One call as the provider saw it. `tools` matters to prefix stability. */
+export interface ScriptedRequest {
+  prompt: unknown;
+  tools: unknown;
+}
+
 export interface ScriptedModel {
   model: MockLanguageModelV4;
   /** Prompts the model was called with, in order — for asserting on history. */
   readonly calls: unknown[];
+  /** The same calls with everything else that shapes the request body. */
+  readonly requests: ScriptedRequest[];
 }
 
 export interface ScriptedSummaryOptions {
@@ -95,10 +110,12 @@ export function scriptedSummary(
   options: ScriptedSummaryOptions = {},
 ): ScriptedModel {
   const calls: unknown[] = [];
+  const requests: ScriptedRequest[] = [];
 
   const model = new MockLanguageModelV4({
-    doGenerate: async (callOptions: { prompt: unknown }) => {
+    doGenerate: async (callOptions: { prompt: unknown; tools?: unknown }) => {
       calls.push(callOptions.prompt);
+      requests.push({ prompt: callOptions.prompt, tools: callOptions.tools });
       return {
         content: [{ type: "text", text }],
         finishReason: { unified: "stop", raw: undefined },
@@ -111,16 +128,18 @@ export function scriptedSummary(
     },
   });
 
-  return { model, calls };
+  return { model, calls, requests };
 }
 
 export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   const calls: unknown[] = [];
+  const requests: ScriptedRequest[] = [];
   let index = 0;
 
   const model = new MockLanguageModelV4({
-    doStream: async (options: { prompt: unknown }) => {
+    doStream: async (options: { prompt: unknown; tools?: unknown }) => {
       calls.push(options.prompt);
+      requests.push({ prompt: options.prompt, tools: options.tools });
       const step = steps[Math.min(index, steps.length - 1)];
       index += 1;
       if (step === undefined) throw new Error("scriptedModel needs at least one step");
@@ -128,5 +147,5 @@ export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
     },
   });
 
-  return { model, calls };
+  return { model, calls, requests };
 }

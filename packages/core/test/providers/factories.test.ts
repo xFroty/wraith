@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { ProviderConfig } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
+import type { CacheOptions } from "../../src/providers/cache";
 import { builtinProviderFactories } from "../../src/providers/factories/index";
+import { openaiCacheCallOptions } from "../../src/providers/factories/openai-compatible";
+import { openrouterCacheSettings } from "../../src/providers/factories/openrouter";
 import type { ProviderFactory } from "../../src/providers/types";
 
 /**
@@ -106,5 +109,100 @@ describe("openai-compatible factory", () => {
       expect(error.code).toBe("config/invalid");
       expect(error.message).toContain("baseURL");
     }
+  });
+});
+
+function cache(overrides: Partial<CacheOptions> = {}): CacheOptions {
+  return { enabled: true, ttl: "1h", ...overrides };
+}
+
+describe("openrouter caching dialect", () => {
+  test("usage accounting is unconditional, because zero is the only warning we get", () => {
+    expect(openrouterCacheSettings().usage).toEqual({ include: true });
+    expect(openrouterCacheSettings(cache({ enabled: false })).usage).toEqual({ include: true });
+  });
+
+  test("caching turns into a top-level cache_control with the chosen TTL", () => {
+    expect(openrouterCacheSettings(cache()).cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "1h",
+    });
+    expect(openrouterCacheSettings(cache({ ttl: "5m" })).cache_control?.ttl).toBe("5m");
+  });
+
+  test("a 24h intent lands on the longest TTL this vendor actually has", () => {
+    expect(openrouterCacheSettings(cache({ ttl: "24h" })).cache_control?.ttl).toBe("1h");
+  });
+
+  test("the session key becomes the sticky-routing hint", () => {
+    expect(openrouterCacheSettings(cache({ key: "session-1" })).extraBody).toEqual({
+      session_id: "session-1",
+    });
+  });
+
+  test("disabled caching sends neither the directive nor the key", () => {
+    const settings = openrouterCacheSettings(cache({ enabled: false, key: "session-1" }));
+    expect(settings.cache_control).toBeUndefined();
+    expect(settings.extraBody).toBeUndefined();
+  });
+});
+
+describe("openai-compatible caching dialect", () => {
+  test("sends nothing until the endpoint is declared OpenAI-shaped", () => {
+    // vLLM answers an unknown body field with a 400, and this factory also
+    // serves Ollama and in-house gateways: silence is the only safe default.
+    expect(openaiCacheCallOptions("local", cache({ key: "session-1" }))).toBeUndefined();
+  });
+
+  test("with the dialect, the routing key travels under the provider name", () => {
+    expect(openaiCacheCallOptions("openai", cache({ dialect: "openai", key: "session-1" }))).toEqual(
+      { openai: { prompt_cache_key: "session-1" } },
+    );
+  });
+
+  test("retention is sent only for the one TTL this vendor understands", () => {
+    expect(
+      openaiCacheCallOptions("openai", cache({ dialect: "openai", key: "s", ttl: "24h" })),
+    ).toEqual({ openai: { prompt_cache_key: "s", prompt_cache_retention: "24h" } });
+    expect(
+      openaiCacheCallOptions("openai", cache({ dialect: "openai", key: "s", ttl: "5m" })),
+    ).toEqual({ openai: { prompt_cache_key: "s" } });
+  });
+
+  test("disabled caching sends nothing even with the dialect set", () => {
+    expect(
+      openaiCacheCallOptions("openai", cache({ enabled: false, dialect: "openai", key: "s" })),
+    ).toBeUndefined();
+  });
+
+  test("no key and no retention to send means no options object at all", () => {
+    expect(openaiCacheCallOptions("openai", cache({ dialect: "openai" }))).toBeUndefined();
+  });
+
+  test("the factory reports what it can do and hands its dialect to the registry", async () => {
+    const factory = await load("openai-compatible");
+    const config = providerConfig({
+      type: "openai-compatible",
+      baseURL: "https://api.openai.com/v1",
+      cache: { dialect: "openai" },
+    });
+    const provider = factory({ name: "openai", apiKey: "sk-test", config });
+
+    expect(provider.cacheSupport).toBe("signal");
+    expect(provider.cacheCallOptions?.(cache({ dialect: "openai", key: "s-1" }))).toEqual({
+      openai: { prompt_cache_key: "s-1" },
+    });
+  });
+
+  test("a local runtime reports an unknown cache and stays silent", async () => {
+    const factory = await load("openai-compatible");
+    const provider = factory({
+      name: "ollama",
+      apiKey: "",
+      config: providerConfig({ type: "openai-compatible", baseURL: "http://localhost:11434/v1" }),
+    });
+
+    expect(provider.cacheSupport).toBe("unknown");
+    expect(provider.cacheCallOptions?.(cache({ key: "s-1" }))).toBeUndefined();
   });
 });

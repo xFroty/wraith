@@ -43,6 +43,23 @@ describe("project", () => {
     expect(session.meta).toEqual({ model: "x" });
   });
 
+  test("keeps every counter a run reported, cache included", () => {
+    // Found by running it: the reader had its own list of usage fields, so new
+    // counters reached the log and were dropped on the way back out.
+    const records = log(
+      { type: "message", message: userMessage("one") },
+      { type: "usage", usage: { inputTokens: 100, cacheReadTokens: 80, cacheWriteTokens: 20 } },
+      { type: "usage", usage: { inputTokens: 50, cacheReadTokens: 40 } },
+    );
+
+    const decoded = decodeLog(records.map((record) => encodeRecord(record)).join("\n"));
+    expect(project(decoded.records).usage).toEqual({
+      inputTokens: 150,
+      cacheReadTokens: 120,
+      cacheWriteTokens: 20,
+    });
+  });
+
   test("applies compaction: summary first, kept tail after", () => {
     const records = log(
       { type: "message", message: userMessage("old") },

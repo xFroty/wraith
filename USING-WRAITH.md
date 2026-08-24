@@ -269,3 +269,25 @@ will not tell you.
     never touches the network so a cold start cannot hang on it. Call
     `refresh()` from a command, on a schedule, or when `isStale()` — and treat
     `"unavailable"` as normal.
+23. **Pass the session id when you resolve a model:**
+    `providers.resolve(ref, { cacheKey: session.id })`. It becomes the
+    provider's routing hint, so every request of one conversation lands on the
+    machine holding its cached prefix. Resolve the model *after* opening the
+    session, not before.
+24. **Never put a clock in the system prompt.** A date, a step counter or
+    anything else that changes between steps invalidates the cached prefix on
+    every single request. Put changing facts in the last user message. The same
+    goes for switching `reasoning` effort mid-session: it rewrites the prefix.
+25. **History only ever grows at the end.** Do not insert reminders before
+    existing messages, reorder them, or rewrite them. Everything before the
+    newest message is the prefix a provider caches; touching it throws that
+    cache away without any error to tell you.
+26. **Prompt caching fails silently, so read the counters.** `usage`
+    carries `cacheReadTokens` and `cacheWriteTokens`. A prompt shorter than the
+    model's minimum (512 tokens on Opus 5, 1024 on Sonnet 5, 4096 on Haiku 4.5)
+    is simply not cached and nobody reports it — a zero read count is the only
+    signal you get.
+27. **Do not send OpenAI cache fields to a local runtime.** For an
+    `openai-compatible` provider they are opt-in via
+    `cache: { dialect: "openai" }`, because vLLM answers an unrecognised body
+    field with a 400. Local engines cache prefixes on their own anyway.

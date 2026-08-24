@@ -1,10 +1,10 @@
 import { posix, win32 } from "node:path";
 import {
-  APP_NAME,
   CONFIG_FILE_NAME,
   LOCAL_CONFIG_FILE_NAME,
   PROJECT_DIR_NAME,
   PROMPT_FILE_NAME,
+  envVar,
 } from "../app";
 
 /**
@@ -22,25 +22,34 @@ export interface PathEnvironment {
   home: string;
   platform: string;
   env: Record<string, string | undefined>;
+  /**
+   * Whether this directory holds a project directory. A port rather than an
+   * `fs` call, so resolving Windows paths on Linux stays possible in tests.
+   *
+   * Absent means "look in cwd only", which is what a host without a disk wants.
+   */
+  hasProjectDir?: (directory: string) => boolean;
 }
 
 export interface AppPaths {
-  /** `<cwd>/.wraith` — per project, shared with the team. */
+  /** `<project root>/.wraith` — per project, shared with the team. */
   projectDir: string;
   projectConfig: string;
   /** Personal overrides, git-ignored. */
   projectLocalConfig: string;
   projectPrompt: string;
+  /** Directory holding `.wraith`: cwd, or the nearest ancestor that has one. */
+  projectRoot: string;
 
-  /** Per user, applies to every project. */
+  /** `~/.wraith` — everything this user owns, in one findable place. */
   userDir: string;
   userConfig: string;
   userPrompt: string;
 
-  /** Sessions, caches — data rather than configuration. */
-  dataDir: string;
-  sessionsDir: string;
-  /** Sessions of *this* project, so listing one repository never shows another. */
+  /** `~/.wraith/projects` — one directory per project worked on. */
+  projectsDir: string;
+  /** This project's directory; sessions and, later, memory live inside it. */
+  projectDataDir: string;
   projectSessionsDir: string;
   cacheDir: string;
 }
@@ -74,33 +83,44 @@ export function projectSlug(cwd: string): string {
   return `${flattened.slice(0, MAX_SLUG_LENGTH - 9)}-${shortHash(cwd)}`;
 }
 
+/**
+ * The nearest directory at or above `cwd` that holds a project directory.
+ *
+ * Without this, an agent started from `packages/core` would silently miss the
+ * team's configuration and file its sessions under the subdirectory's slug.
+ * Falls back to `cwd`, which is also what happens when no probe is supplied.
+ */
+export function findProjectRoot(
+  cwd: string,
+  path: typeof win32 | typeof posix,
+  hasProjectDir?: (directory: string) => boolean,
+): string {
+  if (hasProjectDir === undefined) return cwd;
+
+  let directory = path.resolve(cwd);
+  for (;;) {
+    if (hasProjectDir(directory)) return directory;
+    const parent = path.dirname(directory);
+    if (parent === directory) return cwd;
+    directory = parent;
+  }
+}
+
 export function resolveAppPaths(environment: PathEnvironment): AppPaths {
-  const windows = environment.platform === "win32";
-  const path = windows ? win32 : posix;
+  const path = environment.platform === "win32" ? win32 : posix;
 
-  const projectDir = path.join(environment.cwd, PROJECT_DIR_NAME);
+  const projectRoot = findProjectRoot(environment.cwd, path, environment.hasProjectDir);
+  const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
 
-  const userDir = windows
-    ? path.join(
-        environment.env.APPDATA ?? path.join(environment.home, "AppData", "Roaming"),
-        APP_NAME,
-      )
-    : path.join(
-        environment.env.XDG_CONFIG_HOME ?? path.join(environment.home, ".config"),
-        APP_NAME,
-      );
-
-  const dataDir = windows
-    ? path.join(
-        environment.env.LOCALAPPDATA ?? path.join(environment.home, "AppData", "Local"),
-        APP_NAME,
-      )
-    : path.join(
-        environment.env.XDG_DATA_HOME ?? path.join(environment.home, ".local", "share"),
-        APP_NAME,
-      );
+  // One root for everything this user owns. Splitting config from data along
+  // platform conventions is more correct and less findable, and a log nobody
+  // finds is a log nobody reads (§5.10).
+  const userDir = environment.env[envVar("HOME")] ?? path.join(environment.home, PROJECT_DIR_NAME);
+  const projectsDir = path.join(userDir, "projects");
+  const projectDataDir = path.join(projectsDir, projectSlug(projectRoot));
 
   return {
+    projectRoot,
     projectDir,
     projectConfig: path.join(projectDir, CONFIG_FILE_NAME),
     projectLocalConfig: path.join(projectDir, LOCAL_CONFIG_FILE_NAME),
@@ -110,9 +130,9 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
     userConfig: path.join(userDir, CONFIG_FILE_NAME),
     userPrompt: path.join(userDir, PROMPT_FILE_NAME),
 
-    dataDir,
-    sessionsDir: path.join(dataDir, "sessions"),
-    projectSessionsDir: path.join(dataDir, "sessions", projectSlug(environment.cwd)),
-    cacheDir: path.join(dataDir, "cache"),
+    projectsDir,
+    projectDataDir,
+    projectSessionsDir: path.join(projectDataDir, "sessions"),
+    cacheDir: path.join(userDir, "cache"),
   };
 }

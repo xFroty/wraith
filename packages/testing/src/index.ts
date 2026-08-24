@@ -8,6 +8,7 @@ export {
   scriptedModel,
   scriptedSummary,
   type ScriptedModel,
+  type ScriptedRequest,
   type ScriptedStep,
   type ScriptedSummaryOptions,
   type ScriptedToolCall,

@@ -69,7 +69,16 @@ export async function* run(
 
   const prompt = userMessage(input.prompt);
   let messages: ModelMessage[] = [...input.session.messages, prompt];
-  const records: SessionRecordInput[] = [{ type: "message", message: prompt }];
+
+  // Which model wrote which turn, recorded only when it changes. A session can
+  // be resumed with a different one, and that is also the moment the prompt
+  // cache resets — a log that cannot say so leaves both facts to guesswork.
+  const records: SessionRecordInput[] = [];
+  const identity = modelIdentity(agent);
+  if (identityChanged(input.session.meta, identity)) {
+    records.push({ type: "meta", meta: identity });
+  }
+  records.push({ type: "message", message: prompt });
   let usage: Usage = {};
   let lastInputTokens: number | undefined;
   let text = "";
@@ -269,15 +278,55 @@ export async function* run(
   return finish("max-steps");
 }
 
+/**
+ * The same three fields `run-start` carries, in the shape the log stores.
+ *
+ * `profile` is written as null rather than omitted: a projection merges meta
+ * records key by key, so a missing key would leave the previous run's profile
+ * standing next to the new model — a line that reads true and is not.
+ */
+function modelIdentity(agent: Agent): Record<string, unknown> {
+  return {
+    model: agent.modelId,
+    provider: agent.providerName,
+    profile: agent.modelRef ?? null,
+  };
+}
+
+function identityChanged(meta: Record<string, unknown>, identity: Record<string, unknown>): boolean {
+  return (
+    meta.model !== identity.model ||
+    meta.provider !== identity.provider ||
+    meta.profile !== identity.profile
+  );
+}
+
+/**
+ * The SDK normalises cache counters across vendors under `inputTokenDetails`,
+ * so keeping them is a matter of not dropping them. They matter because prompt
+ * caching fails silently: a prompt below the model's minimum is simply not
+ * cached and nobody reports it — a zero here is the only signal (§5.12).
+ */
 function normaliseUsage(usage: {
   inputTokens?: number | undefined;
   outputTokens?: number | undefined;
   totalTokens?: number | undefined;
+  inputTokenDetails?:
+    | { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined }
+    | undefined;
 }): Usage {
   const result: Usage = {};
   if (typeof usage.inputTokens === "number") result.inputTokens = usage.inputTokens;
   if (typeof usage.outputTokens === "number") result.outputTokens = usage.outputTokens;
   if (typeof usage.totalTokens === "number") result.totalTokens = usage.totalTokens;
+
+  const details = usage.inputTokenDetails;
+  if (typeof details?.cacheReadTokens === "number") {
+    result.cacheReadTokens = details.cacheReadTokens;
+  }
+  if (typeof details?.cacheWriteTokens === "number") {
+    result.cacheWriteTokens = details.cacheWriteTokens;
+  }
   return result;
 }
 

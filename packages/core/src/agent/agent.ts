@@ -16,6 +16,8 @@ export interface AgentOptions {
   model: AgentLanguageModel;
   modelId: string;
   providerName: string;
+  /** Profile the model was named by, when one was used. Recorded in sessions. */
+  modelRef?: string;
   system?: string;
   settings?: ModelCallSettings;
   tools?: ToolRunner;
@@ -32,6 +34,7 @@ export interface Agent {
   readonly model: AgentLanguageModel;
   readonly modelId: string;
   readonly providerName: string;
+  readonly modelRef: string | undefined;
   readonly system: string | undefined;
   readonly settings: ModelCallSettings;
   readonly tools: ToolRunner;
@@ -57,6 +60,7 @@ export function createAgent(options: AgentOptions): Agent {
     model: options.model,
     modelId: options.modelId,
     providerName: options.providerName,
+    modelRef: options.modelRef,
     system: options.system,
     settings: options.settings ?? {},
     tools: options.tools ?? emptyToolRunner,
@@ -72,13 +76,17 @@ export function createAgent(options: AgentOptions): Agent {
 /** Builds an agent straight from a resolved model, carrying its call settings. */
 export function agentForModel(
   resolved: ResolvedModel,
-  options: Omit<AgentOptions, "model" | "modelId" | "providerName" | "settings"> = {},
+  options: Omit<
+    AgentOptions,
+    "model" | "modelId" | "providerName" | "modelRef" | "settings"
+  > = {},
 ): Agent {
   return createAgent({
     ...options,
     model: resolved.model,
     modelId: resolved.modelId,
     providerName: resolved.providerName,
+    modelRef: resolved.ref,
     settings: resolved.settings,
   });
 }

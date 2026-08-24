@@ -1,21 +1,42 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 /**
  * L5 — the CLI is exercised as a real process, the way a user runs it.
  * Once M6 produces a binary, the same assertions run against bin/agent.
+ *
+ * Every invocation runs in a throwaway project with a throwaway home, because
+ * the CLI reads configuration from the working directory upwards and from the
+ * user's home. Without that isolation the suite quietly asserts on whatever
+ * the developer happens to have in `.wraith/config.local.json` — which is how
+ * this harness first went red.
  */
 
 const entrypoint = resolve(import.meta.dir, "..", "src", "main.ts");
 
-async function runAgent(args: string[]): Promise<{
+const workspace = mkdtempSync(join(tmpdir(), "wraith-cli-e2e-"));
+const home = mkdtempSync(join(tmpdir(), "wraith-cli-home-"));
+
+writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "fixture" }), "utf8");
+
+afterAll(() => {
+  rmSync(workspace, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+async function runAgent(
+  args: string[],
+  options: { cwd?: string } = {},
+): Promise<{
   stdout: string;
   stderr: string;
   code: number;
 }> {
   const proc = Bun.spawn(["bun", "run", entrypoint, ...args], {
+    cwd: options.cwd ?? workspace,
+    env: { ...process.env, WRAITH_HOME: home },
     stdout: "pipe",
     stderr: "pipe",
   });

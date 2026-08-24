@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { envVar } from "../app";
+import { join } from "node:path";
+import { PROJECT_DIR_NAME, envVar } from "../app";
 import { AgentError } from "../errors";
 import { type AppPaths, resolveAppPaths } from "./paths";
 import { type Config, type ConfigInput, configSchema } from "./schema";
@@ -37,6 +38,8 @@ export interface LoadConfigOptions {
   overrides?: ConfigInput;
   /** Injectable so tests never touch the disk. Returns null when absent. */
   readFile?: (path: string) => string | null;
+  /** Same, for the walk up to the project root (`paths.ts`). */
+  hasProjectDir?: (directory: string) => boolean;
 }
 
 function defaultReadFile(path: string): string | null {
@@ -44,6 +47,14 @@ function defaultReadFile(path: string): string | null {
     return readFileSync(path, "utf8");
   } catch {
     return null;
+  }
+}
+
+function defaultHasProjectDir(directory: string): boolean {
+  try {
+    return statSync(join(directory, PROJECT_DIR_NAME)).isDirectory();
+  } catch {
+    return false;
   }
 }
 
@@ -96,6 +107,18 @@ function readNumber(raw: string, variable: string): number {
   return value;
 }
 
+const TRUE_WORDS = new Set(["1", "true", "yes", "on"]);
+const FALSE_WORDS = new Set(["0", "false", "no", "off"]);
+
+function readBoolean(raw: string, variable: string): boolean {
+  const word = raw.trim().toLowerCase();
+  if (TRUE_WORDS.has(word)) return true;
+  if (FALSE_WORDS.has(word)) return false;
+  throw new AgentError("config/invalid", `${variable} must be true or false, got "${raw}"`, {
+    details: { variable, value: raw },
+  });
+}
+
 /**
  * Provider API keys are deliberately absent here: they are read by the
  * provider registry from each provider's `apiKeyEnv`, so a secret never lands
@@ -105,6 +128,7 @@ function fromEnvironment(env: Record<string, string | undefined>): Record<string
   const limits: Record<string, unknown> = {};
   const permissions: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
+  const cache: Record<string, unknown> = {};
   const root: Record<string, unknown> = {};
 
   const read = (name: string): string | undefined => env[envVar(name)];
@@ -130,9 +154,18 @@ function fromEnvironment(env: Record<string, string | undefined>): Record<string
   const sessionDir = read("SESSION_DIR");
   if (sessionDir) session.dir = sessionDir;
 
+  // Worth an environment variable of its own: turning the cache off for one
+  // run is how you find out what it was actually buying you.
+  const cacheEnabled = read("CACHE");
+  if (cacheEnabled) cache.enabled = readBoolean(cacheEnabled, envVar("CACHE"));
+
+  const cacheTtl = read("CACHE_TTL");
+  if (cacheTtl) cache.ttl = cacheTtl;
+
   if (Object.keys(limits).length > 0) root.limits = limits;
   if (Object.keys(permissions).length > 0) root.permissions = permissions;
   if (Object.keys(session).length > 0) root.session = session;
+  if (Object.keys(cache).length > 0) root.cache = cache;
 
   return root;
 }
@@ -146,6 +179,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     home: options.home ?? homedir(),
     platform: options.platform ?? process.platform,
     env,
+    hasProjectDir: options.hasProjectDir ?? defaultHasProjectDir,
   });
 
   const origins: ConfigOrigin[] = ["defaults"];

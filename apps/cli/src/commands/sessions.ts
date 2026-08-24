@@ -1,4 +1,4 @@
-import { APP_NAME, type SessionRecord, loadConfig } from "@wraith-ai/core";
+import { APP_NAME, type SessionRecord, type Usage, loadConfig } from "@wraith-ai/core";
 import { openSessionStore, sessionDirOf } from "../store";
 
 /**
@@ -72,6 +72,35 @@ function bodyOf(content: unknown): string {
     .join("\n");
 }
 
+/**
+ * Tokens, with the cached ones called out. A cache read costs a tenth of an
+ * ordinary input token, so a bill that hides the split says nothing about the
+ * money actually spent — and a cache that quietly stopped working looks
+ * exactly like one that never worked (§5.12).
+ */
+function renderUsage(usage: Usage): string {
+  const parts = [`in ${usage.inputTokens ?? 0}`, `out ${usage.outputTokens ?? 0}`];
+  // Absent is not zero: a provider that never reported a total should not be
+  // rendered as one that reported nothing was used.
+  if (usage.totalTokens !== undefined) parts.push(`total ${usage.totalTokens}`);
+  if (usage.cacheReadTokens !== undefined) parts.push(`cache read ${usage.cacheReadTokens}`);
+  if (usage.cacheWriteTokens !== undefined) parts.push(`cache write ${usage.cacheWriteTokens}`);
+  return parts.join(", ");
+}
+
+/**
+ * What the session is running now. The log keeps the whole history of this —
+ * `show --raw` puts a meta record exactly where the model changed.
+ */
+function describeModel(meta: Record<string, unknown>): string {
+  const model = typeof meta.model === "string" ? meta.model : null;
+  if (model === null) return "(not recorded — session predates model tracking)";
+
+  const provider = typeof meta.provider === "string" ? `${meta.provider}:` : "";
+  const profile = typeof meta.profile === "string" ? ` (profile "${meta.profile}")` : "";
+  return `${provider}${model}${profile}`;
+}
+
 function renderRecord(record: SessionRecord): string {
   switch (record.type) {
     case "header":
@@ -105,7 +134,8 @@ export async function sessionsShow(id: string | undefined, options: SessionsOpti
   return [
     `${session.id}`,
     `created ${when(session.createdAt)}, updated ${when(session.updatedAt)}`,
-    `${session.messages.length} messages, usage ${JSON.stringify(session.usage)}`,
+    `model ${describeModel(session.meta)}`,
+    `${session.messages.length} messages, tokens: ${renderUsage(session.usage)}`,
     "",
     ...session.messages.map((message, index) =>
       renderMessage(index, message.role, bodyOf(message.content)),

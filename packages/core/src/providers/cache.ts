@@ -1,0 +1,84 @@
+import type { Config } from "../config/schema";
+
+/**
+ * Prompt caching, as far as the core is concerned.
+ *
+ * The core carries an *intent* — cache this conversation, keep it warm this
+ * long, and here is the session it belongs to — and never a vendor field name.
+ * Translating that into `cache_control`, `prompt_cache_key` or nothing at all
+ * is the factory's job (§5.12).
+ *
+ * Why this matters more than it looks: every step resends the whole history,
+ * so an uncached agent pays for the same prefix again on every turn, while a
+ * cache read costs 0.1x. This is the shape of the bill, not an optimisation.
+ */
+
+export type CacheTtl = "5m" | "1h" | "24h";
+
+/**
+ * Whether an endpoint understands OpenAI's prompt-cache fields. Only the
+ * openai-compatible factory reads it, because only there is the vendor unknown:
+ * the same factory serves OpenAI, Ollama, LM Studio, vLLM and gateways.
+ */
+export type CacheDialect = "openai" | "none";
+
+export interface CacheOptions {
+  enabled: boolean;
+  ttl: CacheTtl;
+  /** Routing hint, one per session: same key, same machine, warm cache. */
+  key?: string;
+  dialect?: CacheDialect;
+}
+
+/** What a vendor can do about caching — for diagnostics, never for gating. */
+export type CacheSupport = "automatic" | "signal" | "breakpoints" | "unknown";
+
+/**
+ * On by default, and an hour by default: between two steps of a run stands a
+ * human approving a tool call, and five minutes of that is a cache that
+ * expired for full price (§5.12).
+ */
+export const DEFAULT_CACHE_OPTIONS: CacheOptions = { enabled: true, ttl: "1h" };
+
+/** Global settings, overridden by whatever the provider entry says. */
+export function cacheOptionsFor(
+  config: Config,
+  providerName: string,
+  key?: string,
+): CacheOptions {
+  const global = config.cache;
+  const local = config.providers[providerName]?.cache;
+
+  const options: CacheOptions = {
+    enabled: local?.enabled ?? global.enabled,
+    ttl: local?.ttl ?? global.ttl,
+  };
+
+  if (local?.dialect !== undefined) options.dialect = local.dialect;
+  // A key longer than a provider accepts is worse than none: it is rejected or
+  // truncated by them, and either way two sessions can collide.
+  if (key !== undefined && key !== "" && key.length <= 256) options.key = key;
+
+  return options;
+}
+
+export type ProviderOptionsMap = Record<string, Record<string, unknown>>;
+
+/**
+ * Merges what we derived from cache settings with what the user wrote in a
+ * model profile. The profile wins: an explicit setting in config must never be
+ * silently overwritten by a default we chose.
+ */
+export function mergeProviderOptions(
+  derived: ProviderOptionsMap | undefined,
+  fromProfile: ProviderOptionsMap | undefined,
+): ProviderOptionsMap | undefined {
+  if (derived === undefined) return fromProfile;
+  if (fromProfile === undefined) return derived;
+
+  const merged: ProviderOptionsMap = { ...derived };
+  for (const [namespace, values] of Object.entries(fromProfile)) {
+    merged[namespace] = { ...merged[namespace], ...values };
+  }
+  return merged;
+}

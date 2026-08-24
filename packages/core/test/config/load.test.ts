@@ -8,7 +8,7 @@ import { maskSecret } from "../../src/config/schema";
  * to beat the one below it — and only that one.
  */
 
-const USER = "/home/dev/.config/wraith/config.json";
+const USER = "/home/dev/.wraith/config.json";
 const PROJECT = "/work/project/.wraith/config.json";
 const LOCAL = "/work/project/.wraith/config.local.json";
 
@@ -19,6 +19,8 @@ function load(options: Partial<LoadConfigOptions> = {}) {
     platform: "linux",
     env: {},
     readFile: () => null,
+    // Without a probe the loader would stat the real disk from a unit test.
+    hasProjectDir: () => false,
     ...options,
   });
 }
@@ -229,6 +231,27 @@ describe("loadConfig failures", () => {
       if (!isAgentError(error)) return;
       expect(error.code).toBe("config/invalid");
       expect(error.details.variable).toBe("WRAITH_MAX_STEPS");
+    }
+  });
+
+  test("the cache can be switched off and re-timed from the environment", () => {
+    expect(load({ env: { WRAITH_CACHE: "off", WRAITH_CACHE_TTL: "5m" } }).config.cache).toEqual({
+      enabled: false,
+      ttl: "5m",
+    });
+    expect(load({ env: { WRAITH_CACHE: "1" } }).config.cache.enabled).toBe(true);
+    expect(load({}).config.cache).toEqual({ enabled: true, ttl: "1h" });
+  });
+
+  test("a cache flag that is neither true nor false names the variable", () => {
+    try {
+      load({ env: { WRAITH_CACHE: "sometimes" } });
+      throw new Error("expected loadConfig to throw");
+    } catch (error) {
+      expect(isAgentError(error)).toBe(true);
+      if (!isAgentError(error)) return;
+      expect(error.code).toBe("config/invalid");
+      expect(error.details.variable).toBe("WRAITH_CACHE");
     }
   });
 });

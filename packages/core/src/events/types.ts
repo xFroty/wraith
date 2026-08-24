@@ -17,6 +17,10 @@ export interface Usage {
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  /** Read from the prompt cache — billed at 0.1x the input rate. */
+  cacheReadTokens?: number;
+  /** Written to the prompt cache — billed at 1.25x (5m) or 2x (1h). */
+  cacheWriteTokens?: number;
 }
 
 export type FinishReason =
@@ -79,17 +83,27 @@ type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K>
 /** An event without the fields the loop fills in for every one of them. */
 export type AgentEventPayload = DistributiveOmit<AgentEvent, "runId" | "parentRunId" | "ts">;
 
+/**
+ * Every counter in `Usage`, in one place. Anything that walks the fields walks
+ * this list — a second hand-written list is how a new counter ends up added to
+ * the type, carried by the loop, and then quietly dropped when a session is
+ * read back from disk.
+ */
+export const USAGE_KEYS = [
+  "inputTokens",
+  "outputTokens",
+  "totalTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+] as const satisfies readonly (keyof Usage)[];
+
 export function addUsage(left: Usage, right: Usage): Usage {
-  const sum = (a?: number, b?: number): number | undefined =>
-    a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
-
   const total: Usage = {};
-  const inputTokens = sum(left.inputTokens, right.inputTokens);
-  const outputTokens = sum(left.outputTokens, right.outputTokens);
-  const totalTokens = sum(left.totalTokens, right.totalTokens);
-
-  if (inputTokens !== undefined) total.inputTokens = inputTokens;
-  if (outputTokens !== undefined) total.outputTokens = outputTokens;
-  if (totalTokens !== undefined) total.totalTokens = totalTokens;
+  for (const key of USAGE_KEYS) {
+    const a = left[key];
+    const b = right[key];
+    if (a === undefined && b === undefined) continue;
+    total[key] = (a ?? 0) + (b ?? 0);
+  }
   return total;
 }

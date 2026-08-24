@@ -1,7 +1,7 @@
 import type { ModelMessage } from "../agent/messages";
 import { APP_NAME } from "../app";
 import { AgentError } from "../errors";
-import { type Usage, addUsage } from "../events/types";
+import { USAGE_KEYS, type Usage, addUsage } from "../events/types";
 import type { Session } from "./session";
 
 /**
@@ -116,7 +116,7 @@ function readUsage(value: unknown): Usage {
   const source = asRecord(value);
   if (source === null) return {};
   const usage: Usage = {};
-  for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
+  for (const key of USAGE_KEYS) {
     const found = source[key];
     if (typeof found === "number" && Number.isFinite(found)) usage[key] = found;
   }

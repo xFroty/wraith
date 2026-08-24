@@ -83,6 +83,22 @@ describe("building a registry", () => {
     ]);
   });
 
+  test("declares tools in name order, whatever order the sources listed them", async () => {
+    // Tool declarations open every request, so they are part of the cached
+    // prefix. Insertion order would mean a resumed session sends a different
+    // prefix than the live one did and pays full price for it (§5.12).
+    const registry = await registryWith({
+      sources: [source("builtin", [noteTool, lookTool])],
+    });
+    const reversed = await registryWith({
+      sources: [source("builtin", [lookTool, noteTool])],
+    });
+
+    expect(Object.keys(registry.modelTools)).toEqual(["look", "note"]);
+    expect(Object.keys(reversed.modelTools)).toEqual(Object.keys(registry.modelTools));
+    expect(JSON.stringify(reversed.modelTools)).toBe(JSON.stringify(registry.modelTools));
+  });
+
   test("a source that declares a namespace cannot shadow a builtin", async () => {
     const registry = await registryWith({
       sources: [source("builtin", [noteTool]), source("mcp:files", [noteTool], "mcp:files")],

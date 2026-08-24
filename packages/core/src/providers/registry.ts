@@ -1,6 +1,7 @@
 import { APP_NAME, CONFIG_FILE_NAME, PROJECT_DIR_NAME } from "../app";
 import { type Config, defaultApiKeyEnv } from "../config/schema";
 import { AgentError } from "../errors";
+import { cacheOptionsFor, mergeProviderOptions } from "./cache";
 import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
 import { builtinProviderFactories } from "./factories/index";
@@ -32,11 +33,21 @@ export interface ProviderRegistryOptions {
   capabilities?: ModelCapabilities;
 }
 
+export interface ResolveOptions {
+  /**
+   * Session id. Becomes the provider's routing hint, so every request of one
+   * conversation lands on the machine already holding its cached prefix. The
+   * host passes it here because this is the one place where the model and the
+   * session are known at the same time (§5.12).
+   */
+  cacheKey?: string;
+}
+
 export interface ProviderRegistry {
   providerNames(): string[];
   profileNames(): string[];
   provider(name: string): Promise<ProviderInstance>;
-  resolve(ref?: string): Promise<ResolvedModel>;
+  resolve(ref?: string, options?: ResolveOptions): Promise<ResolvedModel>;
   /** Asks the provider which models it currently offers. Never cached here. */
   listModels(name: string, fetchImpl?: typeof globalThis.fetch): Promise<CatalogModel[]>;
 }
@@ -172,7 +183,7 @@ export function createProviderRegistry(
       return parseModelCatalog(await response.json());
     },
 
-    async resolve(ref?: string): Promise<ResolvedModel> {
+    async resolve(ref?: string, options: ResolveOptions = {}): Promise<ResolvedModel> {
       const requested = ref ?? config.defaultModel;
       if (requested === undefined || requested === "") {
         throw new AgentError(
@@ -193,13 +204,22 @@ export function createProviderRegistry(
       }
 
       const provider = await instantiate(providerName);
+      const cache = cacheOptionsFor(config, providerName, options.cacheKey);
+      const settings = profile === undefined ? {} : settingsFromProfile(profile);
+
+      // Two ways to the same request body: what the vendor takes when the model
+      // is built, and what it takes per call. A factory implements whichever it
+      // has; the core names neither field (§5.12).
+      const derived = provider.cacheCallOptions?.(cache);
+      const providerOptions = mergeProviderOptions(derived, settings.providerOptions);
+      if (providerOptions !== undefined) settings.providerOptions = providerOptions;
 
       return {
         ref: requested,
         providerName,
         modelId,
-        model: provider.languageModel(modelId),
-        settings: profile === undefined ? {} : settingsFromProfile(profile),
+        model: provider.languageModel(modelId, cache),
+        settings,
         info: capabilities.lookup(providerName, modelId),
       };
     },

@@ -32,15 +32,18 @@ export function configPath(): string {
 
   return [
     "project:",
+    `  root         ${paths.projectRoot}`,
     `  config       ${paths.projectConfig}`,
     `  local        ${paths.projectLocalConfig}`,
     `  prompt       ${paths.projectPrompt}`,
     "user:",
+    `  home         ${paths.userDir}`,
     `  config       ${paths.userConfig}`,
     `  prompt       ${paths.userPrompt}`,
     "data:",
-    `  directory    ${paths.dataDir}`,
-    `  sessions     ${paths.sessionsDir}`,
+    `  projects     ${paths.projectsDir}`,
+    `  sessions     ${paths.projectSessionsDir}`,
+    `  cache        ${paths.cacheDir}`,
     "",
     `in use: ${configFiles.length === 0 ? "(none — using defaults)" : configFiles.join(", ")}`,
   ].join("\n");

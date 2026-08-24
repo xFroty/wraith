@@ -37,6 +37,27 @@ export const reasoningEffortSchema = z.enum([
   "xhigh",
 ]);
 
+export const cacheTtlSchema = z.enum(["5m", "1h", "24h"]);
+
+/**
+ * Whether this endpoint understands OpenAI's prompt-cache fields. Opt-in,
+ * because vLLM answers an unknown body field with a 400 and the same factory
+ * serves OpenAI and a laptop running Ollama (§5.12).
+ */
+export const cacheDialectSchema = z.enum(["openai", "none"]);
+
+export const cacheSchema = z.object({
+  enabled: z.boolean().default(true),
+  ttl: cacheTtlSchema.default("1h"),
+});
+
+/** Per-provider override: only the keys someone actually wrote. */
+export const providerCacheSchema = z.object({
+  enabled: z.boolean().optional(),
+  ttl: cacheTtlSchema.optional(),
+  dialect: cacheDialectSchema.optional(),
+});
+
 /**
  * `type` selects the factory that builds the provider. Built-ins cover
  * OpenRouter and anything speaking the OpenAI wire format (Ollama, LM Studio,
@@ -52,6 +73,8 @@ export const providerSchema = z.object({
   headers: z.record(z.string(), z.string()).default({}),
   /** Passed verbatim to the provider factory. */
   options: z.record(z.string(), z.unknown()).default({}),
+  /** Overrides the global cache settings for this provider only. */
+  cache: providerCacheSchema.optional(),
 });
 
 export const modelProfileSchema = z.object({
@@ -119,6 +142,8 @@ export const configSchema = z.object({
       ttlHours: z.number().positive().default(24),
     })
     .prefault({}),
+  /** On by default: a provider that cannot cache ignores it (§5.12). */
+  cache: cacheSchema.prefault({}),
   logLevel: logLevelSchema.default("info"),
 });
 
@@ -130,6 +155,8 @@ export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
 export type PermissionRule = z.infer<typeof permissionRuleSchema>;
 export type PermissionPolicyConfig = z.infer<typeof configSchema>["permissions"];
 export type ProviderConfig = z.infer<typeof providerSchema>;
+export type CacheConfig = z.infer<typeof cacheSchema>;
+export type ProviderCacheConfig = z.infer<typeof providerCacheSchema>;
 export type ModelProfile = z.infer<typeof modelProfileSchema>;
 export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
 

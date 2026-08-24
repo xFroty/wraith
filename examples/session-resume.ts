@@ -67,8 +67,14 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const cwd = process.cwd();
   const { config, paths } = loadConfig({ cwd });
 
+  const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
+  const session = await openSession(store, sessionId);
+
   const providers = createProviderRegistry(config, (name) => process.env[name]);
-  const model = await providers.resolve(config.defaultModel);
+  // The session id doubles as the prompt-cache routing hint, which is why the
+  // session is opened first: it keeps every request of one conversation on the
+  // machine that already holds its cached prefix.
+  const model = await providers.resolve(config.defaultModel, { cacheKey: session.id });
 
   // Reads the cache only: starting up must never wait on the network. Refresh
   // it from a command of your own, or when `capabilities.isStale()`.
@@ -108,9 +114,6 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
       : {}),
   });
 
-  const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
-  const session = await openSession(store, sessionId);
-
   const stream = run(agent, { session, prompt });
 
   // `for await` would throw away the return value, and with it the records.
@@ -134,9 +137,14 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const updated = applyRecords(session, result.records);
 
   await tools.close();
+  // Cache counters are printed because prompt caching fails silently: a prompt
+  // below the model's minimum is simply not cached and nobody says so, and a
+  // zero here is the only sign you have.
   process.stdout.write(
     `\n\nsession ${updated.id} — ${String(updated.messages.length)} messages, ` +
-      `${String(updated.usage.totalTokens ?? 0)} tokens\n`,
+      `${String(updated.usage.totalTokens ?? 0)} tokens ` +
+      `(cache read ${String(updated.usage.cacheReadTokens ?? 0)}, ` +
+      `written ${String(updated.usage.cacheWriteTokens ?? 0)})\n`,
   );
   return updated.id;
 }

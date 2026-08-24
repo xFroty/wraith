@@ -14,7 +14,9 @@
       "type": "openai-compatible",
       "baseURL": "https://gateway.internal/v1",
       "apiKeyEnv": "WORK_GATEWAY_TOKEN",
-      "headers": { "X-Team": "platform" }
+      "headers": { "X-Team": "platform" },
+      "$comment": "\"dialect\": \"openai\" adds prompt_cache_key and prompt_cache_retention. Set it only for endpoints that really are OpenAI-shaped: vLLM answers an unknown field with a 400.",
+      "cache": { "dialect": "openai", "ttl": "24h" }
     }
   },
 
@@ -51,6 +53,12 @@
       { "path": ".git/**", "decision": "deny" },
       { "tool": "bash", "command": "git *", "decision": "allow" }
     ]
+  },
+
+  "$comment-cache": "On by default. \"1h\" beats \"5m\" whenever a human approves tool calls, because an expired cache is billed at full price; WRAITH_CACHE=off turns it off for one run.",
+  "cache": {
+    "enabled": true,
+    "ttl": "1h"
   },
 
   "logLevel": "info"

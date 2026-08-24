@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { projectSlug, resolveAppPaths } from "../../src/config/paths";
+import { findProjectRoot, projectSlug, resolveAppPaths } from "../../src/config/paths";
+import { posix, win32 } from "node:path";
 
 /**
  * The environment is an argument, so both platforms are covered from any CI
@@ -23,6 +24,7 @@ const linux = {
 describe("project paths", () => {
   test("live in a dot directory beside the code, not loose in the root", () => {
     const paths = resolveAppPaths(linux);
+    expect(paths.projectRoot).toBe("/work/project");
     expect(paths.projectDir).toBe("/work/project/.wraith");
     expect(paths.projectConfig).toBe("/work/project/.wraith/config.json");
     expect(paths.projectLocalConfig).toBe("/work/project/.wraith/config.local.json");
@@ -36,53 +38,81 @@ describe("project paths", () => {
   });
 });
 
-describe("user paths", () => {
-  test("follow XDG on unix", () => {
-    const paths = resolveAppPaths(linux);
-    expect(paths.userDir).toBe("/home/dev/.config/wraith");
-    expect(paths.userConfig).toBe("/home/dev/.config/wraith/config.json");
-    expect(paths.userPrompt).toBe("/home/dev/.config/wraith/prompt.md");
-  });
-
-  test("honour XDG overrides", () => {
+describe("finding the project root", () => {
+  test("walks up to the nearest directory holding one", () => {
     const paths = resolveAppPaths({
       ...linux,
-      env: { XDG_CONFIG_HOME: "/etc/xdg", XDG_DATA_HOME: "/var/data" },
+      cwd: "/work/project/packages/core",
+      hasProjectDir: (directory) => directory === "/work/project",
     });
-    expect(paths.userConfig).toBe("/etc/xdg/wraith/config.json");
-    expect(paths.dataDir).toBe("/var/data/wraith");
+
+    // Running from a subdirectory must not lose the team's configuration, nor
+    // file sessions under the subdirectory's own slug.
+    expect(paths.projectRoot).toBe("/work/project");
+    expect(paths.projectConfig).toBe("/work/project/.wraith/config.json");
+    expect(paths.projectSessionsDir).toBe("/home/dev/.wraith/projects/-work-project/sessions");
   });
 
-  test("use AppData on windows", () => {
+  test("falls back to the working directory when nothing is found", () => {
     const paths = resolveAppPaths({
-      ...windows,
-      env: { APPDATA: "C:\\Users\\dev\\AppData\\Roaming" },
+      ...linux,
+      cwd: "/tmp/scratch",
+      hasProjectDir: () => false,
     });
-    expect(paths.userConfig).toBe("C:\\Users\\dev\\AppData\\Roaming\\wraith\\config.json");
+    expect(paths.projectRoot).toBe("/tmp/scratch");
+    expect(paths.projectDir).toBe("/tmp/scratch/.wraith");
   });
 
-  test("derive AppData when the variable is missing", () => {
+  test("without a probe it looks in the working directory only", () => {
+    expect(resolveAppPaths({ ...linux, cwd: "/work/project/packages/core" }).projectRoot).toBe(
+      "/work/project/packages/core",
+    );
+  });
+
+  test("stops at the filesystem root instead of looping", () => {
+    expect(findProjectRoot("/work/project", posix, () => false)).toBe("/work/project");
+    expect(findProjectRoot("C:\\work\\project", win32, () => false)).toBe("C:\\work\\project");
+  });
+
+  test("a project directory at the root of a drive is still found", () => {
+    expect(findProjectRoot("C:\\work", win32, (directory) => directory === "C:\\")).toBe("C:\\");
+  });
+});
+
+describe("user paths", () => {
+  test("everything lives in one directory in the home folder", () => {
+    const paths = resolveAppPaths(linux);
+    expect(paths.userDir).toBe("/home/dev/.wraith");
+    expect(paths.userConfig).toBe("/home/dev/.wraith/config.json");
+    expect(paths.userPrompt).toBe("/home/dev/.wraith/prompt.md");
+    expect(paths.cacheDir).toBe("/home/dev/.wraith/cache");
+  });
+
+  test("the same layout on windows, no AppData in sight", () => {
     const paths = resolveAppPaths(windows);
-    expect(paths.userDir).toBe("C:\\Users\\dev\\AppData\\Roaming\\wraith");
-    expect(paths.dataDir).toBe("C:\\Users\\dev\\AppData\\Local\\wraith");
+    expect(paths.userDir).toBe("C:\\Users\\dev\\.wraith");
+    expect(paths.userConfig).toBe("C:\\Users\\dev\\.wraith\\config.json");
+  });
+
+  test("WRAITH_HOME relocates the whole root", () => {
+    const paths = resolveAppPaths({ ...linux, env: { WRAITH_HOME: "/var/lib/wraith" } });
+    expect(paths.userConfig).toBe("/var/lib/wraith/config.json");
+    expect(paths.cacheDir).toBe("/var/lib/wraith/cache");
+    expect(paths.projectSessionsDir).toBe("/var/lib/wraith/projects/-work-project/sessions");
   });
 });
 
 describe("data paths", () => {
-  test("separate data from configuration", () => {
+  test("give every project its own directory, with sessions inside it", () => {
     const paths = resolveAppPaths(linux);
-    expect(paths.dataDir).toBe("/home/dev/.local/share/wraith");
-    expect(paths.sessionsDir).toBe("/home/dev/.local/share/wraith/sessions");
-    expect(paths.cacheDir).toBe("/home/dev/.local/share/wraith/cache");
-    expect(paths.dataDir).not.toBe(paths.userDir);
+    expect(paths.projectsDir).toBe("/home/dev/.wraith/projects");
+    expect(paths.projectDataDir).toBe("/home/dev/.wraith/projects/-work-project");
+    expect(paths.projectSessionsDir).toBe("/home/dev/.wraith/projects/-work-project/sessions");
   });
 
-  test("give every project its own session directory", () => {
-    expect(resolveAppPaths(linux).projectSessionsDir).toBe(
-      "/home/dev/.local/share/wraith/sessions/-work-project",
-    );
+  test("and the same on windows", () => {
     expect(resolveAppPaths(windows).projectSessionsDir).toBe(
-      "C:\\Users\\dev\\AppData\\Local\\wraith\\sessions\\C--work-project",
+      "C:\\Users\\dev\\.wraith\\projects\\C--work-project\\sessions",
     );
   });
 });

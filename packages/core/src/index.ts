@@ -45,8 +45,10 @@ export {
   configSchema,
   defaultApiKeyEnv,
   maskSecret,
+  type CacheConfig,
   type Config,
   type ConfigInput,
+  type ProviderCacheConfig,
   type ModelProfile,
   type PermissionDecision,
   type PermissionMode,
@@ -68,7 +70,19 @@ export {
   createProviderRegistry,
   type ProviderRegistry,
   type ProviderRegistryOptions,
+  type ResolveOptions,
 } from "./providers/registry";
+
+export {
+  DEFAULT_CACHE_OPTIONS,
+  cacheOptionsFor,
+  mergeProviderOptions,
+  type CacheDialect,
+  type CacheOptions,
+  type CacheSupport,
+  type CacheTtl,
+  type ProviderOptionsMap,
+} from "./providers/cache";
 
 export { parseModelCatalog, type CatalogModel } from "./providers/catalog";
 
@@ -100,6 +114,7 @@ export {
 } from "./providers/errors";
 
 export {
+  USAGE_KEYS,
   addUsage,
   type AgentEvent,
   type AgentEventType,

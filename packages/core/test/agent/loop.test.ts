@@ -265,6 +265,7 @@ describe("session records", () => {
     const { result } = await collect(run(agent, { session: session(), prompt: "read a.txt" }));
 
     expect(result.records.map((record) => record.type)).toEqual([
+      "meta", // which model is writing from here on
       "message", // the user prompt
       "usage",
       "message", // the assistant turn that called the tool
@@ -272,6 +273,45 @@ describe("session records", () => {
       "usage",
       "message", // the closing answer
     ]);
+  });
+
+  test("names the model that wrote the turn, and stops repeating itself", async () => {
+    const { agent } = agentWith([{ text: "one" }], { modelRef: "cheap" });
+    const start = session();
+
+    const first = await collect(run(agent, { session: start, prompt: "hi" }));
+    expect(first.result.records[0]).toEqual({
+      type: "meta",
+      meta: { model: "vendor/model", provider: "stub", profile: "cheap" },
+    });
+    expect(applyRecords(start, first.result.records).meta).toMatchObject({ profile: "cheap" });
+
+    // Second turn of the same session: the identity did not change, so the log
+    // gains nothing. Without this the record would repeat once per turn.
+    const next = applyRecords(start, first.result.records);
+    const second = await collect(run(agent, { session: next, prompt: "again" }));
+    expect(second.result.records.map((record) => record.type)).not.toContain("meta");
+  });
+
+  test("a session resumed with another model records the switch", async () => {
+    const first = agentWith([{ text: "one" }], { modelRef: "cheap" });
+    const start = session();
+    const before = await collect(run(first.agent, { session: start, prompt: "hi" }));
+
+    const { agent: other } = agentWith([{ text: "two" }], { modelId: "vendor/other" });
+    const resumed = applyRecords(start, before.result.records);
+    const after = await collect(run(other, { session: resumed, prompt: "again" }));
+
+    // The moment the model changes is also the moment the prompt cache resets,
+    // so it has to be visible in the log rather than inferred afterwards.
+    expect(after.result.records[0]).toEqual({
+      type: "meta",
+      meta: { model: "vendor/other", provider: "stub", profile: null },
+    });
+
+    // Found by running it: meta records merge key by key, so a profile that is
+    // simply left out keeps standing next to a model it never ran on.
+    expect(applyRecords(resumed, after.result.records).meta.profile).toBeNull();
   });
 
   test("replaying the records reproduces the run's history exactly", async () => {
@@ -363,6 +403,65 @@ describe("compaction", () => {
     const { agent } = agentWith([{ text: "hi" }]);
     const { types } = await collect(run(agent, { session: session(), prompt: "hi" }));
     expect(types).not.toContain("compaction");
+  });
+});
+
+describe("prompt caching", () => {
+  test("cache counters survive the trip into usage, events and records", async () => {
+    const { agent } = agentWith([
+      { text: "hi", inputTokens: 100, outputTokens: 5, cacheReadTokens: 80, cacheWriteTokens: 20 },
+    ]);
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(eventsOfType(events, "run-finish")[0]?.usage).toMatchObject({
+      cacheReadTokens: 80,
+      cacheWriteTokens: 20,
+    });
+    expect(result.usage.cacheReadTokens).toBe(80);
+    // The log carries them too, or `sessions show` would report a bill that
+    // silently omits the cheap tokens.
+    const usageRecords = result.records.filter((record) => record.type === "usage");
+    expect(usageRecords[0]).toMatchObject({ usage: { cacheReadTokens: 80 } });
+  });
+
+  test("counters add up across steps like the rest of the bill", async () => {
+    const { agent } = agentWith(
+      [
+        {
+          toolCalls: [{ toolCallId: "call-1", toolName: "tool", input: {} }],
+          cacheReadTokens: 10,
+        },
+        { text: "done", cacheReadTokens: 30 },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    expect(result.usage.cacheReadTokens).toBe(40);
+  });
+
+  test("a step's request begins with exactly what the previous one ended with", async () => {
+    const { agent, scripted } = agentWith(
+      [
+        { text: "looking", toolCalls: [{ toolCallId: "call-1", toolName: "tool", input: {} }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools(), system: "You are a test." },
+    );
+
+    await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    const [first, second] = scripted.requests;
+    const before = first?.prompt as unknown[];
+    const after = second?.prompt as unknown[];
+
+    // Nothing may be inserted before existing messages and nothing rewritten:
+    // a provider caches a prefix, and a changed prefix is a cache thrown away
+    // without a single error message (§5.12).
+    expect(after.length).toBeGreaterThan(before.length);
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(second?.tools).toEqual(first?.tools);
   });
 });
 

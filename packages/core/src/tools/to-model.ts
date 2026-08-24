@@ -21,8 +21,17 @@ export function toModelTool(tool: AgentTool): ModelToolDefinition {
   return { description: tool.description, inputSchema: tool.inputSchema };
 }
 
+/**
+ * Sorted by name, and that is not cosmetic. Tool declarations open every
+ * request, so their order is part of the cached prefix: iterate a map instead
+ * and a resumed session sends a different prefix than the live one did,
+ * throwing away the cache without a single error message (§5.12).
+ */
 export function toModelTools(tools: ReadonlyMap<string, AgentTool>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
-  for (const [name, tool] of tools) result[name] = toModelTool(tool);
+  for (const name of [...tools.keys()].sort()) {
+    const tool = tools.get(name);
+    if (tool !== undefined) result[name] = toModelTool(tool);
+  }
   return result;
 }

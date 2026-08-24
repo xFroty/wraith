@@ -1,5 +1,6 @@
 import type { LanguageModel } from "ai";
 import type { ModelProfile, ProviderConfig, ReasoningEffort } from "../config/schema";
+import type { CacheOptions, CacheSupport, ProviderOptionsMap } from "./cache";
 import type { ModelInfo } from "./capabilities";
 
 /**
@@ -23,9 +24,23 @@ export interface ProviderFactoryContext {
 }
 
 export interface ProviderInstance {
-  languageModel(modelId: string): AgentLanguageModel;
+  /**
+   * Cache options are optional on purpose: a factory that knows nothing about
+   * caching still compiles and still works. A model object is built per
+   * `resolve()`, so a per-session routing key may sit on it — but never in the
+   * shared client, where a concurrent session would pick up someone else's
+   * (§5.12).
+   */
+  languageModel(modelId: string, cache?: CacheOptions): AgentLanguageModel;
   /** Endpoint used to list available models, when the vendor exposes one. */
   readonly modelsEndpoint?: string;
+  /** What this vendor can do about caching. Diagnostics, never gating. */
+  readonly cacheSupport?: CacheSupport;
+  /**
+   * Cache fields this vendor takes per request rather than per model, written
+   * in its own dialect. The registry folds them into `providerOptions`.
+   */
+  cacheCallOptions?(cache: CacheOptions): ProviderOptionsMap | undefined;
 }
 
 export type ProviderFactory = (context: ProviderFactoryContext) => ProviderInstance;
