@@ -6,7 +6,12 @@ import type { Usage } from "../events/types";
  *
  * `messages` uses the SDK's message type. Re-inventing that format would be
  * worse than the coupling, but it does mean a major SDK release can invalidate
- * stored sessions — which is why persistence carries a format version (M4).
+ * stored sessions — which is why the log carries a format version and the major
+ * of `ai` that wrote it (`format.ts`).
+ *
+ * This object is a projection of the stored log, never the storage itself: it
+ * holds the history as the model should see it, with compaction already
+ * applied. What actually happened stays in the log.
  */
 
 export interface Session {

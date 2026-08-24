@@ -8,9 +8,11 @@ import {
 } from "../events/types";
 import { AgentError, serializeError } from "../errors";
 import { mapProviderError } from "../providers/errors";
+import type { SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
-import { toolResultMessage, withUserPrompt } from "./messages";
+import { applyCompaction } from "./compact";
+import { toolResultMessage, userMessage } from "./messages";
 import type { ToolCall, ToolOutcome } from "./tools";
 
 /**
@@ -40,7 +42,13 @@ export interface RunDeps {
 
 export interface RunResult {
   runId: string;
+  /** History as the model now sees it: compaction already applied. */
   messages: ModelMessage[];
+  /**
+   * What this run added to the session, in order, ready for a `SessionStore`.
+   * The loop produces them and stores nothing itself (§5.7).
+   */
+  records: SessionRecordInput[];
   usage: Usage;
   text: string;
   reason: FinishReason;
@@ -59,13 +67,22 @@ export async function* run(
   const event = (payload: AgentEventPayload): AgentEvent =>
     ({ runId, parentRunId, ts: agent.now(), ...payload }) as AgentEvent;
 
-  let messages = withUserPrompt(input.session.messages, input.prompt);
+  const prompt = userMessage(input.prompt);
+  let messages: ModelMessage[] = [...input.session.messages, prompt];
+  const records: SessionRecordInput[] = [{ type: "message", message: prompt }];
   let usage: Usage = {};
+  let lastInputTokens: number | undefined;
   let text = "";
+
+  const addUsageRecord = (delta: Usage): void => {
+    usage = addUsage(usage, delta);
+    records.push({ type: "usage", usage: delta });
+  };
 
   const finish = (reason: FinishReason): RunResult => ({
     runId,
     messages,
+    records,
     usage,
     text,
     reason,
@@ -80,6 +97,38 @@ export async function* run(
 
   for (let step = 0; step < agent.maxSteps; step += 1) {
     yield event({ type: "step-start", step });
+
+    // Before the request, never after a context-length error: recovering from
+    // one costs a wasted round trip at the least convenient moment (§5.11).
+    if (agent.compactor !== undefined) {
+      const compacted = await agent.compactor.maybeCompact({
+        messages,
+        ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
+        signal,
+      });
+
+      if (compacted !== null) {
+        // Rebuilt here rather than taken from the compactor, so the live
+        // history and the one a reload projects are the same by construction.
+        messages = applyCompaction(messages, compacted);
+        records.push({
+          type: "compaction",
+          summary: compacted.summary,
+          keptMessages: compacted.keptMessages,
+          droppedMessages: compacted.droppedMessages,
+          tokensBefore: compacted.tokensBefore,
+          tokensAfter: compacted.tokensAfter,
+        });
+        addUsageRecord(compacted.usage);
+        yield event({
+          type: "compaction",
+          summary: compacted.summary,
+          droppedMessages: compacted.droppedMessages,
+          tokensBefore: compacted.tokensBefore,
+          tokensAfter: compacted.tokensAfter,
+        });
+      }
+    }
 
     // The SDK's overloads are keyed on the shape of `tools`; building the
     // options object once and casting at this single boundary keeps the
@@ -147,8 +196,13 @@ export async function* run(
       return finish("error");
     }
 
-    usage = addUsage(usage, normaliseUsage(await result.usage));
-    messages = [...messages, ...(await result.response).messages];
+    const stepUsage = normaliseUsage(await result.usage);
+    lastInputTokens = stepUsage.inputTokens;
+    addUsageRecord(stepUsage);
+
+    const responseMessages = (await result.response).messages;
+    messages = [...messages, ...responseMessages];
+    for (const message of responseMessages) records.push({ type: "message", message });
 
     // The SDK's tool-call object carries provider bookkeeping we do not want
     // crossing into the ToolRunner port, so it is narrowed to our own shape.
@@ -196,7 +250,9 @@ export async function* run(
       }
     }
 
-    messages = [...messages, toolResultMessage(outcomes)];
+    const resultMessage = toolResultMessage(outcomes);
+    messages = [...messages, resultMessage];
+    records.push({ type: "message", message: resultMessage });
 
     const state = {
       step: step + 1,

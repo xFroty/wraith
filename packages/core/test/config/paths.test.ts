@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolveAppPaths } from "../../src/config/paths";
+import { projectSlug, resolveAppPaths } from "../../src/config/paths";
 
 /**
  * The environment is an argument, so both platforms are covered from any CI
@@ -73,6 +73,35 @@ describe("data paths", () => {
     const paths = resolveAppPaths(linux);
     expect(paths.dataDir).toBe("/home/dev/.local/share/wraith");
     expect(paths.sessionsDir).toBe("/home/dev/.local/share/wraith/sessions");
+    expect(paths.cacheDir).toBe("/home/dev/.local/share/wraith/cache");
     expect(paths.dataDir).not.toBe(paths.userDir);
+  });
+
+  test("give every project its own session directory", () => {
+    expect(resolveAppPaths(linux).projectSessionsDir).toBe(
+      "/home/dev/.local/share/wraith/sessions/-work-project",
+    );
+    expect(resolveAppPaths(windows).projectSessionsDir).toBe(
+      "C:\\Users\\dev\\AppData\\Local\\wraith\\sessions\\C--work-project",
+    );
+  });
+});
+
+describe("projectSlug", () => {
+  test("keeps the path readable so a human can find their project", () => {
+    expect(projectSlug("H:\\Projekty\\AI-agent")).toBe("H--Projekty-AI-agent");
+    expect(projectSlug("/home/dev/my.project")).toBe("-home-dev-my.project");
+  });
+
+  test("one dash per replaced character, so different paths stay different", () => {
+    expect(projectSlug("H:\\proj")).not.toBe(projectSlug("H:proj"));
+  });
+
+  test("truncates a very long path and closes it with a hash", () => {
+    const deep = `/home/dev/${"nested/".repeat(40)}project`;
+    const slug = projectSlug(deep);
+
+    expect(slug.length).toBeLessThanOrEqual(120);
+    expect(slug).not.toBe(projectSlug(`${deep}-other`));
   });
 });

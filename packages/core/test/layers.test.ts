@@ -49,6 +49,13 @@ interface Rule {
   exempt?: (relativePath: string) => boolean;
 }
 
+/** Everything in the core that a non-Node host cannot run (§4). */
+const NODE_ONLY = [
+  "packages/core/src/tools/",
+  "packages/core/src/config/",
+  "packages/core/src/session/file-store.ts",
+];
+
 const rules: Rule[] = [
   {
     name: "AI SDK is confined to agent/ and providers/",
@@ -81,15 +88,24 @@ const rules: Rule[] = [
   },
   {
     // The filesystem and the process table are the two APIs a non-Node host
-    // (an Edge runtime, a browser worker) does not have. Keeping them in two
-    // directories is what makes a portable/Node-only split a package.json
-    // change one day instead of an archaeology project (§5.10).
-    name: "the filesystem and child processes stay in tools/ and config/",
+    // (an Edge runtime, a browser worker) does not have. The list below is
+    // exactly what a portable build drops, which is what makes that split a
+    // package.json change one day instead of an archaeology project (§5.10).
+    name: "the filesystem and child processes stay on the allowed list",
     roots: ["packages/core/src"],
     pattern: /(?:from|import)\s*\(?\s*["']node:(?:fs|fs\/promises|child_process)["']/,
+    exempt: (path) => NODE_ONLY.some((allowed) => path.startsWith(allowed)),
+  },
+  {
+    // The rule above says where the disk may be touched; this one says the
+    // touching must not spread. Only the barrel may name a Node-only module,
+    // so nothing on a portable import path drags one in.
+    name: "portable modules do not import the Node-only ones",
+    roots: ["packages/core/src"],
+    pattern: /(?:from|import)\s*\(?\s*["'][^"']*(?:file-store|tools\/bin)["']/,
     exempt: (path) =>
-      path.startsWith("packages/core/src/tools/") ||
-      path.startsWith("packages/core/src/config/"),
+      path === "packages/core/src/index.ts" ||
+      NODE_ONLY.some((allowed) => path.startsWith(allowed)),
   },
 ];
 

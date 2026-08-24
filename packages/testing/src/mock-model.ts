@@ -79,6 +79,41 @@ export interface ScriptedModel {
   readonly calls: unknown[];
 }
 
+export interface ScriptedSummaryOptions {
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+/**
+ * A model that answers a single non-streaming call.
+ *
+ * Compaction asks for one summary with `generateText`, so it needs
+ * `doGenerate` rather than the streaming script above.
+ */
+export function scriptedSummary(
+  text: string,
+  options: ScriptedSummaryOptions = {},
+): ScriptedModel {
+  const calls: unknown[] = [];
+
+  const model = new MockLanguageModelV4({
+    doGenerate: async (callOptions: { prompt: unknown }) => {
+      calls.push(callOptions.prompt);
+      return {
+        content: [{ type: "text", text }],
+        finishReason: { unified: "stop", raw: undefined },
+        usage: {
+          inputTokens: { total: options.inputTokens ?? 0 },
+          outputTokens: { total: options.outputTokens ?? 0 },
+        },
+        warnings: [],
+      } as never;
+    },
+  });
+
+  return { model, calls };
+}
+
 export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   const calls: unknown[] = [];
   let index = 0;

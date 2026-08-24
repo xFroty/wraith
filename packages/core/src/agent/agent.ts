@@ -1,4 +1,5 @@
 import type { ModelCallSettings, ResolvedModel } from "../providers/types";
+import type { Compactor } from "./compact";
 import { type Logger, noopLogger } from "../logger";
 import { type StopCondition, isStepCount } from "./stop";
 import { type ToolRunner, emptyToolRunner } from "./tools";
@@ -18,6 +19,8 @@ export interface AgentOptions {
   system?: string;
   settings?: ModelCallSettings;
   tools?: ToolRunner;
+  /** Absent means no compaction, which is what most tests and short runs want. */
+  compactor?: Compactor;
   maxSteps?: number;
   stopWhen?: StopCondition;
   logger?: Logger;
@@ -32,6 +35,7 @@ export interface Agent {
   readonly system: string | undefined;
   readonly settings: ModelCallSettings;
   readonly tools: ToolRunner;
+  readonly compactor: Compactor | undefined;
   readonly maxSteps: number;
   readonly stopWhen: StopCondition;
   readonly logger: Logger;
@@ -56,6 +60,7 @@ export function createAgent(options: AgentOptions): Agent {
     system: options.system,
     settings: options.settings ?? {},
     tools: options.tools ?? emptyToolRunner,
+    compactor: options.compactor,
     maxSteps,
     stopWhen: options.stopWhen ?? isStepCount(maxSteps),
     logger: options.logger ?? noopLogger,

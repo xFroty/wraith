@@ -1,0 +1,263 @@
+import { generateText } from "ai";
+import { type Usage, addUsage } from "../events/types";
+import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
+import { summaryMessage } from "../session/format";
+import type { ModelMessage } from "./messages";
+
+/**
+ * Compaction: history summarized by a model when the context window runs out
+ * (§5.11).
+ *
+ * A model writes the summary rather than a heuristic trimming the oldest
+ * messages, because what matters after an hour of work is the goal, the
+ * decisions and the constraints — exactly what mechanical truncation throws
+ * away first.
+ *
+ * The threshold is checked before a request goes out, never after one fails:
+ * a context-length error costs a full round trip and arrives when the run is
+ * already too long to recover cheaply.
+ */
+
+export interface CompactionPolicy {
+  /** Turns kept verbatim at the end. Fresh context is what a summary cannot rebuild. */
+  keepLastTurns: number;
+  /** Head-room for the system prompt and tool declarations, which we do not measure. */
+  bufferTokens: number;
+  summaryMaxTokens: number;
+  reserveOutputTokens: number;
+}
+
+export const defaultCompactionPolicy: CompactionPolicy = {
+  keepLastTurns: 2,
+  bufferTokens: 20_000,
+  summaryMaxTokens: 4_096,
+  reserveOutputTokens: 4_096,
+};
+
+/**
+ * What compaction decided — deliberately *not* the resulting history.
+ *
+ * The loop rebuilds the messages from these numbers using the same rule the
+ * session log replays on resume. If a compactor handed back its own array,
+ * a custom implementation could return something a reload would not reproduce,
+ * and the same session would behave differently before and after a restart.
+ */
+export interface CompactionResult {
+  summary: string;
+  /** How many trailing messages survive verbatim. */
+  keptMessages: number;
+  droppedMessages: number;
+  tokensBefore: number;
+  tokensAfter: number;
+  /** What the summarizing call itself cost. It is real money and it is counted. */
+  usage: Usage;
+}
+
+/** The one way to turn a compaction decision into history, used everywhere. */
+export function applyCompaction(
+  messages: readonly ModelMessage[],
+  result: Pick<CompactionResult, "summary" | "keptMessages">,
+): ModelMessage[] {
+  return [
+    summaryMessage(result.summary),
+    ...messages.slice(messages.length - result.keptMessages),
+  ];
+}
+
+export interface CompactionInput {
+  messages: readonly ModelMessage[];
+  /** Input tokens the provider reported for the previous request, when it did. */
+  lastInputTokens?: number;
+  signal?: AbortSignal;
+}
+
+export interface Compactor {
+  maybeCompact(input: CompactionInput): Promise<CompactionResult | null>;
+}
+
+export interface CompactorOptions {
+  model: AgentLanguageModel;
+  /** From `ModelCapabilities`. Unknown means no compaction: never block on missing data. */
+  contextLimit?: number;
+  policy?: Partial<CompactionPolicy>;
+  /** Overrides the built-in summarization template. */
+  template?: string;
+  settings?: ModelCallSettings;
+}
+
+/**
+ * A briefing for whoever picks the work up, not a recap of a chat.
+ *
+ * The headings are the point: "summarize this" produces prose about the
+ * conversation, while a template produces the state an agent needs to keep
+ * working. Moves to `prompts/compact.md` when the prompt-file mechanism lands
+ * with the system prompt (M5).
+ */
+export const COMPACTION_TEMPLATE = `You are compacting the transcript of an AI agent's working session so the agent can keep going with a smaller context.
+
+Write a briefing in Markdown under exactly these headings:
+
+## Goal
+What the user asked for, in their terms.
+
+## Constraints
+Rules, preferences and limits stated so far, including anything the user rejected.
+
+## Progress
+What has actually been done: files created or changed, commands run, results observed.
+
+## Key decisions
+Choices made and the reason for each.
+
+## Next steps
+What remains, in the order it should happen.
+
+## Critical context
+Facts the agent would get wrong from memory: exact names, paths, ids, versions, error text.
+
+Rules:
+- Preserve exact identifiers, paths and error messages; never paraphrase them.
+- Record failures and dead ends — they stop the work being repeated.
+- Omit pleasantries, reasoning that led nowhere, and anything already superseded.
+- Write it for the agent that continues the work, not for a reader of the chat.`;
+
+/** Cheap and deliberately rough; the provider's own count corrects it (§5.11). */
+export function estimateTokens(messages: readonly ModelMessage[]): number {
+  let characters = 0;
+  for (const message of messages) {
+    characters += typeof message.content === "string"
+      ? message.content.length
+      : JSON.stringify(message.content).length;
+  }
+  return Math.ceil(characters / 4);
+}
+
+const TOOL_OUTPUT_LIMIT = 2_000;
+
+function renderPart(part: unknown): string {
+  if (typeof part === "string") return part;
+  const record = part as Record<string, unknown>;
+  switch (record.type) {
+    case "text":
+      return String(record.text ?? "");
+    case "reasoning":
+      return "";
+    case "tool-call":
+      return `[calls ${String(record.toolName)} with ${JSON.stringify(record.input)}]`;
+    case "tool-result": {
+      const output = JSON.stringify(record.output ?? "");
+      return `[result of ${String(record.toolName)}: ${truncate(output, TOOL_OUTPUT_LIMIT)}]`;
+    }
+    case "image":
+    case "file":
+      // Attachments are dropped rather than described: re-sending megabytes of
+      // base64 to *save* context would defeat the exercise.
+      return "[attachment omitted]";
+    default:
+      return "";
+  }
+}
+
+function truncate(value: string, limit: number): string {
+  return value.length <= limit ? value : `${value.slice(0, limit)}… (truncated)`;
+}
+
+/**
+ * The transcript goes to the summarizer as plain text, not as a message array.
+ *
+ * Replaying tool calls and results as real messages would require declaring the
+ * tools again, and some providers reject a tool result whose declaration is
+ * missing. Text works everywhere and costs less.
+ */
+export function renderTranscript(messages: readonly ModelMessage[]): string {
+  const lines: string[] = [];
+  for (const message of messages) {
+    const body = Array.isArray(message.content)
+      ? message.content.map(renderPart).filter((part) => part !== "").join("\n")
+      : String(message.content);
+    if (body.trim() === "") continue;
+    lines.push(`### ${message.role}\n${body}`);
+  }
+  return lines.join("\n\n");
+}
+
+/**
+ * Where to cut so the tail stays intact.
+ *
+ * Turns start at user messages, so cutting there keeps every assistant message
+ * with the tool results that answer it. An orphaned tool result is not a worse
+ * summary — it is a 400 from the provider.
+ */
+export function findCut(messages: readonly ModelMessage[], keepLastTurns: number): number {
+  const starts: number[] = [];
+  for (let index = 0; index < messages.length; index += 1) {
+    if (messages[index]?.role === "user") starts.push(index);
+  }
+
+  let cut = starts.length <= keepLastTurns ? 0 : (starts[starts.length - keepLastTurns] ?? 0);
+  // Defensive: never begin the kept tail with a result whose call was dropped.
+  while (cut < messages.length && messages[cut]?.role === "tool") cut += 1;
+  return cut;
+}
+
+export function createCompactor(options: CompactorOptions): Compactor {
+  const policy = { ...defaultCompactionPolicy, ...options.policy };
+  const template = options.template ?? COMPACTION_TEMPLATE;
+
+  return {
+    async maybeCompact(input: CompactionInput): Promise<CompactionResult | null> {
+      if (options.contextLimit === undefined) return null;
+
+      const threshold = options.contextLimit - policy.reserveOutputTokens - policy.bufferTokens;
+      // The provider's count measured a prefix of what we are about to send, so
+      // it is a floor; the estimate covers everything added since.
+      const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
+      if (threshold <= 0 || tokensBefore <= threshold) return null;
+
+      const cut = findCut(input.messages, policy.keepLastTurns);
+      if (cut === 0) return null;
+
+      const dropped = input.messages.slice(0, cut);
+      const kept = input.messages.slice(cut);
+
+      // Same boundary cast as the loop: the SDK's option types are keyed on the
+      // shape of the call, so one cast here keeps the rest of the file plain.
+      const callOptions = {
+        model: options.model,
+        system: template,
+        prompt: `Here is the transcript to compact:\n\n${renderTranscript(dropped)}`,
+        ...options.settings,
+        maxOutputTokens: policy.summaryMaxTokens,
+        ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
+      } as Parameters<typeof generateText>[0];
+
+      const generated = await generateText(callOptions);
+
+      const summary = generated.text.trim();
+      if (summary === "") return null;
+
+      const compacted = applyCompaction(input.messages, {
+        summary,
+        keptMessages: kept.length,
+      });
+      return {
+        summary,
+        keptMessages: kept.length,
+        droppedMessages: dropped.length,
+        tokensBefore,
+        tokensAfter: estimateTokens(compacted),
+        usage: addUsage({}, {
+          ...(generated.usage.inputTokens === undefined
+            ? {}
+            : { inputTokens: generated.usage.inputTokens }),
+          ...(generated.usage.outputTokens === undefined
+            ? {}
+            : { outputTokens: generated.usage.outputTokens }),
+          ...(generated.usage.totalTokens === undefined
+            ? {}
+            : { totalTokens: generated.usage.totalTokens }),
+        }),
+      };
+    },
+  };
+}

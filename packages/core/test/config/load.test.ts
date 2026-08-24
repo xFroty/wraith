@@ -37,6 +37,28 @@ describe("loadConfig precedence", () => {
     expect(configFiles).toEqual([]);
   });
 
+  test("compaction and the capability catalog are on by default", () => {
+    const { config } = load();
+    expect(config.session.store).toBe("file");
+    expect(config.compaction).toEqual({
+      enabled: true,
+      keepLastTurns: 2,
+      bufferTokens: 20_000,
+      summaryMaxTokens: 4_096,
+    });
+    expect(config.capabilities).toEqual({ source: "models.dev", ttlHours: 24 });
+  });
+
+  test("a closed network can switch the catalog off and keep everything else", () => {
+    const { config } = load({
+      overrides: { capabilities: { source: "off" }, compaction: { model: "cheap" } },
+    });
+    expect(config.capabilities.source).toBe("off");
+    expect(config.capabilities.ttlHours).toBe(24);
+    expect(config.compaction.model).toBe("cheap");
+    expect(config.compaction.enabled).toBe(true);
+  });
+
   test("ships one provider and no models — slugs are never hardcoded", () => {
     const { config } = load();
     expect(Object.keys(config.providers)).toEqual(["openrouter"]);

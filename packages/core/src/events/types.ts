@@ -40,6 +40,17 @@ export type AgentEvent = EventBase &
   (
     | { type: "run-start"; sessionId: string; model: string; provider: string }
     | { type: "step-start"; step: number }
+    /**
+     * History was summarized mid-run. Without this a front end sees half the
+     * conversation vanish and cannot tell it apart from a failure.
+     */
+    | {
+        type: "compaction";
+        summary: string;
+        droppedMessages: number;
+        tokensBefore: number;
+        tokensAfter: number;
+      }
     | { type: "text-delta"; text: string }
     | { type: "reasoning-delta"; text: string }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }

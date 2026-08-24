@@ -8,8 +8,11 @@ import {
   stubToolRunner,
 } from "@wraith-ai/testing";
 import { createAgent } from "../../src/agent/agent";
+import type { Compactor } from "../../src/agent/compact";
 import { run } from "../../src/agent/loop";
+import { userMessage } from "../../src/agent/messages";
 import { isStepCount } from "../../src/agent/stop";
+import { applyRecords } from "../../src/session/format";
 import { createSession } from "../../src/session/session";
 
 /**
@@ -246,6 +249,120 @@ describe("stopping", () => {
     const { types, result } = await collect(run(agent, { session: session(), prompt: "go" }));
     expect(result.reason).toBe("max-steps");
     expect(types.filter((type) => type === "step-start")).toHaveLength(1);
+  });
+});
+
+describe("session records", () => {
+  test("everything the run added, in order, ready for a store", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools("contents") },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "read a.txt" }));
+
+    expect(result.records.map((record) => record.type)).toEqual([
+      "message", // the user prompt
+      "usage",
+      "message", // the assistant turn that called the tool
+      "message", // the tool results
+      "usage",
+      "message", // the closing answer
+    ]);
+  });
+
+  test("replaying the records reproduces the run's history exactly", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const start = session();
+    const { result } = await collect(run(agent, { session: start, prompt: "go" }));
+
+    expect(applyRecords(start, result.records, 1).messages).toEqual(result.messages);
+  });
+
+  test("usage records add up to the run's total", async () => {
+    const { agent } = agentWith([
+      { text: "hi", inputTokens: 10, outputTokens: 4 },
+    ]);
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const usageRecords = result.records.filter((record) => record.type === "usage");
+
+    expect(applyRecords(session(), usageRecords, 1).usage).toEqual(result.usage);
+  });
+});
+
+describe("compaction", () => {
+  /** A compactor with a fixed opinion: the loop's wiring is what is under test. */
+  const fakeCompactor = (times = 1): Compactor => {
+    let remaining = times;
+    return {
+      async maybeCompact({ messages }) {
+        if (remaining <= 0) return null;
+        remaining -= 1;
+        return {
+          summary: `we were reading files (${messages.length} messages)`,
+          keptMessages: 1,
+          droppedMessages: messages.length - 1,
+          tokensBefore: 900,
+          tokensAfter: 40,
+          usage: { inputTokens: 30, outputTokens: 10 },
+        };
+      },
+    };
+  };
+
+  test("announces itself and shrinks the history before the model is called", async () => {
+    const { agent, scripted } = agentWith([{ text: "carrying on" }], {
+      compactor: fakeCompactor(),
+    });
+
+    const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
+    const { types, events, result } = await collect(run(agent, { session: seeded, prompt: "next" }));
+
+    expect(types).toEqual([
+      "run-start",
+      "step-start",
+      "compaction",
+      "text-delta",
+      "step-finish",
+      "run-finish",
+    ]);
+    expect(eventsOfType(events, "compaction")[0]?.droppedMessages).toBe(1);
+    expect(JSON.stringify(scripted.calls[0])).toContain("we were reading files");
+    expect(JSON.stringify(scripted.calls[0])).not.toContain("old talk");
+    expect(JSON.stringify(result.messages[0])).toContain("compacted away");
+    // summary + the prompt that survived + the assistant's reply
+    expect(result.messages).toHaveLength(3);
+  });
+
+  test("writes a compaction record and bills the summary to the session", async () => {
+    const { agent } = agentWith([{ text: "ok", inputTokens: 5, outputTokens: 1 }], {
+      compactor: fakeCompactor(),
+    });
+
+    const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
+    const { result } = await collect(run(agent, { session: seeded, prompt: "next" }));
+
+    const compaction = result.records.find((record) => record.type === "compaction");
+    expect(compaction).toMatchObject({ keptMessages: 1, droppedMessages: 1 });
+    expect(result.usage.inputTokens).toBe(35);
+    expect(applyRecords(seeded, result.records, 1).messages).toEqual(result.messages);
+  });
+
+  test("no compactor means no compaction events at all", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const { types } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    expect(types).not.toContain("compaction");
   });
 });
 

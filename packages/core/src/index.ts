@@ -34,7 +34,12 @@ export {
   type LogLevel,
 } from "./logger";
 
-export { resolveAppPaths, type AppPaths, type PathEnvironment } from "./config/paths";
+export {
+  projectSlug,
+  resolveAppPaths,
+  type AppPaths,
+  type PathEnvironment,
+} from "./config/paths";
 
 export {
   configSchema,
@@ -77,6 +82,18 @@ export {
 } from "./providers/capabilities";
 
 export {
+  DEFAULT_TTL_MS,
+  MODELS_DEV_ENDPOINT,
+  createModelsDevCapabilities,
+  parseCapabilityIndex,
+  type CapabilityCache,
+  type CapabilityIndex,
+  type ModelsDevCapabilities,
+  type ModelsDevOptions,
+  type RefreshOutcome,
+} from "./providers/models-dev";
+
+export {
   findRejectedParameter,
   mapProviderError,
   type ProviderErrorContext,
@@ -93,6 +110,21 @@ export {
 export { createAgent, agentForModel, type Agent, type AgentOptions } from "./agent/agent";
 
 export { run, type RunDeps, type RunInput, type RunResult } from "./agent/loop";
+
+export {
+  COMPACTION_TEMPLATE,
+  applyCompaction,
+  createCompactor,
+  defaultCompactionPolicy,
+  estimateTokens,
+  findCut,
+  renderTranscript,
+  type CompactionInput,
+  type CompactionPolicy,
+  type CompactionResult,
+  type Compactor,
+  type CompactorOptions,
+} from "./agent/compact";
 
 export { toolResultMessage, userMessage, withUserPrompt } from "./agent/messages";
 
@@ -173,9 +205,32 @@ export {
 export type { SessionStore } from "./session/store";
 
 export {
+  SESSION_FORMAT_VERSION,
+  advanceStats,
+  applyRecords,
+  decodeLog,
+  encodeRecord,
+  migrate,
+  migrations,
+  project,
+  statsOf,
+  summaryMessage,
+  type LogStats,
+  type Migration,
+  type SessionRecord,
+  type SessionRecordInput,
+  type SessionRecordType,
+} from "./session/format";
+
+export {
   createMemorySessionStore,
   type MemorySessionStoreOptions,
 } from "./session/memory-store";
+
+export {
+  createFileSessionStore,
+  type FileSessionStoreOptions,
+} from "./session/file-store";
 
 export {
   settingsFromProfile,

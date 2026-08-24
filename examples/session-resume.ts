@@ -1,0 +1,151 @@
+/**
+ * A session that survives the process, and history that survives the context
+ * window.
+ *
+ * This file is compiled by `tsc --noEmit` together with the rest of the repo,
+ * so it cannot drift away from the API without the build saying so.
+ *
+ * Run it with:  bun run examples/session-resume.ts "what changed in src?" [session-id]
+ */
+
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  agentForModel,
+  applyRecords,
+  builtinToolSource,
+  createCompactor,
+  createFileSessionStore,
+  createModelsDevCapabilities,
+  createPermissionPolicy,
+  createProviderRegistry,
+  createToolRegistry,
+  loadConfig,
+  run,
+  type AgentEvent,
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type CapabilityCache,
+  type Session,
+  type SessionStore,
+} from "@wraith-ai/core";
+
+async function approve(request: ApprovalRequest): Promise<ApprovalDecision> {
+  return request.danger === "safe" ? "approved" : "denied";
+}
+
+/**
+ * The core knows how to fetch and project the capability catalog but owns no
+ * filesystem, so the host supplies the cache.
+ */
+function fileCache(path: string): CapabilityCache {
+  return {
+    async read() {
+      try {
+        return await readFile(path, "utf8");
+      } catch {
+        return null;
+      }
+    },
+    async write(text) {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, text, "utf8");
+    },
+  };
+}
+
+/** An existing session, or a fresh one — the caller should not have to care. */
+async function openSession(store: SessionStore, id: string | undefined): Promise<Session> {
+  if (id !== undefined) {
+    const found = await store.get(id);
+    if (found !== null) return found;
+  }
+  return store.create({ meta: { cwd: process.cwd() } });
+}
+
+export async function ask(prompt: string, sessionId?: string): Promise<string> {
+  const cwd = process.cwd();
+  const { config, paths } = loadConfig({ cwd });
+
+  const providers = createProviderRegistry(config, (name) => process.env[name]);
+  const model = await providers.resolve(config.defaultModel);
+
+  // Reads the cache only: starting up must never wait on the network. Refresh
+  // it from a command of your own, or when `capabilities.isStale()`.
+  const capabilities = createModelsDevCapabilities({
+    cache: fileCache(join(paths.cacheDir, "models-dev.json")),
+    providers: Object.keys(config.providers),
+  });
+  await capabilities.load();
+
+  const contextLimit = capabilities.lookup(model.providerName, model.modelId)?.contextLimit;
+
+  const tools = await createToolRegistry({
+    sources: [builtinToolSource()],
+    cwd,
+    policy: createPermissionPolicy(config.permissions, { cwd }),
+    approval: approve,
+    deny: config.tools.deny,
+  });
+
+  const agent = agentForModel(model, {
+    tools,
+    maxSteps: config.limits.maxSteps,
+    // No context limit means no compaction: missing catalog data must never
+    // stop a run, it only stops us from knowing when to compact.
+    ...(config.compaction.enabled && contextLimit !== undefined
+      ? {
+          compactor: createCompactor({
+            model: model.model,
+            contextLimit,
+            policy: {
+              keepLastTurns: config.compaction.keepLastTurns,
+              bufferTokens: config.compaction.bufferTokens,
+              summaryMaxTokens: config.compaction.summaryMaxTokens,
+            },
+          }),
+        }
+      : {}),
+  });
+
+  const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
+  const session = await openSession(store, sessionId);
+
+  const stream = run(agent, { session, prompt });
+
+  // `for await` would throw away the return value, and with it the records.
+  let next = await stream.next();
+  while (!next.done) {
+    const event: AgentEvent = next.value;
+    if (event.type === "text-delta") process.stdout.write(event.text);
+    if (event.type === "compaction") {
+      process.stdout.write(
+        `\n[compacted ${String(event.droppedMessages)} messages: ` +
+          `${String(event.tokensBefore)} → ${String(event.tokensAfter)} tokens]\n`,
+      );
+    }
+    next = await stream.next();
+  }
+
+  // The run produced records; the store appends them and the in-memory session
+  // moves forward the same way a reload would project it.
+  const result = next.value;
+  await store.append(session.id, result.records);
+  const updated = applyRecords(session, result.records);
+
+  await tools.close();
+  process.stdout.write(
+    `\n\nsession ${updated.id} — ${String(updated.messages.length)} messages, ` +
+      `${String(updated.usage.totalTokens ?? 0)} tokens\n`,
+  );
+  return updated.id;
+}
+
+if (import.meta.main) {
+  const [prompt, sessionId] = process.argv.slice(2);
+  if (prompt === undefined) {
+    process.stdout.write('Usage: bun run examples/session-resume.ts "<prompt>" [session-id]\n');
+  } else {
+    await ask(prompt, sessionId);
+  }
+}

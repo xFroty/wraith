@@ -40,6 +40,38 @@ export interface AppPaths {
   /** Sessions, caches — data rather than configuration. */
   dataDir: string;
   sessionsDir: string;
+  /** Sessions of *this* project, so listing one repository never shows another. */
+  projectSessionsDir: string;
+  cacheDir: string;
+}
+
+const MAX_SLUG_LENGTH = 120;
+
+/** FNV-1a. Eight hex characters is plenty to separate two truncated paths. */
+function shortHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/**
+ * A directory name that says which project it belongs to.
+ *
+ * Every character a path separator could be becomes a dash, so
+ * `H:\Projekty\AI-agent` reads as `H--Projekty-AI-agent` — recognisable at a
+ * glance, which matters when someone goes looking for a session by hand. Long
+ * paths are truncated and closed with a hash of the original: nested projects
+ * on Windows would otherwise walk into the path length limit.
+ */
+export function projectSlug(cwd: string): string {
+  // One dash per replaced character, not per run: collapsing them would make
+  // `H:\proj` and `H:proj` share a directory.
+  const flattened = cwd.replace(/[^A-Za-z0-9._-]/g, "-");
+  if (flattened.length <= MAX_SLUG_LENGTH) return flattened;
+  return `${flattened.slice(0, MAX_SLUG_LENGTH - 9)}-${shortHash(cwd)}`;
 }
 
 export function resolveAppPaths(environment: PathEnvironment): AppPaths {
@@ -80,5 +112,7 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
 
     dataDir,
     sessionsDir: path.join(dataDir, "sessions"),
+    projectSessionsDir: path.join(dataDir, "sessions", projectSlug(environment.cwd)),
+    cacheDir: path.join(dataDir, "cache"),
   };
 }

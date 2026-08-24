@@ -102,6 +102,23 @@ export const configSchema = z.object({
       dir: z.string().optional(),
     })
     .prefault({}),
+  compaction: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** Profile used to write the summary. Defaults to the model doing the work. */
+      model: z.string().optional(),
+      keepLastTurns: z.number().int().min(0).max(50).default(2),
+      bufferTokens: z.number().int().min(0).default(20_000),
+      summaryMaxTokens: z.number().int().positive().default(4_096),
+    })
+    .prefault({}),
+  capabilities: z
+    .object({
+      /** "off" for networks that do not let a CLI call out. */
+      source: z.enum(["models.dev", "off"]).default("models.dev"),
+      ttlHours: z.number().positive().default(24),
+    })
+    .prefault({}),
   logLevel: logLevelSchema.default("info"),
 });
 

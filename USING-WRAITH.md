@@ -4,8 +4,8 @@ A single file you can drop next to `CLAUDE.md` in a project that depends on
 `@wraith-ai/core`. It is written for an agent that has to produce working code on
 the first try, so every snippet is complete and every rule is stated outright.
 
-Sections 3, 5 and 6 (the seams, the anti-patterns and the source map) arrive with
-the milestones that make them true. What is here is true today.
+Sections 5 and 6 (the anti-patterns and the source map) arrive with the
+milestones that make them true. What is here is true today.
 
 ---
 
@@ -30,7 +30,7 @@ a library. It has no opinion about your terminal, your server or your UI.
 - memory, RAG or embeddings
 - workflows, graphs or state machines
 - evaluations, tracing or observability
-- an MCP client (planned), sub-agents (planned), session files on disk (planned)
+- an MCP client (planned), sub-agents (planned)
 
 If you need one of those, build it above the core. The core will not grow it for
 you.
@@ -121,6 +121,80 @@ A complete, compiled version of both lives in `examples/custom-tool.ts`.
 
 ---
 
+## 3. Sessions that outlive the process
+
+A session is a conversation plus what it cost. On disk it is an **append-only
+log** of records, and the `Session` object you hold is a projection of that log —
+so writing never rewrites megabytes, and a crash costs one line rather than a
+history.
+
+`run()` never touches storage. It hands back `result.records`: everything the
+run added, in order. You append them and move your own copy forward with the
+same rule the store replays on load.
+
+```ts
+import {
+  applyRecords,
+  createFileSessionStore,
+  loadConfig,
+  run,
+  type Session,
+  type SessionStore,
+} from "@wraith-ai/core";
+
+const { config, paths } = loadConfig();
+const store = createFileSessionStore({
+  dir: config.session.dir ?? paths.projectSessionsDir, // one directory per project
+});
+
+// Resume by id, or start fresh. `get` returns null for an unknown id.
+async function open(id?: string): Promise<Session> {
+  const found = id === undefined ? null : await store.get(id);
+  return found ?? store.create({ meta: { cwd: process.cwd() } });
+}
+
+const session = await open(process.argv[3]);
+const stream = run(agent, { session, prompt: "carry on" });
+
+let next = await stream.next();
+while (!next.done) next = await stream.next();
+
+await store.append(session.id, next.value.records);
+const updated = applyRecords(session, next.value.records);
+```
+
+`createMemorySessionStore()` implements the same port for a server that keeps
+history in its own database. Both pass the same contract suite, so swapping one
+for the other changes nothing above.
+
+**Compaction** is what keeps a long session inside the context window: a model
+writes a structured summary of the older turns and the recent turns stay
+verbatim. It is off unless you pass a compactor, and it needs to know how large
+the window is:
+
+```ts
+import { agentForModel, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
+
+const capabilities = createModelsDevCapabilities({ cache, providers: ["openrouter"] });
+await capabilities.load();               // reads the cache; never calls out
+const contextLimit = capabilities.lookup(model.providerName, model.modelId)?.contextLimit;
+
+const agent = agentForModel(model, {
+  tools,
+  ...(contextLimit === undefined
+    ? {}                                  // unknown window: no compaction, run anyway
+    : { compactor: createCompactor({ model: model.model, contextLimit }) }),
+});
+```
+
+When it fires, the run emits a `compaction` event and the log gains a
+`compaction` record. A resumed session replays that record and sees exactly the
+history the live run saw.
+
+A complete, compiled version lives in `examples/session-resume.ts`.
+
+---
+
 ## 4. Rules and traps
 
 Numbered because they are rules, not advice. Each one is something the types
@@ -173,3 +247,25 @@ will not tell you.
     rules against the name the model sees.
 16. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
     purpose: a search with different semantics would be worse than a clear error.
+17. **Persist `result.records`, not `result.messages`.** The messages are the
+    model's current view — after compaction, most of them are gone. The records
+    are what happened. Appending them keeps the full history and lets a reload
+    reproduce the view.
+18. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
+    no method that stores a whole session, on purpose: two write paths that must
+    agree eventually stop agreeing.
+19. **A compactor never returns messages, only a decision.** `CompactionResult`
+    says how many trailing messages survive and what the summary is; the loop
+    rebuilds the history with `applyCompaction`, the same rule a reload uses. A
+    custom compactor that returned its own array could make a resumed session
+    behave differently from the live one.
+20. **Never cut history between a tool call and its result.** A dangling
+    `tool-result` is a 400 from the provider, not a worse answer. Cut at user
+    turns — `findCut()` does, and so must anything you write in its place.
+21. **An unknown context window means no compaction, not a guessed one.**
+    Capability data may improve behaviour; it must never gate a run. A model
+    released yesterday has to work.
+22. **Capabilities load from cache; refreshing is a separate call.** `load()`
+    never touches the network so a cold start cannot hang on it. Call
+    `refresh()` from a command, on a schedule, or when `isStale()` — and treat
+    `"unavailable"` as normal.

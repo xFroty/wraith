@@ -1,0 +1,269 @@
+import { describe, expect, test } from "bun:test";
+import { userMessage } from "../../src/agent/messages";
+import { isAgentError } from "../../src/errors";
+import {
+  SESSION_FORMAT_VERSION,
+  type SessionRecord,
+  type SessionRecordInput,
+  advanceStats,
+  applyRecords,
+  decodeLog,
+  emptyStats,
+  encodeRecord,
+  initialRecords,
+  migrate,
+  planAppend,
+  project,
+  statsOf,
+} from "../../src/session/format";
+import { createSession } from "../../src/session/session";
+
+/**
+ * L1 — the log format. The projection is what a resumed session feeds the
+ * model, so a mistake here is a mistake the model acts on.
+ */
+
+function log(...inputs: SessionRecordInput[]): SessionRecord[] {
+  const session = createSession("s1", {}, 1_000);
+  return planAppend([...initialRecords(session), ...inputs], 0, 1_000, emptyStats).records;
+}
+
+describe("project", () => {
+  test("rebuilds a session from its log", () => {
+    const records = log(
+      { type: "message", message: userMessage("one") },
+      { type: "usage", usage: { inputTokens: 10 } },
+      { type: "meta", meta: { model: "x" } },
+    );
+
+    const session = project(records);
+    expect(session.id).toBe("s1");
+    expect(session.messages).toHaveLength(1);
+    expect(session.usage).toEqual({ inputTokens: 10 });
+    expect(session.meta).toEqual({ model: "x" });
+  });
+
+  test("applies compaction: summary first, kept tail after", () => {
+    const records = log(
+      { type: "message", message: userMessage("old") },
+      { type: "message", message: userMessage("older") },
+      { type: "message", message: userMessage("recent") },
+      {
+        type: "compaction",
+        summary: "the story so far",
+        keptMessages: 1,
+        droppedMessages: 2,
+        tokensBefore: 90,
+        tokensAfter: 12,
+      },
+    );
+
+    const session = project(records);
+    expect(session.messages).toHaveLength(2);
+    expect(JSON.stringify(session.messages[0])).toContain("the story so far");
+    expect(JSON.stringify(session.messages[0])).toContain("compacted away");
+    expect(JSON.stringify(session.messages[1])).toContain("recent");
+  });
+
+  test("compacting twice keeps only the latest summary", () => {
+    const records = log(
+      { type: "message", message: userMessage("a") },
+      {
+        type: "compaction",
+        summary: "first",
+        keptMessages: 0,
+        droppedMessages: 1,
+        tokensBefore: 10,
+        tokensAfter: 2,
+      },
+      { type: "message", message: userMessage("b") },
+      {
+        type: "compaction",
+        summary: "second",
+        keptMessages: 0,
+        droppedMessages: 2,
+        tokensBefore: 10,
+        tokensAfter: 2,
+      },
+    );
+
+    const session = project(records);
+    expect(session.messages).toHaveLength(1);
+    expect(JSON.stringify(session.messages[0])).toContain("second");
+  });
+
+  test("refuses a log that does not start with a header", () => {
+    const orphan: SessionRecord[] = [{ seq: 0, ts: 1, type: "usage", usage: {} }];
+    expect(() => project(orphan)).toThrow(/header/);
+  });
+
+  test("refuses a log from a newer format version", () => {
+    const records = log();
+    const head = records[0];
+    if (head?.type !== "header") throw new Error("expected a header");
+    head.formatVersion = SESSION_FORMAT_VERSION + 1;
+
+    const failure = (() => {
+      try {
+        project(records);
+        return null;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(isAgentError(failure) && failure.code).toBe("session/unsupported-version");
+  });
+});
+
+describe("applyRecords", () => {
+  test("matches what the store would project", () => {
+    const inputs: SessionRecordInput[] = [
+      { type: "message", message: userMessage("one") },
+      { type: "usage", usage: { inputTokens: 4 } },
+      {
+        type: "compaction",
+        summary: "brief",
+        keptMessages: 1,
+        droppedMessages: 0,
+        tokensBefore: 8,
+        tokensAfter: 2,
+      },
+    ];
+
+    const fromLog = project(log(...inputs));
+    const fromSession = applyRecords(createSession("s1", {}, 1_000), inputs, 2_000);
+
+    expect(fromSession.messages).toEqual(fromLog.messages);
+    expect(fromSession.usage).toEqual(fromLog.usage);
+  });
+
+  test("leaves updatedAt alone when there is nothing to apply", () => {
+    const session = createSession("s1", {}, 1_000);
+    expect(applyRecords(session, [], 9_999).updatedAt).toBe(session.updatedAt);
+  });
+});
+
+describe("checkpoints", () => {
+  test("close every append and carry running totals", () => {
+    const plan = planAppend(
+      [
+        { type: "message", message: userMessage("one") },
+        { type: "usage", usage: { totalTokens: 7 } },
+      ],
+      5,
+      2_000,
+      { messages: 3, usage: { totalTokens: 1 } },
+    );
+
+    const last = plan.records[plan.records.length - 1];
+    expect(last?.type === "checkpoint" && last.messages).toBe(4);
+    expect(last?.type === "checkpoint" && last.usage).toEqual({ totalTokens: 8 });
+    expect(plan.records.map((record) => record.seq)).toEqual([5, 6, 7]);
+  });
+
+  test("running totals agree with a full replay", () => {
+    const records = log(
+      { type: "message", message: userMessage("one") },
+      { type: "message", message: userMessage("two") },
+      {
+        type: "compaction",
+        summary: "s",
+        keptMessages: 1,
+        droppedMessages: 1,
+        tokensBefore: 10,
+        tokensAfter: 3,
+      },
+    );
+
+    expect(statsOf(records).messages).toBe(project(records).messages.length);
+  });
+
+  test("advanceStats treats compaction as an absolute count, not a delta", () => {
+    const stats = advanceStats(
+      { messages: 40, usage: {} },
+      [
+        {
+          type: "compaction",
+          summary: "s",
+          keptMessages: 2,
+          droppedMessages: 38,
+          tokensBefore: 1,
+          tokensAfter: 1,
+        },
+      ],
+    );
+    expect(stats.messages).toBe(3);
+  });
+});
+
+describe("decodeLog", () => {
+  test("drops a half-written last line and says so", () => {
+    const records = log({ type: "message", message: userMessage("one") });
+    const text = `${records.map(encodeRecord).join("\n")}\n{"seq":9,"ts":1,"typ`;
+
+    const decoded = decodeLog(text);
+    expect(decoded.droppedTrailingLine).toBe(true);
+    expect(decoded.records).toHaveLength(records.length);
+  });
+
+  test("treats damage anywhere else as corruption", () => {
+    const records = log({ type: "message", message: userMessage("one") });
+    const text = `${encodeRecord(records[0] as SessionRecord)}\nnot json\n${encodeRecord(records[1] as SessionRecord)}\n`;
+
+    const failure = (() => {
+      try {
+        decodeLog(text);
+        return null;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(isAgentError(failure) && failure.code).toBe("session/corrupt");
+  });
+
+  test("rejects records with an unknown type", () => {
+    const failure = (() => {
+      try {
+        decodeLog('{"seq":0,"ts":1,"type":"telepathy"}\n');
+        return null;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(isAgentError(failure) && failure.code).toBe("session/corrupt");
+  });
+
+  test("survives a round trip through JSON", () => {
+    const records = log({ type: "message", message: userMessage("zażółć gęślą jaźń 🧪") });
+    const decoded = decodeLog(`${records.map(encodeRecord).join("\n")}\n`);
+    expect(project(decoded.records).messages).toEqual(project(records).messages);
+  });
+});
+
+describe("migrate", () => {
+  test("runs the step for the version it finds", () => {
+    const records = log();
+    const migrated = migrate(records, 0, {
+      0: (input) => [...input, { seq: 99, ts: 1, type: "meta", meta: { migrated: true } }],
+    });
+
+    expect(project(migrated).meta).toEqual({ migrated: true });
+  });
+
+  test("refuses a version it has no step for", () => {
+    const failure = (() => {
+      try {
+        migrate(log(), 0, {});
+        return null;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(isAgentError(failure) && failure.code).toBe("session/unsupported-version");
+  });
+
+  test("is a no-op at the current version", () => {
+    const records = log();
+    expect(migrate(records, SESSION_FORMAT_VERSION, {})).toBe(records);
+  });
+});

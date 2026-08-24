@@ -6,8 +6,10 @@
 
 export {
   scriptedModel,
+  scriptedSummary,
   type ScriptedModel,
   type ScriptedStep,
+  type ScriptedSummaryOptions,
   type ScriptedToolCall,
 } from "./mock-model";
 

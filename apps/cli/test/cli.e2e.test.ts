@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 /**
  * L5 — the CLI is exercised as a real process, the way a user runs it.
@@ -110,5 +112,50 @@ describe("agent CLI", () => {
     const { stderr, code } = await runAgent(["config", "nope"]);
     expect(stderr).toContain("Unknown subcommand");
     expect(code).toBe(2);
+  });
+
+  describe("sessions", () => {
+    // A throwaway workspace gets its own session directory, so these never
+    // depend on what the developer running the suite happens to have stored.
+    const emptyProject = mkdtempSync(join(tmpdir(), "wraith-cli-e2e-"));
+
+    afterAll(() => rmSync(emptyProject, { recursive: true, force: true }));
+
+    test("lists nothing and says where it looked", async () => {
+      const { stdout, code } = await runAgent(["sessions", "--cwd", emptyProject]);
+      expect(code).toBe(0);
+      expect(stdout).toContain("No sessions yet");
+      expect(stdout).toContain("Looked in:");
+    });
+
+    test("show without an id explains how to call it", async () => {
+      const { stdout, code } = await runAgent(["sessions", "show", "--cwd", emptyProject]);
+      expect(code).toBe(0);
+      expect(stdout).toContain("sessions show <id>");
+    });
+
+    test("show of an unknown id says so instead of failing", async () => {
+      const { stdout, code } = await runAgent([
+        "sessions",
+        "show",
+        "does-not-exist",
+        "--cwd",
+        emptyProject,
+      ]);
+      expect(code).toBe(0);
+      expect(stdout).toContain('No session with id "does-not-exist"');
+    });
+
+    test("an unknown subcommand exits with the usage error code", async () => {
+      const { stderr, code } = await runAgent(["sessions", "nope"]);
+      expect(stderr).toContain("Unknown subcommand: sessions");
+      expect(code).toBe(2);
+    });
+
+    test("help mentions the session commands", async () => {
+      const { stdout } = await runAgent(["--help"]);
+      expect(stdout).toContain("sessions show <id>");
+      expect(stdout).toContain("models refresh");
+    });
   });
 });

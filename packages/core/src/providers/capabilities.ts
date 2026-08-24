@@ -6,10 +6,10 @@
  * yesterday must stay usable, so capability data may improve error messages
  * but must never become a gate.
  *
- * The real implementation arrives with its first consumer: context-window
- * limits are needed by compaction (M4), and the effort vocabulary by the TUI
- * model picker (M7). Both read through this interface, so swapping the
- * permissive default for a models.dev-backed cache changes nothing above.
+ * `models-dev.ts` implements it against models.dev — compaction needs the
+ * context window, the TUI model picker (M7) needs the effort vocabulary — and
+ * everything above reads through this interface, so which source is in use
+ * changes nothing for callers.
  */
 
 export interface ModelInfo {
