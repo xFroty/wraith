@@ -169,8 +169,9 @@ for the other changes nothing above.
 
 **Compaction** is what keeps a long session inside the context window: a model
 writes a structured summary of the older turns and the recent turns stay
-verbatim. It is off unless you pass a compactor, and it needs to know how large
-the window is:
+verbatim. It is off unless you pass a compactor, and `createCompactor` requires
+a `contextLimit` — a compactor that cannot know when to fire would be built,
+wired, and silently idle, so the decision to run without one is yours to write:
 
 ```ts
 import { agentForModel, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
@@ -232,7 +233,9 @@ will not tell you.
     the UI layer. The model reads the JSON perfectly well.
 12. **An "ask" verdict with no `approval` handler is a refusal.** A head-less host
     that wants tools to run must either supply a handler or configure a policy
-    that allows them (`mode: "auto"`, or explicit rules).
+    that allows them (`mode: "yolo"`, or explicit rules). The mode is called
+    `yolo` and not `auto` on purpose: it skips every check. "Auto mode" in other
+    agents means a model vets the call, which is an `ApprovalHandler`, not a mode.
 13. **The strictest matching rule wins, not the first.** Every rule is consulted
     and `deny` beats `ask` beats `allow`, so a deny rule cannot be given a
     narrower allow as an exception. Write the exception as a tighter deny.
@@ -263,8 +266,9 @@ will not tell you.
     `tool-result` is a 400 from the provider, not a worse answer. Cut at user
     turns — `findCut()` does, and so must anything you write in its place.
 21. **An unknown context window means no compaction, not a guessed one.**
-    Capability data may improve behaviour; it must never gate a run. A model
-    released yesterday has to work.
+    `createCompactor` requires `contextLimit`, so this is a branch you write
+    rather than a null you receive. Capability data may improve behaviour; it
+    must never gate a run — a model released yesterday has to work.
 22. **Capabilities load from cache; refreshing is a separate call.** `load()`
     never touches the network so a cold start cannot hang on it. Call
     `refresh()` from a command, on a schedule, or when `isStale()` — and treat
@@ -291,3 +295,49 @@ will not tell you.
     `openai-compatible` provider they are opt-in via
     `cache: { dialect: "openai" }`, because vLLM answers an unrecognised body
     field with a 400. Local engines cache prefixes on their own anyway.
+
+---
+
+## 5. Antipatterns
+
+Each of these compiles, runs, and is wrong.
+
+**Building an agent with no capabilities and expecting compaction.**
+
+```ts
+const providers = createProviderRegistry(config, (n) => process.env[n]);
+// no `capabilities` → every lookup answers null → no contextLimit → no compactor
+```
+
+Without an injected `ModelCapabilities` the registry uses the permissive default,
+which knows nothing about every model. Nothing fetches, nothing errors, and the
+agent runs happily until a long session exceeds the window and the provider
+rejects the request. Wire `createModelsDevCapabilities`, or decide in your own
+code that this host has no compaction and write that decision down.
+
+**Reaching for `refresh()` when you meant `load()`.**
+
+```ts
+await capabilities.refresh();   // conditional HTTP request, every process start
+```
+
+`load()` reads the cache and never touches the network; `refresh()` is the one
+that calls out. A short-lived process that calls `refresh()` on every start pays
+a round trip each run. Call `load()` on the start path and `refresh()` from a
+command, a schedule, or when `isStale()` says so.
+
+**Giving the capability cache a file path instead of a port.**
+
+`CapabilityCache` is `read(): Promise<string | null>` and
+`write(text): Promise<void>` on purpose. A path would work for a CLI and exclude
+Redis, S3 and a KV store — which is what a serverless host needs, because its
+disk dies with the container.
+
+**Treating an allowlist as a sandbox.** See rule 14. The command analyser splits
+and downgrades; it does not confine. A tool that runs commands is a tool that
+runs commands.
+
+**Retrying a call the policy denied.** The refusal comes back as a tool result
+with `Do not retry`. A model that loops on a denied call burns the step budget
+and ends the run with nothing done — which is why the system prompt says so
+explicitly, and why your own prompt should too if you replace ours.

@@ -45,6 +45,7 @@ export {
   configSchema,
   defaultApiKeyEnv,
   maskSecret,
+  INHERIT_MODEL,
   type CacheConfig,
   type Config,
   type ConfigInput,

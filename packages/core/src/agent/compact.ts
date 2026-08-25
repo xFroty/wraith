@@ -77,8 +77,18 @@ export interface Compactor {
 
 export interface CompactorOptions {
   model: AgentLanguageModel;
-  /** From `ModelCapabilities`. Unknown means no compaction: never block on missing data. */
-  contextLimit?: number;
+  /**
+   * Window size, usually from `ModelCapabilities`. Required on purpose.
+   *
+   * It used to be optional and an unknown limit made `maybeCompact` return null
+   * forever — a compactor that was built, wired, and silently did nothing. That
+   * is the worst shape a feature can have: it looks present and is absent, and
+   * the first symptom is the provider refusing an over-long request. A host
+   * with no window size must decide not to build a compactor at all, and say so
+   * in its own code. Missing data still never blocks a run — it just stops
+   * being invisible.
+   */
+  contextLimit: number;
   policy?: Partial<CompactionPolicy>;
   /** Overrides the built-in summarization template. */
   template?: string;
@@ -206,8 +216,6 @@ export function createCompactor(options: CompactorOptions): Compactor {
 
   return {
     async maybeCompact(input: CompactionInput): Promise<CompactionResult | null> {
-      if (options.contextLimit === undefined) return null;
-
       const threshold = options.contextLimit - policy.reserveOutputTokens - policy.bufferTokens;
       // The provider's count measured a prefix of what we are about to send, so
       // it is a floor; the estimate covers everything added since.

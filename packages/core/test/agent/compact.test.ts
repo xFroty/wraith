@@ -109,11 +109,6 @@ describe("renderTranscript", () => {
 describe("createCompactor", () => {
   const summarizer = () => scriptedSummary("## Goal\nship M4", { inputTokens: 90, outputTokens: 20 });
 
-  test("does nothing when the context limit is unknown", async () => {
-    const compactor = createCompactor({ model: summarizer().model as never });
-    expect(await compactor.maybeCompact({ messages: conversation(20) })).toBeNull();
-  });
-
   test("does nothing while the history still fits", async () => {
     const compactor = createCompactor({
       model: summarizer().model as never,

@@ -23,8 +23,14 @@ import type {
  * wants the stricter reading writes it as a rule, which is exactly what rules
  * are for.
  *
- * `--yolo`, read-only mode and a web approval queue are three configurations of
- * this one function, not three code paths.
+ * The three modes are named for what they do, not for how they feel: `ask`
+ * defers to a human, `deny` refuses, `yolo` waves everything through. `yolo` is
+ * deliberately not called `auto`, because "auto mode" in other agents means a
+ * model vets the call — the opposite of skipping the check. That mechanism
+ * lives one floor up, in `ApprovalHandler`.
+ *
+ * Skipping every prompt, read-only mode and a web approval queue are three
+ * configurations of this one function, not three code paths.
  */
 
 export interface PolicyOptions {
@@ -85,8 +91,8 @@ export function createPermissionPolicy(
       const combined = strictest ?? defaultVerdict(config.mode, query);
 
       // What the text does not reveal, a rule may not approve. This never
-      // hardens a mode the user chose on purpose: with no rule matched, `auto`
-      // still means auto.
+      // hardens a mode the user chose on purpose: with no rule matched, `yolo`
+      // still means yolo.
       if (combined.decision === "allow" && combined.rule !== undefined && concerns.length > 0) {
         return {
           decision: "ask",
@@ -111,7 +117,7 @@ function toTarget(query: PermissionQuery, cwd: string): RuleTarget {
 }
 
 function defaultVerdict(mode: PermissionMode, query: PermissionQuery): PermissionVerdict {
-  if (mode === "auto") return { decision: "allow", reason: "permission mode is auto" };
+  if (mode === "yolo") return { decision: "allow", reason: "permission mode is yolo" };
   if (mode === "deny") return { decision: "deny", reason: "permission mode is deny" };
 
   if (query.danger === "safe" || query.danger === "read") {

@@ -31,7 +31,7 @@ interface Assembled {
 async function assemble(options: ToolsOptions): Promise<Assembled> {
   const { config } = loadConfig();
   const permissions: PermissionPolicyConfig = options.yolo
-    ? { mode: "auto", rules: [] }
+    ? { mode: "yolo", rules: [] }
     : config.permissions;
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd });
 

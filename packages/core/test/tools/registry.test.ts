@@ -164,7 +164,7 @@ describe("a call the registry cannot run", () => {
 
 describe("the policy decides", () => {
   test("allow runs the tool", async () => {
-    const registry = await registryWith({}, { mode: "auto" });
+    const registry = await registryWith({}, { mode: "yolo" });
     const outcome = await registry.execute(call("note"), runContext);
 
     expect(outcome.output).toEqual({ wrote: "src/a.ts" });
@@ -182,7 +182,7 @@ describe("the policy decides", () => {
   test("a path rule stops a write outside its scope", async () => {
     const registry = await registryWith(
       {},
-      { mode: "auto", rules: [{ tool: "note", path: ".git/**", decision: "deny" }] },
+      { mode: "yolo", rules: [{ tool: "note", path: ".git/**", decision: "deny" }] },
     );
 
     expect((await registry.execute(call("note"), runContext)).output).toBeDefined();

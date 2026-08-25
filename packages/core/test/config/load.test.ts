@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isAgentError } from "../../src/errors";
 import { type LoadConfigOptions, loadConfig, redactConfig } from "../../src/config/load";
-import { maskSecret } from "../../src/config/schema";
+import { INHERIT_MODEL, maskSecret } from "../../src/config/schema";
 
 /**
  * Precedence is the contract every host depends on, so each layer is proven
@@ -42,8 +42,11 @@ describe("loadConfig precedence", () => {
   test("compaction and the capability catalog are on by default", () => {
     const { config } = load();
     expect(config.session.store).toBe("file");
+    // `model` is spelled out rather than left absent so it renders in
+    // `config show`: a knob nobody can see is a knob nobody changes.
     expect(config.compaction).toEqual({
       enabled: true,
+      model: INHERIT_MODEL,
       keepLastTurns: 2,
       bufferTokens: 20_000,
       summaryMaxTokens: 4_096,

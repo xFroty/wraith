@@ -10,9 +10,20 @@ import { z } from "zod";
  * config, models are discovered with `wraith models`.
  */
 
+/**
+ * The value of a model reference meaning "whatever the run is using".
+ *
+ * Spelled as a real string rather than left `undefined`, so a knob whose
+ * default is inheritance still renders in `wraith config show`. An optional
+ * field that nobody set is invisible, and a setting you cannot see is a setting
+ * you have to read documentation to discover. Reserved: a profile cannot be
+ * named this.
+ */
+export const INHERIT_MODEL = "inherit";
+
 export const logLevelSchema = z.enum(["silent", "error", "warn", "info", "debug"]);
 
-export const permissionModeSchema = z.enum(["ask", "auto", "deny"]);
+export const permissionModeSchema = z.enum(["ask", "yolo", "deny"]);
 
 export const permissionDecisionSchema = z.enum(["allow", "ask", "deny"]);
 
@@ -128,8 +139,8 @@ export const configSchema = z.object({
   compaction: z
     .object({
       enabled: z.boolean().default(true),
-      /** Profile used to write the summary. Defaults to the model doing the work. */
-      model: z.string().optional(),
+      /** Profile used to write the summary, or `INHERIT_MODEL` for the run's own. */
+      model: z.string().min(1).default(INHERIT_MODEL),
       keepLastTurns: z.number().int().min(0).max(50).default(2),
       bufferTokens: z.number().int().min(0).default(20_000),
       summaryMaxTokens: z.number().int().positive().default(4_096),

@@ -177,8 +177,8 @@ describe("a write the user refuses", () => {
 });
 
 describe("policy modes", () => {
-  test("auto runs the write without asking anyone", async () => {
-    const result = await writeNote({ permissions: { mode: "auto" } });
+  test("yolo runs the write without asking anyone", async () => {
+    const result = await writeNote({ permissions: { mode: "yolo" } });
 
     expect(result.types).not.toContain("tool-approval-request");
     expect(result.asked).toEqual([]);
@@ -198,7 +198,7 @@ describe("policy modes", () => {
 describe("a path rule", () => {
   test("stops a write the mode would otherwise have allowed", async () => {
     const result = await writeNote({
-      permissions: { mode: "auto", rules: [{ tool: "write_file", path: "notes.txt", decision: "deny" }] },
+      permissions: { mode: "yolo", rules: [{ tool: "write_file", path: "notes.txt", decision: "deny" }] },
     });
 
     expect(result.types).toContain("tool-error");
@@ -223,7 +223,7 @@ describe("the workspace boundary", () => {
     const registry = await createToolRegistry({
       sources: [builtinToolSource()],
       cwd: dir.path,
-      policy: createPermissionPolicy({ mode: "auto", rules: [] }, { cwd: dir.path }),
+      policy: createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd: dir.path }),
       newId: sequentialIds(),
     });
 

@@ -31,8 +31,8 @@ describe("the default when no rule matches", () => {
     expect(policy.decide(query({ toolName: "bash", danger: "exec" })).decision).toBe("ask");
   });
 
-  test("auto allows everything", () => {
-    expect(policyOf({ mode: "auto" }).decide(query({ danger: "exec" })).decision).toBe("allow");
+  test("yolo allows everything", () => {
+    expect(policyOf({ mode: "yolo" }).decide(query({ danger: "exec" })).decision).toBe("allow");
   });
 
   test("deny refuses everything", () => {
@@ -86,7 +86,7 @@ describe("rules", () => {
   });
 
   test("a path outside the workspace is denied, and no rule can allow it", () => {
-    const policy = policyOf({ mode: "auto", rules: [{ path: "**", decision: "allow" }] });
+    const policy = policyOf({ mode: "yolo", rules: [{ path: "**", decision: "allow" }] });
     const claim = { paths: [resolve(cwd, "..", "elsewhere.txt")] };
 
     const verdict = policy.decide(query({ claim }));
@@ -152,8 +152,8 @@ describe("rules", () => {
       expect(bash(`git commit -m "fix; drop rm"`).decision).toBe("allow");
     });
 
-    test("auto mode is a decision the user made, and concerns do not undo it", () => {
-      const yolo = policyOf({ mode: "auto" });
+    test("yolo mode is a decision the user made, and concerns do not undo it", () => {
+      const yolo = policyOf({ mode: "yolo" });
       expect(
         yolo.decide(query({ toolName: "bash", danger: "exec", claim: { command: "ls $(pwd)" } }))
           .decision,
