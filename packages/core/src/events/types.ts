@@ -1,4 +1,5 @@
 import type { SerializedError } from "../errors";
+import type { ApprovalDecidedBy, ApprovalDecision } from "../permissions/types";
 import type { DangerLevel } from "../tools/define";
 
 /**
@@ -67,7 +68,18 @@ export type AgentEvent = EventBase &
         danger: DangerLevel;
         summary: string;
       }
-    | { type: "tool-approval-resolved"; approvalId: string; decision: "approved" | "denied" }
+    /**
+     * `decidedBy` and `reason` are here from the start, before the classifier
+     * that makes them interesting (M5.5): a log that records "denied" without
+     * recording who decided leaves the most useful question unanswerable.
+     */
+    | {
+        type: "tool-approval-resolved";
+        approvalId: string;
+        decision: ApprovalDecision;
+        decidedBy: ApprovalDecidedBy;
+        reason?: string;
+      }
     | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
     | { type: "tool-error"; toolCallId: string; toolName: string; error: SerializedError }
     | { type: "step-finish"; step: number; usage: Usage }

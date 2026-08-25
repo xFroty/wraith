@@ -1,4 +1,4 @@
-import { open, mkdir, readdir, readFile, rm, truncate } from "node:fs/promises";
+import { open, mkdir, readdir, readFile, rm, stat, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentError } from "../errors";
 import {
@@ -15,7 +15,13 @@ import {
   project,
   statsOf,
 } from "./format";
-import { type CreateSessionInit, type Session, type SessionSummary, createSession } from "./session";
+import {
+  type CreateSessionInit,
+  type Session,
+  type SessionSummary,
+  createSession,
+  sourceOf,
+} from "./session";
 import type { SessionStore } from "./store";
 
 /**
@@ -25,9 +31,11 @@ import type { SessionStore } from "./store";
  * and nothing portable imports it — a host that cannot reach a filesystem
  * picks a different store and never pulls this file in (§4).
  *
- * Single writer per session is assumed. Two processes appending to one session
- * file would interleave records; that is a job for a real database, and the
- * port exists so someone can plug one in.
+ * Single writer per session is assumed, and the assumption is checked rather
+ * than trusted: `append` refuses once the file has grown behind this process's
+ * back. Preventing the collision needs a lock — that is a job for a real
+ * database, and the port exists so someone can plug one in — but a silent
+ * interleave of two conversations is the one outcome worth ruling out.
  */
 
 export interface FileSessionStoreOptions {
@@ -45,6 +53,8 @@ const TAIL_WINDOW = 64 * 1024;
 interface Cursor {
   nextSeq: number;
   stats: LogStats;
+  /** File size as of the last write this process made or the scan that built it. */
+  bytes: number;
 }
 
 /**
@@ -181,19 +191,52 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
         tail.lastCheckpoint === null
           ? statsOf((await readRecords(id)) ?? [])
           : { messages: tail.lastCheckpoint.messages, usage: tail.lastCheckpoint.usage },
+      // After the repair above, the complete prefix is the whole file.
+      bytes: tail.completeBytes,
     };
     cursors.set(id, cursor);
     return cursor;
   };
 
-  const write = async (path: string, records: SessionRecord[], create: boolean): Promise<void> => {
+  /** Returns the bytes written, so the cursor can tell our own growth apart. */
+  const write = async (
+    path: string,
+    records: SessionRecord[],
+    create: boolean,
+  ): Promise<number> => {
     const payload = `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
     const handle = await open(path, create ? "wx" : "a");
     try {
       await handle.write(payload);
+      return Buffer.byteLength(payload, "utf8");
     } finally {
       await handle.close();
     }
+  };
+
+  /**
+   * The log assumes a single writer, and `--session <id>` makes it easy to break
+   * that from a shell. This does not prevent the collision — that needs a lock,
+   * and the port exists so a real database can take over — but it turns a silent
+   * interleave of two conversations into a loud error the moment this process
+   * notices the file grew behind its back.
+   */
+  const assertSoleWriter = async (id: string, cursor: Cursor): Promise<void> => {
+    let size: number;
+    try {
+      size = (await stat(pathFor(id))).size;
+    } catch (error) {
+      if (isMissing(error)) return;
+      throw error;
+    }
+    if (size === cursor.bytes) return;
+
+    cursors.delete(id);
+    throw new AgentError(
+      "session/concurrent-write",
+      `Session "${id}" was written by another process. Appending now would interleave two conversations; re-read the session and retry.`,
+      { details: { id, expectedBytes: cursor.bytes, actualBytes: size } },
+    );
   };
 
   return {
@@ -202,8 +245,9 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
       const session = createSession(newId(), init, now());
       const plan = planAppend(initialRecords(session), 0, session.createdAt, emptyStats);
 
+      let bytes: number;
       try {
-        await write(pathFor(session.id), plan.records, true);
+        bytes = await write(pathFor(session.id), plan.records, true);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
           throw new AgentError(
@@ -218,6 +262,7 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
       cursors.set(session.id, {
         nextSeq: plan.records.length,
         stats: plan.stats,
+        bytes,
       });
       return project(plan.records);
     },
@@ -233,9 +278,14 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
 
     async append(id: string, records: readonly SessionRecordInput[]): Promise<void> {
       const cursor = await cursorFor(id);
+      await assertSoleWriter(id, cursor);
       const plan = planAppend(records, cursor.nextSeq, now(), cursor.stats);
-      await write(pathFor(id), plan.records, false);
-      cursors.set(id, { nextSeq: cursor.nextSeq + plan.records.length, stats: plan.stats });
+      const bytes = await write(pathFor(id), plan.records, false);
+      cursors.set(id, {
+        nextSeq: cursor.nextSeq + plan.records.length,
+        stats: plan.stats,
+        bytes: cursor.bytes + bytes,
+      });
     },
 
     async list(limit?: number): Promise<SessionSummary[]> {
@@ -297,10 +347,14 @@ async function summarizeFile(path: string): Promise<SessionSummary | null> {
   const header = headerOf([parseRecord(JSON.parse(firstLine), "in the log header")]);
   const tail = await scanTail(path);
 
-  return {
+  const summary: SessionSummary = {
     id: header.id,
     createdAt: header.createdAt,
     updatedAt: tail?.lastRecord?.ts ?? header.ts,
     messageCount: tail?.lastCheckpoint?.messages ?? 0,
   };
+  // Free: the header is the line this function already reads.
+  const source = sourceOf(header.meta);
+  if (source !== undefined) summary.source = source;
+  return summary;
 }

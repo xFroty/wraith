@@ -12,6 +12,8 @@ export interface SessionsOptions {
   cwd: string;
   /** Print the record log instead of the conversation. */
   raw?: boolean;
+  /** Show only sessions started this way — "run" or "chat" (§8.2.2). */
+  source?: string;
 }
 
 function open(options: SessionsOptions) {
@@ -26,12 +28,24 @@ function when(timestamp: number): string {
   return new Date(timestamp).toISOString().replace("T", " ").slice(0, 19);
 }
 
+/**
+ * Everything by default, with a column saying where each session came from.
+ *
+ * `--continue` filters by kind because a scheduled run must not wander into
+ * somebody's conversation, but this command is for looking, and a listing that
+ * hides rows is how you end up believing a session was lost (§8.2.2).
+ */
 export async function sessionsList(options: SessionsOptions): Promise<string> {
   const { store, dir } = open(options);
-  const sessions = await store.list();
+  const all = await store.list();
+  const sessions =
+    options.source === undefined
+      ? all
+      : all.filter((session) => (session.source ?? "") === options.source);
 
   if (sessions.length === 0) {
-    return [`No sessions yet for this project.`, `Looked in: ${dir}`].join("\n");
+    const filtered = options.source === undefined ? "" : ` with source "${options.source}"`;
+    return [`No sessions yet for this project${filtered}.`, `Looked in: ${dir}`].join("\n");
   }
 
   return [
@@ -39,7 +53,7 @@ export async function sessionsList(options: SessionsOptions): Promise<string> {
     "",
     ...sessions.map(
       (session) =>
-        `  ${session.id.padEnd(24)} ${when(session.updatedAt)}  ${String(session.messageCount).padStart(4)} messages`,
+        `  ${session.id.padEnd(24)} ${(session.source ?? "-").padEnd(6)} ${when(session.updatedAt)}  ${String(session.messageCount).padStart(4)} messages`,
     ),
     "",
     `run "${APP_NAME} sessions show <id>" to read one`,

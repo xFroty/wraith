@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { APP_NAME, CORE_VERSION, isAgentError } from "@wraith-ai/core";
-import { configPath, configShow } from "./commands/config";
+import { APP_NAME, CORE_VERSION, isAgentError, type AgentErrorCode } from "@wraith-ai/core";
+import { configInit, configPath, configShow } from "./commands/config";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
+import { runCommand, type RunOptions } from "./commands/run";
 import {
   sessionsList,
   sessionsRemove,
@@ -10,6 +11,7 @@ import {
   type SessionsOptions,
 } from "./commands/sessions";
 import { toolsCall, toolsList, type ToolsOptions } from "./commands/tools";
+import { type CliIO, processIO, writeLine } from "./io";
 
 /** Exit codes are part of the CLI contract (ARCHITECTURE.md §8.2). */
 export const EXIT = {
@@ -25,8 +27,10 @@ Usage:
   ${APP_NAME} <command> [options]     (alias: wr)
 
 Commands:
+  run "<prompt>"         Run the agent once and stream the result
   config show            Print the merged configuration and where it came from
   config path            Print the config and data file locations
+  config init            Write a config file with every setting and its default
   models                 List configured providers and model profiles
   models remote [name]   Ask a provider which models it currently offers
   models refresh         Update the model capability catalog from models.dev
@@ -37,89 +41,131 @@ Commands:
   sessions rm <id>       Delete one session
 
 Options:
-      --cwd <dir>   Workspace root for tools (default: current directory)
-      --yolo        Allow every tool call without asking
-      --raw         With "sessions show": print the stored records
-  -v, --version     Print the version and exit
-  -h, --help        Print this help and exit
+      --cwd <dir>       Workspace root for tools (default: current directory)
+      --yolo            Allow every tool call without asking
+      --json            With "run": one AgentEvent per line (NDJSON)
+      --model <ref>     Profile name or "provider:model" for this run
+      --max-steps <n>   Stop the run after this many steps
+  -c, --continue        Continue this project's most recent run
+      --session <id>    Continue a specific session; it has to exist
+      --reasoning       Show the model's reasoning, when it emits any
+      --verbose         Show steps and token counts
+      --source <kind>   With "sessions": show only "run" or "chat" sessions
+      --raw             With "sessions show": print the stored records
+  -v, --version         Print the version and exit
+  -h, --help            Print this help and exit
+
+The prompt for "run" may also be piped in:  echo "..." | ${APP_NAME} run
 `;
 
-export interface CliResult {
-  output: string;
-  code: number;
+interface Parsed {
+  positionals: string[];
+  values: Record<string, unknown>;
 }
 
-async function dispatch(
-  positionals: string[],
-  tools: ToolsOptions,
-  sessions: SessionsOptions,
-): Promise<CliResult> {
-  const [command, subcommand, argument, extra] = positionals;
+/**
+ * Commands that answer with a finished string keep doing so — only `run` needs
+ * to stream, and making everything stream to earn that would be churn for its
+ * own sake. The dispatcher writes what it is given; `run` writes as it goes.
+ */
+async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
+  const [command, subcommand, argument, extra] = parsed.positionals;
+  const cwd = (parsed.values.cwd as string | undefined) ?? process.cwd();
+  const flag = (name: string): boolean => parsed.values[name] === true;
+  const text = (name: string): string | undefined => parsed.values[name] as string | undefined;
+
+  const tools: ToolsOptions = { cwd, yolo: flag("yolo") };
+  const sessions: SessionsOptions = {
+    cwd,
+    raw: flag("raw"),
+    ...(text("source") === undefined ? {} : { source: text("source") as string }),
+  };
+
+  const answer = (output: string, code: number = EXIT.ok): number => {
+    writeLine(code === EXIT.ok ? io.out : io.err, output);
+    return code;
+  };
+
+  const unknown = (what: string): number => answer(`Unknown ${what}\n\n${USAGE}`, EXIT.usageError);
 
   switch (command) {
+    case "run": {
+      const maxSteps = text("max-steps");
+      if (maxSteps !== undefined && !/^[1-9][0-9]*$/.test(maxSteps)) {
+        return answer(`--max-steps expects a positive number, got "${maxSteps}"`, EXIT.usageError);
+      }
+      const options: RunOptions = {
+        cwd,
+        json: flag("json"),
+        yolo: flag("yolo"),
+        reasoning: flag("reasoning"),
+        verbose: flag("verbose"),
+        continueSession: flag("continue"),
+        ...(subcommand === undefined ? {} : { prompt: subcommand }),
+        ...(text("model") === undefined ? {} : { model: text("model") as string }),
+        ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
+        ...(maxSteps === undefined ? {} : { maxSteps: Number(maxSteps) }),
+      };
+      return runCommand(io, options);
+    }
+
     case "config":
       switch (subcommand) {
         case "show":
         case undefined:
-          return { output: configShow(), code: EXIT.ok };
+          return answer(configShow());
         case "path":
-          return { output: configPath(), code: EXIT.ok };
+          return answer(configPath());
+        case "init":
+          return answer(await configInit(cwd, flag("force")));
         default:
-          return {
-            output: `Unknown subcommand: config ${subcommand}\n\n${USAGE}`,
-            code: EXIT.usageError,
-          };
+          return unknown(`subcommand: config ${subcommand}`);
       }
+
     case "models":
       switch (subcommand) {
         case undefined:
-          return { output: modelsList(), code: EXIT.ok };
+          return answer(modelsList());
         case "remote":
-          return { output: await modelsRemote(argument), code: EXIT.ok };
+          return answer(await modelsRemote(argument));
         case "refresh":
-          return { output: await modelsRefresh(sessions.cwd), code: EXIT.ok };
+          return answer(await modelsRefresh(cwd));
         default:
-          return {
-            output: `Unknown subcommand: models ${subcommand}\n\n${USAGE}`,
-            code: EXIT.usageError,
-          };
+          return unknown(`subcommand: models ${subcommand}`);
       }
+
     case "tools":
       switch (subcommand) {
         case undefined:
         case "list":
-          return { output: await toolsList(tools), code: EXIT.ok };
+          return answer(await toolsList(tools));
         case "call": {
           const result = await toolsCall(argument, extra, tools);
-          return { output: result.output, code: result.failed ? EXIT.agentError : EXIT.ok };
+          return answer(result.output, result.failed ? EXIT.agentError : EXIT.ok);
         }
         default:
-          return {
-            output: `Unknown subcommand: tools ${subcommand}\n\n${USAGE}`,
-            code: EXIT.usageError,
-          };
+          return unknown(`subcommand: tools ${subcommand}`);
       }
+
     case "sessions":
       switch (subcommand) {
         case undefined:
         case "list":
-          return { output: await sessionsList(sessions), code: EXIT.ok };
+          return answer(await sessionsList(sessions));
         case "show":
-          return { output: await sessionsShow(argument, sessions), code: EXIT.ok };
+          return answer(await sessionsShow(argument, sessions));
         case "rm":
-          return { output: await sessionsRemove(argument, sessions), code: EXIT.ok };
+          return answer(await sessionsRemove(argument, sessions));
         default:
-          return {
-            output: `Unknown subcommand: sessions ${subcommand}\n\n${USAGE}`,
-            code: EXIT.usageError,
-          };
+          return unknown(`subcommand: sessions ${subcommand}`);
       }
+
     default:
-      return { output: `Unknown command: ${command}\n\n${USAGE}`, code: EXIT.usageError };
+      return unknown(`command: ${command}`);
   }
 }
 
-export async function runCli(argv: string[]): Promise<CliResult> {
+export async function runCli(argv: string[], io: CliIO): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -129,37 +175,70 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         help: { type: "boolean", short: "h" },
         cwd: { type: "string" },
         yolo: { type: "boolean" },
+        json: { type: "boolean" },
+        model: { type: "string" },
+        "max-steps": { type: "string" },
+        continue: { type: "boolean", short: "c" },
+        session: { type: "string" },
+        reasoning: { type: "boolean" },
+        verbose: { type: "boolean" },
+        source: { type: "string" },
         raw: { type: "boolean" },
+        force: { type: "boolean" },
       },
       allowPositionals: true,
       strict: true,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { output: `${message}\n\n${USAGE}`, code: EXIT.usageError };
+    writeLine(io.err, `${message}\n\n${USAGE}`);
+    return EXIT.usageError;
   }
 
-  if (parsed.values.version) return { output: CORE_VERSION, code: EXIT.ok };
-  if (parsed.values.help) return { output: USAGE, code: EXIT.ok };
-  if (parsed.positionals.length === 0) return { output: USAGE, code: EXIT.ok };
-
-  const cwd = parsed.values.cwd ?? process.cwd();
-  const tools: ToolsOptions = { cwd, yolo: parsed.values.yolo === true };
-  const sessions: SessionsOptions = { cwd, raw: parsed.values.raw === true };
+  if (parsed.values.version === true) {
+    writeLine(io.out, CORE_VERSION);
+    return EXIT.ok;
+  }
+  if (parsed.values.help === true || parsed.positionals.length === 0) {
+    writeLine(io.out, USAGE);
+    return EXIT.ok;
+  }
 
   try {
-    return await dispatch(parsed.positionals, tools, sessions);
+    return await dispatch(io, { positionals: parsed.positionals, values: parsed.values });
   } catch (error) {
     if (isAgentError(error)) {
-      return { output: `${error.code}: ${error.message}`, code: EXIT.agentError };
+      writeLine(io.err, `${error.code}: ${error.message}`);
+      return exitCodeFor(error.code);
     }
     throw error;
   }
 }
 
+/**
+ * Which failures are the caller's to fix.
+ *
+ * The split matters to whoever wrote the script: a `2` means the invocation or
+ * the configuration is wrong and retrying changes nothing, a `1` means the run
+ * itself failed and might not next time. Codes not listed here are the second
+ * kind, which is the safer default for anything new.
+ */
+const USAGE_ERRORS = new Set<AgentErrorCode>([
+  "config/invalid",
+  "config/unreadable",
+  "config/missing-api-key",
+  "model/not-configured",
+  "model/unknown-alias",
+  "provider/unknown",
+  "session/not-found",
+  "tool/not-found",
+]);
+
+function exitCodeFor(code: AgentErrorCode): number {
+  if (code === "run/aborted") return EXIT.interrupted;
+  return USAGE_ERRORS.has(code) ? EXIT.usageError : EXIT.agentError;
+}
+
 if (import.meta.main) {
-  const { output, code } = await runCli(process.argv.slice(2));
-  const stream = code === EXIT.ok ? process.stdout : process.stderr;
-  stream.write(`${output}\n`);
-  process.exit(code);
+  process.exit(await runCli(process.argv.slice(2), processIO()));
 }

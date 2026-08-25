@@ -227,6 +227,52 @@ describe("an approval", () => {
     expect(outcome.error?.code).toBe("tool/denied");
   });
 
+  test("a bare decision is recorded as the user's", async () => {
+    const approval = approvalHandler("approved");
+    const registry = await registryWith({ approval: approval.handler });
+
+    const outcome = await registry.execute(call("note"), runContext);
+    const resolved = outcome.events?.find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ decision: "approved", decidedBy: "user" });
+  });
+
+  test("a handler that says why puts it in the event and in the model's error", async () => {
+    const registry = await registryWith({
+      approval: async () => ({
+        decision: "denied" as const,
+        decidedBy: "classifier" as const,
+        reason: "writes outside the task the user described",
+      }),
+    });
+
+    const outcome = await registry.execute(call("note"), runContext);
+    const resolved = outcome.events?.find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({
+      decision: "denied",
+      decidedBy: "classifier",
+      reason: "writes outside the task the user described",
+    });
+    expect(outcome.error?.details).toMatchObject({ decidedBy: "classifier" });
+    expect(outcome.error?.message).toContain("writes outside the task");
+  });
+
+  /**
+   * The distinction the model has to be able to draw: "nobody was there" is
+   * worth reporting back to the user, "the user said no" is not.
+   */
+  test("with nobody to ask, the refusal does not claim a user said no", async () => {
+    const registry = await registryWith();
+
+    const outcome = await registry.execute(call("note"), runContext);
+    const resolved = outcome.events?.find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ decision: "denied", decidedBy: "unattended" });
+    expect(outcome.error?.message).toContain("nobody to ask");
+    expect(outcome.error?.message).not.toContain("The user denied");
+  });
+
   test("is not asked for at all when the policy allows outright", async () => {
     const approval = approvalHandler("approved");
     const registry = await registryWith({ approval: approval.handler });

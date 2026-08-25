@@ -188,6 +188,21 @@ for (const [name, make] of implementations) {
       expect(await store.list(1)).toHaveLength(1);
     });
 
+    /**
+     * `--continue` picks the newest session of one kind (§8.2.2), so the kind
+     * has to survive the trip through a listing. Reading it from the log
+     * instead would mean opening every session on disk to answer one flag.
+     */
+    test("carries the session's source into the listing", async () => {
+      const store = open();
+      await store.create({ meta: { source: "run" } });
+      await store.create({ meta: { source: "chat" } });
+      await store.create();
+
+      const listed = await store.list();
+      expect(listed.map((summary) => summary.source)).toEqual([undefined, "chat", "run"]);
+    });
+
     test("reports whether a delete removed anything", async () => {
       const store = open();
       const created = await store.create();

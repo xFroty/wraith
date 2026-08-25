@@ -142,6 +142,8 @@ export {
   type CompactorOptions,
 } from "./agent/compact";
 
+export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
+
 export { toolResultMessage, userMessage, withUserPrompt } from "./agent/messages";
 
 export {
@@ -174,7 +176,15 @@ export {
 
 export { BUILTIN_SOURCE_ID, exposedName, type ToolSource } from "./tools/source";
 
-export { builtinToolSource, builtinTools } from "./tools/builtin";
+export {
+  builtinToolSource,
+  builtinTools,
+  type BuiltinToolOptions,
+} from "./tools/builtin";
+
+export { createBashTool, type BashToolOptions } from "./tools/shell/bash";
+
+export { bashPathFromExecPath, findBash, type FindBashDeps } from "./tools/shell/find-bash";
 
 export {
   createToolRegistry,
@@ -200,10 +210,15 @@ export { describeRule, matchPattern, ruleMatches, type RuleTarget } from "./perm
 
 export { analyzeCommand, type CommandAnalysis } from "./permissions/command";
 
+export { resolveApproval } from "./permissions/types";
+
 export type {
+  ApprovalDecidedBy,
   ApprovalDecision,
   ApprovalHandler,
+  ApprovalOutcome,
   ApprovalRequest,
+  ApprovalResolution,
   PermissionPolicy,
   PermissionPolicyConfig,
   PermissionQuery,
@@ -212,6 +227,7 @@ export type {
 
 export {
   createSession,
+  sourceOf,
   summarize,
   type CreateSessionInit,
   type Session,

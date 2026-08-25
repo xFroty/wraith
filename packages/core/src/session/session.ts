@@ -28,6 +28,15 @@ export interface SessionSummary {
   createdAt: number;
   updatedAt: number;
   messageCount: number;
+  /**
+   * What started the session, copied from the header's `meta.source`. Kept as a
+   * free string because the core has no opinion on which front ends exist: the
+   * CLI writes "run" and "chat" and is the only thing that reads them back.
+   *
+   * It rides on the summary so picking the newest session of one kind stays a
+   * listing, not a pass over every log on disk.
+   */
+  source?: string;
 }
 
 export interface CreateSessionInit {
@@ -49,10 +58,18 @@ export function createSession(id: string, init: CreateSessionInit = {}, now = Da
 }
 
 export function summarize(session: Session): SessionSummary {
-  return {
+  const summary: SessionSummary = {
     id: session.id,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     messageCount: session.messages.length,
   };
+  const source = sourceOf(session.meta);
+  if (source !== undefined) summary.source = source;
+  return summary;
+}
+
+/** Anything that is not a string is treated as absent rather than coerced. */
+export function sourceOf(meta: Record<string, unknown>): string | undefined {
+  return typeof meta.source === "string" ? meta.source : undefined;
 }

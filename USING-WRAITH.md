@@ -244,61 +244,116 @@ will not tell you.
     text cannot settle — `$(…)`, backticks, `$VAR`, `>` redirection, wrappers
     like `sudo`, `xargs`, `sh -c`, `find -delete` — downgrades a rule-based
     allow to an ask. Do not treat the allowlist as a sandbox; it is a filter.
-15. **A source that sets `namespace` has its tools renamed** to
+15. **`bash` is bash on every platform, Windows included.** It runs `bash -c`,
+    not the platform's default shell, and a missing bash is `tool/missing-binary`
+    rather than a quiet fall back to `cmd.exe`. This is not tidiness: permission
+    rules are matched against POSIX grammar, so running a different shell would
+    judge one language and execute another. On Windows it is found by asking
+    `git --exec-path` when `PATH` has no bash — Git for Windows ships one but
+    leaves it off `PATH` — and `tools.bashPath` overrides everything.
+16. **Tell the model where it is.** Nothing in the core builds a system prompt,
+    and an agent with no environment spends its first steps discovering the
+    platform, the shell and the directory layout by running commands. Put the
+    working directory, the platform, the shell and a top-level listing in the
+    prompt; `apps/cli/src/prompt.ts` is the worked example.
+17. **`ToolRunContext.emit` publishes while the call is still running.** Use it
+    for anything an observer needs before the outcome — an approval request
+    above all, because a remote handler learns there is a question to answer
+    only from the event stream. Returning events in `ToolOutcome.events` still
+    works and still arrives after the fact.
+18. **A source that sets `namespace` has its tools renamed** to
     `<namespace>__<tool>`; without it the plain names are used and a clash with
     another source is an error rather than a silent rename. Write permission
     rules against the name the model sees.
-16. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
+19. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
     purpose: a search with different semantics would be worse than a clear error.
-17. **Persist `result.records`, not `result.messages`.** The messages are the
+20. **Persist `result.records`, not `result.messages`.** The messages are the
     model's current view — after compaction, most of them are gone. The records
     are what happened. Appending them keeps the full history and lets a reload
     reproduce the view.
-18. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
+21. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
     no method that stores a whole session, on purpose: two write paths that must
     agree eventually stop agreeing.
-19. **A compactor never returns messages, only a decision.** `CompactionResult`
+22. **A compactor never returns messages, only a decision.** `CompactionResult`
     says how many trailing messages survive and what the summary is; the loop
     rebuilds the history with `applyCompaction`, the same rule a reload uses. A
     custom compactor that returned its own array could make a resumed session
     behave differently from the live one.
-20. **Never cut history between a tool call and its result.** A dangling
+23. **Never cut history between a tool call and its result.** A dangling
     `tool-result` is a 400 from the provider, not a worse answer. Cut at user
     turns — `findCut()` does, and so must anything you write in its place.
-21. **An unknown context window means no compaction, not a guessed one.**
+24. **An unknown context window means no compaction, not a guessed one.**
     `createCompactor` requires `contextLimit`, so this is a branch you write
     rather than a null you receive. Capability data may improve behaviour; it
     must never gate a run — a model released yesterday has to work.
-22. **Capabilities load from cache; refreshing is a separate call.** `load()`
+25. **Capabilities load from cache; refreshing is a separate call.** `load()`
     never touches the network so a cold start cannot hang on it. Call
     `refresh()` from a command, on a schedule, or when `isStale()` — and treat
     `"unavailable"` as normal.
-23. **Pass the session id when you resolve a model:**
+26. **Pass the session id when you resolve a model:**
     `providers.resolve(ref, { cacheKey: session.id })`. It becomes the
     provider's routing hint, so every request of one conversation lands on the
     machine holding its cached prefix. Resolve the model *after* opening the
     session, not before.
-24. **Never put a clock in the system prompt.** A date, a step counter or
+27. **Never put a clock in the system prompt.** A date, a step counter or
     anything else that changes between steps invalidates the cached prefix on
     every single request. Put changing facts in the last user message. The same
     goes for switching `reasoning` effort mid-session: it rewrites the prefix.
-25. **History only ever grows at the end.** Do not insert reminders before
+28. **History only ever grows at the end.** Do not insert reminders before
     existing messages, reorder them, or rewrite them. Everything before the
     newest message is the prefix a provider caches; touching it throws that
     cache away without any error to tell you.
-26. **Prompt caching fails silently, so read the counters.** `usage`
+29. **Prompt caching fails silently, so read the counters.** `usage`
     carries `cacheReadTokens` and `cacheWriteTokens`. A prompt shorter than the
     model's minimum (512 tokens on Opus 5, 1024 on Sonnet 5, 4096 on Haiku 4.5)
     is simply not cached and nobody reports it — a zero read count is the only
     signal you get.
-27. **Do not send OpenAI cache fields to a local runtime.** For an
+30. **Do not send OpenAI cache fields to a local runtime.** For an
     `openai-compatible` provider they are opt-in via
     `cache: { dialect: "openai" }`, because vLLM answers an unrecognised body
     field with a 400. Local engines cache prefixes on their own anyway.
 
 ---
 
-## 5. Antipatterns
+## 5. Driving the CLI instead of linking against it
+
+If the calling program is not TypeScript, or you simply want the agent as a
+subprocess, `wraith run --json` is a supported interface rather than a fallback.
+It writes **one `AgentEvent` per line** — the same contract section 2 renders in
+process — so everything above still applies. Complete example:
+`examples/cli-stream.ts`.
+
+```bash
+wraith run "add a test for parseArgs" --json
+echo "what changed?" | wraith run --json        # prompt on stdin
+wraith run "and now fix it" --session <id>      # continue that conversation
+```
+
+Four rules that are not obvious from the output:
+
+1. **The session id is announced once, on `run-start`.** Keep it if you intend a
+   second turn; there is no way to ask for it afterwards except by listing
+   sessions. In text mode it goes to **stderr**, so `wraith run "…" > out.md`
+   leaves a clean document.
+2. **`--continue` is for people, `--session <id>` is for programs.** `--continue`
+   picks this project's most recent `run` session, which is convenient at a
+   terminal and racy in a script that runs twice at once. Pin the id.
+3. **Exit codes mean different things.** `0` fine, `1` the run failed and might
+   not next time, `2` the invocation or configuration is wrong and retrying will
+   not help, `130` interrupted. Retry on `1` only.
+4. **With stdin not a terminal, nobody can approve anything.** No handler is
+   installed, so a call the policy wants to ask about comes back refused, with
+   `decidedBy: "unattended"` — deliberately distinguishable from a person saying
+   no. Give the run a policy that allows what it needs, or `--yolo`.
+
+Two sessions must not be written at once. `--session <id>` makes that a single
+`&` away, and the file store detects it: the second writer fails with
+`session/concurrent-write` rather than interleaving two conversations into one
+log.
+
+---
+
+## 6. Antipatterns
 
 Each of these compiles, runs, and is wrong.
 

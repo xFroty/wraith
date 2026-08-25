@@ -258,3 +258,117 @@ describe("the workspace boundary", () => {
     expect(existsSync(dir.file("../escaped.txt"))).toBe(false);
   });
 });
+
+/**
+ * The property, stated as a deadlock: the handler here refuses to answer until
+ * the test has seen the request come out of the stream.
+ *
+ * If approvals were collected and handed over with the outcome — which is how
+ * this worked until §5.4.1 — the stream could not yield the request until
+ * `execute` returned, and `execute` could not return until the handler answered.
+ * The test would hang and fail on the timeout. Passing is the proof.
+ */
+describe("an approval in flight", () => {
+  test("reaches the stream before the tool it is guarding finishes", async () => {
+    const dir = makeTempDir("wraith-approval-inflight-");
+    workspace = dir;
+    dir.write({ "notes.txt": "before\n" });
+
+    let answer: (() => void) | undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+
+    const registry = await createToolRegistry({
+      sources: [builtinToolSource()],
+      cwd: dir.path,
+      policy: createPermissionPolicy({ mode: "ask", rules: [] }, { cwd: dir.path }),
+      approval: async (): Promise<ApprovalDecision> => {
+        await answered;
+        return "approved";
+      },
+      newId: sequentialIds(),
+    });
+
+    const scripted = scriptedModel([
+      {
+        text: "Writing. ",
+        toolCalls: [
+          {
+            toolCallId: "c1",
+            toolName: "write_file",
+            input: { path: "notes.txt", content: "after\n" },
+          },
+        ],
+      },
+      { text: "Done." },
+    ]);
+
+    const agent = createAgent({
+      model: scripted.model as never,
+      modelId: "vendor/model",
+      providerName: "stub",
+      tools: registry,
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const seen: string[] = [];
+    for await (const event of run(agent, {
+      session: createSession("session-1", {}, 0),
+      prompt: "update the note",
+    })) {
+      seen.push(event.type);
+      // Only now is the handler allowed to answer.
+      if (event.type === "tool-approval-request") answer?.();
+    }
+
+    expect(seen).toContain("tool-approval-request");
+    expect(seen.indexOf("tool-approval-request")).toBeLessThan(seen.indexOf("tool-result"));
+    expect(readFileSync(dir.file("notes.txt"), "utf8")).toBe("after\n");
+  });
+
+  /**
+   * A runner written before `emit` existed hands its events over at the end.
+   * It has to keep working, or every implementation of the port breaks on an
+   * upgrade that was supposed to be additive.
+   */
+  test("a runner that never calls emit still has its events recorded", async () => {
+    const scripted = scriptedModel([
+      {
+        toolCalls: [{ toolCallId: "c1", toolName: "legacy", input: {} }],
+      },
+      { text: "Done." },
+    ]);
+
+    const agent = createAgent({
+      model: scripted.model as never,
+      modelId: "vendor/model",
+      providerName: "stub",
+      tools: {
+        modelTools: {},
+        execute: async (call) => ({
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          output: "ok",
+          events: [
+            {
+              type: "tool-approval-resolved",
+              approvalId: "a1",
+              decision: "approved",
+              decidedBy: "classifier",
+            },
+          ],
+        }),
+      },
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const { types } = await collect(
+      run(agent, { session: createSession("session-1", {}, 0), prompt: "go" }),
+    );
+
+    expect(types).toContain("tool-approval-resolved");
+  });
+});

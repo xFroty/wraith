@@ -122,6 +122,8 @@ export const configSchema = z.object({
     .object({
       allow: z.array(z.string()).optional(),
       deny: z.array(z.string()).default([]),
+      /** Where bash is, when neither PATH nor git can say (§7.2.1). */
+      bashPath: z.string().min(1).optional(),
     })
     .prefault({}),
   permissions: z

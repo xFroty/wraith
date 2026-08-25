@@ -1,4 +1,13 @@
-import { defaultApiKeyEnv, loadConfig, maskSecret, redactConfig } from "@wraith-ai/core";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import {
+  APP_NAME,
+  configSchema,
+  defaultApiKeyEnv,
+  loadConfig,
+  maskSecret,
+  redactConfig,
+} from "@wraith-ai/core";
 
 /**
  * `wraith config show` answers "which settings is the agent actually running
@@ -25,6 +34,50 @@ export function configShow(): string {
     "provider keys:",
     ...keyStatus,
   ].join("\n");
+}
+
+/**
+ * Every knob, written out with the value it already has.
+ *
+ * This is the answer to "how am I supposed to know what I can set". A schema is
+ * only discoverable to someone reading the source, and the settings that matter
+ * most are exactly the ones `optional()` leaves out of any dump of the defaults
+ * — so those are described instead, in a key the loader ignores (§5.10.1).
+ */
+export async function configInit(cwd: string, force: boolean): Promise<string> {
+  const { paths } = loadConfig({ cwd });
+  const target = paths.projectConfig;
+
+  const contents = {
+    "//": [
+      `Written by "${APP_NAME} config init". Every setting below is at its default.`,
+      "Delete anything you do not want to pin — omitted settings keep following the defaults.",
+      "Optional settings, left out because they have no default:",
+      '  defaultModel — a profile name or "provider:model"; the agent needs one to run',
+      "  models.<name> — named profiles, e.g. { \"fast\": \"openrouter:openai/gpt-5-mini\" }",
+      "  tools.allow — name globs; setting it hides every tool not listed",
+      "  tools.bashPath — where bash is, if it is neither on PATH nor beside git",
+      "  session.dir — overrides where this project's sessions are stored",
+      "  providers.<name>.apiKeyEnv — which variable holds the key (default <NAME>_API_KEY)",
+    ],
+    ...configSchema.parse({}),
+  };
+
+  const body = `${JSON.stringify(contents, null, 2)}\n`;
+  await mkdir(dirname(target), { recursive: true });
+
+  try {
+    // "wx" rather than a read-then-write: two processes racing here would
+    // otherwise both see no file and the second would erase the first.
+    await writeFile(target, body, { encoding: "utf8", flag: force ? "w" : "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      return `${target} already exists. Pass --force to overwrite it.`;
+    }
+    throw error;
+  }
+
+  return [`Wrote ${target}.`, `Run "${APP_NAME} config show" to see the merged result.`].join("\n");
 }
 
 export function configPath(): string {

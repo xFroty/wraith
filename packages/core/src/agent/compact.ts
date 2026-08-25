@@ -100,8 +100,12 @@ export interface CompactorOptions {
  *
  * The headings are the point: "summarize this" produces prose about the
  * conversation, while a template produces the state an agent needs to keep
- * working. Moves to `prompts/compact.md` when the prompt-file mechanism lands
- * with the system prompt (M5).
+ * working.
+ *
+ * Stays a constant rather than moving to a `.md` file, which is how this was
+ * once planned: `node:fs` is banned in `agent/`, and the mechanism that embeds
+ * a file in the binary hands back a path that still has to be read (§8.2.1).
+ * Prompts owned by an application live in that application.
  */
 export const COMPACTION_TEMPLATE = `You are compacting the transcript of an AI agent's working session so the agent can keep going with a smaller context.
 

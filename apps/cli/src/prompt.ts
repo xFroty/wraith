@@ -1,0 +1,111 @@
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { type AppPaths, TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "@wraith-ai/core";
+
+/**
+ * The system prompt this application gives its agent.
+ *
+ * It lives here rather than in the core because it is a product decision, not a
+ * contract: anyone building on `@wraith-ai/core` writes their own (§8.2.1).
+ * What the core does own is `TOOL_POLICY_GUIDANCE` — the paragraph the
+ * permission model depends on, which a consumer could otherwise drop without
+ * ever knowing it existed.
+ *
+ * A project may replace the product half with `.wraith/prompt.md`, and a user
+ * with `~/.wraith/prompt.md`. The guidance and the environment block are added
+ * either way: an override is a change of personality, not permission to break
+ * the tool contract or to work blind.
+ */
+
+const PRODUCT_PROMPT_FILE = join(import.meta.dir, "prompts", "system.md");
+
+/** Enough to recognise the project, short enough not to crowd the prompt. */
+const MAX_LISTED_ENTRIES = 40;
+const HIDDEN_FROM_LISTING = new Set([".git", "node_modules", ".wraith"]);
+
+async function readIfPresent(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Branch straight from `.git/HEAD`, because spawning git costs a process. */
+async function gitBranch(root: string): Promise<string | undefined> {
+  const head = await readIfPresent(join(root, ".git", "HEAD"));
+  if (head === undefined) return undefined;
+  const match = /^ref: refs\/heads\/(.+)$/m.exec(head.trim());
+  return match?.[1] ?? "(detached)";
+}
+
+async function topLevel(root: string): Promise<string[]> {
+  try {
+    const found = await readdir(root, { withFileTypes: true });
+    return found
+      .filter((entry) => !HIDDEN_FROM_LISTING.has(entry.name))
+      .slice(0, MAX_LISTED_ENTRIES)
+      .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What the agent would otherwise spend its first three steps discovering.
+ *
+ * This is the fix for a real session: with no environment the model probed with
+ * `find … | wc -l`, then cmd syntax, then PowerShell, because nothing told it
+ * which platform, which shell, or what the project even looks like. Every line
+ * here replaces at least one round trip, and round trips are the expensive part.
+ */
+export async function environmentBlock(
+  paths: AppPaths,
+  cwd: string,
+  model?: string,
+): Promise<string> {
+  const branch = await gitBranch(paths.projectRoot);
+  const entries = await topLevel(cwd);
+
+  const lines = [
+    "## Environment",
+    "",
+    `Working directory: ${cwd}`,
+    `Project root: ${paths.projectRoot}`,
+    // Both comparable agents state the model. It changes how much a model
+    // hedges and how long an answer it writes, so leaving it out is not neutral.
+    ...(model === undefined ? [] : [`Model: ${model}`]),
+    `Platform: ${process.platform}`,
+    "Shell for the bash tool: bash (POSIX syntax on every platform, Windows included)",
+    `Today: ${new Date().toISOString().slice(0, 10)}`,
+    `Git repository: ${branch === undefined ? "no" : `yes, on branch ${branch}`}`,
+  ];
+
+  if (entries.length > 0) {
+    lines.push("", `Top level of the working directory: ${entries.join(", ")}`);
+  }
+
+  lines.push(
+    "",
+    "Trust these facts instead of rediscovering them. In particular, do not run",
+    "commands to find out which operating system or shell you are on.",
+  );
+
+  return lines.join("\n");
+}
+
+export async function loadSystemPrompt(
+  paths: AppPaths,
+  cwd: string,
+  model?: string,
+): Promise<string> {
+  const override =
+    (await readIfPresent(paths.projectPrompt)) ?? (await readIfPresent(paths.userPrompt));
+  const product = override ?? (await readIfPresent(PRODUCT_PROMPT_FILE));
+
+  return composeSystemPrompt(
+    product,
+    await environmentBlock(paths, cwd, model),
+    TOOL_POLICY_GUIDANCE,
+  );
+}

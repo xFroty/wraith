@@ -25,6 +25,15 @@ export interface ToolRunContext {
   signal: AbortSignal;
   sessionId: string;
   runId: string;
+  /**
+   * Publishes an event while the call is still in flight (§5.4.1).
+   *
+   * An approval request has to reach an observer *before* the answer does, or a
+   * remote handler — the HTTP server holding its promise open until somebody
+   * clicks — announces the question at the same moment it stops mattering.
+   * Optional so an existing implementation of this port keeps compiling.
+   */
+  emit?: (payload: AgentEventPayload) => void;
 }
 
 export interface ToolOutcome {
@@ -35,10 +44,11 @@ export interface ToolOutcome {
   /** Present on failure; the model is told, the run continues. */
   error?: SerializedError;
   /**
-   * What happened on the way — approval requests and their decisions. The loop
-   * stamps them with the run identity and emits them before the result, so the
-   * event stream records the approval even though the *asking* happened
-   * through `ApprovalHandler`, out of band.
+   * What happened on the way, for runners that do not call `emit`.
+   *
+   * Kept so an implementation written against the older contract still has its
+   * approvals recorded: the loop emits these after the call settles, which is
+   * where they used to appear. A runner that calls `emit` leaves this empty.
    */
   events?: readonly AgentEventPayload[];
 }

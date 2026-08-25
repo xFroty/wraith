@@ -36,7 +36,11 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd });
 
   const registry = await createToolRegistry({
-    sources: [builtinToolSource()],
+    sources: [
+      builtinToolSource(
+        config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath },
+      ),
+    ],
     cwd: options.cwd,
     policy,
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),

@@ -135,6 +135,51 @@ describe("createFileSessionStore", () => {
     expect(isAgentError(failure) && failure.code).toBe("session/not-found");
   });
 
+  /**
+   * `--session <id>` makes two writers one `&` away, and interleaved records
+   * are the one failure that survives as a plausible-looking log. Detection
+   * cannot prevent the race, but it stops this process from adding to it.
+   */
+  test("appending after another writer touched the file is refused", async () => {
+    const { open, file } = store();
+    const sessions = open();
+    const created = await sessions.create();
+
+    // Its own cursor is warm, so the growth below is invisible to it until
+    // the size check — exactly the shape of a second process appending.
+    appendFileSync(
+      file(created.id),
+      `${JSON.stringify({ seq: 99, ts: 2_000, type: "message", message: userMessage("from elsewhere") })}\n`,
+    );
+
+    const failure = await sessions.append(created.id, [{ type: "message", message: userMessage("mine") }]).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(isAgentError(failure) && failure.code).toBe("session/concurrent-write");
+  });
+
+  test("the refusal drops the stale cursor, so a retry picks up the new tail", async () => {
+    const { open, file } = store();
+    const sessions = open();
+    const created = await sessions.create();
+
+    appendFileSync(
+      file(created.id),
+      `${JSON.stringify({ seq: 99, ts: 2_000, type: "message", message: userMessage("from elsewhere") })}\n`,
+    );
+
+    await sessions.append(created.id, [{ type: "message", message: userMessage("mine") }]).catch(() => {});
+    await sessions.append(created.id, [{ type: "message", message: userMessage("mine") }]);
+
+    const session = await sessions.get(created.id);
+    expect(session?.messages.map((message) => message.content)).toEqual([
+      "from elsewhere",
+      "mine",
+    ]);
+  });
+
   test("generated ids sort chronologically and carry the date", async () => {
     tmp = makeTempDir("wraith-file-store-");
     const sessions = createFileSessionStore({

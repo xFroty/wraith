@@ -3,7 +3,12 @@ import { AgentError, serializeError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
 import { noopLogger, type Logger } from "../logger";
 import { matchPattern } from "../permissions/match";
-import type { ApprovalDecision, ApprovalHandler, PermissionPolicy } from "../permissions/types";
+import {
+  resolveApproval,
+  type ApprovalHandler,
+  type ApprovalOutcome,
+  type PermissionPolicy,
+} from "../permissions/types";
 import type { AgentTool, ToolContext } from "./define";
 import { exposedName, type ToolSource } from "./source";
 import { toModelTools } from "./to-model";
@@ -85,7 +90,14 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     },
 
     async execute(call: ToolCall, context: ToolRunContext): Promise<ToolOutcome> {
+      // Published straight away when the caller can take them, collected into
+      // the outcome when it cannot — never both, or one approval is recorded
+      // twice (§5.4.1).
       const events: AgentEventPayload[] = [];
+      const publish = (payload: AgentEventPayload): void => {
+        if (context.emit === undefined) events.push(payload);
+        else context.emit(payload);
+      };
       const entry = tools.get(call.toolName);
 
       if (entry === undefined) {
@@ -127,7 +139,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
           const approvalId = newId("approval");
           const summary = entry.tool.summarize(call.input);
 
-          events.push({
+          publish({
             type: "tool-approval-request",
             approvalId,
             toolCallId: call.toolCallId,
@@ -139,31 +151,43 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
           // No handler means nobody can be asked. Refusing is the only safe
           // reading, but the message must not claim a user said no.
-          const decision: ApprovalDecision =
+          const outcome: ApprovalOutcome =
             options.approval === undefined
-              ? "denied"
-              : await options.approval({
-                  approvalId,
-                  toolCallId: call.toolCallId,
-                  toolName: entry.name,
-                  input: call.input,
-                  danger: entry.tool.danger,
-                  claim,
-                  summary,
-                });
+              ? {
+                  decision: "denied",
+                  decidedBy: "unattended",
+                  reason: "no approval handler was installed",
+                }
+              : resolveApproval(
+                  await options.approval({
+                    approvalId,
+                    toolCallId: call.toolCallId,
+                    toolName: entry.name,
+                    input: call.input,
+                    danger: entry.tool.danger,
+                    claim,
+                    summary,
+                  }),
+                );
 
-          events.push({ type: "tool-approval-resolved", approvalId, decision });
+          publish({
+            type: "tool-approval-resolved",
+            approvalId,
+            decision: outcome.decision,
+            decidedBy: outcome.decidedBy,
+            ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+          });
 
-          if (decision === "denied") {
+          if (outcome.decision === "denied") {
             return failure(
               call,
-              new AgentError(
-                "tool/denied",
-                options.approval === undefined
-                  ? `${entry.name} needs approval and there is nobody to ask, so it was refused. Do not retry it — take a different approach.`
-                  : "The user denied this call. Do not retry it — take a different approach or ask what to do instead.",
-                { details: { toolName: entry.name } },
-              ),
+              new AgentError("tool/denied", refusalMessage(entry.name, outcome), {
+                details: {
+                  toolName: entry.name,
+                  decidedBy: outcome.decidedBy,
+                  ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+                },
+              }),
               events,
             );
           }
@@ -258,6 +282,21 @@ function isVisible(name: string, options: ToolRegistryOptions): boolean {
   if (options.deny?.some((pattern) => matchPattern(pattern, name)) === true) return false;
   if (options.allow === undefined) return true;
   return options.allow.some((pattern) => matchPattern(pattern, name));
+}
+
+/**
+ * The model has to be able to tell "a person said no" from "nobody was there",
+ * because the second one is worth mentioning back to the user and the first is
+ * not. Both end with the same instruction: a refusal the model retries is a
+ * refusal that costs a whole step.
+ */
+function refusalMessage(toolName: string, outcome: ApprovalOutcome): string {
+  const why = outcome.reason === undefined ? "" : ` (${outcome.reason})`;
+  if (outcome.decidedBy === "unattended") {
+    return `${toolName} needs approval and there is nobody to ask${why}, so it was refused. Do not retry it — take a different approach, or tell the user what you would need.`;
+  }
+  const who = outcome.decidedBy === "classifier" ? "The approval policy" : "The user";
+  return `${who} denied this call${why}. Do not retry it — take a different approach or ask what to do instead.`;
 }
 
 function failure(call: ToolCall, error: unknown, events: AgentEventPayload[]): ToolOutcome {

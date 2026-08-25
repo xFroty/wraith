@@ -19,6 +19,7 @@ export type AgentErrorCode =
   | "run/aborted"
   | "session/not-found"
   | "session/exists"
+  | "session/concurrent-write"
   | "session/corrupt"
   | "session/unsupported-version"
   | "tool/not-found"

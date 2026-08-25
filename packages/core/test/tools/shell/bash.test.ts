@@ -2,9 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { makeTempDir, toolContext } from "@wraith-ai/testing";
 import { isAgentError } from "../../../src/errors";
 import { runProcess } from "../../../src/tools/bin";
-import { bashTool } from "../../../src/tools/shell/bash";
+import { bashTool, createBashTool } from "../../../src/tools/shell/bash";
 
-/** L3 — harmless commands only, and both shells: cmd.exe here, sh on CI. */
+/** L3 — harmless commands only, and the same shell everywhere: bash (§7.2). */
 
 const dir = makeTempDir("wraith-bash-");
 afterAll(() => dir.cleanup());
@@ -13,8 +13,8 @@ dir.write({ "sub/keep.txt": "" });
 
 const context = toolContext({ cwd: dir.path });
 
-/** Something that takes longer than a test wants to wait, on either platform. */
-const SLOW_COMMAND = process.platform === "win32" ? "ping -n 6 127.0.0.1" : "sleep 5";
+/** Same command everywhere now that the shell is the same everywhere. */
+const SLOW_COMMAND = "sleep 5";
 
 async function bash(input: unknown) {
   return (await bashTool.execute(input, context)) as {
@@ -36,6 +36,99 @@ describe("bash", () => {
   test("a non-zero exit code is a result, not a crash", async () => {
     const result = await bash({ command: "exit 3" });
     expect(result.exitCode).toBe(3);
+  });
+
+  /**
+   * The regression that cost a whole session of the agent guessing which shell
+   * it was in: with `shell: true` this ran under cmd.exe on Windows, where
+   * every construct below is a syntax error or a different command entirely.
+   */
+  test("an explicit bashPath is used instead of looking anything up", async () => {
+    const configured = createBashTool({ bashPath: "definitely-not-a-shell" });
+
+    const failure = await configured.execute({ command: "echo hi" }, context).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    // It failed on the configured name, which is the proof it was honoured —
+    // a fallback to PATH would have succeeded here.
+    expect(isAgentError(failure) && failure.code).toBe("tool/missing-binary");
+    expect(isAgentError(failure) && failure.message).toContain("definitely-not-a-shell");
+  });
+
+  /**
+   * The whole point of the fallback: on Windows `bash.exe` ships with Git but
+   * is normally off PATH, so the first attempt fails and the second has to
+   * succeed without the user noticing anything happened.
+   */
+  test("a bash that is not on PATH is found and the command still runs", async () => {
+    let asked = 0;
+    const tool = createBashTool({
+      shell: "not-a-real-shell-anywhere",
+      find: async () => {
+        asked += 1;
+        return "bash";
+      },
+    });
+
+    const result = (await tool.execute({ command: "echo recovered" }, context)) as {
+      stdout: string;
+      exitCode: number;
+    };
+
+    expect(result.stdout.trim()).toBe("recovered");
+    expect(result.exitCode).toBe(0);
+    expect(asked).toBe(1);
+  });
+
+  test("when the fallback finds nothing, the original error survives", async () => {
+    const tool = createBashTool({
+      shell: "not-a-real-shell-anywhere",
+      find: async () => null,
+    });
+
+    const failure = await tool
+      .execute({ command: "echo hi" }, context)
+      .catch((error: unknown) => error);
+
+    expect(isAgentError(failure) && failure.code).toBe("tool/missing-binary");
+    expect(isAgentError(failure) && failure.message).toContain("not-a-real-shell-anywhere");
+  });
+
+  test("an explicit path is never second-guessed by the fallback", async () => {
+    let asked = 0;
+    const tool = createBashTool({
+      bashPath: "not-a-real-shell-anywhere",
+      find: async () => {
+        asked += 1;
+        return "bash";
+      },
+    });
+
+    await tool.execute({ command: "echo hi" }, context).catch(() => undefined);
+    expect(asked).toBe(0);
+  });
+
+  test("the missing-binary message says where to configure the path", async () => {
+    const configured = createBashTool({ bashPath: "definitely-not-a-shell" });
+    const failure = await configured
+      .execute({ command: "echo hi" }, context)
+      .catch((error: unknown) => error);
+
+    expect(isAgentError(failure) && failure.message).toContain("tools.bashPath");
+  });
+
+  test("runs POSIX syntax on every platform, not the platform's own shell", async () => {
+    const pipeline = await bash({ command: "printf 'a\\nb\\nc\\n' | wc -l" });
+    expect(pipeline.exitCode).toBe(0);
+    expect(pipeline.stdout.trim()).toBe("3");
+
+    const substitution = await bash({ command: 'echo "$(echo nested)"' });
+    expect(substitution.stdout.trim()).toBe("nested");
+
+    const conditional = await bash({ command: "[ -d sub ] && echo present" });
+    expect(conditional.stdout.trim()).toBe("present");
   });
 
   test("runs in the directory it was given", async () => {

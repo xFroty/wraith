@@ -6,3 +6,13 @@
  */
 
 export const UI_KIT_VERSION = "0.0.0";
+
+export {
+  formatEvent,
+  oneLine,
+  usageLine,
+  type FormatOptions,
+  type Rendered,
+} from "./format-event";
+
+export { ansiTheme, plainTheme, themeFor, type Paint, type Theme } from "./theme";

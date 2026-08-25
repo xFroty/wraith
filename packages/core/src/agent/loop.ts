@@ -230,15 +230,17 @@ export async function* run(
 
     const outcomes: ToolOutcome[] = [];
     for (const call of calls) {
-      const outcome = await agent.tools.execute(call, {
-        signal,
-        sessionId: input.session.id,
-        runId,
-      });
+      // Approvals happen inside the runner, out of band. Draining as the call
+      // runs is what lets a question reach an observer before its answer does
+      // (§5.4.1); `outcome.events` is the fallback for a runner that predates
+      // `emit` and hands its record over at the end.
+      const outcome = yield* drain(
+        (emit) =>
+          agent.tools.execute(call, { signal, sessionId: input.session.id, runId, emit }),
+        event,
+      );
       outcomes.push(outcome);
 
-      // Approvals happen inside the runner, out of band; these are the record
-      // of them, stamped with the run identity on the way out.
       for (const payload of outcome.events ?? []) yield event(payload);
 
       if (outcome.error === undefined) {
@@ -276,6 +278,61 @@ export async function* run(
 
   yield event({ type: "run-finish", reason: "max-steps", usage, text });
   return finish("max-steps");
+}
+
+/**
+ * Runs a tool call, yielding whatever it publishes while it is still running.
+ *
+ * A generator cannot yield from inside an `await`, so the work and the queue are
+ * raced: every time something is published, the race resolves, the queue drains,
+ * and the wait resumes. Without this an approval request would only reach the
+ * stream once the tool it was guarding had already finished.
+ */
+async function* drain(
+  start: (emit: (payload: AgentEventPayload) => void) => Promise<ToolOutcome>,
+  event: (payload: AgentEventPayload) => AgentEvent,
+): AsyncGenerator<AgentEvent, ToolOutcome> {
+  const queue: AgentEventPayload[] = [];
+  let wake: (() => void) | undefined;
+
+  const work = start((payload) => {
+    queue.push(payload);
+    wake?.();
+    wake = undefined;
+  });
+
+  // Settled separately from `await work`, so the loop below can tell "the tool
+  // finished" from "something was published" without swallowing a rejection.
+  let running = true;
+  const finished = work.then(
+    (outcome) => {
+      running = false;
+      return outcome;
+    },
+    (error: unknown) => {
+      running = false;
+      throw error;
+    },
+  );
+  // The rejection is handled by the `await finished` below; this keeps the race
+  // from reporting an unhandled one in the meantime.
+  finished.catch(() => undefined);
+
+  while (running || queue.length > 0) {
+    while (queue.length > 0) {
+      const payload = queue.shift();
+      if (payload !== undefined) yield event(payload);
+    }
+    if (!running) break;
+    await Promise.race([
+      finished.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        wake = resolve;
+      }),
+    ]);
+  }
+
+  return finished;
 }
 
 /**

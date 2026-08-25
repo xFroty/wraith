@@ -63,6 +63,46 @@ describe("finding the project root", () => {
     expect(paths.projectDir).toBe("/tmp/scratch/.wraith");
   });
 
+  /**
+   * Found by running the CLI, not by a test: on Windows most repositories sit
+   * under the user's home, the walk upwards reached `~/.wraith`, and every one
+   * of them quietly became the same "project" — one config, one session
+   * directory, no error anywhere.
+   */
+  test("does not mistake the personal directory for a project", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      cwd: "/home/dev/scratch/thing",
+      // The probe answers truthfully: ~/.wraith really does exist.
+      hasProjectDir: (directory) => directory === "/home/dev",
+    });
+
+    expect(paths.projectRoot).toBe("/home/dev/scratch/thing");
+    expect(paths.projectConfig).toBe("/home/dev/scratch/thing/.wraith/config.json");
+  });
+
+  test("ignores the personal directory case-insensitively on windows", () => {
+    const paths = resolveAppPaths({
+      ...windows,
+      cwd: "C:\\Users\\Dev\\scratch",
+      home: "C:\\Users\\dev",
+      hasProjectDir: (directory) => directory.toLowerCase() === "c:\\users\\dev",
+    });
+
+    expect(paths.projectRoot).toBe("C:\\Users\\Dev\\scratch");
+  });
+
+  test("a relocated home still shields the directory it points at", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      cwd: "/var/lib/wraith/work",
+      env: { WRAITH_HOME: "/var/lib/wraith/.wraith" },
+      hasProjectDir: (directory) => directory === "/var/lib/wraith",
+    });
+
+    expect(paths.projectRoot).toBe("/var/lib/wraith/work");
+  });
+
   test("without a probe it looks in the working directory only", () => {
     expect(resolveAppPaths({ ...linux, cwd: "/work/project/packages/core" }).projectRoot).toBe(
       "/work/project/packages/core",

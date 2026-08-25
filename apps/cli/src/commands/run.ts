@@ -1,0 +1,219 @@
+import {
+  AgentError,
+  agentForModel,
+  builtinToolSource,
+  createCompactor,
+  createPermissionPolicy,
+  createProviderRegistry,
+  createToolRegistry,
+  loadConfig,
+  run,
+  type ApprovalHandler,
+  type Session,
+  type SessionStore,
+} from "@wraith-ai/core";
+import { loadCapabilities, refreshInBackground } from "../capabilities";
+import { chainApproval, terminalApproval } from "../approval";
+import { type CliIO, writeLine } from "../io";
+import { loadSystemPrompt } from "../prompt";
+import { createRenderer } from "../render";
+import { openSessionStore } from "../store";
+
+/**
+ * `wraith run` — one prompt, streamed, then the process ends.
+ *
+ * This is the command the whole milestone exists for, and the one every other
+ * front end is a variation of: the loop yields events, something renders them,
+ * the host writes the records to a store. The TUI in M7 replaces the renderer
+ * and nothing else.
+ */
+
+export interface RunOptions {
+  cwd: string;
+  prompt?: string;
+  json: boolean;
+  yolo: boolean;
+  reasoning: boolean;
+  verbose: boolean;
+  model?: string;
+  maxSteps?: number;
+  /** Continue the newest `run` session of this project. */
+  continueSession: boolean;
+  /** Continue this session; it has to exist. */
+  sessionId?: string;
+}
+
+/** What a session started by this command is marked as, for `--continue` (§8.2.2). */
+export const RUN_SOURCE = "run";
+
+export async function runCommand(io: CliIO, options: RunOptions): Promise<number> {
+  const prompt = (options.prompt ?? (await io.readStdin())).trim();
+  if (prompt === "") {
+    writeLine(io.err, 'Nothing to do: pass a prompt as an argument or pipe one in.');
+    return 2;
+  }
+
+  const { config, paths } = loadConfig({ cwd: options.cwd });
+  const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
+
+  const permissions = options.yolo ? { mode: "yolo" as const, rules: [] } : config.permissions;
+  const policy = createPermissionPolicy(permissions, { cwd: options.cwd });
+
+  // Nobody at a terminal means nobody to ask. The core turns an "ask" verdict
+  // with no handler into a refusal that says so, which is a better answer than
+  // a prompt written into a pipe where no one will ever see it (§8.2.3).
+  const terminal = io.interactive ? terminalApproval(io) : undefined;
+  const approval: ApprovalHandler | undefined = chainApproval(terminal?.handler);
+
+  const tools = await createToolRegistry({
+    sources: [
+      builtinToolSource(
+        config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath },
+      ),
+    ],
+    cwd: options.cwd,
+    policy,
+    ...(approval === undefined ? {} : { approval }),
+    ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
+    deny: config.tools.deny,
+    timeoutMs: config.limits.toolTimeoutMs,
+  });
+
+  // A missing session leaves as `session/not-found`; main maps the code to an
+  // exit status, so this command never decides one for itself.
+  const store = openSessionStore(config, paths);
+  const opened = await openSession(store, options);
+  const session = opened.session;
+
+  // The session has to exist before the model is resolved: `cacheKey` is the
+  // provider's routing hint, and without it every invocation of a continued
+  // conversation lands somewhere that has never seen its prefix (§5.12).
+  const registry = createProviderRegistry(config, (variable) => process.env[variable], {
+    capabilities,
+  });
+  const resolved = await registry.resolve(options.model, { cacheKey: session.id });
+
+  const contextLimit = capabilities.lookup(resolved.providerName, resolved.modelId)?.contextLimit;
+  const agent = agentForModel(resolved, {
+    system: await loadSystemPrompt(paths, options.cwd, resolved.modelId),
+    tools,
+    maxSteps: options.maxSteps ?? config.limits.maxSteps,
+    // No window size means no compactor, deliberately: one that cannot know
+    // when to fire is a feature that looks present and does nothing (§5.11).
+    ...(config.compaction.enabled && contextLimit !== undefined
+      ? {
+          compactor: createCompactor({
+            model: resolved.model,
+            contextLimit,
+            policy: {
+              keepLastTurns: config.compaction.keepLastTurns,
+              bufferTokens: config.compaction.bufferTokens,
+            },
+          }),
+        }
+      : {}),
+  });
+
+  // The session id has to be discoverable from the first invocation or a script
+  // cannot come back to it. In `--json` it rides on run-start; in text mode it
+  // goes to stderr, so redirecting stdout still yields a clean document.
+  if (!options.json) {
+    const note = opened.startedFresh && options.continueSession ? " (nothing to continue)" : "";
+    writeLine(io.err, `session ${session.id}${note}`);
+  }
+
+  const renderer = createRenderer(io, {
+    json: options.json,
+    reasoning: options.reasoning,
+    verbose: options.verbose,
+    // The prompt shows the question and the answer as they happen; rendering
+    // the events too would say both a second time.
+    approvalsPromptedElsewhere: terminal !== undefined,
+    progress: io.colour && !options.json,
+  });
+
+  const controller = new AbortController();
+  const stopInterrupting = interruptOnce(controller, io);
+
+  // Started once the run is committed, so a stale catalog costs nobody a wait.
+  refreshInBackground(catalog);
+
+  try {
+    const stream = run(agent, { session, prompt }, { signal: controller.signal });
+
+    let step = await stream.next();
+    while (step.done !== true) {
+      renderer.handle(step.value);
+      step = await stream.next();
+    }
+    renderer.finish();
+
+    // Written after the run rather than during it: the loop produces records
+    // and stores nothing itself, so this is the only place the log grows (§5.7).
+    await store.append(session.id, step.value.records);
+
+    return step.value.reason === "aborted" ? 130 : 0;
+  } finally {
+    stopInterrupting();
+    terminal?.close();
+    await tools.close();
+  }
+}
+
+/**
+ * New session by default; continuing is something you ask for.
+ *
+ * `--continue` with nothing to continue creates one and says so instead of
+ * failing: the first run of a scheduled job has no predecessor, and an error
+ * there would be hostile. Silence would be worse than either (§8.2.2).
+ */
+interface OpenedSession {
+  session: Session;
+  /** True when a new session was created rather than an existing one resumed. */
+  startedFresh: boolean;
+}
+
+async function openSession(store: SessionStore, options: RunOptions): Promise<OpenedSession> {
+  if (options.sessionId !== undefined) {
+    const found = await store.get(options.sessionId);
+    if (found === null) {
+      throw new AgentError(
+        "session/not-found",
+        `No session with id "${options.sessionId}" in this project.`,
+        { details: { id: options.sessionId } },
+      );
+    }
+    return { session: found, startedFresh: false };
+  }
+
+  if (options.continueSession) {
+    // Newest first, and only this command's own sessions: a scheduled run that
+    // latched onto somebody's interactive conversation would inherit its
+    // history and write turns nobody typed (§8.2.2).
+    const previous = (await store.list()).find((summary) => summary.source === RUN_SOURCE);
+    if (previous !== undefined) {
+      const found = await store.get(previous.id);
+      if (found !== null) return { session: found, startedFresh: false };
+    }
+  }
+
+  return { session: await store.create({ meta: { source: RUN_SOURCE } }), startedFresh: true };
+}
+
+/**
+ * First interrupt cancels the run, so the loop can finish its records and the
+ * log closes properly. A second one means the first did not take, and then
+ * leaving is more useful than being tidy.
+ */
+function interruptOnce(controller: AbortController, io: CliIO): () => void {
+  const onSignal = (): void => {
+    if (controller.signal.aborted) {
+      process.exit(130);
+    }
+    writeLine(io.err, "\ninterrupted — finishing the current step, press Ctrl+C again to force");
+    controller.abort();
+  };
+
+  process.on("SIGINT", onSignal);
+  return () => void process.off("SIGINT", onSignal);
+}

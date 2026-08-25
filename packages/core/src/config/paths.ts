@@ -106,16 +106,44 @@ export function findProjectRoot(
   }
 }
 
+/** Windows paths differ only by case; everywhere else they do not. */
+function samePath(left: string, right: string, platform: string): boolean {
+  const path = platform === "win32" ? win32 : posix;
+  const a = path.resolve(left);
+  const b = path.resolve(right);
+  return platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 export function resolveAppPaths(environment: PathEnvironment): AppPaths {
   const path = environment.platform === "win32" ? win32 : posix;
-
-  const projectRoot = findProjectRoot(environment.cwd, path, environment.hasProjectDir);
-  const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
 
   // One root for everything this user owns. Splitting config from data along
   // platform conventions is more correct and less findable, and a log nobody
   // finds is a log nobody reads (§5.10).
   const userDir = environment.env[envVar("HOME")] ?? path.join(environment.home, PROJECT_DIR_NAME);
+
+  /**
+   * The personal directory is not a project, however much it looks like one.
+   *
+   * Without this the walk upwards finds `~/.wraith` and calls the home
+   * directory the project root — so every repository living under it, which on
+   * Windows is most of them, silently shares one config and one session
+   * directory. The symptom is subtle enough to survive a long time: everything
+   * works, just against the wrong project.
+   */
+  const personal = [userDir, path.join(environment.home, PROJECT_DIR_NAME)];
+  const probe = environment.hasProjectDir;
+  const isProjectRoot =
+    probe === undefined
+      ? undefined
+      : (directory: string): boolean => {
+          const candidate = path.join(directory, PROJECT_DIR_NAME);
+          if (personal.some((dir) => samePath(dir, candidate, environment.platform))) return false;
+          return probe(directory);
+        };
+
+  const projectRoot = findProjectRoot(environment.cwd, path, isProjectRoot);
+  const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
   const projectsDir = path.join(userDir, "projects");
   const projectDataDir = path.join(projectsDir, projectSlug(projectRoot));
 
