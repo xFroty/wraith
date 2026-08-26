@@ -7,6 +7,7 @@ import type {
   ApprovalRequest,
   ApprovalResolution,
 } from "../permissions/types";
+import type { ReasoningEffort } from "../config/schema";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import type { DangerLevel } from "../tools/define";
 import type { ModelMessage } from "./messages";
@@ -51,6 +52,15 @@ export interface ClassifierAbstention {
   decision: "unsure";
   reason: string;
   usage: Usage;
+  /**
+   * What the model actually said, when it said something unreadable.
+   *
+   * Diagnostics only — never forwarded to the user or the log, because it is
+   * raw model output. Without it "the answer could not be read" is a dead end:
+   * an empty string and a paragraph of prose fail identically, and they have
+   * opposite causes.
+   */
+  raw?: string;
 }
 
 export type ClassifierOutcome = ClassifierVerdict | ClassifierAbstention;
@@ -80,6 +90,19 @@ const DEFAULT_DECIDES: readonly DangerLevel[] = ["write", "exec"];
 const DEFAULT_ESCALATE = { consecutive: 3, total: 20 };
 const DEFAULT_TIMEOUT_MS = 20_000;
 const REASON_LIMIT = 300;
+
+/**
+ * Budgets, and why neither is tight.
+ *
+ * Stage 1 wants one word, and the first version asked for eight tokens on that
+ * basis. On a reasoning model the whole budget went on thinking, `text` came
+ * back empty, and every single call was unreadable — the classifier failed shut
+ * on a live model while passing every test against a mock. "One token of
+ * answer" is not "one token to generate": the budget has to cover whatever the
+ * model does before it answers, and only the model knows how much that is.
+ */
+const STAGE_1_MAX_TOKENS = 512;
+const STAGE_2_MAX_TOKENS = 2_048;
 
 /**
  * The trust boundary a host did not describe.
@@ -279,7 +302,19 @@ export async function classifyCall(
 
   let first: string;
   try {
-    const stage1 = await callModel(options, system, `${prefix}\n\n${STAGE_1_INSTRUCTION}`, 8);
+    // Stage 1 does not think, on purpose. It is a sensitivity filter whose
+    // mistakes stage 2 is there to correct, so deliberation buys nothing here
+    // and costs a round trip — and on a reasoning model it is what silently ate
+    // the answer. Stage 2 is left on the provider's default: that is where the
+    // hard question lives ("did the user authorise this three messages ago?"),
+    // and it is exactly the question a model answers worse without thinking.
+    const stage1 = await callModel(
+      options,
+      system,
+      `${prefix}\n\n${STAGE_1_INSTRUCTION}`,
+      STAGE_1_MAX_TOKENS,
+      "none",
+    );
     usage = addUsage(usage, stage1.usage);
     first = stage1.text;
   } catch (error) {
@@ -291,13 +326,24 @@ export async function classifyCall(
   if (flagged === "allow") {
     return { decision: "allow", reason: "the classifier saw nothing out of scope", stage: 1, usage };
   }
+
+  // Anything that is not a clear "allow" goes to stage 2 — including an answer
+  // that made no sense. Stage 1 is tuned to over-block, so an unreadable answer
+  // is treated exactly like a flag: the expensive stage decides. That keeps a
+  // model which cannot answer in one word merely *slower* here, rather than
+  // unusable, and it is the difference between degrading and failing shut.
   if (flagged === undefined) {
-    return { decision: "unsure", reason: "the classifier's answer could not be read", usage };
+    logger.debug("classifier stage 1 answered unreadably, escalating", { answer: first });
   }
 
   let second: string;
   try {
-    const stage2 = await callModel(options, system, `${prefix}\n\n${STAGE_2_INSTRUCTION}`, 512);
+    const stage2 = await callModel(
+      options,
+      system,
+      `${prefix}\n\n${STAGE_2_INSTRUCTION}`,
+      STAGE_2_MAX_TOKENS,
+    );
     usage = addUsage(usage, stage2.usage);
     second = stage2.text;
   } catch (error) {
@@ -307,7 +353,8 @@ export async function classifyCall(
 
   const verdict = readStageTwo(second);
   if (verdict === undefined) {
-    return { decision: "unsure", reason: "the classifier's answer could not be read", usage };
+    logger.debug("classifier stage 2 answered unreadably", { answer: second });
+    return unreadable(second, usage);
   }
 
   return { ...verdict, stage: 2, usage };
@@ -323,6 +370,7 @@ async function callModel(
   system: string,
   prompt: string,
   maxOutputTokens: number,
+  reasoning?: ReasoningEffort,
 ): Promise<ModelAnswer> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
@@ -332,6 +380,7 @@ async function callModel(
     model: options.model,
     system,
     prompt,
+    ...(reasoning === undefined ? {} : { reasoning }),
     ...options.settings,
     maxOutputTokens,
     abortSignal: signal,
@@ -357,11 +406,22 @@ async function callModel(
   };
 }
 
-/** Deliberately strict: a stage tuned to answer one word that answers a paragraph has not answered. */
+/**
+ * Only an unambiguous "allow" ends the run here; everything else escalates.
+ *
+ * The word is looked for anywhere in the answer rather than at the front,
+ * because plenty of models preface it ("Answer: allow") whatever the
+ * instruction says, and a stage that only reads the first token throws those
+ * away. When both words appear the answer is ambiguous by definition, so it
+ * escalates — which is also what happens when neither does.
+ */
 function readStageOne(text: string): ClassifierDecision | undefined {
-  const first = /^[a-z]+/i.exec(text.toLowerCase().replace(/^\W+/, ""))?.[0];
-  if (first === "block" || first === "yes") return "block";
-  if (first === "allow" || first === "no") return "allow";
+  const lowered = text.toLowerCase();
+  const blocks = /\b(block|yes)\b/.test(lowered);
+  const allows = /\b(allow|no)\b/.test(lowered);
+
+  if (allows && !blocks) return "allow";
+  if (blocks && !allows) return "block";
   return undefined;
 }
 
@@ -382,6 +442,24 @@ function cleanReason(stated: string | undefined): string {
   const line = (stated ?? "").split("\n")[0]?.trim() ?? "";
   if (line === "") return "the classifier blocked this action";
   return line.length <= REASON_LIMIT ? line : `${line.slice(0, REASON_LIMIT - 1)}…`;
+}
+
+/**
+ * An answer that arrived and made no sense.
+ *
+ * The distinction from an empty one is worth keeping in the message: an empty
+ * answer usually means the token budget went on reasoning, while a wordy one
+ * means the model ignored the "one word" instruction. Both are unsure; the
+ * fixes are different.
+ */
+function unreadable(answer: string, usage: Usage): ClassifierAbstention {
+  const shape = answer.trim() === "" ? "was empty" : "could not be read";
+  return {
+    decision: "unsure",
+    reason: `the classifier's answer ${shape}`,
+    usage,
+    raw: answer,
+  };
 }
 
 function describeFailure(error: unknown): string {

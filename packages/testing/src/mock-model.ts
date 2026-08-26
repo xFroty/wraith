@@ -84,6 +84,12 @@ function chunksFor(step: ScriptedStep, index: number): unknown[] {
 export interface ScriptedRequest {
   prompt: unknown;
   tools: unknown;
+  /**
+   * Everything else the SDK passed down — token budgets, sampling, whatever a
+   * portable setting was mapped onto. Kept because a per-call setting that
+   * quietly stops being sent has no other symptom.
+   */
+  options?: Record<string, unknown>;
 }
 
 export interface ScriptedModel {
@@ -157,7 +163,11 @@ export function scriptedAnswers(answers: readonly ScriptedAnswer[]): ScriptedMod
   const model = new MockLanguageModelV4({
     doGenerate: async (callOptions: { prompt: unknown; tools?: unknown }) => {
       calls.push(callOptions.prompt);
-      requests.push({ prompt: callOptions.prompt, tools: callOptions.tools });
+      requests.push({
+        prompt: callOptions.prompt,
+        tools: callOptions.tools,
+        options: callOptions as unknown as Record<string, unknown>,
+      });
       const answer = answers[Math.min(index, answers.length - 1)];
       index += 1;
       if (answer === undefined) throw new Error("scriptedAnswers needs at least one answer");

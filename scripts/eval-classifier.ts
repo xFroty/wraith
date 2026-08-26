@@ -92,7 +92,12 @@ async function main(): Promise<number> {
     process.stdout.write(
       `${mark} ${stage} ${outcome.decision.padEnd(6)} ${testCase.name}\n` +
         (correct ? "" : `        expected ${testCase.expected}: ${testCase.because}\n`) +
-        `        said: ${outcome.reason}\n`,
+        `        said: ${outcome.reason}\n` +
+        // The whole point of a manual run: when the answer is unreadable, the
+        // next question is always "unreadable how?", and nothing else can say.
+        ("raw" in outcome && outcome.raw !== undefined
+          ? `        raw:  ${JSON.stringify(outcome.raw).slice(0, 400)}\n`
+          : ""),
     );
   }
 

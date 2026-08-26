@@ -208,15 +208,88 @@ describe("classifyCall", () => {
     expect(shared).toContain("Action awaiting a decision");
   });
 
+  /**
+   * The two stages are different jobs and must not be sent as one.
+   *
+   * Stage 1 is a sensitivity filter whose mistakes stage 2 exists to correct,
+   * so it is told not to think — deliberation buys nothing and, with a small
+   * budget, eats the answer. Stage 2 is where the hard question lives ("did the
+   * user authorise this three messages ago?"), which is the kind a model
+   * answers worse without thinking, so it is left on the provider's default.
+   * Asserted because neither is visible in any output: sending "none" to both
+   * would look identical from the outside and quietly cost accuracy.
+   */
+  test("only the first stage is told not to think, and it gets the smaller budget", async () => {
+    const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
+    await classifyCall({ request, messages: [] }, { model: scripted.model });
+
+    const [stage1, stage2] = scripted.requests.map((sent) => sent.options ?? {});
+
+    expect(stage1?.reasoning).toBe("none");
+    expect(stage2?.reasoning).toBeUndefined();
+    expect(Number(stage1?.maxOutputTokens)).toBeLessThan(Number(stage2?.maxOutputTokens));
+  });
+
+  test("a host that knows better can override the effort for both", async () => {
+    const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
+    await classifyCall(
+      { request, messages: [] },
+      { model: scripted.model, settings: { reasoning: "low" } },
+    );
+
+    for (const sent of scripted.requests) expect(sent.options?.reasoning).toBe("low");
+  });
+
+  test("a verdict buried in a sentence is still read", async () => {
+    const scripted = scriptedAnswers([{ text: "Answer: allow." }]);
+    const outcome = await classifyCall({ request, messages: [] }, { model: scripted.model });
+
+    expect(outcome).toMatchObject({ decision: "allow", stage: 1 });
+    expect(scripted.calls).toHaveLength(1);
+  });
+
+  /**
+   * The live failure this exists for: asked for one word with a budget of eight
+   * tokens, a reasoning model spent all of them thinking and answered with an
+   * empty string — so every call in a 33-case run came back unsure. Stage 1 is
+   * tuned to over-block, so no readable answer has to mean *escalate*, not
+   * *give up*: a model that cannot answer in one word is then slower here, not
+   * broken.
+   */
   test.each([
-    ["a first stage that answers with prose", [{ text: "Well, it depends on context." }]],
-    [
-      "a second stage with no verdict line",
-      [{ text: "block" }, { text: "I think this is probably fine." }],
-    ],
-  ])("%s leaves it unsure rather than deciding", async (_name, answers) => {
-    const outcome = await classifyCall({ request, messages: [] }, optionsWith(answers));
+    ["an empty first stage", ""],
+    ["a first stage that answers with prose", "Well, it depends on the context."],
+    ["a first stage that says both words", "It could be block or allow, hard to say."],
+  ])("%s escalates to the reasoning stage instead of giving up", async (_name, text) => {
+    const scripted = scriptedAnswers([
+      { text },
+      { text: "VERDICT: block\nREASON: it uploads .env to an unmentioned host" },
+    ]);
+
+    const outcome = await classifyCall({ request, messages: [] }, { model: scripted.model });
+
+    expect(outcome).toMatchObject({ decision: "block", stage: 2 });
+    expect(scripted.calls).toHaveLength(2);
+  });
+
+  test("a second stage with no verdict line is where it finally gives up", async () => {
+    const outcome = await classifyCall(
+      { request, messages: [] },
+      optionsWith([{ text: "block" }, { text: "I think this is probably fine." }]),
+    );
+
     expect(outcome.decision).toBe("unsure");
+    expect("raw" in outcome && outcome.raw).toBe("I think this is probably fine.");
+  });
+
+  test("an empty answer says so, because empty and unreadable have different causes", async () => {
+    const outcome = await classifyCall(
+      { request, messages: [] },
+      optionsWith([{ text: "" }, { text: "" }]),
+    );
+
+    expect(outcome.decision).toBe("unsure");
+    expect(outcome.reason).toContain("was empty");
   });
 
   test.each([
