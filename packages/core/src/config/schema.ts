@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DANGER_LEVELS } from "../tools/define";
 
 /**
  * The single source of truth for everything configurable. Defaults live here
@@ -32,6 +33,51 @@ export const permissionRuleSchema = z.object({
   path: z.string().optional(),
   command: z.string().optional(),
   decision: permissionDecisionSchema,
+});
+
+export const dangerLevelSchema = z.enum(DANGER_LEVELS);
+
+/**
+ * Whether writing inside the workspace needs approval.
+ *
+ * Expressible as a rule, and deliberately given its own knob anyway: "stop
+ * asking about my own files, keep asking about the shell" is the single most
+ * common setting once the classifier is on, and a setting that requires writing
+ * a rule is a setting nobody changes (§5.10.1). Safe by construction — writing
+ * *outside* the workspace is a deny this cannot override (§5.6).
+ */
+export const workspaceWritesSchema = z.enum(["ask", "allow"]);
+
+/**
+ * The model in the approving seat (§5.13).
+ *
+ * Mandatory rather than optional, all of it: an optional block nobody wrote is
+ * invisible in `config show`, and a safety mechanism you have to read the docs
+ * to discover is one that stays off. It ships off, but it ships visible.
+ */
+export const classifierSchema = z.object({
+  /** Off by default: it costs money and puts a model in the decision loop. */
+  enabled: z.boolean().default(false),
+  /** Profile name, "provider:model", or `INHERIT_MODEL` for the run's own. */
+  model: z.string().min(1).default(INHERIT_MODEL),
+  /** Which danger levels it may settle. The rest go to a human regardless. */
+  decides: z.array(dangerLevelSchema).default(["write", "exec"]),
+  /** What a timeout, a provider error or an unparseable answer means. */
+  onUnsure: z.enum(["ask", "deny"]).default("ask"),
+  escalateAfter: z
+    .object({
+      consecutive: z.number().int().positive().default(3),
+      total: z.number().int().positive().default(20),
+    })
+    .prefault({}),
+  /**
+   * Three slots in a fixed prompt template. Empty means "use the built-in
+   * default", never "there is none" — an empty trust boundary is the one input
+   * that would quietly halve the classifier's accuracy (§5.13).
+   */
+  environment: z.string().default(""),
+  blockRules: z.array(z.string()).default([]),
+  allowExceptions: z.array(z.string()).default([]),
 });
 
 /**
@@ -129,7 +175,9 @@ export const configSchema = z.object({
   permissions: z
     .object({
       mode: permissionModeSchema.default("ask"),
+      workspaceWrites: workspaceWritesSchema.default("ask"),
       rules: z.array(permissionRuleSchema).default([]),
+      classifier: classifierSchema.prefault({}),
     })
     .prefault({}),
   session: z
@@ -167,6 +215,8 @@ export type PermissionMode = z.infer<typeof permissionModeSchema>;
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>;
 export type PermissionRule = z.infer<typeof permissionRuleSchema>;
 export type PermissionPolicyConfig = z.infer<typeof configSchema>["permissions"];
+export type WorkspaceWrites = z.infer<typeof workspaceWritesSchema>;
+export type ClassifierConfig = z.infer<typeof classifierSchema>;
 export type ProviderConfig = z.infer<typeof providerSchema>;
 export type CacheConfig = z.infer<typeof cacheSchema>;
 export type ProviderCacheConfig = z.infer<typeof providerCacheSchema>;

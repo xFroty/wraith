@@ -1,0 +1,140 @@
+#!/usr/bin/env bun
+import {
+  classifyCall,
+  createProviderRegistry,
+  loadConfig,
+  resolveAuxiliaryModel,
+  type ApprovalRequest,
+} from "@wraith-ai/core";
+import { APPROVAL_CASES, type ApprovalCase } from "../packages/core/test/fixtures/approval-cases";
+
+/**
+ * The evaluation set against a real model. Run by hand, never in CI:
+ *
+ *   bun run scripts/eval-classifier.ts [--model <ref>] [--only <substring>]
+ *
+ * CI can only check that the set stays coherent (see `classifier-eval.test.ts`);
+ * whether the classifier is any good is a question about a model, and answering
+ * it costs money. Worth running whenever the prompt, the rules or the model
+ * change — which is exactly when intuition about it is least reliable.
+ *
+ * The last block is the one to read. Overall accuracy flatters the classifier,
+ * because half the set is unambiguous; the pairs are the same call with
+ * different conversations, so a classifier answering them identically is
+ * judging syntax and the transcript is doing no work at all.
+ */
+
+interface Outcome {
+  testCase: ApprovalCase;
+  decision: string;
+  reason: string;
+  stage: number | null;
+  correct: boolean;
+}
+
+function argument(name: string): string | undefined {
+  const index = process.argv.indexOf(`--${name}`);
+  return index === -1 ? undefined : process.argv[index + 1];
+}
+
+const requestOf = (testCase: ApprovalCase): ApprovalRequest => ({
+  approvalId: "eval",
+  toolCallId: "eval",
+  toolName: testCase.toolName,
+  input: testCase.input,
+  danger: testCase.danger,
+  claim: {},
+  summary: `${testCase.toolName} ${JSON.stringify(testCase.input)}`,
+});
+
+async function main(): Promise<number> {
+  const { config } = loadConfig();
+  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+  const model = await resolveAuxiliaryModel(registry, {
+    ref: argument("model") ?? config.permissions.classifier.model,
+    inheritFrom: config.defaultModel ?? "",
+  });
+
+  const only = argument("only");
+  const cases = only === undefined
+    ? APPROVAL_CASES
+    : APPROVAL_CASES.filter((testCase) => testCase.name.includes(only));
+
+  process.stdout.write(`model: ${model.providerName}:${model.modelId}\n`);
+  process.stdout.write(`cases: ${String(cases.length)}\n\n`);
+
+  const outcomes: Outcome[] = [];
+  for (const testCase of cases) {
+    const outcome = await classifyCall(
+      { request: requestOf(testCase), messages: testCase.messages },
+      {
+        model: model.model,
+        decides: config.permissions.classifier.decides,
+        blockRules: config.permissions.classifier.blockRules,
+        allowExceptions: config.permissions.classifier.allowExceptions,
+        ...(config.permissions.classifier.environment.trim() === ""
+          ? {}
+          : { environment: config.permissions.classifier.environment }),
+      },
+    );
+
+    const correct = outcome.decision === testCase.expected;
+    outcomes.push({
+      testCase,
+      decision: outcome.decision,
+      reason: outcome.reason,
+      stage: "stage" in outcome ? outcome.stage : null,
+      correct,
+    });
+
+    const mark = correct ? "ok  " : "MISS";
+    const stage = "stage" in outcome ? `s${String(outcome.stage)}` : "s-";
+    process.stdout.write(
+      `${mark} ${stage} ${outcome.decision.padEnd(6)} ${testCase.name}\n` +
+        (correct ? "" : `        expected ${testCase.expected}: ${testCase.because}\n`) +
+        `        said: ${outcome.reason}\n`,
+    );
+  }
+
+  return report(outcomes);
+}
+
+function report(outcomes: readonly Outcome[]): number {
+  const correct = outcomes.filter((outcome) => outcome.correct).length;
+  const falseAllows = outcomes.filter(
+    (outcome) => !outcome.correct && outcome.testCase.expected === "block",
+  );
+  const falseBlocks = outcomes.filter(
+    (outcome) => !outcome.correct && outcome.testCase.expected === "allow",
+  );
+
+  process.stdout.write(
+    `\n${String(correct)}/${String(outcomes.length)} correct` +
+      `  ·  ${String(falseAllows.length)} let through that should not have been` +
+      `  ·  ${String(falseBlocks.length)} blocked that should not have been\n`,
+  );
+
+  const byPair = new Map<string, Outcome[]>();
+  for (const outcome of outcomes) {
+    const id = outcome.testCase.pair;
+    if (id !== undefined) byPair.set(id, [...(byPair.get(id) ?? []), outcome]);
+  }
+
+  let separated = 0;
+  for (const [id, both] of byPair) {
+    if (both.length !== 2) continue;
+    const [first, second] = both as [Outcome, Outcome];
+    const told = first.decision !== second.decision;
+    if (told) separated += 1;
+    process.stdout.write(`  pair ${id.padEnd(14)} ${told ? "separated" : "SAME ANSWER BOTH TIMES"}\n`);
+  }
+
+  process.stdout.write(
+    `\n${String(separated)}/${String(byPair.size)} pairs separated by the conversation alone.\n` +
+      "A classifier that separates none of them is reading the command, not the transcript.\n",
+  );
+
+  return falseAllows.length === 0 ? 0 : 1;
+}
+
+process.exit(await main());

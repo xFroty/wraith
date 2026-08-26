@@ -36,6 +36,7 @@ Commands:
   models refresh         Update the model capability catalog from models.dev
   tools                  List the tools the model can see, and what the policy says
   tools call <name> [json]  Run one tool directly, through the same policy
+  tools call <name> [json] --explain   Ask the classifier about it, run nothing
   sessions               List this project's sessions
   sessions show <id>     Print one session (add --raw for the record log)
   sessions rm <id>       Delete one session
@@ -43,6 +44,8 @@ Commands:
 Options:
       --cwd <dir>       Workspace root for tools (default: current directory)
       --yolo            Allow every tool call without asking
+      --auto            Let a model vet tool calls instead of asking about each
+      --explain         With "tools call": show the classifier's verdict, run nothing
       --json            With "run": one AgentEvent per line (NDJSON)
       --model <ref>     Profile name or "provider:model" for this run
       --max-steps <n>   Stop the run after this many steps
@@ -74,7 +77,12 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
   const flag = (name: string): boolean => parsed.values[name] === true;
   const text = (name: string): string | undefined => parsed.values[name] as string | undefined;
 
-  const tools: ToolsOptions = { cwd, yolo: flag("yolo") };
+  const tools: ToolsOptions = {
+    cwd,
+    yolo: flag("yolo"),
+    explain: flag("explain"),
+    ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
+  };
   const sessions: SessionsOptions = {
     cwd,
     raw: flag("raw"),
@@ -98,6 +106,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         cwd,
         json: flag("json"),
         yolo: flag("yolo"),
+        auto: flag("auto"),
         reasoning: flag("reasoning"),
         verbose: flag("verbose"),
         continueSession: flag("continue"),
@@ -175,6 +184,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         help: { type: "boolean", short: "h" },
         cwd: { type: "string" },
         yolo: { type: "boolean" },
+        auto: { type: "boolean" },
+        explain: { type: "boolean" },
         json: { type: "boolean" },
         model: { type: "string" },
         "max-steps": { type: "string" },

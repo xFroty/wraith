@@ -149,17 +149,15 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
             summary,
           });
 
-          // No handler means nobody can be asked. Refusing is the only safe
-          // reading, but the message must not claim a user said no.
-          const outcome: ApprovalOutcome =
+          // No handler means nobody can be asked; a handler that answers with
+          // nothing means nobody *was* asked (§5.13). Both refuse, and neither
+          // message may claim a user said no — the registry sees one handler
+          // and knows nothing about the chain a host may have built from it.
+          const answer =
             options.approval === undefined
-              ? {
-                  decision: "denied",
-                  decidedBy: "unattended",
-                  reason: "no approval handler was installed",
-                }
-              : resolveApproval(
-                  await options.approval({
+              ? undefined
+              : await options.approval(
+                  {
                     approvalId,
                     toolCallId: call.toolCallId,
                     toolName: entry.name,
@@ -167,8 +165,25 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
                     danger: entry.tool.danger,
                     claim,
                     summary,
-                  }),
+                  },
+                  {
+                    sessionId: context.sessionId,
+                    runId: context.runId,
+                    messages: context.messages ?? [],
+                  },
                 );
+
+          const outcome: ApprovalOutcome =
+            answer === undefined
+              ? {
+                  decision: "denied",
+                  decidedBy: "unattended",
+                  reason:
+                    options.approval === undefined
+                      ? "no approval handler was installed"
+                      : "the approval handler did not answer",
+                }
+              : resolveApproval(answer);
 
           publish({
             type: "tool-approval-resolved",
@@ -176,6 +191,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
             decision: outcome.decision,
             decidedBy: outcome.decidedBy,
             ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+            ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
           });
 
           if (outcome.decision === "denied") {

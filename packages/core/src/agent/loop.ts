@@ -236,7 +236,15 @@ export async function* run(
       // `emit` and hands its record over at the end.
       const outcome = yield* drain(
         (emit) =>
-          agent.tools.execute(call, { signal, sessionId: input.session.id, runId, emit }),
+          // `messages` already carries this step's assistant message, so an
+          // approval handler that judges intent sees the call it is judging.
+          agent.tools.execute(call, {
+            signal,
+            sessionId: input.session.id,
+            runId,
+            emit,
+            messages,
+          }),
         event,
       );
       outcomes.push(outcome);

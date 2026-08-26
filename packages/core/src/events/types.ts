@@ -79,6 +79,13 @@ export type AgentEvent = EventBase &
         decision: ApprovalDecision;
         decidedBy: ApprovalDecidedBy;
         reason?: string;
+        /**
+         * What deciding cost, when deciding cost anything. A classifier runs
+         * outside the loop, so this is the only route by which its tokens reach
+         * the log — and "it costs money, so it is off by default" is only an
+         * honest claim if the bill is visible afterwards.
+         */
+        usage?: Usage;
       }
     | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
     | { type: "tool-error"; toolCallId: string; toolName: string; error: SerializedError }

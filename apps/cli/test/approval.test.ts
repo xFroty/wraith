@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type { ApprovalHandler, ApprovalRequest } from "@wraith-ai/core";
-import { chainApproval, terminalApproval } from "../src/approval";
+import type { ApprovalContext, ApprovalHandler, ApprovalRequest } from "@wraith-ai/core";
+import { terminalApproval } from "../src/approval";
 import { captureIO } from "../src/io";
 
 /**
- * L1 — the composition, not the prompt.
+ * L1 — the terminal prompt, and only that.
  *
- * Reading a keypress needs a terminal, so the part worth testing without one is
- * the order the handlers run in: M5.5 hangs a classifier off this, and getting
- * the direction wrong would make automatic mode stricter than answering by hand.
+ * Reading a keypress needs a terminal, so what is testable without one is the
+ * rule around it: anything that is not clearly a yes is a no. Composing
+ * handlers moved to the core with `chainApproval`; its tests moved with it.
  */
 
 const request: ApprovalRequest = {
@@ -21,11 +21,7 @@ const request: ApprovalRequest = {
   summary: "bash ls",
 };
 
-const always = (answer: Awaited<ReturnType<ApprovalHandler>>, calls: string[], name: string) =>
-  (async () => {
-    calls.push(name);
-    return answer;
-  }) as ApprovalHandler;
+const context: ApprovalContext = { sessionId: "s1", runId: "r1", messages: [] };
 
 describe("the terminal prompt", () => {
   const answering = (...answers: string[]) => {
@@ -43,7 +39,7 @@ describe("the terminal prompt", () => {
 
   test("accepts an explicit yes", async () => {
     const { approval } = answering("y");
-    expect(await approval.handler(request)).toMatchObject({ decision: "approved" });
+    expect(await approval.handler(request, context)).toMatchObject({ decision: "approved" });
   });
 
   /**
@@ -54,82 +50,37 @@ describe("the terminal prompt", () => {
     "treats %p as a refusal",
     async (answer) => {
       const { approval } = answering(answer);
-      expect(await approval.handler(request)).toMatchObject({ decision: "denied" });
+      expect(await approval.handler(request, context)).toMatchObject({ decision: "denied" });
     },
   );
 
   test("is case- and whitespace-insensitive about yes", async () => {
     const { approval } = answering("  YES  ");
-    expect(await approval.handler(request)).toMatchObject({ decision: "approved" });
+    expect(await approval.handler(request, context)).toMatchObject({ decision: "approved" });
   });
 
   test("'a' approves the rest of the run without asking again", async () => {
     const { approval, asked } = answering("a");
 
-    expect(await approval.handler(request)).toMatchObject({ decision: "approved" });
-    expect(await approval.handler(request)).toMatchObject({ decision: "approved" });
+    expect(await approval.handler(request, context)).toMatchObject({ decision: "approved" });
+    expect(await approval.handler(request, context)).toMatchObject({ decision: "approved" });
     expect(asked).toHaveLength(1);
   });
 
   test("asks on stderr, so redirecting stdout does not hide the question", async () => {
     const { approval, io } = answering("n");
-    await approval.handler(request);
+    await approval.handler(request, context);
 
     expect(io.stdout()).toBe("");
     expect(io.stderr()).toContain("bash ls");
     approval.close();
   });
-});
 
-describe("chainApproval", () => {
-  test("with nothing to chain there is no handler, which means nobody is asked", () => {
-    expect(chainApproval()).toBeUndefined();
-    expect(chainApproval(undefined)).toBeUndefined();
-  });
+  /** Every human handler is written this way, and has to keep compiling. */
+  test("a one-argument handler still satisfies the type", async () => {
+    const oneArgument: ApprovalHandler = async (only: ApprovalRequest) =>
+      only.toolName === "bash" ? "approved" : "denied";
 
-  test("a single handler is passed through unwrapped", () => {
-    const calls: string[] = [];
-    const only = always("approved", calls, "only");
-    expect(chainApproval(only)).toBe(only);
-  });
-
-  test("an approval stops the chain before the person is bothered", async () => {
-    const calls: string[] = [];
-    const chained = chainApproval(
-      always("approved", calls, "automatic"),
-      always("denied", calls, "human"),
-    );
-
-    expect(await chained?.(request)).toBe("approved");
-    expect(calls).toEqual(["automatic"]);
-  });
-
-  /**
-   * The direction that matters: the automatic handler exists to spare the
-   * human the obvious calls, so what it will not wave through has to reach the
-   * human rather than be refused on their behalf.
-   */
-  test("a refusal falls through to the next handler", async () => {
-    const calls: string[] = [];
-    const chained = chainApproval(
-      always({ decision: "denied", decidedBy: "classifier" }, calls, "automatic"),
-      always("approved", calls, "human"),
-    );
-
-    expect(await chained?.(request)).toBe("approved");
-    expect(calls).toEqual(["automatic", "human"]);
-  });
-
-  test("when everyone refuses, the last answer is the one reported", async () => {
-    const calls: string[] = [];
-    const chained = chainApproval(
-      always({ decision: "denied", decidedBy: "classifier" }, calls, "automatic"),
-      always({ decision: "denied", reason: "the user declined at the prompt" }, calls, "human"),
-    );
-
-    expect(await chained?.(request)).toMatchObject({
-      decision: "denied",
-      reason: "the user declined at the prompt",
-    });
+    expect(await oneArgument(request, context)).toBe("approved");
   });
 });

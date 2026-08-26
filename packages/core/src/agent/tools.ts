@@ -1,5 +1,6 @@
 import type { SerializedError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
+import type { ModelMessage } from "./messages";
 
 /**
  * The seam between the loop and tool execution.
@@ -34,6 +35,15 @@ export interface ToolRunContext {
    * Optional so an existing implementation of this port keeps compiling.
    */
   emit?: (payload: AgentEventPayload) => void;
+  /**
+   * The conversation so far, for approval handlers that judge intent rather
+   * than syntax (§5.13). Optional for the same reason `emit` is: an older
+   * implementation of this port keeps compiling, and gets an empty transcript.
+   *
+   * Includes the turn in progress — the assistant message carrying the very
+   * call being approved is already in here, which is the whole point.
+   */
+  messages?: readonly ModelMessage[];
 }
 
 export interface ToolOutcome {

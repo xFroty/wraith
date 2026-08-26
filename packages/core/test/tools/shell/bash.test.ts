@@ -3,6 +3,7 @@ import { makeTempDir, toolContext } from "@wraith-ai/testing";
 import { isAgentError } from "../../../src/errors";
 import { runProcess } from "../../../src/tools/bin";
 import { bashTool, createBashTool } from "../../../src/tools/shell/bash";
+import { findBash } from "../../../src/tools/shell/find-bash";
 
 /** L3 — harmless commands only, and the same shell everywhere: bash (§7.2). */
 
@@ -15,6 +16,17 @@ const context = toolContext({ cwd: dir.path });
 
 /** Same command everywhere now that the shell is the same everywhere. */
 const SLOW_COMMAND = "sleep 5";
+
+/**
+ * A bash this machine really has, found the way the tool itself finds one.
+ *
+ * Deliberately not the literal `"bash"`: that resolves through `PATH`, and Git
+ * for Windows keeps bash *off* `PATH` — which is the exact situation the
+ * fallback exists for. Hard-coding it made this test pass or fail depending on
+ * which shell the suite happened to be started from, which is a test asserting
+ * on the runner's environment rather than on the code.
+ */
+const workingBash = (await findBash()) ?? "bash";
 
 async function bash(input: unknown) {
   return (await bashTool.execute(input, context)) as {
@@ -68,7 +80,7 @@ describe("bash", () => {
       shell: "not-a-real-shell-anywhere",
       find: async () => {
         asked += 1;
-        return "bash";
+        return workingBash;
       },
     });
 

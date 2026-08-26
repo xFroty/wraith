@@ -16,11 +16,36 @@ export interface ScriptedTurn {
   toolCall?: { name: string; arguments: Record<string, unknown> };
 }
 
+export interface FakeProviderOptions {
+  /**
+   * Answers for non-streaming calls, in order.
+   *
+   * Everything beside the conversation — the approval classifier, the compactor
+   * — asks with `generateText`, which sends `stream: false` and expects a plain
+   * JSON completion rather than an event stream. Answering both shapes from one
+   * endpoint is what lets an end-to-end test cover a run *and* its judge.
+   */
+  answers?: readonly string[];
+}
+
 export interface FakeProvider {
   baseURL: string;
   /** Bodies received, in order, for asserting on what the CLI actually sent. */
   requests: Record<string, unknown>[];
   close(): Promise<void>;
+}
+
+function completionFor(text: string): string {
+  return JSON.stringify({
+    id: "chat-1",
+    object: "chat.completion",
+    created: 0,
+    model: "fake",
+    choices: [
+      { index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" },
+    ],
+    usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+  });
 }
 
 function chunk(payload: unknown): string {
@@ -76,16 +101,31 @@ function streamFor(turn: ScriptedTurn): string {
   return parts.join("");
 }
 
-export async function startFakeProvider(script: readonly ScriptedTurn[]): Promise<FakeProvider> {
+export async function startFakeProvider(
+  script: readonly ScriptedTurn[],
+  options: FakeProviderOptions = {},
+): Promise<FakeProvider> {
   const requests: Record<string, unknown>[] = [];
   let turn = 0;
+  let answer = 0;
 
   const server: Server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (piece: Buffer) => chunks.push(piece));
     request.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
-      requests.push(body === "" ? {} : (JSON.parse(body) as Record<string, unknown>));
+      const parsed = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>);
+      requests.push(parsed);
+
+      if (parsed.stream !== true) {
+        const answers = options.answers ?? ["allow"];
+        const text = answers[Math.min(answer, answers.length - 1)] ?? "allow";
+        answer += 1;
+
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(completionFor(text));
+        return;
+      }
 
       const scripted = script[Math.min(turn, script.length - 1)] ?? { text: "done" };
       turn += 1;

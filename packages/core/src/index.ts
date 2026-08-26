@@ -50,6 +50,7 @@ export {
   type Config,
   type ConfigInput,
   type ProviderCacheConfig,
+  type ClassifierConfig,
   type ModelProfile,
   type PermissionDecision,
   type PermissionMode,
@@ -69,6 +70,8 @@ export {
 export {
   PROVIDER_SEPARATOR,
   createProviderRegistry,
+  resolveAuxiliaryModel,
+  type AuxiliaryModelOptions,
   type ProviderRegistry,
   type ProviderRegistryOptions,
   type ResolveOptions,
@@ -128,6 +131,23 @@ export { createAgent, agentForModel, type Agent, type AgentOptions } from "./age
 export { run, type RunDeps, type RunInput, type RunResult } from "./agent/loop";
 
 export {
+  DEFAULT_ALLOW_EXCEPTIONS,
+  DEFAULT_BLOCK_RULES,
+  DEFAULT_ENVIRONMENT,
+  classifierSystemPrompt,
+  classifyCall,
+  createClassifierApproval,
+  projectTranscript,
+  type ClassifierAbstention,
+  type ClassifierDecision,
+  type ClassifierOptions,
+  type ClassifierOutcome,
+  type ClassifierPromptOptions,
+  type ClassifierVerdict,
+  type ClassifyInput,
+} from "./agent/classifier";
+
+export {
   COMPACTION_TEMPLATE,
   applyCompaction,
   createCompactor,
@@ -144,7 +164,12 @@ export {
 
 export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 
-export { toolResultMessage, userMessage, withUserPrompt } from "./agent/messages";
+export {
+  toolResultMessage,
+  userMessage,
+  withUserPrompt,
+  type ModelMessage,
+} from "./agent/messages";
 
 export {
   anyOf,
@@ -210,9 +235,12 @@ export { describeRule, matchPattern, ruleMatches, type RuleTarget } from "./perm
 
 export { analyzeCommand, type CommandAnalysis } from "./permissions/command";
 
+export { chainApproval } from "./permissions/chain";
+
 export { resolveApproval } from "./permissions/types";
 
 export type {
+  ApprovalContext,
   ApprovalDecidedBy,
   ApprovalDecision,
   ApprovalHandler,
@@ -221,8 +249,10 @@ export type {
   ApprovalResolution,
   PermissionPolicy,
   PermissionPolicyConfig,
+  PermissionPolicyInput,
   PermissionQuery,
   PermissionVerdict,
+  WorkspaceWrites,
 } from "./permissions/types";
 
 export {

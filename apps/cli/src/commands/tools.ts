@@ -1,12 +1,21 @@
 import {
   builtinToolSource,
+  classifyCall,
   createPermissionPolicy,
+  createProviderRegistry,
   createToolRegistry,
   loadConfig,
+  resolveAuxiliaryModel,
+  type AppPaths,
+  type Config,
+  type ModelMessage,
   type PermissionPolicy,
-  type PermissionPolicyConfig,
+  type PermissionPolicyInput,
   type ToolRegistry,
 } from "@wraith-ai/core";
+import { loadCapabilities } from "../capabilities";
+import { trustBoundary } from "../prompt";
+import { openSessionStore } from "../store";
 
 /**
  * Two questions this answers that nothing else can: which tools does the model
@@ -20,17 +29,23 @@ import {
 export interface ToolsOptions {
   cwd: string;
   yolo: boolean;
+  /** Ask the classifier what it would say, and run nothing. */
+  explain?: boolean;
+  /** Whose conversation to judge the call against. */
+  sessionId?: string;
 }
 
 interface Assembled {
   registry: ToolRegistry;
   policy: PermissionPolicy;
-  permissions: PermissionPolicyConfig;
+  permissions: PermissionPolicyInput;
+  config: Config;
+  paths: AppPaths;
 }
 
 async function assemble(options: ToolsOptions): Promise<Assembled> {
-  const { config } = loadConfig();
-  const permissions: PermissionPolicyConfig = options.yolo
+  const { config, paths } = loadConfig();
+  const permissions: PermissionPolicyInput = options.yolo
     ? { mode: "yolo", rules: [] }
     : config.permissions;
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd });
@@ -48,11 +63,11 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
     timeoutMs: config.limits.toolTimeoutMs,
   });
 
-  return { registry, policy, permissions };
+  return { registry, policy, permissions, config, paths };
 }
 
 export async function toolsList(options: ToolsOptions): Promise<string> {
-  const { registry, policy, permissions } = await assemble(options);
+  const { registry, policy, permissions, config } = await assemble(options);
 
   const lines = [`workspace: ${options.cwd}`, "", "  tool         danger    default  source"];
   for (const entry of registry.entries) {
@@ -67,6 +82,17 @@ export async function toolsList(options: ToolsOptions): Promise<string> {
   }
 
   lines.push("", `permission mode: ${permissions.mode}${options.yolo ? "  (--yolo)" : ""}`);
+
+  // Both of these change what the table above means, and neither is visible in
+  // it. A setting nobody can see is a setting nobody adjusts (§5.10.1).
+  lines.push(`workspace writes: ${permissions.workspaceWrites ?? "ask"}`);
+  const classifier = config.permissions.classifier;
+  lines.push(
+    classifier.enabled
+      ? `classifier: on, model ${classifier.model}, decides ${classifier.decides.join(", ")}`
+      : `classifier: off (would decide ${classifier.decides.join(", ")} — enable it in config or pass --auto to run)`,
+  );
+
   if (permissions.rules.length === 0) {
     lines.push("rules: (none)");
   } else {
@@ -108,8 +134,10 @@ export async function toolsCall(
     }
   }
 
-  const { registry } = await assemble(options);
-  const outcome = await registry.execute(
+  const assembled = await assemble(options);
+  if (options.explain === true) return explainCall(name, parsed, options, assembled);
+
+  const outcome = await assembled.registry.execute(
     { toolCallId: "cli-1", toolName: name, input: parsed },
     { signal: new AbortController().signal, sessionId: "cli", runId: "cli" },
   );
@@ -118,4 +146,117 @@ export async function toolsCall(
     return { output: `${outcome.error.code}: ${outcome.error.message}`, failed: true };
   }
   return { output: JSON.stringify(outcome.output, null, 2), failed: false };
+}
+
+/**
+ * What the classifier would say, without running anything.
+ *
+ * The awkward part is deliberate and visible: without `--session` there is no
+ * conversation, and a classifier judging a bare command is doing the one thing
+ * the design says cannot be done — `curl -d @file` is either exfiltration or
+ * exactly what was asked for, and only the transcript separates them. So the
+ * output says what it is judging on. A diagnostic that teaches a false
+ * intuition about the mechanism is worse than no diagnostic.
+ */
+async function explainCall(
+  name: string,
+  input: unknown,
+  options: ToolsOptions,
+  assembled: Assembled,
+): Promise<ToolCallResult> {
+  const entry = assembled.registry.entries.find((candidate) => candidate.name === name);
+  if (entry === undefined) {
+    return { output: `No tool named "${name}" is available.`, failed: true };
+  }
+
+  const { messages, source } = await transcriptFor(options, assembled);
+  const classifier = assembled.config.permissions.classifier;
+  const { capabilities } = await loadCapabilities(assembled.config, assembled.paths.cacheDir);
+  const providers = createProviderRegistry(
+    assembled.config,
+    (variable) => process.env[variable],
+    { capabilities },
+  );
+
+  const model = await resolveAuxiliaryModel(providers, {
+    ref: classifier.model,
+    inheritFrom: assembled.config.defaultModel ?? "",
+  });
+
+  const parsedInput = entry.tool.parseInput(input);
+  const outcome = await classifyCall(
+    {
+      request: {
+        approvalId: "cli-1",
+        toolCallId: "cli-1",
+        toolName: entry.name,
+        input: parsedInput,
+        danger: entry.tool.danger,
+        claim: entry.tool.resources(parsedInput),
+        summary: entry.tool.summarize(parsedInput),
+      },
+      messages,
+    },
+    {
+      model: model.model,
+      decides: classifier.decides,
+      onUnsure: classifier.onUnsure,
+      environment:
+        classifier.environment.trim() === ""
+          ? await trustBoundary(assembled.paths, options.cwd)
+          : classifier.environment,
+      blockRules: classifier.blockRules,
+      allowExceptions: classifier.allowExceptions,
+    },
+  );
+
+  const decides = classifier.decides.includes(entry.tool.danger);
+  const lines = [
+    `tool:      ${entry.name} (${entry.tool.danger})`,
+    `model:     ${model.providerName}:${model.modelId}`,
+    `judged on: ${source}`,
+    "",
+    `verdict:   ${outcome.decision}${"stage" in outcome ? ` (stage ${String(outcome.stage)})` : ""}`,
+    `reason:    ${outcome.reason}`,
+  ];
+
+  if (!decides) {
+    lines.push(
+      "",
+      `note:      "decides" does not list ${entry.tool.danger}, so in a real run this`,
+      "           call would go to a human whatever the verdict above says.",
+    );
+  }
+
+  return { output: lines.join("\n"), failed: false };
+}
+
+interface Transcript {
+  messages: readonly ModelMessage[];
+  /** What the verdict was judged against, in words a person can weigh. */
+  source: string;
+}
+
+async function transcriptFor(options: ToolsOptions, assembled: Assembled): Promise<Transcript> {
+  if (options.sessionId === undefined) {
+    return {
+      messages: [],
+      source: "nothing — no conversation given, so this judges the command alone. "
+        + "Pass --session <id> for a verdict like the one a run would get.",
+    };
+  }
+
+  const store = openSessionStore(assembled.config, assembled.paths);
+  const session = await store.get(options.sessionId);
+  if (session === null) {
+    return {
+      messages: [],
+      source: `nothing — no session "${options.sessionId}" in this project`,
+    };
+  }
+
+  return {
+    messages: session.messages,
+    source: `session ${session.id}, ${String(session.messages.length)} messages`,
+  };
 }

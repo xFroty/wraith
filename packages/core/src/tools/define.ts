@@ -13,7 +13,15 @@ import type { Logger } from "../logger";
  * and what it touches (`resources`), the policy decides, the UI asks.
  */
 
-export type DangerLevel = "safe" | "read" | "write" | "exec" | "network";
+/**
+ * One list, in one place. The config schema builds its enum from this, so a
+ * level added here cannot go missing from `permissions.classifier.decides` —
+ * two hand-kept copies of the same set eventually disagree, which is how the
+ * cache counters once vanished between the loop and the log (§5.12).
+ */
+export const DANGER_LEVELS = ["safe", "read", "write", "exec", "network"] as const;
+
+export type DangerLevel = (typeof DANGER_LEVELS)[number];
 
 /** What one invocation would actually touch. Paths may be relative to cwd. */
 export interface ResourceClaim {

@@ -131,6 +131,53 @@ export function scriptedSummary(
   return { model, calls, requests };
 }
 
+export interface ScriptedAnswer {
+  text?: string;
+  /**
+   * Thrown instead of answering. Providers fail, time out and go offline, and
+   * for anything that judges a call the behaviour on that path is the design —
+   * so it has to be as scriptable as a successful answer.
+   */
+  error?: Error;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+/**
+ * A model that answers a sequence of non-streaming calls.
+ *
+ * `scriptedSummary` covers the one-shot case; a two-stage classifier needs a
+ * different answer per call, and needs the second one to be able to fail.
+ */
+export function scriptedAnswers(answers: readonly ScriptedAnswer[]): ScriptedModel {
+  const calls: unknown[] = [];
+  const requests: ScriptedRequest[] = [];
+  let index = 0;
+
+  const model = new MockLanguageModelV4({
+    doGenerate: async (callOptions: { prompt: unknown; tools?: unknown }) => {
+      calls.push(callOptions.prompt);
+      requests.push({ prompt: callOptions.prompt, tools: callOptions.tools });
+      const answer = answers[Math.min(index, answers.length - 1)];
+      index += 1;
+      if (answer === undefined) throw new Error("scriptedAnswers needs at least one answer");
+      if (answer.error !== undefined) throw answer.error;
+
+      return {
+        content: [{ type: "text", text: answer.text ?? "" }],
+        finishReason: { unified: "stop", raw: undefined },
+        usage: {
+          inputTokens: { total: answer.inputTokens ?? 0 },
+          outputTokens: { total: answer.outputTokens ?? 0 },
+        },
+        warnings: [],
+      } as never;
+    },
+  });
+
+  return { model, calls, requests };
+}
+
 export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   const calls: unknown[] = [];
   const requests: ScriptedRequest[] = [];

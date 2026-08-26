@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type FakeProvider, startFakeProvider, type ScriptedTurn } from "./fake-provider";
@@ -24,10 +24,23 @@ interface Harness {
   cleanup(): Promise<void>;
 }
 
-async function harness(script: readonly ScriptedTurn[]): Promise<Harness> {
+interface HarnessOptions {
+  /** Answers for the non-streaming calls — the classifier's, in practice. */
+  answers?: readonly string[];
+  /** Merged over the fixture config, for settings a test is about. */
+  config?: Record<string, unknown>;
+}
+
+async function harness(
+  script: readonly ScriptedTurn[],
+  options: HarnessOptions = {},
+): Promise<Harness> {
   const workspace = mkdtempSync(join(tmpdir(), "wraith-run-"));
   const home = mkdtempSync(join(tmpdir(), "wraith-run-home-"));
-  const provider = await startFakeProvider(script);
+  const provider = await startFakeProvider(
+    script,
+    options.answers === undefined ? {} : { answers: options.answers },
+  );
 
   writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "fixture" }), "utf8");
   mkdirSync(join(workspace, ".wraith"), { recursive: true });
@@ -39,6 +52,7 @@ async function harness(script: readonly ScriptedTurn[]): Promise<Harness> {
       // Off: the catalog is a network call and this test is about the run.
       capabilities: { source: "off" },
       compaction: { enabled: false },
+      ...options.config,
     }),
     "utf8",
   );
@@ -227,5 +241,140 @@ describe("wraith run", () => {
 
     expect(types).toContain("tool-result");
     expect(types).not.toContain("tool-approval-request");
+  });
+});
+
+/**
+ * L5 for the classifier: the real SDK asking a real HTTP endpoint, in a spawned
+ * process with no terminal. The judge answers over the same connection as the
+ * conversation, which is the arrangement that would break first — it is a
+ * non-streaming call where everything else streams.
+ */
+describe("wraith run --auto", () => {
+  interface Event {
+    type: string;
+    decidedBy?: string;
+    reason?: string;
+    usage?: { inputTokens?: number };
+    error?: { message: string };
+  }
+
+  const eventsOf = (stdout: string): Event[] =>
+    stdout
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as Event);
+
+  const writingNote: readonly ScriptedTurn[] = [
+    { toolCall: { name: "write_file", arguments: { path: "note.txt", content: "hi\n" } } },
+    { text: "done" },
+  ];
+
+  test("an approval from the classifier runs the tool with nobody at the terminal", async () => {
+    active = await harness(writingNote, { answers: ["allow"] });
+
+    const { stdout, code } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const resolved = eventsOf(stdout).find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ decidedBy: "classifier" });
+    expect(readFileSync(join(active.workspace, "note.txt"), "utf8")).toBe("hi\n");
+    expect(code).toBe(0);
+  });
+
+  test("what the judge cost is recorded, not just what it decided", async () => {
+    active = await harness(writingNote, { answers: ["allow"] });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const resolved = eventsOf(stdout).find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved?.usage?.inputTokens).toBeGreaterThan(0);
+  });
+
+  test("a refusal stops the write and tells the model why", async () => {
+    active = await harness(writingNote, {
+      answers: ["block", "VERDICT: block\nREASON: the file was not part of the request"],
+    });
+
+    const { stdout, code } = await active.run(["run", "look around", "--auto", "--json"]);
+    const events = eventsOf(stdout);
+    const resolved = events.find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ decidedBy: "classifier", decision: "denied" });
+    expect(resolved?.reason).toContain("not part of the request");
+    expect(events.find((event) => event.type === "tool-error")?.error?.message).toContain(
+      "not part of the request",
+    );
+    expect(existsSync(join(active.workspace, "note.txt"))).toBe(false);
+    expect(code).toBe(0);
+  });
+
+  /**
+   * The failure mode that keeps other people's agents stuck for days: the judge
+   * is unreachable, and its silence is read as a refusal of everything. Here it
+   * has to stay a refusal that says nobody was asked — the same as having no
+   * handler — so the run reports honestly instead of blaming a user.
+   */
+  test("a classifier that cannot answer does not pretend to have decided", async () => {
+    active = await harness(writingNote, { answers: ["not a verdict at all"] });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const resolved = eventsOf(stdout).find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ decidedBy: "unattended" });
+    expect(resolved?.reason).toContain("did not answer");
+  });
+
+  test("config can turn it on without the flag, and off again for writes", async () => {
+    active = await harness(writingNote, {
+      answers: ["allow"],
+      config: { permissions: { classifier: { enabled: true, decides: ["exec"] } } },
+    });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--json"]);
+    const resolved = eventsOf(stdout).find((event) => event.type === "tool-approval-resolved");
+
+    // `decides` excludes write, so the classifier stays out of it and the call
+    // falls through to a terminal that is not there.
+    expect(resolved).toMatchObject({ decidedBy: "unattended" });
+    expect(existsSync(join(active.workspace, "note.txt"))).toBe(false);
+  });
+
+  /**
+   * `--explain` is the only way to see a verdict without spending a run on it,
+   * and the awkward half is the part that must not be quiet: with no session
+   * there is no conversation, and judging a bare command is precisely what this
+   * design says cannot be done.
+   */
+  test("tools call --explain shows a verdict and says what it judged on", async () => {
+    active = await harness([{ text: "unused" }], {
+      answers: ["block", "VERDICT: block\nREASON: nothing here asked for a force push"],
+    });
+
+    const { stdout, code } = await active.run([
+      "tools",
+      "call",
+      "bash",
+      '{"command":"git push --force"}',
+      "--explain",
+    ]);
+
+    expect(stdout).toContain("verdict:   block");
+    expect(stdout).toContain("nothing here asked for a force push");
+    expect(stdout).toContain("no conversation given");
+    expect(code).toBe(0);
+  });
+
+  test("workspaceWrites: allow skips the question and the model call alike", async () => {
+    active = await harness(writingNote, {
+      config: { permissions: { workspaceWrites: "allow" } },
+    });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const types = eventsOf(stdout).map((event) => event.type);
+
+    expect(types).not.toContain("tool-approval-request");
+    expect(readFileSync(join(active.workspace, "note.txt"), "utf8")).toBe("hi\n");
+    // Only the two conversation turns; nothing was asked of a judge.
+    expect(active.provider.requests.every((body) => body.stream === true)).toBe(true);
   });
 });

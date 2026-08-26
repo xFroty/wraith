@@ -5,8 +5,10 @@
  */
 
 export {
+  scriptedAnswers,
   scriptedModel,
   scriptedSummary,
+  type ScriptedAnswer,
   type ScriptedModel,
   type ScriptedRequest,
   type ScriptedStep,

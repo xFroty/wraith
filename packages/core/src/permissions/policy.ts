@@ -3,9 +3,8 @@ import { analyzeCommand } from "./command";
 import { describeRule, ruleMatches, type RuleTarget } from "./match";
 import type {
   PermissionDecision,
-  PermissionMode,
   PermissionPolicy,
-  PermissionPolicyConfig,
+  PermissionPolicyInput,
   PermissionQuery,
   PermissionVerdict,
 } from "./types";
@@ -22,6 +21,12 @@ import type {
  * asks permission to read a file is an agent nobody runs twice. Anyone who
  * wants the stricter reading writes it as a rule, which is exactly what rules
  * are for.
+ *
+ * `workspaceWrites: "allow"` moves `write` into that first group for paths
+ * inside the workspace. It is the same knob as a rule, promoted because it is
+ * the setting everyone reaches for once the classifier is on — "stop asking
+ * about my own files, keep judging the shell" — and one that has to be cheap to
+ * find. It cannot reach outside the workspace: that check runs before this one.
  *
  * The three modes are named for what they do, not for how they feel: `ask`
  * defers to a human, `deny` refuses, `yolo` waves everything through. `yolo` is
@@ -41,7 +46,7 @@ export interface PolicyOptions {
 const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny: 2 };
 
 export function createPermissionPolicy(
-  config: PermissionPolicyConfig,
+  config: PermissionPolicyInput,
   options: PolicyOptions,
 ): PermissionPolicy {
   const decideOne = (target: RuleTarget, query: PermissionQuery): PermissionVerdict => {
@@ -59,7 +64,7 @@ export function createPermissionPolicy(
       }
     }
 
-    return strictest ?? defaultVerdict(config.mode, query);
+    return strictest ?? defaultVerdict(config, query);
   };
 
   return {
@@ -88,7 +93,7 @@ export function createPermissionPolicy(
         }
       }
 
-      const combined = strictest ?? defaultVerdict(config.mode, query);
+      const combined = strictest ?? defaultVerdict(config, query);
 
       // What the text does not reveal, a rule may not approve. This never
       // hardens a mode the user chose on purpose: with no rule matched, `yolo`
@@ -116,12 +121,28 @@ function toTarget(query: PermissionQuery, cwd: string): RuleTarget {
   return target;
 }
 
-function defaultVerdict(mode: PermissionMode, query: PermissionQuery): PermissionVerdict {
-  if (mode === "yolo") return { decision: "allow", reason: "permission mode is yolo" };
-  if (mode === "deny") return { decision: "deny", reason: "permission mode is deny" };
+function defaultVerdict(
+  config: PermissionPolicyInput,
+  query: PermissionQuery,
+): PermissionVerdict {
+  if (config.mode === "yolo") return { decision: "allow", reason: "permission mode is yolo" };
+  if (config.mode === "deny") return { decision: "deny", reason: "permission mode is deny" };
 
   if (query.danger === "safe" || query.danger === "read") {
     return { decision: "allow", reason: `${query.danger} calls do not need approval` };
   }
+
+  // Reached only for paths already known to be inside the workspace — the
+  // escape check above runs first, and this cannot override it. A write that
+  // declares no path at all still asks: where it lands is exactly what has not
+  // been established, and that is the one case this setting must not cover.
+  if (
+    query.danger === "write" &&
+    config.workspaceWrites === "allow" &&
+    (query.claim.paths ?? []).length > 0
+  ) {
+    return { decision: "allow", reason: "writes inside the workspace are allowed" };
+  }
+
   return { decision: "ask", reason: `${query.danger} calls need approval` };
 }

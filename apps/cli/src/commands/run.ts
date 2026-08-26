@@ -2,20 +2,23 @@ import {
   AgentError,
   agentForModel,
   builtinToolSource,
+  chainApproval,
+  createClassifierApproval,
   createCompactor,
   createPermissionPolicy,
   createProviderRegistry,
   createToolRegistry,
   loadConfig,
+  resolveAuxiliaryModel,
   run,
   type ApprovalHandler,
   type Session,
   type SessionStore,
 } from "@wraith-ai/core";
 import { loadCapabilities, refreshInBackground } from "../capabilities";
-import { chainApproval, terminalApproval } from "../approval";
+import { terminalApproval } from "../approval";
 import { type CliIO, writeLine } from "../io";
-import { loadSystemPrompt } from "../prompt";
+import { loadSystemPrompt, trustBoundary } from "../prompt";
 import { createRenderer } from "../render";
 import { openSessionStore } from "../store";
 
@@ -33,6 +36,8 @@ export interface RunOptions {
   prompt?: string;
   json: boolean;
   yolo: boolean;
+  /** Put the classifier in front of the human for this run (§5.13). */
+  auto: boolean;
   reasoning: boolean;
   verbose: boolean;
   model?: string;
@@ -63,21 +68,6 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   // with no handler into a refusal that says so, which is a better answer than
   // a prompt written into a pipe where no one will ever see it (§8.2.3).
   const terminal = io.interactive ? terminalApproval(io) : undefined;
-  const approval: ApprovalHandler | undefined = chainApproval(terminal?.handler);
-
-  const tools = await createToolRegistry({
-    sources: [
-      builtinToolSource(
-        config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath },
-      ),
-    ],
-    cwd: options.cwd,
-    policy,
-    ...(approval === undefined ? {} : { approval }),
-    ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
-    deny: config.tools.deny,
-    timeoutMs: config.limits.toolTimeoutMs,
-  });
 
   // A missing session leaves as `session/not-found`; main maps the code to an
   // exit status, so this command never decides one for itself.
@@ -93,25 +83,82 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   });
   const resolved = await registry.resolve(options.model, { cacheKey: session.id });
 
+  // `--yolo` asks nothing, so there is nothing for a classifier to shorten; the
+  // flag turns it on for this run even when config leaves it off, because that
+  // is a decision somebody just made on the command line.
+  const classifierConfig = config.permissions.classifier;
+  const classifier =
+    !options.yolo && (options.auto || classifierConfig.enabled)
+      ? createClassifierApproval({
+          model: (
+            await resolveAuxiliaryModel(registry, {
+              ref: classifierConfig.model,
+              inheritFrom: resolved.ref,
+              // Its own prefix, so the judge's prompt and the run's do not
+              // evict one another from the provider's cache (§5.12).
+              cacheKey: `classifier:${session.id}`,
+            })
+          ).model,
+          decides: classifierConfig.decides,
+          onUnsure: classifierConfig.onUnsure,
+          escalateAfter: classifierConfig.escalateAfter,
+          // Empty means "use the default", and the default is composed here
+          // rather than in the core, which may not read the disk (§4).
+          environment:
+            classifierConfig.environment.trim() === ""
+              ? await trustBoundary(paths, options.cwd)
+              : classifierConfig.environment,
+          blockRules: classifierConfig.blockRules,
+          allowExceptions: classifierConfig.allowExceptions,
+        })
+      : undefined;
+
+  // Cheapest first, human last. An answer ends the chain; only silence — a
+  // classifier that could not decide — travels to the next link (§5.13).
+  const approval: ApprovalHandler | undefined = chainApproval(classifier, terminal?.handler);
+
+  const tools = await createToolRegistry({
+    sources: [
+      builtinToolSource(
+        config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath },
+      ),
+    ],
+    cwd: options.cwd,
+    policy,
+    ...(approval === undefined ? {} : { approval }),
+    ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
+    deny: config.tools.deny,
+    timeoutMs: config.limits.toolTimeoutMs,
+  });
+
   const contextLimit = capabilities.lookup(resolved.providerName, resolved.modelId)?.contextLimit;
+  const compactor =
+    config.compaction.enabled && contextLimit !== undefined
+      ? createCompactor({
+          // Reads `compaction.model`, which until now was a knob that validated,
+          // displayed in `config show`, and changed nothing.
+          model: (
+            await resolveAuxiliaryModel(registry, {
+              ref: config.compaction.model,
+              inheritFrom: resolved.ref,
+              cacheKey: session.id,
+            })
+          ).model,
+          contextLimit,
+          policy: {
+            keepLastTurns: config.compaction.keepLastTurns,
+            bufferTokens: config.compaction.bufferTokens,
+          },
+        })
+      : undefined;
+
   const agent = agentForModel(resolved, {
     system: await loadSystemPrompt(paths, options.cwd, resolved.modelId),
     tools,
     maxSteps: options.maxSteps ?? config.limits.maxSteps,
     // No window size means no compactor, deliberately: one that cannot know
     // when to fire is a feature that looks present and does nothing (§5.11).
-    ...(config.compaction.enabled && contextLimit !== undefined
-      ? {
-          compactor: createCompactor({
-            model: resolved.model,
-            contextLimit,
-            policy: {
-              keepLastTurns: config.compaction.keepLastTurns,
-              bufferTokens: config.compaction.bufferTokens,
-            },
-          }),
-        }
-      : {}),
+    ...(compactor === undefined ? {} : { compactor }),
   });
 
   // The session id has to be discoverable from the first invocation or a script

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { APP_NAME, PROJECT_DIR_NAME } from "../../src/app";
-import { type ConfigInput, configSchema } from "../../src/config/schema";
+import { type ConfigInput, configSchema, INHERIT_MODEL } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
 import { capabilitiesFromTable } from "../../src/providers/capabilities";
-import { createProviderRegistry } from "../../src/providers/registry";
+import { createProviderRegistry, resolveAuxiliaryModel } from "../../src/providers/registry";
 import type { ProviderFactory } from "../../src/providers/types";
 
 /**
@@ -35,6 +35,63 @@ const twoProviders: ConfigInput = {
     local: { type: "stub" },
   },
 };
+
+describe("the model a side mechanism runs on", () => {
+  const registry = () =>
+    registryFor({
+      providers: { main: { type: "stub" }, cheap: { type: "stub" } },
+      models: { big: "main:vendor/big", small: "cheap:vendor/small" },
+      defaultModel: "big",
+    });
+
+  /**
+   * The regression this exists for: `compaction.model` was in the schema, in
+   * `config show` and in a test of the schema, and no code read it — so setting
+   * it changed nothing and nothing said so. One resolver, used by everything
+   * that runs beside the conversation, is the fix.
+   */
+  test("a named profile is honoured rather than quietly ignored", async () => {
+    const resolved = await resolveAuxiliaryModel(registry(), {
+      ref: "small",
+      inheritFrom: "big",
+    });
+
+    expect(resolved.ref).toBe("small");
+    expect(resolved.modelId).toBe("vendor/small");
+    expect(resolved.providerName).toBe("cheap");
+  });
+
+  test("inherit means the reference the run itself is using", async () => {
+    const resolved = await resolveAuxiliaryModel(registry(), {
+      ref: INHERIT_MODEL,
+      inheritFrom: "big",
+    });
+
+    expect(resolved.modelId).toBe("vendor/big");
+  });
+
+  test("it may sit on a different provider than the run, which is not a special case", async () => {
+    const resolved = await resolveAuxiliaryModel(registry(), {
+      ref: "cheap:vendor/tiny",
+      inheritFrom: "big",
+    });
+
+    expect(resolved.providerName).toBe("cheap");
+    expect(resolved.modelId).toBe("vendor/tiny");
+  });
+
+  test("with no run model to inherit, it fails with a message about configuration", async () => {
+    const failure = await resolveAuxiliaryModel(registry(), {
+      ref: INHERIT_MODEL,
+      inheritFrom: "",
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(isAgentError(failure) && failure.code).toBe("model/not-configured");
+  });
+});
 
 describe("model reference resolution", () => {
   test("a profile name resolves to its provider, model and settings", async () => {

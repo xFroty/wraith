@@ -82,32 +82,9 @@ export function terminalApproval(
 }
 
 /**
- * Handlers in order, cheapest first: the classifier that M5.5 adds, then the
- * person.
- *
- * An approval short-circuits, a refusal falls through to the next handler. That
- * direction is deliberate — the automatic handler exists to spare the human the
- * obvious calls, so anything it will not wave through has to reach the human
- * rather than be refused on their behalf. A chain that let an early refusal win
- * would make `--auto` stricter than answering by hand, which is backwards.
- *
- * Nothing chains anything yet; it is here so M5.5 adds a handler instead of
- * reopening this file.
+ * Composing handlers is `chainApproval` from the core — every host needs the
+ * same loop, and the rule inside it ("an answer ends the chain, silence travels
+ * on") is too easy to get backwards to leave in each of them. What stays here
+ * is the only part that is this application's decision: who is in the chain,
+ * and in what order (see `commands/run.ts`).
  */
-export function chainApproval(
-  ...handlers: readonly (ApprovalHandler | undefined)[]
-): ApprovalHandler | undefined {
-  const present = handlers.filter((handler): handler is ApprovalHandler => handler !== undefined);
-  if (present.length === 0) return undefined;
-  if (present.length === 1) return present[0];
-
-  return async (request) => {
-    let last: Awaited<ReturnType<ApprovalHandler>> = "denied";
-    for (const handler of present) {
-      last = await handler(request);
-      const decision = typeof last === "string" ? last : last.decision;
-      if (decision === "approved") return last;
-    }
-    return last;
-  };
-}

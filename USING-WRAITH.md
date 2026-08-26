@@ -312,6 +312,38 @@ will not tell you.
     `openai-compatible` provider they are opt-in via
     `cache: { dialect: "openai" }`, because vLLM answers an unrecognised body
     field with a 400. Local engines cache prefixes on their own anyway.
+31. **In an approval handler, `undefined` means "I am not answering".** A
+    decision — approved or denied — settles the question and no other handler is
+    consulted. Only silence travels onward. Return silence when your handler
+    *could not decide*: a timeout, a dead backend, an answer it could not parse.
+    Returning `"denied"` for those blocks the agent for as long as the backend is
+    down, and records it as though a person refused. Compose handlers with
+    `chainApproval(...)` rather than writing the loop: it is that one rule, and
+    it is the one worth not re-deriving.
+32. **An automatic handler must say who it is.** Return
+    `{ decision, decidedBy: "classifier", reason }`, not a bare `"denied"`. The
+    bare form compiles, passes tests, and writes a refusal into the log with no
+    reason and with a human's name on it.
+33. **The classifier judges the conversation, not the command.** It is handed
+    the user's messages and the agent's tool calls — never the agent's prose and
+    never tool results, so hostile text from a file read cannot address the
+    judge, and the agent cannot argue itself into permission. Two consequences
+    to plan for: it cannot tell a URL taken from a server response from one the
+    model invented, and it reads history *after* compaction, so a boundary the
+    user set an hour ago survives only if your summary keeps it.
+34. **"Stop asking about my own files" is a policy setting, not a classifier
+    setting.** Use `permissions.workspaceWrites: "allow"`; writing outside the
+    workspace stays denied and no rule can lift that. `classifier.decides` does
+    something different — it says which danger levels the classifier may
+    *settle*, and anything you take off that list goes to a human instead of
+    going through. Setting `decides: ["exec"]` alone turns every edit into a
+    prompt rather than into a free pass.
+35. **Give a side mechanism its own model reference and its own cache key.**
+    `resolveAuxiliaryModel(providers, { ref, inheritFrom, cacheKey })` covers
+    both the classifier and the compactor: `"inherit"` means the run's own
+    model, anything else is an ordinary profile — a local Ollama judging a run
+    on OpenRouter is two references, not a special mode. A separate `cacheKey`
+    (`classifier:<sessionId>`) keeps the judge's prefix from evicting the run's.
 
 ---
 
@@ -350,6 +382,65 @@ Two sessions must not be written at once. `--session <id>` makes that a single
 `&` away, and the file store detects it: the second writer fails with
 `session/concurrent-write` rather than interleaving two conversations into one
 log.
+
+### Letting a model answer instead of a person
+
+In the library it is two lines — `createClassifierApproval({ model })`, then
+pass it as `approval` to the registry; everything else has a default.
+`examples/minimal-approval.ts` is exactly that and nothing more;
+`examples/custom-approval.ts` adds a chain, a handler of your own and a cheaper
+model for the judge.
+
+From the CLI it is a flag. `--auto` puts the classifier in front of the human
+for one run; `enabled: true` in config does the same without the flag. What it changes is who answers, never
+what may be done — a call the policy denies is settled before the classifier is
+consulted.
+
+```bash
+wraith run "clean up the stale branches" --auto
+wraith tools call bash '{"command":"git push --force"}' --explain --session <id>
+```
+
+`--explain` prints the verdict and runs nothing. Give it `--session <id>`:
+without a conversation it is judging a bare command, which is the one thing this
+design says cannot be decided, and it says so in its output rather than pretending
+otherwise.
+
+The configuration everyone arrives at after the first bill — judge the shell, do
+not pay a model to look at every edit:
+
+```json
+{
+  "permissions": {
+    "mode": "ask",
+    "workspaceWrites": "allow",
+    "classifier": { "enabled": true, "model": "cheap", "decides": ["exec"] }
+  },
+  "models": { "cheap": "openrouter:anthropic/claude-haiku-4.5" }
+}
+```
+
+That is two settings from two different layers, and they are not
+interchangeable: `workspaceWrites` decides what is asked about at all,
+`decides` decides what the classifier is allowed to settle. The default is
+stricter — `"ask"` with `decides: ["write", "exec"]` — because the one measured
+weakness of the deployed version of this design is exempting in-project file
+edits from review, and an agent denied its usual shell will reach for the file
+tools instead.
+
+Three more things worth knowing before turning it on:
+
+1. **It is a sieve for overeagerness, not a lock against an adversary.** The
+   published sensitivity for this mechanism is around 83% on real overeager
+   actions, and considerably worse on tasks where the user's authorisation is
+   vague. What stops an adversary is the policy, the workspace boundary, and the
+   fact that a `deny` never reaches the classifier at all.
+2. **A refusal is not a prompt.** It goes back to the model as a tool result and
+   the model looks for another route. Only a session that collects three
+   refusals in a row, or twenty in total, hands the decision to a person.
+3. **It costs tokens and milliseconds per call.** `tool-approval-resolved`
+   carries `usage`, so `wraith sessions show` tells you what the judging cost —
+   read it once before deciding whether `decides` should include `write`.
 
 ---
 

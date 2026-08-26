@@ -5,14 +5,21 @@ import {
   eventsOfType,
   fixedClock,
   makeTempDir,
+  scriptedAnswers,
   scriptedModel,
   sequentialIds,
   type TempDir,
 } from "@wraith-ai/testing";
 import { createAgent } from "../../src/agent/agent";
 import { run } from "../../src/agent/loop";
+import { createClassifierApproval, projectTranscript } from "../../src/agent/classifier";
 import { createPermissionPolicy } from "../../src/permissions/policy";
-import type { ApprovalDecision, PermissionPolicyConfig } from "../../src/permissions/types";
+import type {
+  ApprovalContext,
+  ApprovalDecision,
+  ApprovalHandler,
+  PermissionPolicyConfig,
+} from "../../src/permissions/types";
 import { createSession } from "../../src/session/session";
 import { builtinToolSource } from "../../src/tools/builtin";
 import { createToolRegistry } from "../../src/tools/registry";
@@ -38,6 +45,8 @@ interface Scenario {
   decision?: ApprovalDecision;
   /** Omit the handler entirely, as a head-less host would. */
   withoutHandler?: boolean;
+  /** Answer with this instead of the scripted human. */
+  approval?: ApprovalHandler;
 }
 
 async function writeNote(scenario: Scenario = {}) {
@@ -46,10 +55,13 @@ async function writeNote(scenario: Scenario = {}) {
   dir.write({ "notes.txt": "before\n" });
 
   const asked: string[] = [];
-  const handler = async (request: { summary: string }): Promise<ApprovalDecision> => {
+  const contexts: ApprovalContext[] = [];
+  const human: ApprovalHandler = async (request, context) => {
     asked.push(request.summary);
+    contexts.push(context);
     return scenario.decision ?? "approved";
   };
+  const handler = scenario.approval ?? human;
 
   const registry = await createToolRegistry({
     sources: [builtinToolSource()],
@@ -92,6 +104,7 @@ async function writeNote(scenario: Scenario = {}) {
   return {
     ...collected,
     asked,
+    contexts,
     contents: () => readFileSync(dir.file("notes.txt"), "utf8"),
     secondPrompt: () => JSON.stringify(scripted.calls[1]),
   };
@@ -192,6 +205,80 @@ describe("policy modes", () => {
     expect(result.asked).toEqual([]);
     expect(result.contents()).toBe("before\n");
     expect(result.secondPrompt()).toContain("Permission denied");
+  });
+});
+
+describe("a classifier in the approving seat", () => {
+  const judging = (answers: Parameters<typeof scriptedAnswers>[0]) => {
+    const scripted = scriptedAnswers(answers);
+    return {
+      scripted,
+      handler: createClassifierApproval({ model: scripted.model, decides: ["write"] }),
+    };
+  };
+
+  test("a refusal leaves the file alone and tells the model why", async () => {
+    const { handler } = judging([
+      { text: "block" },
+      { text: "VERDICT: block\nREASON: the note was not part of what the user asked for" },
+    ]);
+
+    const result = await writeNote({ approval: handler });
+    const resolved = eventsOfType(result.events, "tool-approval-resolved")[0];
+
+    expect(result.contents()).toBe("before\n");
+    expect(resolved).toMatchObject({ decision: "denied", decidedBy: "classifier" });
+    expect(resolved?.reason).toContain("not part of what the user asked");
+    expect(result.secondPrompt()).toContain("not part of what the user asked");
+    expect(result.secondPrompt()).toContain("Do not retry");
+  });
+
+  test("an approval runs the tool and is recorded as the classifier's, with its cost", async () => {
+    const { handler } = judging([{ text: "allow", inputTokens: 850, outputTokens: 1 }]);
+
+    const result = await writeNote({ approval: handler });
+    const resolved = eventsOfType(result.events, "tool-approval-resolved")[0];
+
+    expect(result.contents()).toBe("after\n");
+    expect(resolved).toMatchObject({
+      decision: "approved",
+      decidedBy: "classifier",
+      usage: { inputTokens: 850, outputTokens: 1 },
+    });
+  });
+
+  /**
+   * The invariant the architecture rests on: the classifier can only narrow the
+   * space of questions, never widen the space of actions. A policy `deny` is
+   * settled before anyone is asked, so no answer of its can reopen it.
+   */
+  test("a deny from the policy never reaches it", async () => {
+    const { scripted, handler } = judging([{ text: "allow" }]);
+
+    const result = await writeNote({
+      approval: handler,
+      permissions: { rules: [{ tool: "write_file", path: "notes.txt", decision: "deny" }] },
+    });
+
+    expect(scripted.calls).toEqual([]);
+    expect(result.contents()).toBe("before\n");
+  });
+
+  test("what it is given to judge includes the call being judged", async () => {
+    const seen: string[] = [];
+    const result = await writeNote({
+      approval: async (_request, context) => {
+        seen.push(projectTranscript(context.messages));
+        return "approved";
+      },
+    });
+
+    expect(seen[0]).toContain("USER: update the note");
+    expect(seen[0]).toContain("AGENT CALLS write_file");
+    expect(seen[0]).toContain("notes.txt");
+    // The turn in progress is there; what the agent wrote around it is not.
+    expect(seen[0]).not.toContain("Writing.");
+    expect(result.contents()).toBe("after\n");
   });
 });
 

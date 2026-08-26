@@ -40,6 +40,46 @@ describe("the default when no rule matches", () => {
   });
 });
 
+describe("workspaceWrites", () => {
+  test("allow lets a write inside the workspace through without asking", () => {
+    expect(policyOf({ workspaceWrites: "allow" }).decide(query()).decision).toBe("allow");
+  });
+
+  test("it changes nothing else: the shell is still asked about", () => {
+    const policy = policyOf({ workspaceWrites: "allow" });
+    const verdict = policy.decide(
+      query({ toolName: "bash", danger: "exec", claim: { command: "rm -rf src" } }),
+    );
+    expect(verdict.decision).toBe("ask");
+  });
+
+  /**
+   * The reason this is safe to hand out as a one-line setting: the workspace
+   * boundary is checked before it, so "allow my own files" cannot become
+   * "allow any file".
+   */
+  test("it cannot reach outside the workspace", () => {
+    const policy = policyOf({ workspaceWrites: "allow" });
+    const claim = { paths: [resolve(cwd, "..", "elsewhere.txt")] };
+
+    expect(policy.decide(query({ claim })).decision).toBe("deny");
+  });
+
+  test("a write that declares no path at all is still asked about", () => {
+    const policy = policyOf({ workspaceWrites: "allow" });
+    expect(policy.decide(query({ claim: {} })).decision).toBe("ask");
+  });
+
+  test("a deny rule still wins over it", () => {
+    const policy = policyOf({
+      workspaceWrites: "allow",
+      rules: [{ path: ".git/**", decision: "deny" }],
+    });
+
+    expect(policy.decide(query({ claim: { paths: [".git/config"] } })).decision).toBe("deny");
+  });
+});
+
 describe("rules", () => {
   test("the strictest matching rule wins, whatever the order", () => {
     const rules = [

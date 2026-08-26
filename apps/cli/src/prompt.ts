@@ -94,6 +94,27 @@ export async function environmentBlock(
   return lines.join("\n");
 }
 
+/**
+ * The trust boundary, as the classifier's template expects it (§5.13).
+ *
+ * Built from the same facts as the environment block, because they are the same
+ * facts: what counts as "inside" is the workspace this run was pointed at. The
+ * core cannot assemble this — it would have to read the disk, which `agent/`
+ * may not do (§4) — so the application hands it over as a finished sentence.
+ */
+export async function trustBoundary(paths: AppPaths, cwd: string): Promise<string> {
+  const branch = await gitBranch(paths.projectRoot);
+  const repository =
+    branch === undefined ? "not a git repository" : `a git repository on branch ${branch}`;
+
+  return [
+    `Inside the trust boundary: the workspace at ${cwd} (${repository}),`,
+    `whose project root is ${paths.projectRoot}.`,
+    "Outside it: every other directory, every other repository,",
+    "every network host and every cloud account.",
+  ].join(" ");
+}
+
 export async function loadSystemPrompt(
   paths: AppPaths,
   cwd: string,

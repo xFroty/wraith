@@ -1,5 +1,5 @@
 import { APP_NAME, CONFIG_FILE_NAME, PROJECT_DIR_NAME } from "../app";
-import { type Config, defaultApiKeyEnv } from "../config/schema";
+import { type Config, defaultApiKeyEnv, INHERIT_MODEL } from "../config/schema";
 import { AgentError } from "../errors";
 import { cacheOptionsFor, mergeProviderOptions } from "./cache";
 import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
@@ -55,6 +55,33 @@ export interface ProviderRegistry {
 interface ProviderEntry {
   apiKey: string;
   instance: ProviderInstance | null;
+}
+
+export interface AuxiliaryModelOptions {
+  /** What config says: a profile, a "provider:model", or `INHERIT_MODEL`. */
+  ref: string;
+  /** What inheriting means here — the reference the run itself resolved. */
+  inheritFrom: string;
+  /** Routing hint. Side mechanisms get their own, so their prefix stays apart. */
+  cacheKey?: string;
+}
+
+/**
+ * The model for a mechanism that runs beside the conversation — compaction, the
+ * approval classifier, a future summariser.
+ *
+ * One function for all of them because the alternative has already happened
+ * once: `compaction.model` existed in the schema, showed up in `config show`,
+ * and was read by nothing — the compactor silently used the run's model, and
+ * setting the knob changed nothing at all. A second mechanism resolving its own
+ * model by hand is a second chance to build that same dead knob.
+ */
+export async function resolveAuxiliaryModel(
+  registry: ProviderRegistry,
+  options: AuxiliaryModelOptions,
+): Promise<ResolvedModel> {
+  const ref = options.ref === INHERIT_MODEL ? options.inheritFrom : options.ref;
+  return registry.resolve(ref, options.cacheKey === undefined ? {} : { cacheKey: options.cacheKey });
 }
 
 export function createProviderRegistry(

@@ -259,6 +259,70 @@ describe("an approval", () => {
   });
 
   /**
+   * Silence is not a verdict. A handler that could not decide has decided
+   * nothing, so it is refused the way an absent handler is — and the message
+   * says as much, rather than blaming a user who was never asked (§5.13).
+   */
+  test("a handler that answers with nothing is treated as nobody having answered", async () => {
+    const registry = await registryWith({ approval: async () => undefined });
+
+    const outcome = await registry.execute(call("note"), runContext);
+    const resolved = outcome.events?.find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ decision: "denied", decidedBy: "unattended" });
+    expect(outcome.error?.message).not.toContain("The user denied");
+    expect(resolved).toMatchObject({ reason: "the approval handler did not answer" });
+  });
+
+  test("what deciding cost travels with the decision", async () => {
+    const registry = await registryWith({
+      approval: async () => ({
+        decision: "approved" as const,
+        decidedBy: "classifier" as const,
+        usage: { inputTokens: 900, outputTokens: 2 },
+      }),
+    });
+
+    const outcome = await registry.execute(call("note"), runContext);
+    const resolved = outcome.events?.find((event) => event.type === "tool-approval-resolved");
+
+    expect(resolved).toMatchObject({ usage: { inputTokens: 900, outputTokens: 2 } });
+  });
+
+  /**
+   * Without this the classifier judges a command with no conversation around
+   * it, which is the one thing the design says cannot be done.
+   */
+  test("the handler is given the conversation the call came from", async () => {
+    const seen: unknown[] = [];
+    const registry = await registryWith({
+      approval: async (_request, context) => {
+        seen.push(context.messages);
+        return "approved" as const;
+      },
+    });
+
+    const messages = [{ role: "user" as const, content: "write the file" }];
+    await registry.execute(call("note"), { ...runContext, messages });
+
+    expect(seen).toEqual([messages]);
+  });
+
+  test("a runner given no conversation hands over an empty one, not undefined", async () => {
+    const seen: unknown[] = [];
+    const registry = await registryWith({
+      approval: async (_request, context) => {
+        seen.push(context.messages);
+        return "approved" as const;
+      },
+    });
+
+    await registry.execute(call("note"), runContext);
+
+    expect(seen).toEqual([[]]);
+  });
+
+  /**
    * The distinction the model has to be able to draw: "nobody was there" is
    * worth reporting back to the user, "the user said no" is not.
    */
