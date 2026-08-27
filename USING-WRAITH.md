@@ -374,7 +374,9 @@ will not tell you.
     nothing. Importing this core as a *library* needs none of it: you never call
     `loadConfig`, so no directory of ours is ever created. The file names inside
     the directory (`config.json`, `prompt.md`, `credentials.json`) stay fixed —
-    the directory already namespaces them.
+    the directory already namespaces them. A complete, compiled version, with
+    the one guard worth verifying before you ship, lives in
+    `examples/custom-app-name.ts`.
 
 ---
 
