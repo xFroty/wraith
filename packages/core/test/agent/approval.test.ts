@@ -20,6 +20,7 @@ import type {
   ApprovalHandler,
   PermissionPolicyConfig,
 } from "../../src/permissions/types";
+import { applyRecords } from "../../src/session/format";
 import { createSession } from "../../src/session/session";
 import { builtinToolSource } from "../../src/tools/builtin";
 import { createToolRegistry } from "../../src/tools/registry";
@@ -452,10 +453,83 @@ describe("an approval in flight", () => {
       newId: sequentialIds(),
     });
 
-    const { types } = await collect(
+    const { types, result } = await collect(
       run(agent, { session: createSession("session-1", {}, 0), prompt: "go" }),
     );
 
     expect(types).toContain("tool-approval-resolved");
+    // Once, not twice: both routes out of the runner write the same record.
+    expect(result.records.filter((record) => record.type === "approval")).toHaveLength(1);
+  });
+});
+
+/**
+ * A stream ends when the process does. Everything below is about the half of a
+ * decision that has to outlive it — who decided, on what grounds, at what cost.
+ */
+describe("what the log remembers about a decision", () => {
+  test("records the verdict, its author, its reason and its cost", async () => {
+    const result = await writeNote({
+      approval: async () => ({
+        decision: "approved",
+        decidedBy: "classifier",
+        reason: "the user asked for this edit",
+        usage: { inputTokens: 231, outputTokens: 3, totalTokens: 234 },
+      }),
+    });
+
+    const approvals = result.result.records.filter((record) => record.type === "approval");
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]).toMatchObject({
+      toolName: "write_file",
+      toolCallId: "c1",
+      decision: "approved",
+      decidedBy: "classifier",
+      reason: "the user asked for this edit",
+      usage: { inputTokens: 231, outputTokens: 3, totalTokens: 234 },
+    });
+  });
+
+  /**
+   * The bill is the reason this is not cosmetic: a classifier answers on a
+   * model of its own, so nothing else in the session ever sees those tokens.
+   * "It costs money, so it is off by default" only stays honest while the
+   * spending is visible afterwards.
+   */
+  test("adds what the classifier spent to the session's totals", async () => {
+    const result = await writeNote({
+      approval: async () => ({
+        decision: "approved",
+        decidedBy: "classifier",
+        usage: { inputTokens: 200, outputTokens: 2 },
+      }),
+    });
+
+    const withoutJudge = await writeNote();
+    const judged = applyRecords(createSession("session-1", {}, 0), result.result.records).usage;
+    const plain = applyRecords(
+      createSession("session-1", {}, 0),
+      withoutJudge.result.records,
+    ).usage;
+
+    expect((judged.inputTokens ?? 0) - (plain.inputTokens ?? 0)).toBe(200);
+    expect((judged.outputTokens ?? 0) - (plain.outputTokens ?? 0)).toBe(2);
+  });
+
+  test("records a refusal with the author it actually had", async () => {
+    const result = await writeNote({ withoutHandler: true });
+
+    const approvals = result.result.records.filter((record) => record.type === "approval");
+    expect(approvals[0]).toMatchObject({
+      decision: "denied",
+      decidedBy: "unattended",
+      reason: "no approval handler was installed",
+    });
+  });
+
+  test("writes nothing when the policy never asks", async () => {
+    const result = await writeNote({ permissions: { mode: "yolo" } });
+
+    expect(result.result.records.some((record) => record.type === "approval")).toBe(false);
   });
 });

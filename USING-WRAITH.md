@@ -269,8 +269,10 @@ will not tell you.
     purpose: a search with different semantics would be worse than a clear error.
 20. **Persist `result.records`, not `result.messages`.** The messages are the
     model's current view — after compaction, most of them are gone. The records
-    are what happened. Appending them keeps the full history and lets a reload
-    reproduce the view.
+    are what happened: messages, usage, compaction, and the `approval` records
+    saying who let each guarded call through and what deciding cost. Appending
+    them keeps the full history and lets a reload reproduce the view. Drop them
+    and an unattended run leaves no trace of the decisions it made.
 21. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
     no method that stores a whole session, on purpose: two write paths that must
     agree eventually stop agreeing.
@@ -438,9 +440,11 @@ Three more things worth knowing before turning it on:
 2. **A refusal is not a prompt.** It goes back to the model as a tool result and
    the model looks for another route. Only a session that collects three
    refusals in a row, or twenty in total, hands the decision to a person.
-3. **It costs tokens and milliseconds per call.** `tool-approval-resolved`
-   carries `usage`, so `wraith sessions show` tells you what the judging cost —
-   read it once before deciding whether `decides` should include `write`.
+3. **It costs tokens and milliseconds per call.** Every verdict is written to
+   the session as an `approval` record — decision, author, reason and what
+   deciding cost — so `wraith sessions show` tells you afterwards what the
+   judging was worth. Read it once before deciding whether `decides` should
+   include `write`.
 
 ---
 

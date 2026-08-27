@@ -1,4 +1,4 @@
-import { APP_NAME, type SessionRecord, type Usage, loadConfig } from "@wraith-ai/core";
+import { APP_NAME, type SessionRecord, type Usage, loadConfig, project } from "@wraith-ai/core";
 import { openSessionStore, sessionDirOf } from "../store";
 
 /**
@@ -115,6 +115,18 @@ function describeModel(meta: Record<string, unknown>): string {
   return `${provider}${model}${profile}`;
 }
 
+type ApprovalRecord = Extract<SessionRecord, { type: "approval" }>;
+
+/**
+ * The line an unattended run is read back for: not that a tool ran, but who
+ * let it, on what grounds, and what asking cost.
+ */
+function renderApproval(record: ApprovalRecord): string {
+  const reason = record.reason === undefined ? "" : ` — ${record.reason}`;
+  const cost = record.usage === undefined ? "" : ` (cost: ${renderUsage(record.usage)})`;
+  return `  ${record.toolName}: ${record.decision} by ${record.decidedBy}${reason}${cost}`;
+}
+
 function renderRecord(record: SessionRecord): string {
   switch (record.type) {
     case "header":
@@ -125,6 +137,8 @@ function renderRecord(record: SessionRecord): string {
       return `#${record.seq} usage     ${JSON.stringify(record.usage)}`;
     case "compaction":
       return `#${record.seq} compact   kept=${record.keptMessages} dropped=${record.droppedMessages} ${record.tokensBefore}→${record.tokensAfter} tokens`;
+    case "approval":
+      return `#${record.seq} approval  ${record.toolName} ${record.decision} by ${record.decidedBy}${record.reason === undefined ? "" : ` (${record.reason})`}`;
     case "meta":
       return `#${record.seq} meta      ${JSON.stringify(record.meta)}`;
     case "checkpoint":
@@ -136,20 +150,25 @@ export async function sessionsShow(id: string | undefined, options: SessionsOpti
   if (id === undefined) return `Usage: ${APP_NAME} sessions show <id>`;
   const { store } = open(options);
 
-  if (options.raw === true) {
-    const records = await store.records(id);
-    if (records === null) return `No session with id "${id}".`;
-    return records.map(renderRecord).join("\n");
-  }
+  // Records, not `get`: approvals are not messages, so the projection alone
+  // cannot say who let a call through. One read answers both questions.
+  const records = await store.records(id);
+  if (records === null) return `No session with id "${id}".`;
+  if (options.raw === true) return records.map(renderRecord).join("\n");
 
-  const session = await store.get(id);
-  if (session === null) return `No session with id "${id}".`;
+  const session = project(records);
+  const approvals = records.filter(
+    (record): record is ApprovalRecord => record.type === "approval",
+  );
 
   return [
     `${session.id}`,
     `created ${when(session.createdAt)}, updated ${when(session.updatedAt)}`,
     `model ${describeModel(session.meta)}`,
     `${session.messages.length} messages, tokens: ${renderUsage(session.usage)}`,
+    ...(approvals.length === 0
+      ? []
+      : ["", `${approvals.length} approval(s):`, ...approvals.map(renderApproval)]),
     "",
     ...session.messages.map((message, index) =>
       renderMessage(index, message.role, bodyOf(message.content)),

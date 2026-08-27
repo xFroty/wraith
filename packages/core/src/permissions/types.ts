@@ -28,14 +28,24 @@ export type {
   WorkspaceWrites,
 };
 
-export type ApprovalDecision = "approved" | "denied";
+/**
+ * The values, not just the types: the session log reads these back from disk
+ * and has to reject an author it does not know rather than guess one. A second
+ * hand-written list in the reader is how "denied" ends up attributed to a user
+ * who was never asked.
+ */
+export const APPROVAL_DECISIONS = ["approved", "denied"] as const;
+
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
 
 /**
  * Who answered. The registry cannot tell a human at a terminal from the
  * classifier that arrives in M5.5, so the handler says which it is — otherwise
  * the log records "denied" without recording who decided it.
  */
-export type ApprovalDecidedBy = "user" | "classifier" | "unattended";
+export const APPROVAL_DECIDED_BY = ["user", "classifier", "unattended"] as const;
+
+export type ApprovalDecidedBy = (typeof APPROVAL_DECIDED_BY)[number];
 
 export interface ApprovalResolution {
   decision: ApprovalDecision;

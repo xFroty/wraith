@@ -257,14 +257,100 @@ describe("decodeLog", () => {
   });
 });
 
+describe("approval records", () => {
+  const approval: SessionRecordInput = {
+    type: "approval",
+    toolCallId: "c1",
+    toolName: "bash",
+    decision: "approved",
+    decidedBy: "classifier",
+    reason: "the classifier saw nothing out of scope",
+    usage: { inputTokens: 231, outputTokens: 3 },
+  };
+
+  test("survive a round trip with author, reason and cost intact", () => {
+    const records = log(approval);
+    const decoded = decodeLog(`${records.map(encodeRecord).join("\n")}\n`);
+    const read = decoded.records.find((record) => record.type === "approval");
+
+    expect(read?.type === "approval" && read).toMatchObject({
+      toolName: "bash",
+      decision: "approved",
+      decidedBy: "classifier",
+      reason: "the classifier saw nothing out of scope",
+      usage: { inputTokens: 231, outputTokens: 3 },
+    });
+  });
+
+  /**
+   * The trap this whole record exists to avoid: a reader that shrugs at an
+   * author it does not know writes a machine's decision down as a person's.
+   */
+  test("refuse an author the reader does not know", () => {
+    const failure = (() => {
+      try {
+        decodeLog(
+          `${JSON.stringify({ seq: 0, ts: 1, type: "approval", toolCallId: "c1", toolName: "bash", decision: "approved", decidedBy: "the vibes" })}\n`,
+        );
+        return null;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(isAgentError(failure) && failure.code).toBe("session/corrupt");
+  });
+
+  test("refuse a decision that is neither approved nor denied", () => {
+    const failure = (() => {
+      try {
+        decodeLog(
+          `${JSON.stringify({ seq: 0, ts: 1, type: "approval", toolCallId: "c1", toolName: "bash", decision: "maybe", decidedBy: "user" })}\n`,
+        );
+        return null;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(isAgentError(failure) && failure.code).toBe("session/corrupt");
+  });
+
+  /**
+   * The cost is carried twice on purpose — here for attribution, in a `usage`
+   * record for the till. Counting it in both places would bill the classifier
+   * twice, and nothing about the session would look wrong.
+   */
+  test("carry a cost without adding it to the totals themselves", () => {
+    const records = log(approval);
+    expect(statsOf(records).usage).toEqual({});
+    expect(statsOf(records).messages).toBe(0);
+    expect(project(records).usage).toEqual({});
+  });
+});
+
 describe("migrate", () => {
-  test("runs the step for the version it finds", () => {
+  test("runs every step between the version it finds and this one", () => {
     const records = log();
     const migrated = migrate(records, 0, {
-      0: (input) => [...input, { seq: 99, ts: 1, type: "meta", meta: { migrated: true } }],
+      0: (input) => [...input, { seq: 98, ts: 1, type: "meta", meta: { first: true } }],
+      1: (input) => [...input, { seq: 99, ts: 1, type: "meta", meta: { second: true } }],
     });
 
-    expect(project(migrated).meta).toEqual({ migrated: true });
+    expect(project(migrated).meta).toEqual({ first: true, second: true });
+  });
+
+  /**
+   * The bump that came with the `approval` record changes nothing already
+   * written, and this is where that claim is checked rather than asserted in a
+   * comment: a log written before it still projects to the same session.
+   */
+  test("reads a log from the version before the approval record", () => {
+    const records = log({ type: "message", message: userMessage("one") });
+    const head = records[0];
+    if (head?.type !== "header") throw new Error("expected a header");
+    head.formatVersion = 1;
+
+    const session = project(migrate(records, 1));
+    expect(session.messages).toHaveLength(1);
   });
 
   test("refuses a version it has no step for", () => {

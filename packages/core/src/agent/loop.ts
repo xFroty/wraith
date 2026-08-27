@@ -230,6 +230,31 @@ export async function* run(
 
     const outcomes: ToolOutcome[] = [];
     for (const call of calls) {
+      /**
+       * A verdict that only ever reaches the stream dies with the process, and
+       * the session then shows the call without the decision that allowed it.
+       * Both routes out of the runner pass through here, so the record is
+       * written once whichever one a runner uses.
+       */
+      const noteApproval = (payload: AgentEventPayload): void => {
+        if (payload.type !== "tool-approval-resolved") return;
+        const record: SessionRecordInput = {
+          type: "approval",
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          decision: payload.decision,
+          decidedBy: payload.decidedBy,
+        };
+        if (payload.reason !== undefined) record.reason = payload.reason;
+        if (payload.usage !== undefined) record.usage = payload.usage;
+        records.push(record);
+
+        // A classifier answers on a model of its own, outside this loop, so
+        // this is the only door its tokens have into the session's bill —
+        // the same one compaction's spending comes through.
+        if (payload.usage !== undefined) addUsageRecord(payload.usage);
+      };
+
       // Approvals happen inside the runner, out of band. Draining as the call
       // runs is what lets a question reach an observer before its answer does
       // (§5.4.1); `outcome.events` is the fallback for a runner that predates
@@ -246,10 +271,14 @@ export async function* run(
             messages,
           }),
         event,
+        noteApproval,
       );
       outcomes.push(outcome);
 
-      for (const payload of outcome.events ?? []) yield event(payload);
+      for (const payload of outcome.events ?? []) {
+        noteApproval(payload);
+        yield event(payload);
+      }
 
       if (outcome.error === undefined) {
         yield event({
@@ -299,6 +328,7 @@ export async function* run(
 async function* drain(
   start: (emit: (payload: AgentEventPayload) => void) => Promise<ToolOutcome>,
   event: (payload: AgentEventPayload) => AgentEvent,
+  note: (payload: AgentEventPayload) => void,
 ): AsyncGenerator<AgentEvent, ToolOutcome> {
   const queue: AgentEventPayload[] = [];
   let wake: (() => void) | undefined;
@@ -329,7 +359,9 @@ async function* drain(
   while (running || queue.length > 0) {
     while (queue.length > 0) {
       const payload = queue.shift();
-      if (payload !== undefined) yield event(payload);
+      if (payload === undefined) continue;
+      note(payload);
+      yield event(payload);
     }
     if (!running) break;
     await Promise.race([

@@ -290,6 +290,28 @@ describe("wraith run --auto", () => {
     expect(resolved?.usage?.inputTokens).toBeGreaterThan(0);
   });
 
+  /**
+   * The half of that record which has to outlive the process. A verdict that
+   * only ever reaches the stream leaves an unattended run unauditable: the
+   * session shows the write and not the decision that allowed it. Nothing in
+   * the layers below catches this — the event carries the fields, the log has
+   * its own record types, and the gap is the road between them.
+   */
+  test("and the decision is still there when the session is read back", async () => {
+    active = await harness(writingNote, { answers: ["allow"] });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const sessionId = (JSON.parse(stdout.split("\n")[0] ?? "{}") as { sessionId?: string })
+      .sessionId;
+
+    const shown = await active.run(["sessions", "show", sessionId ?? ""]);
+    expect(shown.stdout).toContain("write_file: approved by classifier");
+    expect(shown.stdout).toMatch(/cost: in \d+/);
+
+    const raw = await active.run(["sessions", "show", sessionId ?? "", "--raw"]);
+    expect(raw.stdout).toContain("approval");
+  });
+
   test("a refusal stops the write and tells the model why", async () => {
     active = await harness(writingNote, {
       answers: ["block", "VERDICT: block\nREASON: the file was not part of the request"],

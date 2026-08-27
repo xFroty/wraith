@@ -2,6 +2,12 @@ import type { ModelMessage } from "../agent/messages";
 import { APP_NAME } from "../app";
 import { AgentError } from "../errors";
 import { USAGE_KEYS, type Usage, addUsage } from "../events/types";
+import {
+  APPROVAL_DECIDED_BY,
+  APPROVAL_DECISIONS,
+  type ApprovalDecidedBy,
+  type ApprovalDecision,
+} from "../permissions/types";
 import type { Session } from "./session";
 
 /**
@@ -18,7 +24,7 @@ import type { Session } from "./session";
  * of history, and it marks the last point known to be complete.
  */
 
-export const SESSION_FORMAT_VERSION = 1;
+export const SESSION_FORMAT_VERSION = 2;
 
 /** Major of `ai` that wrote the file. Bumped together with the dependency. */
 export const SDK_MAJOR = 7;
@@ -53,6 +59,28 @@ export type SessionRecord = RecordBase &
         tokensBefore: number;
         tokensAfter: number;
       }
+    /**
+     * Who let a tool call through, why, and what deciding it cost.
+     *
+     * Without this the verdict is a stream event and nothing else: it reaches a
+     * live terminal and dies with the process, so a session read back later
+     * shows the call and not the decision behind it — the one thing worth
+     * auditing about an unattended run.
+     *
+     * `usage` here is attribution, not bookkeeping: the same tokens also arrive
+     * as an ordinary `usage` record beside this one. Only `usage` records move
+     * the running totals, so nothing that adds up a log has to know which kinds
+     * of record are allowed to spend money (§5.13).
+     */
+    | {
+        type: "approval";
+        toolCallId: string;
+        toolName: string;
+        decision: ApprovalDecision;
+        decidedBy: ApprovalDecidedBy;
+        reason?: string;
+        usage?: Usage;
+      }
     | { type: "meta"; meta: Record<string, unknown> }
     | { type: "checkpoint"; messages: number; usage: Usage }
   );
@@ -70,6 +98,7 @@ const RECORD_TYPES: readonly SessionRecordType[] = [
   "message",
   "usage",
   "compaction",
+  "approval",
   "meta",
   "checkpoint",
 ];
@@ -110,6 +139,23 @@ function requireString(source: Record<string, unknown>, key: string, where: stri
     throw corrupt(`Session record ${where} has no string "${key}".`, { key });
   }
   return value;
+}
+
+/**
+ * Narrow, but not forgiving: coercing an author the reader does not recognise
+ * into a known one would put a person's name on a decision nobody made.
+ */
+function requireOneOf<T extends string>(
+  source: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  where: string,
+): T {
+  const value = source[key];
+  if (typeof value !== "string" || !allowed.includes(value as T)) {
+    throw corrupt(`Session record ${where} has an unknown "${key}".`, { key, value });
+  }
+  return value as T;
 }
 
 function readUsage(value: unknown): Usage {
@@ -174,6 +220,20 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
         tokensBefore: requireNumber(source, "tokensBefore", where),
         tokensAfter: requireNumber(source, "tokensAfter", where),
       };
+    case "approval": {
+      const record: Extract<SessionRecord, { type: "approval" }> = {
+        seq,
+        ts,
+        type: "approval",
+        toolCallId: requireString(source, "toolCallId", where),
+        toolName: requireString(source, "toolName", where),
+        decision: requireOneOf(source, "decision", APPROVAL_DECISIONS, where),
+        decidedBy: requireOneOf(source, "decidedBy", APPROVAL_DECIDED_BY, where),
+      };
+      if (typeof source.reason === "string") record.reason = source.reason;
+      if (source.usage !== undefined) record.usage = readUsage(source.usage);
+      return record;
+    }
     case "meta":
       return { seq, ts, type: "meta", meta: readMeta(source.meta) };
     case "checkpoint":
@@ -229,11 +289,16 @@ export function decodeLog(text: string): DecodedLog {
 export type Migration = (records: SessionRecord[]) => SessionRecord[];
 
 /**
- * Keyed by the version being migrated *from*. Empty while version 1 is the
- * only one that has ever existed — the machinery is here so the first format
- * change is an entry in this table rather than a redesign.
+ * Keyed by the version being migrated *from*.
+ *
+ * 1 → 2 added the `approval` record. Nothing already written changes meaning,
+ * so the step is identity and the bump buys one thing: a build that predates
+ * the record meets "update wraith to open this" instead of "unknown record
+ * type", which is a corruption error for a file that is not corrupt.
  */
-export const migrations: Record<number, Migration> = {};
+export const migrations: Record<number, Migration> = {
+  1: (records) => records,
+};
 
 export function migrate(
   records: SessionRecord[],
