@@ -1,10 +1,16 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { PROJECT_DIR_NAME, envVar } from "../app";
+import { WRAITH, type AppIdentity, envVar } from "../app";
 import { AgentError } from "../errors";
 import { type AppPaths, resolveAppPaths } from "./paths";
-import { type Config, type ConfigInput, configSchema, credentialsSchema } from "./schema";
+import {
+  type Config,
+  type ConfigInput,
+  configSchema,
+  credentialsSchema,
+  defaultApiKeyEnv,
+} from "./schema";
 
 /**
  * Precedence, lowest to highest:
@@ -46,6 +52,19 @@ export interface LoadedConfig {
    * file looks right, the key is ignored, and nothing says so.
    */
   strandedCredentials: string[];
+  /**
+   * Provider key variables declared by a `.env` inside the project.
+   *
+   * Reported because `process.env` cannot tell the two apart: a key exported in
+   * a shell and a key sitting in a file the agent reads without asking look
+   * identical from the inside. Only one of those is a problem, and it is
+   * exactly the one M6 exists to move away from — so it has to be surfaced by
+   * whatever the user is looking at, not only by a command they might run.
+   *
+   * The name only, never the value: this is not a `.env` parser, and filling
+   * `process.env` stays the runtime's job (§5.14).
+   */
+  workspaceEnvKeys: string[];
 }
 
 export interface LoadConfigOptions {
@@ -54,6 +73,8 @@ export interface LoadConfigOptions {
   platform?: string;
   env?: Record<string, string | undefined>;
   overrides?: ConfigInput;
+  /** Which product's directories and variables to look for (§5.15). */
+  app?: AppIdentity;
   /** Injectable so tests never touch the disk. Returns null when absent. */
   readFile?: (path: string) => string | null;
   /** Same, for the walk up to the project root (`paths.ts`). */
@@ -68,12 +89,39 @@ function defaultReadFile(path: string): string | null {
   }
 }
 
-function defaultHasProjectDir(directory: string): boolean {
-  try {
-    return statSync(join(directory, PROJECT_DIR_NAME)).isDirectory();
-  } catch {
-    return false;
-  }
+function defaultHasProjectDir(app: AppIdentity): (directory: string) => boolean {
+  return (directory) => {
+    try {
+      return statSync(join(directory, app.projectDirName)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+}
+
+/**
+ * Whether the project's `.env` declares a variable — the name, never the value.
+ *
+ * Deliberately not a `.env` parser and it must not become one (§5.14): by the
+ * time this runs the runtime has already loaded the file, and the question here
+ * is a different one. Anchored per line, so a name mentioned inside a comment
+ * or somebody else's value does not count.
+ */
+function declaredInEnvFile(
+  envFile: string,
+  variables: readonly string[],
+  readFile: (path: string) => string | null,
+): string[] {
+  if (variables.length === 0) return [];
+  const contents = readFile(envFile);
+  if (contents === null) return [];
+
+  return variables.filter((variable) =>
+    new RegExp(
+      `^[ \\t]*(?:export[ \\t]+)?${variable.replace(/[^A-Za-z0-9_]/g, "\\$&")}[ \\t]*=`,
+      "m",
+    ).test(contents),
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -142,14 +190,17 @@ function readBoolean(raw: string, variable: string): boolean {
  * provider registry from each provider's `apiKeyEnv`, so a secret never lands
  * in the Config object that gets printed, logged or serialised.
  */
-function fromEnvironment(env: Record<string, string | undefined>): Record<string, unknown> {
+function fromEnvironment(
+  env: Record<string, string | undefined>,
+  app: AppIdentity,
+): Record<string, unknown> {
   const limits: Record<string, unknown> = {};
   const permissions: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
   const cache: Record<string, unknown> = {};
   const root: Record<string, unknown> = {};
 
-  const read = (name: string): string | undefined => env[envVar(name)];
+  const read = (name: string): string | undefined => env[envVar(name, app)];
 
   const model = read("MODEL");
   if (model) root.defaultModel = model;
@@ -158,10 +209,10 @@ function fromEnvironment(env: Record<string, string | undefined>): Record<string
   if (logLevel) root.logLevel = logLevel;
 
   const maxSteps = read("MAX_STEPS");
-  if (maxSteps) limits.maxSteps = readNumber(maxSteps, envVar("MAX_STEPS"));
+  if (maxSteps) limits.maxSteps = readNumber(maxSteps, envVar("MAX_STEPS", app));
 
   const toolTimeout = read("TOOL_TIMEOUT_MS");
-  if (toolTimeout) limits.toolTimeoutMs = readNumber(toolTimeout, envVar("TOOL_TIMEOUT_MS"));
+  if (toolTimeout) limits.toolTimeoutMs = readNumber(toolTimeout, envVar("TOOL_TIMEOUT_MS", app));
 
   const permissionsMode = read("PERMISSIONS_MODE");
   if (permissionsMode) permissions.mode = permissionsMode;
@@ -175,7 +226,7 @@ function fromEnvironment(env: Record<string, string | undefined>): Record<string
   // Worth an environment variable of its own: turning the cache off for one
   // run is how you find out what it was actually buying you.
   const cacheEnabled = read("CACHE");
-  if (cacheEnabled) cache.enabled = readBoolean(cacheEnabled, envVar("CACHE"));
+  if (cacheEnabled) cache.enabled = readBoolean(cacheEnabled, envVar("CACHE", app));
 
   const cacheTtl = read("CACHE_TTL");
   if (cacheTtl) cache.ttl = cacheTtl;
@@ -191,13 +242,15 @@ function fromEnvironment(env: Record<string, string | undefined>): Record<string
 export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const env = options.env ?? process.env;
   const readFile = options.readFile ?? defaultReadFile;
+  const app = options.app ?? WRAITH;
 
   const paths = resolveAppPaths({
     cwd: options.cwd ?? process.cwd(),
     home: options.home ?? homedir(),
     platform: options.platform ?? process.platform,
     env,
-    hasProjectDir: options.hasProjectDir ?? defaultHasProjectDir,
+    app,
+    hasProjectDir: options.hasProjectDir ?? defaultHasProjectDir(app),
   });
 
   const origins: ConfigOrigin[] = ["defaults"];
@@ -218,7 +271,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     origins.push(layer.origin);
   }
 
-  const fromEnv = fromEnvironment(env);
+  const fromEnv = fromEnvironment(env, app);
   if (Object.keys(fromEnv).length > 0) {
     merged = deepMerge(merged, fromEnv);
     origins.push("env");
@@ -263,6 +316,10 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
 
   if (credentialProviders.length > 0) origins.push("credentials");
 
+  const keyVariables = Object.entries(providers).map(
+    ([name, provider]) => provider.apiKeyEnv ?? defaultApiKeyEnv(name),
+  );
+
   return {
     config: { ...parsed.data, providers },
     paths,
@@ -270,6 +327,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     configFiles,
     credentialProviders,
     strandedCredentials,
+    workspaceEnvKeys: declaredInEnvFile(paths.projectEnvFile, keyVariables, readFile),
   };
 }
 

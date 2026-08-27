@@ -362,6 +362,19 @@ will not tell you.
     `registry.keyOrigin(name)` instead of walking the same sources again. Two
     places deciding what beats what is how a status display starts contradicting
     the run it is meant to explain.
+38. **`.wraith` is this product's name, not yours.** If you are building your own
+    CLI or TUI on the core, pass an identity and every derived path follows it:
+
+    ```ts
+    const FORGE = defineApp({ name: "forge" });      // .forge/, FORGE_HOME, FORGE_MODEL
+    const { config, paths } = loadConfig({ app: FORGE });
+    ```
+
+    It is optional everywhere and defaults to Wraith, so omitting it changes
+    nothing. Importing this core as a *library* needs none of it: you never call
+    `loadConfig`, so no directory of ours is ever created. The file names inside
+    the directory (`config.json`, `prompt.md`, `credentials.json`) stay fixed —
+    the directory already namespaces them.
 
 ---
 

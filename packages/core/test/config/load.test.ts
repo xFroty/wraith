@@ -279,6 +279,57 @@ describe("credentials.json", () => {
   });
 });
 
+/**
+ * The rule is narrow: recognise the name, never read the value. A false
+ * positive is a warning nobody can act on; a false negative is a key sitting
+ * inside the workspace with nothing saying so (§5.14).
+ */
+describe("keys declared by a .env inside the project", () => {
+  const ENV_FILE = "/work/project/.env";
+
+  const withEnvFile = (contents: string) =>
+    load({ readFile: (candidate) => (candidate === ENV_FILE ? contents : null) });
+
+  test("a plain declaration is reported", () => {
+    expect(withEnvFile("OPENROUTER_API_KEY=sk-secret\n").workspaceEnvKeys).toEqual([
+      "OPENROUTER_API_KEY",
+    ]);
+  });
+
+  test("so is one written with export, or indented", () => {
+    expect(withEnvFile("  export OPENROUTER_API_KEY=sk-secret\n").workspaceEnvKeys).toEqual([
+      "OPENROUTER_API_KEY",
+    ]);
+  });
+
+  test("the name inside a comment or somebody's value does not count", () => {
+    const contents = "# set OPENROUTER_API_KEY=\nNOTE=see OPENROUTER_API_KEY=x\n";
+    expect(withEnvFile(contents).workspaceEnvKeys).toEqual([]);
+  });
+
+  test("a longer variable that merely starts the same does not count", () => {
+    expect(withEnvFile("OPENROUTER_API_KEY_OLD=sk-secret\n").workspaceEnvKeys).toEqual([]);
+  });
+
+  test("a custom apiKeyEnv is the name looked for", () => {
+    const { workspaceEnvKeys } = load({
+      readFile: (candidate) => {
+        if (candidate === PROJECT) {
+          return JSON.stringify({
+            providers: { openrouter: { type: "openrouter", apiKeyEnv: "MY_TOKEN" } },
+          });
+        }
+        return candidate === ENV_FILE ? "MY_TOKEN=sk-secret\n" : null;
+      },
+    });
+    expect(workspaceEnvKeys).toEqual(["MY_TOKEN"]);
+  });
+
+  test("no .env at all reports nothing", () => {
+    expect(load().workspaceEnvKeys).toEqual([]);
+  });
+});
+
 describe("loadConfig failures", () => {
   test("malformed JSON reports config/unreadable with the path", () => {
     try {

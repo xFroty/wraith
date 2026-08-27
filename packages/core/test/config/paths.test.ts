@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { defineApp, envVar } from "../../src/app";
 import { findProjectRoot, projectSlug, resolveAppPaths } from "../../src/config/paths";
 import { posix, win32 } from "node:path";
 
@@ -20,6 +21,81 @@ const linux = {
   platform: "linux",
   env: {},
 };
+
+/**
+ * A different product built on this core (§5.15). Its whole value is that the
+ * branded name reaches every derived path — a constant left behind anywhere
+ * would send that product to a directory belonging to this one.
+ */
+describe("another product's identity", () => {
+  const forge = defineApp({ name: "forge" });
+
+  test("every path carries the branded directory", () => {
+    const paths = resolveAppPaths({ ...linux, app: forge });
+    expect(paths.projectDir).toBe("/work/project/.forge");
+    expect(paths.projectConfig).toBe("/work/project/.forge/config.json");
+    expect(paths.userDir).toBe("/home/dev/.forge");
+    expect(paths.userCredentials).toBe("/home/dev/.forge/credentials.json");
+    expect(paths.cacheDir).toBe("/home/dev/.forge/cache");
+  });
+
+  test("the relocation variable carries the branded prefix", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      app: forge,
+      env: { FORGE_HOME: "/var/lib/forge", WRAITH_HOME: "/should/be/ignored" },
+    });
+    expect(paths.userDir).toBe("/var/lib/forge");
+  });
+
+  test("the project directory is looked for by the branded name", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      cwd: "/work/project/packages/core",
+      app: forge,
+      hasProjectDir: (directory) => directory === "/work/project",
+    });
+    expect(paths.projectRoot).toBe("/work/project");
+  });
+
+  /**
+   * The M5 bug, one rename away from coming back: the guard that stops the walk
+   * upwards from calling the home directory a project has to test the *host's*
+   * directory name. Guarding `.forge` against `.wraith` guards against nothing,
+   * and fails the same silent way — every repository under the home directory
+   * quietly sharing one config and one session directory.
+   */
+  test("the home directory is still not a project under a different name", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      cwd: "/home/dev/some-repo",
+      app: forge,
+      // Every ancestor claims a project directory, home included.
+      hasProjectDir: () => true,
+    });
+    expect(paths.projectRoot).toBe("/home/dev/some-repo");
+  });
+
+  test("defineApp derives the directory and prefix from the name alone", () => {
+    expect(defineApp({ name: "forge" })).toEqual({
+      name: "forge",
+      projectDirName: ".forge",
+      envPrefix: "FORGE",
+    });
+  });
+
+  test("either derived value can be overridden on its own", () => {
+    expect(defineApp({ name: "forge", envPrefix: "FRG" }).envPrefix).toBe("FRG");
+    expect(defineApp({ name: "forge", projectDirName: ".config-forge" }).projectDirName).toBe(
+      ".config-forge",
+    );
+  });
+
+  test("passing no identity is this product, unchanged", () => {
+    expect(resolveAppPaths(linux).projectDir).toBe("/work/project/.wraith");
+    expect(envVar("MODEL")).toBe("WRAITH_MODEL");
+  });
+});
 
 describe("project paths", () => {
   test("live in a dot directory beside the code, not loose in the root", () => {

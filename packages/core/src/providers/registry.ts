@@ -1,4 +1,4 @@
-import { APP_NAME, CONFIG_FILE_NAME, PROJECT_DIR_NAME } from "../app";
+import { CONFIG_FILE_NAME, WRAITH, type AppIdentity } from "../app";
 import { type Config, defaultApiKeyEnv, INHERIT_MODEL } from "../config/schema";
 import { AgentError } from "../errors";
 import { cacheOptionsFor, mergeProviderOptions } from "./cache";
@@ -31,6 +31,12 @@ export interface ProviderRegistryOptions {
   factories?: Record<string, ProviderFactoryLoader>;
   /** Where capability data comes from. Permissive by default (see M4). */
   capabilities?: ModelCapabilities;
+  /**
+   * Whose command and directory the error messages should name (§5.15). Only
+   * branding: telling somebody to edit `.wraith/config.json` when their product
+   * writes `.forge/config.json` sends them to a file that does not exist.
+   */
+  app?: AppIdentity;
 }
 
 export interface ResolveOptions {
@@ -107,6 +113,7 @@ export function createProviderRegistry(
 ): ProviderRegistry {
   const loaders = { ...builtinProviderFactories, ...options.factories };
   const capabilities = options.capabilities ?? permissiveCapabilities;
+  const app = options.app ?? WRAITH;
   const providerNames = Object.keys(config.providers);
   const entries = new Map<string, ProviderEntry>();
 
@@ -257,7 +264,7 @@ export function createProviderRegistry(
       if (requested === undefined || requested === "") {
         throw new AgentError(
           "model/not-configured",
-          `No model selected. Run "${APP_NAME} models remote" to see what your providers offer, then set "defaultModel" in ${PROJECT_DIR_NAME}/${CONFIG_FILE_NAME} or pass --model.`,
+          `No model selected. Run "${app.name} models remote" to see what your providers offer, then set "defaultModel" in ${app.projectDirName}/${CONFIG_FILE_NAME} or pass --model.`,
           { details: { profiles: Object.keys(config.models), providers: providerNames } },
         );
       }

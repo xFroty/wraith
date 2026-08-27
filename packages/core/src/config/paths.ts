@@ -3,8 +3,9 @@ import {
   CONFIG_FILE_NAME,
   CREDENTIALS_FILE_NAME,
   LOCAL_CONFIG_FILE_NAME,
-  PROJECT_DIR_NAME,
   PROMPT_FILE_NAME,
+  WRAITH,
+  type AppIdentity,
   envVar,
 } from "../app";
 
@@ -24,6 +25,11 @@ export interface PathEnvironment {
   platform: string;
   env: Record<string, string | undefined>;
   /**
+   * Which product these paths belong to (§5.15). Defaults to this one, so an
+   * existing caller sees `.wraith` and `WRAITH_HOME` exactly as before.
+   */
+  app?: AppIdentity;
+  /**
    * Whether this directory holds a project directory. A port rather than an
    * `fs` call, so resolving Windows paths on Linux stays possible in tests.
    *
@@ -41,6 +47,11 @@ export interface AppPaths {
   projectPrompt: string;
   /** Directory holding `.wraith`: cwd, or the nearest ancestor that has one. */
   projectRoot: string;
+  /**
+   * The project's `.env`, if it has one. We never parse it (§5.14) — we look
+   * for variable *names*, to report a key sitting where the agent can read it.
+   */
+  projectEnvFile: string;
 
   /** `~/.wraith` — everything this user owns, in one findable place. */
   userDir: string;
@@ -58,6 +69,9 @@ export interface AppPaths {
 }
 
 const MAX_SLUG_LENGTH = 120;
+
+/** Not ours and not branded: the runtime's convention, the same for every app. */
+const ENV_FILE_NAME = ".env";
 
 /** FNV-1a. Eight hex characters is plenty to separate two truncated paths. */
 function shortHash(value: string): string {
@@ -119,11 +133,14 @@ function samePath(left: string, right: string, platform: string): boolean {
 
 export function resolveAppPaths(environment: PathEnvironment): AppPaths {
   const path = environment.platform === "win32" ? win32 : posix;
+  const app = environment.app ?? WRAITH;
+  const projectDirName = app.projectDirName;
 
   // One root for everything this user owns. Splitting config from data along
   // platform conventions is more correct and less findable, and a log nobody
   // finds is a log nobody reads (§5.10).
-  const userDir = environment.env[envVar("HOME")] ?? path.join(environment.home, PROJECT_DIR_NAME);
+  const userDir =
+    environment.env[envVar("HOME", app)] ?? path.join(environment.home, projectDirName);
 
   /**
    * The personal directory is not a project, however much it looks like one.
@@ -133,20 +150,24 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
    * Windows is most of them, silently shares one config and one session
    * directory. The symptom is subtle enough to survive a long time: everything
    * works, just against the wrong project.
+   *
+   * The name has to come from the identity, not from a constant: a product
+   * called `.forge` guarded against `.wraith` would guard against nothing at
+   * all, and would fail the same silent way (§5.15).
    */
-  const personal = [userDir, path.join(environment.home, PROJECT_DIR_NAME)];
+  const personal = [userDir, path.join(environment.home, projectDirName)];
   const probe = environment.hasProjectDir;
   const isProjectRoot =
     probe === undefined
       ? undefined
       : (directory: string): boolean => {
-          const candidate = path.join(directory, PROJECT_DIR_NAME);
+          const candidate = path.join(directory, projectDirName);
           if (personal.some((dir) => samePath(dir, candidate, environment.platform))) return false;
           return probe(directory);
         };
 
   const projectRoot = findProjectRoot(environment.cwd, path, isProjectRoot);
-  const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
+  const projectDir = path.join(projectRoot, projectDirName);
   const projectsDir = path.join(userDir, "projects");
   const projectDataDir = path.join(projectsDir, projectSlug(projectRoot));
 
@@ -156,6 +177,7 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
     projectConfig: path.join(projectDir, CONFIG_FILE_NAME),
     projectLocalConfig: path.join(projectDir, LOCAL_CONFIG_FILE_NAME),
     projectPrompt: path.join(projectDir, PROMPT_FILE_NAME),
+    projectEnvFile: path.join(projectRoot, ENV_FILE_NAME),
 
     userDir,
     userConfig: path.join(userDir, CONFIG_FILE_NAME),

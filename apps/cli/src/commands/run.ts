@@ -18,6 +18,7 @@ import {
 import { loadCapabilities, refreshInBackground } from "../capabilities";
 import { terminalApproval } from "../approval";
 import { type CliIO, writeLine } from "../io";
+import { surprisingKeySources } from "../key-notice";
 import { loadSystemPrompt, trustBoundary } from "../prompt";
 import { createRenderer } from "../render";
 import { openSessionStore } from "../store";
@@ -58,8 +59,11 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     return 2;
   }
 
-  const { config, paths } = loadConfig({ cwd: options.cwd });
+  const loaded = loadConfig({ cwd: options.cwd });
+  const { config, paths } = loaded;
   const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
+
+  for (const line of surprisingKeySources(loaded)) writeLine(io.err, line);
 
   const permissions = options.yolo ? { mode: "yolo" as const, rules: [] } : config.permissions;
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd });

@@ -1,5 +1,5 @@
 import type { ModelMessage } from "../agent/messages";
-import { APP_NAME } from "../app";
+import { WRAITH } from "../app";
 import { AgentError } from "../errors";
 import { USAGE_KEYS, type Usage, addUsage } from "../events/types";
 import {
@@ -332,11 +332,11 @@ export function headerOf(records: readonly SessionRecord[]): Extract<
 }
 
 /** Reading a file from the future is a clear stop, not a silent divergence. */
-export function assertReadableVersion(formatVersion: number): void {
+export function assertReadableVersion(formatVersion: number, appName = WRAITH.name): void {
   if (formatVersion > SESSION_FORMAT_VERSION) {
     throw new AgentError(
       "session/unsupported-version",
-      `This session was written in format version ${formatVersion}, but this build understands up to ${SESSION_FORMAT_VERSION}. Update ${APP_NAME} to open it.`,
+      `This session was written in format version ${formatVersion}, but this build understands up to ${SESSION_FORMAT_VERSION}. Update ${appName} to open it.`,
       { details: { formatVersion, supported: SESSION_FORMAT_VERSION } },
     );
   }

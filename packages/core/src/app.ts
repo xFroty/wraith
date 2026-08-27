@@ -28,6 +28,45 @@ export const CREDENTIALS_FILE_NAME = "credentials.json";
 /** Optional override for the system prompt compiled into the binary. */
 export const PROMPT_FILE_NAME = "prompt.md";
 
-export function envVar(name: string): string {
-  return `${ENV_PREFIX}_${name}`;
+/**
+ * The name an application built on this core wears on disk (§5.15).
+ *
+ * Everything here is branding, not behaviour: which directory holds a project's
+ * settings, which prefix its environment variables carry, what the error
+ * messages call the command. A different product built on `@wraith-ai/core`
+ * cannot be asked to leave `.wraith` directories in its users' repositories.
+ *
+ * The file names *inside* the directory stay fixed. They are already namespaced
+ * by the directory, so making them configurable would be knobs nobody asked for.
+ */
+export interface AppIdentity {
+  /** Shown in messages: `Run "<name> models remote"`. */
+  name: string;
+  /** Per-project directory, looked for from the working directory upwards. */
+  projectDirName: string;
+  /** Prefix for the app's own variables. Provider keys use their own names. */
+  envPrefix: string;
+}
+
+/**
+ * Everything derives from the name, so the common case is one argument:
+ * `defineApp({ name: "forge" })` gives `.forge` and `FORGE_*`.
+ */
+export function defineApp(identity: { name: string } & Partial<AppIdentity>): AppIdentity {
+  return {
+    projectDirName: `.${identity.name}`,
+    envPrefix: identity.name.toUpperCase(),
+    ...identity,
+  };
+}
+
+/** This product. Every function taking an `AppIdentity` defaults to it. */
+export const WRAITH: AppIdentity = {
+  name: APP_NAME,
+  projectDirName: PROJECT_DIR_NAME,
+  envPrefix: ENV_PREFIX,
+};
+
+export function envVar(name: string, app: AppIdentity = WRAITH): string {
+  return `${app.envPrefix}_${name}`;
 }

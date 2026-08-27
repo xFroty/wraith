@@ -8,7 +8,6 @@ import {
   type Credentials,
   type ProviderKeyOrigin,
 } from "@wraith-ai/core";
-import { dotenvDeclares, dotenvPath } from "../env-file";
 import type { CliIO } from "../io";
 
 /**
@@ -110,18 +109,20 @@ export async function keySet(provider: string | undefined, io: CliIO): Promise<s
 }
 
 export function keyList(): string {
-  const { config, paths, credentialProviders, strandedCredentials } = loadConfig();
+  const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loadConfig();
   const registry = createProviderRegistry(config, (variable) => process.env[variable]);
   const stored = new Set(credentialProviders);
+  // An environment variable looks the same whether it came from the shell or
+  // from a file inside the workspace. Only one of those is a problem, and it is
+  // the one nobody notices (§8.2.5). The detection lives in the core so the TUI
+  // and any other host report it from the same place.
+  const fromWorkspace = new Set(workspaceEnvKeys);
   const inWorkspace: string[] = [];
 
   const rows = registry.providerNames().map((name) => {
     const origin = registry.keyOrigin(name);
     const mark = origin.source === "none" ? " " : "✓";
-    // An environment variable looks the same whether it came from the shell or
-    // from a file inside the workspace. Only one of those is a problem, and it
-    // is the one nobody notices (§8.2.5).
-    const viaFile = origin.source === "env" && dotenvDeclares(paths.projectRoot, origin.variable);
+    const viaFile = origin.source === "env" && fromWorkspace.has(origin.variable);
     if (viaFile) inWorkspace.push(origin.variable);
     const via = viaFile ? " (from .env in this project)" : "";
     return `  ${mark} ${name.padEnd(16)} ${describeOrigin(origin, stored.has(name))}${via}`;
@@ -137,7 +138,7 @@ export function keyList(): string {
   if (inWorkspace.length > 0) {
     lines.push(
       "",
-      `Warning: ${dotenvPath(paths.projectRoot)} declares ${inWorkspace.join(", ")}.`,
+      `Warning: the .env in ${paths.projectRoot} declares ${inWorkspace.join(", ")}.`,
       "That file is inside the workspace, where the agent reads without asking —",
       `so the key is one read_file away from the model. Run "${APP_NAME} key set <provider>"`,
       "to store it outside the workspace instead.",

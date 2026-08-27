@@ -15,6 +15,9 @@ export {
   LOCAL_CONFIG_FILE_NAME,
   PROJECT_DIR_NAME,
   PROMPT_FILE_NAME,
+  WRAITH,
+  type AppIdentity,
+  defineApp,
   envVar,
 } from "./app";
 
