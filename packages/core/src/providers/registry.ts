@@ -43,6 +43,19 @@ export interface ResolveOptions {
   cacheKey?: string;
 }
 
+/**
+ * Which of the two sources supplied a provider's key — never the key.
+ *
+ * The order lives in exactly one place (`createProviderRegistry` below), so
+ * anything that wants to report it asks here instead of walking the same
+ * sources again. Two places deciding what beats what is how a `key list` starts
+ * disagreeing with the run it is supposed to explain.
+ */
+export type ProviderKeyOrigin =
+  | { source: "env"; variable: string }
+  | { source: "config" }
+  | { source: "none"; variable: string };
+
 export interface ProviderRegistry {
   providerNames(): string[];
   profileNames(): string[];
@@ -50,10 +63,13 @@ export interface ProviderRegistry {
   resolve(ref?: string, options?: ResolveOptions): Promise<ResolvedModel>;
   /** Asks the provider which models it currently offers. Never cached here. */
   listModels(name: string, fetchImpl?: typeof globalThis.fetch): Promise<CatalogModel[]>;
+  /** Where this provider's key came from, for `key list` and `doctor` (§5.14). */
+  keyOrigin(name: string): ProviderKeyOrigin;
 }
 
 interface ProviderEntry {
   apiKey: string;
+  origin: ProviderKeyOrigin;
   instance: ProviderInstance | null;
 }
 
@@ -94,11 +110,28 @@ export function createProviderRegistry(
   const providerNames = Object.keys(config.providers);
   const entries = new Map<string, ProviderEntry>();
 
+  /**
+   * Environment first, then whatever the config carries (§5.14).
+   *
+   * Until M6 this was the other way round, which meant `KEY=… wraith run` was
+   * silently ignored whenever a key sat in a config file — the one form every
+   * CI and container reaches for. A host with no environment to read passes
+   * `() => undefined` and keeps the config key; that is the multi-tenant case,
+   * and it is why the inline key stays in the order instead of being removed.
+   */
   for (const [name, providerConfig] of Object.entries(config.providers)) {
-    entries.set(name, {
-      apiKey: providerConfig.apiKey ?? resolveEnv(providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name)) ?? "",
-      instance: null,
-    });
+    const variable = providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name);
+    const fromEnv = resolveEnv(variable);
+    const fromConfig = providerConfig.apiKey;
+
+    const [apiKey, origin]: [string, ProviderKeyOrigin] =
+      fromEnv !== undefined && fromEnv !== ""
+        ? [fromEnv, { source: "env", variable }]
+        : fromConfig !== undefined && fromConfig !== ""
+          ? [fromConfig, { source: "config" }]
+          : ["", { source: "none", variable }];
+
+    entries.set(name, { apiKey, origin, instance: null });
   }
 
   /** Built lazily: a misconfigured provider must not break an unrelated one. */
@@ -168,6 +201,15 @@ export function createProviderRegistry(
     providerNames: () => [...providerNames],
     profileNames: () => Object.keys(config.models),
     provider: instantiate,
+
+    keyOrigin(name: string): ProviderKeyOrigin {
+      return (
+        entries.get(name)?.origin ?? {
+          source: "none",
+          variable: config.providers[name]?.apiKeyEnv ?? defaultApiKeyEnv(name),
+        }
+      );
+    },
 
     async listModels(name, fetchImpl = globalThis.fetch): Promise<CatalogModel[]> {
       const endpoint = (await instantiate(name)).modelsEndpoint;

@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { PROJECT_DIR_NAME, envVar } from "../app";
 import { AgentError } from "../errors";
 import { type AppPaths, resolveAppPaths } from "./paths";
-import { type Config, type ConfigInput, configSchema } from "./schema";
+import { type Config, type ConfigInput, configSchema, credentialsSchema } from "./schema";
 
 /**
  * Precedence, lowest to highest:
  *   schema defaults → user config → project config → project local config
- *   → environment → explicit overrides
+ *   → credentials → environment → explicit overrides
  *
  * Everything arrives here as a partial input; the schema fills the gaps
  * exactly once. This is the only module in the core allowed to read
@@ -19,7 +19,14 @@ import { type Config, type ConfigInput, configSchema } from "./schema";
  * `configSchema` — no disk, no home directory, no environment.
  */
 
-export type ConfigOrigin = "defaults" | "user" | "project" | "local" | "env" | "overrides";
+export type ConfigOrigin =
+  | "defaults"
+  | "user"
+  | "project"
+  | "local"
+  | "credentials"
+  | "env"
+  | "overrides";
 
 export interface LoadedConfig {
   config: Config;
@@ -28,6 +35,17 @@ export interface LoadedConfig {
   origins: ConfigOrigin[];
   /** Config files that were read, in the order they were applied. */
   configFiles: string[];
+  /**
+   * Providers whose key came from `credentials.json` rather than the config
+   * files. `wraith key list` needs this to say which file to blame; the key
+   * itself never leaves this module (§5.14).
+   */
+  credentialProviders: string[];
+  /**
+   * Keys stored for providers that are not configured at all. Without this the
+   * file looks right, the key is ignored, and nothing says so.
+   */
+  strandedCredentials: string[];
 }
 
 export interface LoadConfigOptions {
@@ -223,7 +241,56 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     });
   }
 
-  return { config: parsed.data, paths, origins, configFiles };
+  // Applied after the schema, not merged before it: a stored key must not be
+  // able to conjure a provider entry that has no `type`, and the schema's own
+  // default providers have to exist before a key can be attached to one.
+  const credentials = readCredentials(paths.userCredentials, readFile);
+  const credentialProviders: string[] = [];
+  const strandedCredentials: string[] = [];
+  const providers: Config["providers"] = { ...parsed.data.providers };
+
+  for (const [name, entry] of Object.entries(credentials)) {
+    const provider = providers[name];
+    if (provider === undefined) {
+      strandedCredentials.push(name);
+      continue;
+    }
+    // Beats an inline key: the stored one is personal, the config file is shared
+    // with the team. Same reasoning as config.local.json over config.json.
+    providers[name] = { ...provider, apiKey: entry.apiKey };
+    credentialProviders.push(name);
+  }
+
+  if (credentialProviders.length > 0) origins.push("credentials");
+
+  return {
+    config: { ...parsed.data, providers },
+    paths,
+    origins,
+    configFiles,
+    credentialProviders,
+    strandedCredentials,
+  };
+}
+
+function readCredentials(
+  path: string,
+  readFile: (path: string) => string | null,
+): Record<string, { apiKey: string }> {
+  const contents = readFile(path);
+  if (contents === null) return {};
+
+  const parsed = credentialsSchema.safeParse(parseFile(path, contents));
+  if (!parsed.success) {
+    // Named separately from config/invalid: the fix is a different command and
+    // a different file, and the message must not quote the value it rejected.
+    throw new AgentError(
+      "config/invalid",
+      `Credentials file is not in the expected shape: ${path}. Expected {"<provider>": {"apiKey": "..."}}.`,
+      { details: { path } },
+    );
+  }
+  return parsed.data;
 }
 
 /** Config with any inline provider keys masked, safe to print or log. */

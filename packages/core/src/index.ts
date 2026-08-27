@@ -10,6 +10,7 @@ export const CORE_VERSION = "0.0.0";
 export {
   APP_NAME,
   CONFIG_FILE_NAME,
+  CREDENTIALS_FILE_NAME,
   ENV_PREFIX,
   LOCAL_CONFIG_FILE_NAME,
   PROJECT_DIR_NAME,
@@ -43,12 +44,14 @@ export {
 
 export {
   configSchema,
+  credentialsSchema,
   defaultApiKeyEnv,
   maskSecret,
   INHERIT_MODEL,
   type CacheConfig,
   type Config,
   type ConfigInput,
+  type Credentials,
   type ProviderCacheConfig,
   type ClassifierConfig,
   type ModelProfile,
@@ -72,6 +75,7 @@ export {
   createProviderRegistry,
   resolveAuxiliaryModel,
   type AuxiliaryModelOptions,
+  type ProviderKeyOrigin,
   type ProviderRegistry,
   type ProviderRegistryOptions,
   type ResolveOptions,

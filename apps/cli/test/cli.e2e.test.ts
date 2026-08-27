@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -28,7 +28,7 @@ afterAll(() => {
 
 async function runAgent(
   args: string[],
-  options: { cwd?: string } = {},
+  options: { cwd?: string; env?: Record<string, string | undefined> } = {},
 ): Promise<{
   stdout: string;
   stderr: string;
@@ -36,7 +36,7 @@ async function runAgent(
 }> {
   const proc = Bun.spawn(["bun", "run", entrypoint, ...args], {
     cwd: options.cwd ?? workspace,
-    env: { ...process.env, WRAITH_HOME: home },
+    env: { ...process.env, WRAITH_HOME: home, ...options.env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -77,8 +77,145 @@ describe("agent CLI", () => {
     expect(code).toBe(0);
     expect(stdout).toContain("\"providers\"");
     expect(stdout).toContain("sources: defaults");
-    expect(stdout).toContain("provider keys:");
+    expect(stdout).toContain("provider keys");
     expect(stdout).not.toContain("sk-or-v1");
+  });
+
+  /**
+   * The order lives in one place, but only a run with two sources set proves
+   * which one that place picked. A test with a single source passes whichever
+   * way round the code has it (§5.14).
+   */
+  describe("provider keys", () => {
+    const credentialsFile = join(home, "credentials.json");
+    const noKeys = { OPENROUTER_API_KEY: undefined };
+
+    test("with nothing set, key list names the variable to set", async () => {
+      rmSync(credentialsFile, { force: true });
+      const { stdout, code } = await runAgent(["key", "list"], { env: noKeys });
+      expect(code).toBe(0);
+      expect(stdout).toContain("OPENROUTER_API_KEY");
+      expect(stdout).toContain("none");
+    });
+
+    test("a stored key is reported as coming from credentials.json", async () => {
+      writeFileSync(
+        credentialsFile,
+        JSON.stringify({ openrouter: { apiKey: "sk-stored-value" } }),
+        "utf8",
+      );
+      const { stdout, code } = await runAgent(["key", "list"], { env: noKeys });
+      expect(code).toBe(0);
+      expect(stdout).toContain("credentials.json");
+      expect(stdout).not.toContain("sk-stored-value");
+    });
+
+    test("the environment beats the stored key, and says so", async () => {
+      writeFileSync(
+        credentialsFile,
+        JSON.stringify({ openrouter: { apiKey: "sk-stored-value" } }),
+        "utf8",
+      );
+      const { stdout, code } = await runAgent(["key", "list"], {
+        env: { OPENROUTER_API_KEY: "sk-env-value" },
+      });
+      expect(code).toBe(0);
+      expect(stdout).toContain("OPENROUTER_API_KEY");
+      expect(stdout).not.toContain("credentials.json ");
+      expect(stdout).not.toContain("sk-env-value");
+      expect(stdout).not.toContain("sk-stored-value");
+    });
+
+    test("config show agrees with key list about which source won", async () => {
+      writeFileSync(
+        credentialsFile,
+        JSON.stringify({ openrouter: { apiKey: "sk-stored-value" } }),
+        "utf8",
+      );
+      const { stdout } = await runAgent(["config", "show"], {
+        env: { OPENROUTER_API_KEY: "sk-env-value" },
+      });
+      expect(stdout).toContain("OPENROUTER_API_KEY");
+      expect(stdout).not.toContain("sk-env-value");
+      expect(stdout).not.toContain("sk-stored-value");
+    });
+
+    test("a key stored for an unconfigured provider is reported, not ignored", async () => {
+      writeFileSync(
+        credentialsFile,
+        JSON.stringify({ nosuchvendor: { apiKey: "sk-orphan" } }),
+        "utf8",
+      );
+      const { stdout, code } = await runAgent(["key", "list"], { env: noKeys });
+      expect(code).toBe(0);
+      expect(stdout).toContain("nosuchvendor");
+      expect(stdout).not.toContain("sk-orphan");
+    });
+
+    test("key rm forgets one and leaves the file readable", async () => {
+      writeFileSync(
+        credentialsFile,
+        JSON.stringify({ openrouter: { apiKey: "sk-stored-value" } }),
+        "utf8",
+      );
+      const removed = await runAgent(["key", "rm", "openrouter"], { env: noKeys });
+      expect(removed.code).toBe(0);
+      expect(removed.stdout).toContain("Removed");
+
+      const after = await runAgent(["key", "list"], { env: noKeys });
+      expect(after.stdout).not.toContain("credentials.json ");
+      expect(readFileSync(credentialsFile, "utf8")).not.toContain("sk-stored-value");
+    });
+
+    test("key rm on a provider with no stored key says so instead of failing", async () => {
+      rmSync(credentialsFile, { force: true });
+      const { stdout, code } = await runAgent(["key", "rm", "openrouter"], { env: noKeys });
+      expect(code).toBe(0);
+      expect(stdout).toContain("No stored key");
+    });
+
+    test("key set refuses without a terminal rather than reading a pipe", async () => {
+      const { stdout, code } = await runAgent(["key", "set", "openrouter"], { env: noKeys });
+      expect(code).toBe(0);
+      expect(stdout).toContain("No terminal");
+    });
+
+    /**
+     * The finding that made this warning exist: `key list` said
+     * OPENROUTER_API_KEY and gave no hint the value came from a file inside the
+     * workspace, which is the exact arrangement M6 exists to move away from.
+     */
+    test("a key coming from .env inside the workspace is called out", async () => {
+      rmSync(credentialsFile, { force: true });
+      const dotenv = join(workspace, ".env");
+      writeFileSync(dotenv, "OPENROUTER_API_KEY=sk-in-workspace\n", "utf8");
+      const { stdout, code } = await runAgent(["key", "list"], {
+        env: { OPENROUTER_API_KEY: "sk-in-workspace" },
+      });
+      expect(code).toBe(0);
+      expect(stdout).toContain("from .env in this project");
+      expect(stdout).toContain("Warning");
+      expect(stdout).not.toContain("sk-in-workspace");
+      rmSync(dotenv, { force: true });
+    });
+
+    test("no warning when the variable comes from the shell alone", async () => {
+      rmSync(join(workspace, ".env"), { force: true });
+      const { stdout } = await runAgent(["key", "list"], {
+        env: { OPENROUTER_API_KEY: "sk-from-shell" },
+      });
+      expect(stdout).not.toContain("from .env in this project");
+      expect(stdout).not.toContain("sk-from-shell");
+    });
+
+    test("a damaged credentials file is named, and its contents are not echoed", async () => {
+      writeFileSync(credentialsFile, JSON.stringify({ openrouter: { token: "sk-wrong-field" } }));
+      const { stderr, code } = await runAgent(["key", "list"], { env: noKeys });
+      expect(code).toBe(2);
+      expect(stderr).toContain("credentials.json");
+      expect(stderr).not.toContain("sk-wrong-field");
+      rmSync(credentialsFile, { force: true });
+    });
   });
 
   test("config path prints every candidate location", async () => {

@@ -346,6 +346,22 @@ will not tell you.
     model, anything else is an ordinary profile — a local Ollama judging a run
     on OpenRouter is two references, not a special mode. A separate `cacheKey`
     (`classifier:<sessionId>`) keeps the judge's prefix from evicting the run's.
+36. **`() => undefined` as the second argument to `createProviderRegistry` is a
+    decision, not a placeholder.** That argument is the *only* way an API key can
+    reach the registry from the environment, and the environment now wins over a
+    key in the config object. A multi-tenant server that writes
+    `(name) => process.env[name]` to fill the parameter in has arranged for one
+    stray `OPENROUTER_API_KEY` on the host — in a Dockerfile, in CI, exported by
+    somebody a year ago — to serve every tenant that has no key of its own, on
+    the operator's account, with nothing anywhere reporting it. Pass
+    `() => undefined` and put the tenant's key in
+    `providers.<name>.apiKey`; then the only key in play is the one you meant.
+37. **The key resolution order belongs to the registry, not to your code.** It is
+    environment, then whatever the config carries. If you need to *show* where a
+    key came from — a status line, a doctor command — ask
+    `registry.keyOrigin(name)` instead of walking the same sources again. Two
+    places deciding what beats what is how a status display starts contradicting
+    the run it is meant to explain.
 
 ---
 
@@ -358,10 +374,20 @@ process — so everything above still applies. Complete example:
 `examples/cli-stream.ts`.
 
 ```bash
+wraith key set openrouter                       # asks for the key, echoes nothing
+wraith key list                                 # which source wins, never the key
 wraith run "add a test for parseArgs" --json
 echo "what changed?" | wraith run --json        # prompt on stdin
 wraith run "and now fix it" --session <id>      # continue that conversation
 ```
+
+**Where the key comes from, in order:** `OPENROUTER_API_KEY` (or whatever
+`apiKeyEnv` names), then `~/.wraith/credentials.json`, then a key written into a
+config file. The environment winning means `KEY=… wraith run` works in CI and in
+a container, and it also means an old `export` in your shell profile beats a key
+you just stored — `wraith key list` exists to make that visible rather than
+mysterious, and it warns when the winning variable is declared by a `.env` inside
+the project, because that file is one `read_file` away from the model.
 
 Four rules that are not obvious from the output:
 

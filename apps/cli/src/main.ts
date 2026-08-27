@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { APP_NAME, CORE_VERSION, isAgentError, type AgentErrorCode } from "@wraith-ai/core";
 import { configInit, configPath, configShow } from "./commands/config";
+import { keyList, keyRemove, keySet } from "./commands/key";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
 import { runCommand, type RunOptions } from "./commands/run";
 import {
@@ -31,6 +32,9 @@ Commands:
   config show            Print the merged configuration and where it came from
   config path            Print the config and data file locations
   config init            Write a config file with every setting and its default
+  key set <provider>     Store a provider's API key (asks for it, never echoes)
+  key list               Show where each provider's key comes from, not the key
+  key rm <provider>      Forget a stored key
   models                 List configured providers and model profiles
   models remote [name]   Ask a provider which models it currently offers
   models refresh         Update the model capability catalog from models.dev
@@ -129,6 +133,19 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
           return answer(await configInit(cwd, flag("force")));
         default:
           return unknown(`subcommand: config ${subcommand}`);
+      }
+
+    case "key":
+      switch (subcommand) {
+        case undefined:
+        case "list":
+          return answer(keyList());
+        case "set":
+          return answer(await keySet(argument, io));
+        case "rm":
+          return answer(await keyRemove(argument));
+        default:
+          return unknown(`subcommand: key ${subcommand}`);
       }
 
     case "models":
@@ -250,6 +267,12 @@ function exitCodeFor(code: AgentErrorCode): number {
   return USAGE_ERRORS.has(code) ? EXIT.usageError : EXIT.agentError;
 }
 
+// Not `await` at the top level: `bun build --compile --bytecode` refuses a module
+// with top-level await, so one `await` here would silently cost the binary its
+// faster start. Bun's docs place that limit on bytecode without `--compile`;
+// measured on 1.4.0 it applies to both (§11).
 if (import.meta.main) {
-  process.exit(await runCli(process.argv.slice(2), processIO()));
+  void runCli(process.argv.slice(2), processIO()).then((code) => {
+    process.exit(code);
+  });
 }

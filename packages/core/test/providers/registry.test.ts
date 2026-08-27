@@ -259,12 +259,46 @@ describe("api key resolution", () => {
     expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "from-custom" });
   });
 
-  test("an inline key wins over the environment", async () => {
+  // Reversed in M6 (§5.14). The old order silently ignored `KEY=… wraith run`
+  // whenever a key sat in a config file, which is the one form CI reaches for.
+  test("the environment wins over an inline key", async () => {
     const registry = registryFor(
       { providers: { main: { type: "stub", apiKey: "inline" } } },
       { MAIN_API_KEY: "from-env" },
     );
+    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "from-env" });
+    expect(registry.keyOrigin("main")).toEqual({ source: "env", variable: "MAIN_API_KEY" });
+  });
+
+  /**
+   * The multi-tenant case, and the reason the inline key stays in the order.
+   *
+   * A host that reads no environment keeps its own key whatever the operator's
+   * machine has exported — `() => undefined` is the defence, not a placeholder
+   * for a required argument (§5.14).
+   */
+  test("a host that reads no environment keeps its own key", async () => {
+    const registry = createProviderRegistry(
+      configSchema.parse({ providers: { main: { type: "stub", apiKey: "tenant-key" } } }),
+      () => undefined,
+      { factories: { stub: async () => stubFactory } },
+    );
+    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "tenant-key" });
+    expect(registry.keyOrigin("main")).toEqual({ source: "config" });
+  });
+
+  test("an empty environment variable does not shadow a configured key", async () => {
+    const registry = registryFor(
+      { providers: { main: { type: "stub", apiKey: "inline" } } },
+      { MAIN_API_KEY: "" },
+    );
     expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "inline" });
+    expect(registry.keyOrigin("main")).toEqual({ source: "config" });
+  });
+
+  test("with no key anywhere, the origin names the variable to set", () => {
+    const registry = registryFor({ providers: { main: { type: "stub" } } });
+    expect(registry.keyOrigin("main")).toEqual({ source: "none", variable: "MAIN_API_KEY" });
   });
 
   test("a broken provider does not prevent using a healthy one", async () => {

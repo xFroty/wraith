@@ -3,9 +3,9 @@ import { dirname } from "node:path";
 import {
   APP_NAME,
   configSchema,
+  createProviderRegistry,
   defaultApiKeyEnv,
   loadConfig,
-  maskSecret,
   redactConfig,
 } from "@wraith-ai/core";
 
@@ -16,12 +16,26 @@ import {
  */
 
 export function configShow(): string {
-  const { config, origins, configFiles } = loadConfig();
+  const { config, origins, configFiles, credentialProviders } = loadConfig();
+
+  // The winning source comes from the registry rather than being worked out
+  // again here. Until M6 this line carried its own copy of the order, and it
+  // was the wrong one the moment the registry's order was reversed (§5.14).
+  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+  const stored = new Set(credentialProviders);
 
   const keyStatus = Object.entries(config.providers).map(([name, provider]) => {
     const variable = provider.apiKeyEnv ?? defaultApiKeyEnv(name);
-    const resolved = provider.apiKey ?? process.env[variable];
-    return `  ${name.padEnd(16)} ${variable.padEnd(24)} ${maskSecret(resolved)}`;
+    const origin = registry.keyOrigin(name);
+    const from =
+      origin.source === "env"
+        ? origin.variable
+        : origin.source === "config"
+          ? stored.has(name)
+            ? "credentials.json"
+            : "config file"
+          : "(not set)";
+    return `  ${name.padEnd(16)} ${variable.padEnd(24)} ${from}`;
   });
 
   return [
@@ -31,7 +45,7 @@ export function configShow(): string {
     "config files:",
     ...(configFiles.length === 0 ? ["  (none — using defaults)"] : configFiles.map((f) => `  ${f}`)),
     "",
-    "provider keys:",
+    "provider keys — which source wins, never the key itself:",
     ...keyStatus,
   ].join("\n");
 }
@@ -93,6 +107,7 @@ export function configPath(): string {
     `  home         ${paths.userDir}`,
     `  config       ${paths.userConfig}`,
     `  prompt       ${paths.userPrompt}`,
+    `  credentials  ${paths.userCredentials}`,
     "data:",
     `  projects     ${paths.projectsDir}`,
     `  sessions     ${paths.projectSessionsDir}`,

@@ -183,6 +183,102 @@ describe("model profiles", () => {
   });
 });
 
+describe("credentials.json", () => {
+  const CREDENTIALS = "/home/dev/.wraith/credentials.json";
+
+  test("supplies a key for a provider the config already declares", () => {
+    const { config, origins, credentialProviders } = load({
+      readFile: files({
+        [PROJECT]: { providers: { openrouter: { type: "openrouter" } } },
+        [CREDENTIALS]: { openrouter: { apiKey: "sk-from-file" } },
+      }),
+    });
+    expect(config.providers.openrouter?.apiKey).toBe("sk-from-file");
+    expect(credentialProviders).toEqual(["openrouter"]);
+    expect(origins).toContain("credentials");
+  });
+
+  test("reaches the provider the schema defaults in, not only declared ones", () => {
+    // The first run after `key set` has no config file at all. If the layer
+    // only touched providers written down by hand, that run would store the
+    // key and then ignore it — with nothing on screen to say so.
+    const { config } = load({
+      readFile: files({ [CREDENTIALS]: { openrouter: { apiKey: "sk-fresh-install" } } }),
+    });
+    expect(config.providers.openrouter?.apiKey).toBe("sk-fresh-install");
+  });
+
+  test("beats a key written into a config file, being the personal one", () => {
+    const { config } = load({
+      readFile: files({
+        [PROJECT]: { providers: { openrouter: { type: "openrouter", apiKey: "team-key" } } },
+        [CREDENTIALS]: { openrouter: { apiKey: "my-key" } },
+      }),
+    });
+    expect(config.providers.openrouter?.apiKey).toBe("my-key");
+  });
+
+  test("a key for an unconfigured provider is reported, not silently dropped", () => {
+    const { config, credentialProviders, strandedCredentials } = load({
+      readFile: files({ [CREDENTIALS]: { nowhere: { apiKey: "orphan" } } }),
+    });
+    expect(config.providers.nowhere).toBeUndefined();
+    expect(credentialProviders).toEqual([]);
+    expect(strandedCredentials).toEqual(["nowhere"]);
+  });
+
+  /**
+   * Unknown fields are dropped rather than rejected, so a newer file stays
+   * readable by an older binary — this file will grow fields (expiry, token
+   * type) long before every installation updates. What must not happen is a
+   * field here reaching the configuration: this is a secrets file, and a
+   * permission mode arriving through it would bypass every layer above.
+   */
+  test("settings written into it do not reach the configuration", () => {
+    const { config } = load({
+      readFile: files({
+        [CREDENTIALS]: { openrouter: { apiKey: "k", permissions: { mode: "yolo" } } },
+      }),
+    });
+    expect(config.permissions.mode).toBe("ask");
+    expect(config.providers.openrouter?.apiKey).toBe("k");
+  });
+
+  test("an entry without a key is rejected, rather than storing an empty one", () => {
+    try {
+      load({ readFile: files({ [CREDENTIALS]: { openrouter: { apiKey: "" } } }) });
+      throw new Error("expected loadConfig to throw");
+    } catch (error) {
+      expect(isAgentError(error) && error.code).toBe("config/invalid");
+    }
+  });
+
+  test("the rejection message never quotes the key it rejected", () => {
+    try {
+      load({ readFile: files({ [CREDENTIALS]: { openrouter: { token: "sk-secret-value" } } }) });
+      throw new Error("expected loadConfig to throw");
+    } catch (error) {
+      expect(isAgentError(error)).toBe(true);
+      if (!isAgentError(error)) return;
+      expect(`${error.message}${JSON.stringify(error.details)}`).not.toContain("sk-secret-value");
+    }
+  });
+
+  test("absent file changes nothing", () => {
+    const { origins, credentialProviders, strandedCredentials } = load();
+    expect(origins).not.toContain("credentials");
+    expect(credentialProviders).toEqual([]);
+    expect(strandedCredentials).toEqual([]);
+  });
+
+  test("redactConfig still masks a key that arrived this way", () => {
+    const { config } = load({
+      readFile: files({ [CREDENTIALS]: { openrouter: { apiKey: "sk-from-file" } } }),
+    });
+    expect(JSON.stringify(redactConfig(config))).not.toContain("sk-from-file");
+  });
+});
+
 describe("loadConfig failures", () => {
   test("malformed JSON reports config/unreadable with the path", () => {
     try {

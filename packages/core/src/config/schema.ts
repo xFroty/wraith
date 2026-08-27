@@ -134,6 +134,20 @@ export const providerSchema = z.object({
   cache: providerCacheSchema.optional(),
 });
 
+/**
+ * `~/.wraith/credentials.json` — provider name to key, and nothing else (§5.14).
+ *
+ * Deliberately not part of `configSchema`: this file holds secrets, is never
+ * printed, and is written by `wraith key set` rather than edited by hand. Sharing
+ * a schema with the settings would invite putting settings in it.
+ */
+export const credentialsSchema = z.record(
+  z.string(),
+  z.object({ apiKey: z.string().min(1) }),
+);
+
+export type Credentials = z.infer<typeof credentialsSchema>;
+
 export const modelProfileSchema = z.object({
   /** "provider:model", or a bare model id when only one provider is configured. */
   model: z.string().min(1),

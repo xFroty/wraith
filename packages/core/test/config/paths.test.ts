@@ -125,7 +125,27 @@ describe("user paths", () => {
     expect(paths.userDir).toBe("/home/dev/.wraith");
     expect(paths.userConfig).toBe("/home/dev/.wraith/config.json");
     expect(paths.userPrompt).toBe("/home/dev/.wraith/prompt.md");
+    expect(paths.userCredentials).toBe("/home/dev/.wraith/credentials.json");
     expect(paths.cacheDir).toBe("/home/dev/.wraith/cache");
+  });
+
+  /**
+   * The whole point of moving keys out of `.env` (§5.14): the project directory
+   * is inside the workspace, and reads inside the workspace need no approval.
+   * A credentials path that ever resolved under the project root would put the
+   * key one `read_file` away from the model's transcript.
+   */
+  test("credentials never resolve inside the project", () => {
+    for (const environment of [linux, windows]) {
+      const paths = resolveAppPaths(environment);
+      expect(paths.userCredentials.startsWith(paths.projectRoot)).toBe(false);
+      expect(paths.userCredentials.startsWith(paths.userDir)).toBe(true);
+    }
+  });
+
+  test("WRAITH_HOME moves the credentials file with everything else", () => {
+    const paths = resolveAppPaths({ ...linux, env: { WRAITH_HOME: "/var/lib/wraith" } });
+    expect(paths.userCredentials).toBe("/var/lib/wraith/credentials.json");
   });
 
   test("the same layout on windows, no AppData in sight", () => {

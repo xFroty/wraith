@@ -21,6 +21,63 @@ export interface CliIO {
   colour: boolean;
   /** Reads the whole of stdin, for `run` with a piped prompt. */
   readStdin(): Promise<string>;
+  /**
+   * Asks for something that must not appear on screen — an API key (§5.14).
+   * Resolves to undefined when the person cancelled with Ctrl+C.
+   *
+   * Separate from `readStdin` because it echoes nothing and reads one line:
+   * a key typed at a prompt stays out of the shell history and out of the
+   * process list, which is the entire reason `key set` does not take it as an
+   * argument.
+   */
+  readSecret(prompt: string): Promise<string | undefined>;
+}
+
+const CTRL_C = "";
+const BACKSPACE = new Set(["", "\b"]);
+
+/**
+ * Raw mode rather than readline: readline echoes, and the documented way to
+ * suppress that reaches into a private method. Raw mode is public API on both
+ * platforms, and this only ever runs with a terminal attached.
+ */
+async function readSecretFromTerminal(prompt: string): Promise<string | undefined> {
+  const stdin = process.stdin;
+  process.stderr.write(prompt);
+
+  const wasRaw = stdin.isRaw === true;
+  stdin.setRawMode?.(true);
+  stdin.resume();
+  stdin.setEncoding("utf8");
+
+  return new Promise<string | undefined>((resolve) => {
+    let value = "";
+
+    const finish = (result: string | undefined): void => {
+      stdin.off("data", onData);
+      stdin.setRawMode?.(wasRaw);
+      stdin.pause();
+      process.stderr.write("\n");
+      resolve(result);
+    };
+
+    const onData = (chunk: string): void => {
+      for (const character of chunk) {
+        if (character === "\r" || character === "\n") return finish(value);
+        if (character === CTRL_C) return finish(undefined);
+        if (BACKSPACE.has(character)) {
+          value = value.slice(0, -1);
+          continue;
+        }
+        // Ignore the escape sequences arrow keys and the like arrive as, so a
+        // stray keypress cannot end up inside the stored key.
+        if (character >= " ") value += character;
+      }
+      return undefined;
+    };
+
+    stdin.on("data", onData);
+  });
 }
 
 export function processIO(): CliIO {
@@ -35,6 +92,7 @@ export function processIO(): CliIO {
       for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
       return Buffer.concat(chunks).toString("utf8");
     },
+    readSecret: readSecretFromTerminal,
   };
 }
 
@@ -54,6 +112,7 @@ export function captureIO(options: Partial<Omit<CliIO, "out" | "err">> = {}): Ca
     interactive: options.interactive ?? false,
     colour: options.colour ?? false,
     readStdin: options.readStdin ?? (async () => ""),
+    readSecret: options.readSecret ?? (async () => undefined),
     stdout: () => out.join(""),
     stderr: () => err.join(""),
   };

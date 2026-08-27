@@ -1,6 +1,7 @@
 import { posix, win32 } from "node:path";
 import {
   CONFIG_FILE_NAME,
+  CREDENTIALS_FILE_NAME,
   LOCAL_CONFIG_FILE_NAME,
   PROJECT_DIR_NAME,
   PROMPT_FILE_NAME,
@@ -45,6 +46,8 @@ export interface AppPaths {
   userDir: string;
   userConfig: string;
   userPrompt: string;
+  /** Provider API keys. Never inside the project — the agent reads that (§5.14). */
+  userCredentials: string;
 
   /** `~/.wraith/projects` — one directory per project worked on. */
   projectsDir: string;
@@ -157,6 +160,7 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
     userDir,
     userConfig: path.join(userDir, CONFIG_FILE_NAME),
     userPrompt: path.join(userDir, PROMPT_FILE_NAME),
+    userCredentials: path.join(userDir, CREDENTIALS_FILE_NAME),
 
     projectsDir,
     projectDataDir,
