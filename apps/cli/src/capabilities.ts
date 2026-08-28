@@ -8,6 +8,7 @@ import {
   createModelsDevCapabilities,
   permissiveCapabilities,
 } from "@wraith-ai/core";
+import { SNAPSHOT_FETCHED_AT, capabilitySnapshot } from "@wraith-ai/core/snapshot";
 
 /**
  * The disk half of the capability catalog.
@@ -117,6 +118,48 @@ export function capabilityCachePath(cacheDir: string): string {
   return join(cacheDir, "models-dev.json");
 }
 
+export interface CatalogStatus {
+  path: string;
+  /** Epoch millis of the last successful fetch; absent when there is no cache. */
+  fetchedAt?: number;
+  models: number;
+  /** ISO date the build baked one in, or "" when this build has none. */
+  snapshot: string;
+  snapshotModels: number;
+}
+
+/**
+ * What `doctor` needs to know about the catalog without loading it (§8.2.5).
+ *
+ * A stale catalog is not a failure — the whole design says a missing one costs
+ * nothing but a compaction that fires early — so this reports an age rather
+ * than a verdict. The one thing worth seeing is a cache that has never been
+ * written on a machine where the network is blocked.
+ */
+export async function catalogStatus(cacheDir: string): Promise<CatalogStatus> {
+  const path = capabilityCachePath(cacheDir);
+  const snapshot = capabilitySnapshot();
+  const baked = {
+    snapshot: SNAPSHOT_FETCHED_AT,
+    snapshotModels: Object.keys(snapshot?.byModel ?? {}).length,
+  };
+
+  try {
+    const parsed = JSON.parse(await readFile(path, "utf8")) as {
+      fetchedAt?: number;
+      byModel?: Record<string, unknown>;
+    };
+    return {
+      path,
+      ...(typeof parsed.fetchedAt === "number" ? { fetchedAt: parsed.fetchedAt } : {}),
+      models: Object.keys(parsed.byModel ?? {}).length,
+      ...baked,
+    };
+  } catch {
+    return { path, models: 0, ...baked };
+  }
+}
+
 export interface CapabilitiesForRun {
   capabilities: ModelCapabilities;
   /** Present unless the catalog is switched off, for commands that refresh it. */
@@ -149,11 +192,17 @@ export async function loadCapabilities(
 ): Promise<CapabilitiesForRun> {
   if (config.capabilities.source === "off") return { capabilities: permissiveCapabilities };
 
+  // The snapshot is handed in rather than reached for: the core does not know
+  // where a catalog comes from, and a host that would rather not carry 289 KB
+  // simply does not pass one (§M6).
+  const snapshot = capabilitySnapshot();
+
   const catalog = createModelsDevCapabilities({
     cache: fileCapabilityCache(capabilityCachePath(cacheDir)),
     providers: Object.keys(config.providers),
     ttlMs: config.capabilities.ttlHours * 60 * 60 * 1_000,
     fetchImpl: timeBoxedFetch,
+    ...(snapshot === undefined ? {} : { snapshot }),
   });
 
   await catalog.load();

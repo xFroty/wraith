@@ -4,6 +4,7 @@
     "baseUrl": ".",
     "paths": {
       "@wraith-ai/core": ["./packages/core/src/index.ts"],
+      "@wraith-ai/core/snapshot": ["./packages/core/src/snapshot/index.ts"],
       "@wraith-ai/ui-kit": ["./packages/ui-kit/src/index.ts"],
       "@wraith-ai/testing": ["./packages/testing/src/index.ts"],
       "@wraith-ai/tui": ["./apps/tui/src/main.ts"]

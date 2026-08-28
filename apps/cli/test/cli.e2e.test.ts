@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * L5 — the CLI is exercised as a real process, the way a user runs it.
@@ -49,9 +49,15 @@ async function runAgent(
 }
 
 describe("agent CLI", () => {
-  test("--version prints the version and exits 0", async () => {
+  /**
+   * From source the version is deliberately the dev marker: `--define` only
+   * fires during a build, and this is how a checkout is told apart from a
+   * release. The other half of the pair — a binary that must *not* say this —
+   * lives in `build.test.ts`, which is where the flag can actually be applied.
+   */
+  test("--version prints the dev version from source and exits 0", async () => {
     const { stdout, code } = await runAgent(["--version"]);
-    expect(stdout.trim()).toBe("0.0.0");
+    expect(stdout.trim()).toBe("0.0.0-dev");
     expect(code).toBe(0);
   });
 
@@ -70,6 +76,57 @@ describe("agent CLI", () => {
   test("an unknown flag exits with the usage error code", async () => {
     const { code } = await runAgent(["--definitely-not-a-flag"]);
     expect(code).toBe(2);
+  });
+
+  /**
+   * The command exists because "the binary starts" is true on a machine where
+   * two of the seven tools are dead — and both of those failures are silent
+   * (§8.2.5). So the test that matters is the negative one: an environment with
+   * nothing on PATH has to *say* so, not pass.
+   */
+  describe("doctor", () => {
+    /** Everything except the directory bun itself lives in. */
+    const strippedPath = (): Record<string, string | undefined> => {
+      const cleared = Object.fromEntries(
+        Object.keys(process.env)
+          .filter((name) => /^path$/i.test(name))
+          .map((name) => [name, undefined]),
+      );
+      return { ...cleared, PATH: dirname(process.execPath) };
+    };
+
+    test("names every part of the environment it checked, and no key", async () => {
+      const { stdout } = await runAgent(["doctor"], {
+        env: { OPENROUTER_API_KEY: "sk-doctor-value" },
+      });
+
+      expect(stdout).toContain("bash");
+      expect(stdout).toContain("ripgrep");
+      expect(stdout).toContain("key openrouter");
+      expect(stdout).toContain("model catalog");
+      expect(stdout).not.toContain("sk-doctor-value");
+    });
+
+    test("with the tools cut off PATH it reports them missing and exits 2", async () => {
+      const { stdout, code } = await runAgent(["doctor"], {
+        env: { ...strippedPath(), OPENROUTER_API_KEY: "sk-doctor-value" },
+      });
+
+      expect(code).toBe(2);
+      expect(stdout).toContain("missing:");
+      expect(stdout).toContain("ripgrep");
+    });
+
+    test("a provider with no key anywhere is one of the missing things", async () => {
+      rmSync(join(home, "credentials.json"), { force: true });
+      const { stdout, code } = await runAgent(["doctor"], {
+        env: { OPENROUTER_API_KEY: undefined },
+      });
+
+      expect(code).toBe(2);
+      expect(stdout).toContain("key openrouter");
+      expect(stdout).toContain("OPENROUTER_API_KEY");
+    });
   });
 
   test("config show prints the merged config and never the key", async () => {

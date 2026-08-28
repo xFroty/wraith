@@ -22,6 +22,7 @@ import { surprisingKeySources } from "../key-notice";
 import { loadSystemPrompt, trustBoundary } from "../prompt";
 import { createRenderer } from "../render";
 import { openSessionStore } from "../store";
+import { builtinToolOptions } from "../tool-options";
 
 /**
  * `wraith run` — one prompt, streamed, then the process ends.
@@ -122,11 +123,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   const approval: ApprovalHandler | undefined = chainApproval(classifier, terminal?.handler);
 
   const tools = await createToolRegistry({
-    sources: [
-      builtinToolSource(
-        config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath },
-      ),
-    ],
+    sources: [builtinToolSource(await builtinToolOptions(config, paths))],
     cwd: options.cwd,
     policy,
     ...(approval === undefined ? {} : { approval }),

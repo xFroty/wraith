@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { APP_NAME, CORE_VERSION, isAgentError, type AgentErrorCode } from "@wraith-ai/core";
 import { configInit, configPath, configShow } from "./commands/config";
+import { doctor } from "./commands/doctor";
 import { keyList, keyRemove, keySet } from "./commands/key";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
 import { runCommand, type RunOptions } from "./commands/run";
@@ -32,6 +33,7 @@ Commands:
   config show            Print the merged configuration and where it came from
   config path            Print the config and data file locations
   config init            Write a config file with every setting and its default
+  doctor                 Report what this environment can actually do; exits 2 if not
   key set <provider>     Store a provider's API key (asks for it, never echoes)
   key list               Show where each provider's key comes from, not the key
   key rm <provider>      Forget a stored key
@@ -134,6 +136,16 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         default:
           return unknown(`subcommand: config ${subcommand}`);
       }
+
+    case "doctor": {
+      const report = await doctor(cwd);
+      // The report goes to stdout either way — a bad verdict is the reason
+      // somebody ran this, so it is the answer, not an error message. Exit 2
+      // rather than 1: the environment is the caller's to fix and a retry
+      // changes nothing.
+      writeLine(io.out, report.output);
+      return report.ok ? EXIT.ok : EXIT.usageError;
+    }
 
     case "key":
       switch (subcommand) {

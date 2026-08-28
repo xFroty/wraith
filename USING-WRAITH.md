@@ -265,8 +265,17 @@ will not tell you.
     `<namespace>__<tool>`; without it the plain names are used and a clash with
     another source is an error rather than a silent rename. Write permission
     rules against the name the model sees.
-19. **`grep` requires ripgrep on PATH.** There is no JavaScript fallback on
-    purpose: a search with different semantics would be worse than a clear error.
+19. **`grep` needs a real ripgrep, and there is no JavaScript fallback** — on
+    purpose: a search with different semantics would be worse than a clear
+    error. Where it comes from is the core's decision, in this order:
+    `tools.ripgrepPath`, then a copy unpacked from the binary into
+    `~/.wraith/cache/bin/`, then `rg` on `PATH`. A bundled copy that will not
+    run falls back to `PATH`; a *configured* path that will not run is an error,
+    because silently routing around what somebody wrote down is how an ignored
+    setting becomes an unexplainable bug report. If you embed your own copy,
+    hand it over as `builtinToolSource({ ripgrep: { bundled, cacheDir } })` —
+    and do not copy it out with `fs.copyFile`, which cannot read a compiled
+    binary's virtual filesystem. `readFile` can.
 20. **Persist `result.records`, not `result.messages`.** The messages are the
     model's current view — after compaction, most of them are gone. The records
     are what happened: messages, usage, compaction, and the `approval` records
@@ -291,7 +300,13 @@ will not tell you.
 25. **Capabilities load from cache; refreshing is a separate call.** `load()`
     never touches the network so a cold start cannot hang on it. Call
     `refresh()` from a command, on a schedule, or when `isStale()` — and treat
-    `"unavailable"` as normal.
+    `"unavailable"` as normal. If you want a floor under the cache, pass
+    `snapshot` — `createModelsDevCapabilities({ cache, snapshot })` — and it is
+    consulted only when the cache has nothing. Ours ships in a separate export
+    subpath, `@wraith-ai/core/snapshot`, so a host that would rather not carry
+    a few hundred kilobytes of catalog simply does not import it. A snapshot can
+    only ever *add* knowledge: an id it does not know still answers "I don't
+    know", which is the same thing an empty catalog says.
 26. **Pass the session id when you resolve a model:**
     `providers.resolve(ref, { cacheKey: session.id })`. It becomes the
     provider's routing hint, so every request of one conversation lands on the
@@ -425,6 +440,28 @@ Two sessions must not be written at once. `--session <id>` makes that a single
 `&` away, and the file store detects it: the second writer fails with
 `session/concurrent-write` rather than interleaving two conversations into one
 log.
+
+### Checking the environment before trusting it
+
+`wraith doctor` reports what this machine can actually do, and **exits 2 when
+something is missing** — so an installer or a CI step can branch on it instead of
+a person reading it.
+
+```bash
+wraith doctor || echo "something is missing above"
+```
+
+It is not `config show` with nicer formatting. `config show` prints settings;
+this prints *state*: which bash was found and how, which ripgrep is in play and
+whether it runs, which source each provider's key came from (never the key),
+how old the model catalog is, and which directory is being treated as the
+project. It also warns about a `.env` holding a provider key in the project
+root — that keeps working, which is exactly the problem: the file sits inside
+the workspace the agent reads without asking.
+
+The reason it exists is that "the binary starts" is true on a machine where two
+of the seven tools are dead. Without git there is no bash on Windows; without a
+key nothing runs; and both failures are silent until the model trips over them.
 
 ### Letting a model answer instead of a person
 

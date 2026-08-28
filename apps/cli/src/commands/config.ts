@@ -71,6 +71,7 @@ export async function configInit(cwd: string, force: boolean): Promise<string> {
       "  models.<name> — named profiles, e.g. { \"fast\": \"openrouter:openai/gpt-5-mini\" }",
       "  tools.allow — name globs; setting it hides every tool not listed",
       "  tools.bashPath — where bash is, if it is neither on PATH nor beside git",
+      "  tools.ripgrepPath — where ripgrep is, if the bundled copy and PATH both fail",
       "  session.dir — overrides where this project's sessions are stored",
       "  providers.<name>.apiKeyEnv — which variable holds the key (default <NAME>_API_KEY)",
     ],

@@ -16,6 +16,7 @@ import {
 import { loadCapabilities } from "../capabilities";
 import { trustBoundary } from "../prompt";
 import { openSessionStore } from "../store";
+import { builtinToolOptions } from "../tool-options";
 
 /**
  * Two questions this answers that nothing else can: which tools does the model
@@ -51,11 +52,7 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd });
 
   const registry = await createToolRegistry({
-    sources: [
-      builtinToolSource(
-        config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath },
-      ),
-    ],
+    sources: [builtinToolSource(await builtinToolOptions(config, paths))],
     cwd: options.cwd,
     policy,
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),

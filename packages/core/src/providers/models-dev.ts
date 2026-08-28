@@ -53,6 +53,14 @@ export interface ModelsDevOptions {
   providers?: readonly string[];
   ttlMs?: number;
   now?: () => number;
+  /**
+   * A catalog baked in at build time, used only when the cache has nothing
+   * (§M6). Third level, under the file cache and over the network — which is
+   * the entire difference between a floor and the "snapshot as a source" that
+   * M1.5 warns against. Whoever has the data supplies it; the core neither
+   * fetches nor knows where it came from.
+   */
+  snapshot?: CapabilityIndex;
 }
 
 export interface ModelsDevCapabilities extends ModelCapabilities {
@@ -158,6 +166,57 @@ function emptyIndex(): CapabilityIndex {
   return { byProvider: {}, byModel: {} };
 }
 
+/** Null for every kind of miss: absent, unparsable, or written by an old build. */
+async function readCache(cache: CapabilityCache): Promise<CachedIndex | null> {
+  const text = await cache.read();
+  if (text === null) return null;
+
+  try {
+    const cached = JSON.parse(text) as CachedIndex;
+    return cached.cacheVersion === CACHE_VERSION ? cached : null;
+  } catch {
+    // A damaged cache is a cache miss, never a failed start.
+    return null;
+  }
+}
+
+/**
+ * The other shape models.dev publishes: one entry per model, keyed by id or in
+ * a flat list, without the provider tables.
+ *
+ * It exists so a build can bake in 289 KB instead of 4.3 MB — and the instinct
+ * here is to write a second function computing the same fields, which is
+ * precisely the illness `readUsage` had in M4.5. Worse: a drift between the two
+ * would be **invisible**, because a snapshot only ever runs when there is
+ * nothing to compare it against. So this is a thin wrapper over the shape, and
+ * `toModelInfo` — the part that decides what a model *is* — is shared.
+ */
+export function parseModelIndex(payload: unknown): CapabilityIndex {
+  const byModel: Record<string, ModelInfo> = {};
+
+  const entries: [string, unknown][] = Array.isArray(payload)
+    ? payload.map((model) => [String(asRecord(model)?.id ?? ""), model])
+    : Object.entries(asRecord(payload) ?? {});
+
+  for (const [key, raw] of entries) {
+    const model = asRecord(raw);
+    const id = typeof model?.id === "string" && model.id !== "" ? model.id : key;
+    if (id === "") continue;
+
+    const info = toModelInfo(raw);
+    if (info === null) continue;
+
+    // Same rule as the provider-keyed shape: the roomiest window wins, because
+    // a window that is too small compacts conversations that did not need it.
+    const known = byModel[id];
+    if (known === undefined || (info.contextLimit ?? 0) > (known.contextLimit ?? 0)) {
+      byModel[id] = info;
+    }
+  }
+
+  return { byProvider: {}, byModel };
+}
+
 export function createModelsDevCapabilities(
   options: ModelsDevOptions,
 ): ModelsDevCapabilities {
@@ -194,17 +253,18 @@ export function createModelsDevCapabilities(
     },
 
     async load(): Promise<void> {
-      const text = await options.cache.read();
-      if (text === null) return;
-
-      let cached: CachedIndex;
-      try {
-        cached = JSON.parse(text) as CachedIndex;
-      } catch {
-        // A damaged cache is a cache miss, never a failed start.
+      const cached = await readCache(options.cache);
+      if (cached === null) {
+        // Every miss lands here — no file, a damaged one, an old format —
+        // because from a caller's side they are the same event, and the floor
+        // exists for exactly that event. `fetchedAt` stays 0 on purpose: a
+        // snapshot is old by construction, and pretending otherwise would stop
+        // the first refresh that replaces it.
+        if (options.snapshot !== undefined) {
+          index = { byProvider: options.snapshot.byProvider, byModel: options.snapshot.byModel };
+        }
         return;
       }
-      if (cached.cacheVersion !== CACHE_VERSION) return;
 
       index = { byProvider: cached.byProvider ?? {}, byModel: cached.byModel ?? {} };
       fetchedAt = cached.fetchedAt ?? 0;

@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A superseded push has nothing left to prove, and the binary matrix is the
+# expensive half of this file.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -23,3 +30,84 @@ jobs:
 
       - name: Test
         run: bun test
+
+  # All eight targets on one runner. Cross-compilation is Bun's job; ours is to
+  # fetch the right ripgrep for each target before compiling, because the asset
+  # import is resolved at build time and getting the order wrong is silent.
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build every target
+        run: bun scripts/build.ts --targets all
+
+      - name: Nothing was left behind in the source tree
+        run: git diff --exit-code
+
+      # Runs *with* Bun on purpose: it needs a test runner and a scripted
+      # endpoint. What it proves is the binary's own behaviour — the injected
+      # version, the embedded prompt — which the smoke job below cannot.
+      - name: End-to-end against the built binary
+        env:
+          WRAITH_BINARY: ${{ github.workspace }}/bin/wraith-linux-x64
+        run: bun test apps/cli/test/binary.e2e.test.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: bin/
+          retention-days: 7
+
+  # The job that makes "runs on a clean machine without Bun" a fact rather than
+  # a claim: no setup-bun, no install, nothing but the downloaded artifact.
+  # `doctor` is the assertion, because a binary that starts while two of its
+  # seven tools are dead would pass a `--version` check (§8.2.5).
+  smoke:
+    needs: binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: wraith-linux-x64
+          - os: windows-latest
+            artifact: wraith-windows-x64.exe
+          - os: macos-latest
+            artifact: wraith-darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: bin
+
+      # upload-artifact does not preserve the executable bit.
+      - name: Make it executable
+        if: runner.os != 'Windows'
+        run: chmod +x bin/${{ matrix.artifact }}
+
+      # An arm64 macOS binary must carry at least an ad-hoc signature or the
+      # kernel refuses to run it, and one cross-compiled from another platform
+      # has none. Real distribution needs `codesign --deep --sign <identity>`
+      # with JIT entitlements (§11); this is only enough to smoke-test it.
+      - name: Ad-hoc sign
+        if: runner.os == 'macOS'
+        run: codesign --force --sign - bin/${{ matrix.artifact }}
+
+      - name: Version
+        run: ./bin/${{ matrix.artifact }} --version
+
+      # A key is needed only so the key row does not fail the check; nothing
+      # here talks to a provider.
+      - name: Doctor
+        env:
+          OPENROUTER_API_KEY: smoke-test-not-a-real-key
+        run: ./bin/${{ matrix.artifact }} doctor

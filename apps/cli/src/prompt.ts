@@ -1,6 +1,12 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { type AppPaths, TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "@wraith-ai/core";
+import {
+  AgentError,
+  type AppPaths,
+  TOOL_POLICY_GUIDANCE,
+  composeSystemPrompt,
+} from "@wraith-ai/core";
+import PRODUCT_PROMPT_FILE from "./prompts/system.md" with { type: "file" };
 
 /**
  * The system prompt this application gives its agent.
@@ -15,9 +21,14 @@ import { type AppPaths, TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "@wrait
  * with `~/.wraith/prompt.md`. The guidance and the environment block are added
  * either way: an override is a change of personality, not permission to break
  * the tool contract or to work blind.
+ *
+ * The product half arrives as an **asset import**, not as a path built from
+ * `import.meta.dir`. In a compiled binary that directory does not exist —
+ * measured, not assumed: the join resolves to `B:\~BUN\root\prompts\system.md`
+ * and fails with ENOENT, and because the read below is forgiving the binary
+ * would start a perfectly healthy-looking agent with no product prompt at all
+ * (§11). Nothing would say so. That is why this one read is *not* forgiving.
  */
-
-const PRODUCT_PROMPT_FILE = join(import.meta.dir, "prompts", "system.md");
 
 /** Enough to recognise the project, short enough not to crowd the prompt. */
 const MAX_LISTED_ENTRIES = 40;
@@ -115,6 +126,26 @@ export async function trustBoundary(paths: AppPaths, cwd: string): Promise<strin
   ].join(" ");
 }
 
+/**
+ * The prompt shipped with the product, read loudly.
+ *
+ * An override going missing is normal — most people have none. This one going
+ * missing means the asset did not make it into the build, and a degraded agent
+ * is a far worse answer than a failed start: the symptom would be worse replies
+ * on somebody else's machine, weeks later, with nothing to point at.
+ */
+async function productPrompt(): Promise<string> {
+  try {
+    return await readFile(PRODUCT_PROMPT_FILE, "utf8");
+  } catch (cause) {
+    throw new AgentError(
+      "config/unreadable",
+      `Could not read the built-in system prompt (${PRODUCT_PROMPT_FILE}). This build is incomplete.`,
+      { cause, details: { path: PRODUCT_PROMPT_FILE } },
+    );
+  }
+}
+
 export async function loadSystemPrompt(
   paths: AppPaths,
   cwd: string,
@@ -122,7 +153,7 @@ export async function loadSystemPrompt(
 ): Promise<string> {
   const override =
     (await readIfPresent(paths.projectPrompt)) ?? (await readIfPresent(paths.userPrompt));
-  const product = override ?? (await readIfPresent(PRODUCT_PROMPT_FILE));
+  const product = override ?? (await productPrompt());
 
   return composeSystemPrompt(
     product,

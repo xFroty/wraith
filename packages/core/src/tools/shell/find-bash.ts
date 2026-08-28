@@ -85,3 +85,79 @@ export function findBash(deps: FindBashDeps = defaultFindBashDeps): Promise<stri
 export function resetFoundBash(): void {
   pending = undefined;
 }
+
+/**
+ * Which bash this environment has, proven rather than assumed (§8.2.5).
+ *
+ * The tool discovers this lazily and only when something fails; `doctor` has to
+ * ask up front, because the whole point of the command is to answer before the
+ * model finds out the hard way. The order is the one from §7.2.1 and is not
+ * duplicated here — configuration, then PATH, then git — because two orders
+ * that drift apart would make `doctor` describe a lookup nobody performs.
+ */
+export type BashStatus =
+  | { mode: "configured"; path: string }
+  | { mode: "path"; path: string }
+  | { mode: "git"; path: string }
+  | { mode: "missing"; tried: string[] };
+
+export interface CheckBashDeps {
+  /** Runs `<path> --version`; false when it cannot be executed at all. */
+  probe: (path: string) => Promise<boolean>;
+  find: () => Promise<string | null>;
+}
+
+export const defaultCheckBashDeps: CheckBashDeps = {
+  probe: async (path) => {
+    try {
+      const result = await runProcess({
+        command: path,
+        args: ["--version"],
+        cwd: ".",
+        timeoutMs: 5_000,
+        maxOutputBytes: 4_096,
+      });
+      return result.code === 0;
+    } catch {
+      return false;
+    }
+  },
+  find: () => findBash(),
+};
+
+export async function checkBash(
+  configured?: string,
+  deps: CheckBashDeps = defaultCheckBashDeps,
+): Promise<BashStatus> {
+  const tried: string[] = [];
+
+  // Configuration wins and is not silently replaced: a wrong path the user
+  // wrote is something they need told, not something to route around.
+  if (configured !== undefined) {
+    return (await deps.probe(configured))
+      ? { mode: "configured", path: configured }
+      : { mode: "missing", tried: [configured] };
+  }
+
+  if (await deps.probe("bash")) return { mode: "path", path: "bash" };
+  tried.push("bash (PATH)");
+
+  const found = await deps.find();
+  if (found !== null && (await deps.probe(found))) return { mode: "git", path: found };
+  tried.push("git --exec-path");
+
+  return { mode: "missing", tried };
+}
+
+export function describeBash(status: BashStatus): string {
+  switch (status.mode) {
+    case "configured":
+      return `${status.path} (tools.bashPath)`;
+    case "path":
+      return `${status.path} (from PATH)`;
+    case "git":
+      return `${status.path} (git --exec-path)`;
+    default:
+      return `not found — tried ${status.tried.join(", ")}`;
+  }
+}

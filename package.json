@@ -1,6 +1,6 @@
 {
   "name": "wraith",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
@@ -12,6 +12,7 @@
     "test": "bun test",
     "test:live": "bun test --test-name-pattern live",
     "eval:classifier": "bun run scripts/eval-classifier.ts",
+    "build": "bun run scripts/build.ts",
     "wraith": "bun run apps/cli/src/main.ts"
   },
   "devDependencies": {

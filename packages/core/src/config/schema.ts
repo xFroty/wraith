@@ -184,6 +184,14 @@ export const configSchema = z.object({
       deny: z.array(z.string()).default([]),
       /** Where bash is, when neither PATH nor git can say (§7.2.1). */
       bashPath: z.string().min(1).optional(),
+      /**
+       * Where ripgrep is, when neither the bundled copy nor PATH will do
+       * (§7.1.1). The same escape hatch as `bashPath` and for the same reason:
+       * the vendor with the largest install base still collects "cannot find
+       * it despite correct configuration" reports *with* this knob, so shipping
+       * without it would be repeating their bug without their resources.
+       */
+      ripgrepPath: z.string().min(1).optional(),
     })
     .prefault({}),
   permissions: z

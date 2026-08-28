@@ -5,6 +5,7 @@
     "module": "Preserve",
     "moduleDetection": "force",
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "noEmit": true,
 
     "strict": true,

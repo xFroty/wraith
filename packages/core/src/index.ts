@@ -5,7 +5,7 @@
  * re-exported here. Importing from deeper paths is not supported.
  */
 
-export const CORE_VERSION = "0.0.0";
+export { CORE_VERSION, DEV_VERSION, isDevBuild } from "./version";
 
 export {
   APP_NAME,
@@ -111,6 +111,7 @@ export {
   MODELS_DEV_ENDPOINT,
   createModelsDevCapabilities,
   parseCapabilityIndex,
+  parseModelIndex,
   type CapabilityCache,
   type CapabilityIndex,
   type ModelsDevCapabilities,
@@ -216,7 +217,31 @@ export {
 
 export { createBashTool, type BashToolOptions } from "./tools/shell/bash";
 
-export { bashPathFromExecPath, findBash, type FindBashDeps } from "./tools/shell/find-bash";
+export { createGrepTool, type GrepToolOptions } from "./tools/fs/grep";
+
+export {
+  RIPGREP_COMMAND,
+  checkRipgrep,
+  describeRipgrep,
+  resolveRipgrep,
+  unpackedRipgrepPath,
+  withSpawnRetry,
+  type BundledRipgrep,
+  type RipgrepDeps,
+  type RipgrepLocation,
+  type RipgrepOptions,
+  type RipgrepStatus,
+} from "./tools/fs/ripgrep";
+
+export {
+  bashPathFromExecPath,
+  checkBash,
+  describeBash,
+  findBash,
+  type BashStatus,
+  type CheckBashDeps,
+  type FindBashDeps,
+} from "./tools/shell/find-bash";
 
 export {
   createToolRegistry,

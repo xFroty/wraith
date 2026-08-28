@@ -3,6 +3,7 @@ import type { CapabilityCache } from "../../src/providers/models-dev";
 import {
   createModelsDevCapabilities,
   parseCapabilityIndex,
+  parseModelIndex,
 } from "../../src/providers/models-dev";
 
 /**
@@ -86,6 +87,53 @@ describe("parseCapabilityIndex", () => {
   test("survives a payload shaped like nothing we expected", () => {
     expect(parseCapabilityIndex(null)).toEqual({ byProvider: {}, byModel: {} });
     expect(parseCapabilityIndex({ x: 1 }).byProvider).toEqual({});
+  });
+});
+
+/**
+ * The build fetches the by-model file and the runtime fetches the by-provider
+ * one, so two shapes describe the same models — and the instinct is to write a
+ * second projection. That drift would be **invisible**: a snapshot only ever
+ * applies when there is nothing to compare it against, and the symptom would be
+ * compaction firing early, not an error. Hence one shared `toModelInfo` and
+ * this test, which is the only thing standing between the two.
+ */
+describe("parseModelIndex — the other shape, the same projection", () => {
+  const flat = {
+    "vendor/big": {
+      id: "vendor/big",
+      limit: { context: 200_000, output: 64_000 },
+      cost: { input: 3, output: 15 },
+      reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
+      tool_call: true,
+      temperature: true,
+    },
+    "vendor/plain": { id: "vendor/plain", limit: { context: 8_000 } },
+  };
+
+  test("agrees model for model with the provider-keyed shape", () => {
+    const fromProviders = parseCapabilityIndex(payload).byModel;
+    const fromModels = parseModelIndex(flat).byModel;
+
+    expect(fromModels["vendor/big"]).toEqual(fromProviders["vendor/big"] as never);
+    expect(fromModels["vendor/plain"]).toEqual(fromProviders["vendor/plain"] as never);
+  });
+
+  test("reads a list as readily as a map, since the endpoint may serve either", () => {
+    expect(parseModelIndex(Object.values(flat)).byModel).toEqual(parseModelIndex(flat).byModel);
+  });
+
+  test("keeps the roomiest window when a model appears twice", () => {
+    const index = parseModelIndex([
+      { id: "vendor/big", limit: { context: 32_000 } },
+      { id: "vendor/big", limit: { context: 200_000 } },
+    ]);
+    expect(index.byModel["vendor/big"]?.contextLimit).toBe(200_000);
+  });
+
+  test("survives a payload shaped like nothing we expected", () => {
+    expect(parseModelIndex(null).byModel).toEqual({});
+    expect(parseModelIndex([{ limit: { context: 1 } }]).byModel).toEqual({});
   });
 });
 
@@ -181,6 +229,57 @@ describe("createModelsDevCapabilities", () => {
 
     await models.load();
     expect(models.lookup("openrouter", "vendor/big")).toBeNull();
+  });
+
+  /**
+   * The snapshot is a floor, and the whole difference between a floor and the
+   * "snapshot as a source" M1.5 warns against is the order of the levels. So
+   * the order is what is asserted, in both directions.
+   */
+  describe("the baked-in snapshot", () => {
+    const snapshot = parseModelIndex({ "vendor/big": { limit: { context: 111_000 } } });
+
+    test("fills in when the cache has nothing", async () => {
+      const models = createModelsDevCapabilities({ cache: memoryCache(), snapshot });
+
+      await models.load();
+      expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(111_000);
+    });
+
+    test("does not override a cache that does have something", async () => {
+      const cache = memoryCache();
+      await createModelsDevCapabilities({
+        cache,
+        fetchImpl: asFetch(async () => respond(payload)),
+      }).refresh();
+
+      const models = createModelsDevCapabilities({ cache, snapshot });
+      await models.load();
+      expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(200_000);
+    });
+
+    test("a damaged cache falls to the snapshot rather than to nothing", async () => {
+      const models = createModelsDevCapabilities({ cache: memoryCache("{ not json"), snapshot });
+
+      await models.load();
+      expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(111_000);
+    });
+
+    /**
+     * A snapshot is old by construction. Claiming otherwise would suppress the
+     * first refresh, which is the only thing that ever replaces it.
+     */
+    test("counts as stale, so the first refresh still happens", async () => {
+      const models = createModelsDevCapabilities({
+        cache: memoryCache(),
+        snapshot,
+        now: () => 10_000,
+        ttlMs: 100,
+      });
+
+      await models.load();
+      expect(models.isStale()).toBe(true);
+    });
   });
 
   test("knows when it is stale", async () => {

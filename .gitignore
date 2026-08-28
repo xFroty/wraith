@@ -4,6 +4,9 @@ dist/
 coverage/
 *.tsbuildinfo
 
+# Downloaded ripgrep archives, kept so a rebuild does not refetch them.
+.build-cache/
+
 .env
 .env.local
 
