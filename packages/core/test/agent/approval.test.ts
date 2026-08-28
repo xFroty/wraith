@@ -34,11 +34,19 @@ import { createToolRegistry } from "../../src/tools/registry";
  * reaching the model as a tool result so the run carries on.
  */
 
-let workspace: TempDir | undefined;
+/**
+ * Every workspace a test made, not just the last one.
+ *
+ * A single variable looked equivalent and was not: one test calls `writeNote`
+ * twice to compare a run with a judge against one without, and the second call
+ * overwrote the handle to the first, which then survived the run in the user's
+ * temp directory. One orphan per suite run is invisible for a week and then a
+ * heap of `wraith-approval-*` folders nobody can explain.
+ */
+const workspaces: TempDir[] = [];
 
 afterEach(() => {
-  workspace?.cleanup();
-  workspace = undefined;
+  for (const workspace of workspaces.splice(0)) workspace.cleanup();
 });
 
 interface Scenario {
@@ -52,7 +60,7 @@ interface Scenario {
 
 async function writeNote(scenario: Scenario = {}) {
   const dir = makeTempDir("wraith-approval-");
-  workspace = dir;
+  workspaces.push(dir);
   dir.write({ "notes.txt": "before\n" });
 
   const asked: string[] = [];
@@ -306,7 +314,7 @@ describe("a path rule", () => {
 describe("the workspace boundary", () => {
   test("holds even when the policy says allow", async () => {
     const dir = makeTempDir("wraith-escape-");
-    workspace = dir;
+    workspaces.push(dir);
 
     const registry = await createToolRegistry({
       sources: [builtinToolSource()],
@@ -359,7 +367,7 @@ describe("the workspace boundary", () => {
 describe("an approval in flight", () => {
   test("reaches the stream before the tool it is guarding finishes", async () => {
     const dir = makeTempDir("wraith-approval-inflight-");
-    workspace = dir;
+    workspaces.push(dir);
     dir.write({ "notes.txt": "before\n" });
 
     let answer: (() => void) | undefined;
