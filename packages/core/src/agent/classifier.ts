@@ -1,5 +1,6 @@
 import { generateText } from "ai";
-import { addUsage, type Usage } from "../events/types";
+import { addUsage, normaliseUsage, type Usage } from "../events/types";
+import { type ModelPrices, priceCall } from "./cost";
 import { noopLogger, type Logger } from "../logger";
 import type {
   ApprovalContext,
@@ -84,6 +85,12 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
   settings?: ModelCallSettings;
   timeoutMs?: number;
   logger?: Logger;
+  /**
+   * Prices for the classifier's own model (§5.16, decision 3). Absent means the
+   * verdict is recorded without a cost, which is honest — "it costs money, so
+   * it is off by default" only stays an honest claim while the bill is visible.
+   */
+  pricing?: ModelPrices;
 }
 
 const DEFAULT_DECIDES: readonly DangerLevel[] = ["write", "exec"];
@@ -389,20 +396,13 @@ async function callModel(
   const generated = await generateText(callOptions);
   return {
     text: generated.text.trim(),
-    usage: addUsage(
-      {},
-      {
-        ...(generated.usage.inputTokens === undefined
-          ? {}
-          : { inputTokens: generated.usage.inputTokens }),
-        ...(generated.usage.outputTokens === undefined
-          ? {}
-          : { outputTokens: generated.usage.outputTokens }),
-        ...(generated.usage.totalTokens === undefined
-          ? {}
-          : { totalTokens: generated.usage.totalTokens }),
-      },
-    ),
+    // Its own prices, not the run's: judging with a cheap model and billing it
+    // at the conversation's rate passes every test that only asks whether the
+    // number is above zero (§5.16, decision 3).
+    usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
+      providerUsage: (generated.usage as { raw?: unknown }).raw,
+      metadata: generated.providerMetadata,
+    }),
   };
 }
 

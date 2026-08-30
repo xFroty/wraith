@@ -29,6 +29,19 @@ export interface SessionSummary {
   updatedAt: number;
   messageCount: number;
   /**
+   * The first thing the user asked for, one line (§5.7).
+   *
+   * Absent for sessions written before format 3, and for one that has no user
+   * turn yet — a picker showing an id and a date for every row is a picker
+   * nobody uses, but inventing a title for a session that has none is worse.
+   */
+  title?: string;
+  /** What the session is running now, from the last `meta` record. */
+  model?: string;
+  provider?: string;
+  /** Micro-dollars spent so far. Absent means unpriced, never free (§5.16.4). */
+  costMicros?: number;
+  /**
    * What started the session, copied from the header's `meta.source`. Kept as a
    * free string because the core has no opinion on which front ends exist: the
    * CLI writes "run" and "chat" and is the only thing that reads them back.

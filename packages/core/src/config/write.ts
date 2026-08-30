@@ -1,0 +1,204 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { APP_NAME } from "../app";
+import { AgentError } from "../errors";
+import type { AppPaths } from "./paths";
+import { configSchema } from "./schema";
+
+/**
+ * Writing one setting, from inside the application (§5.10.2).
+ *
+ * Until now the only write was `config init`: a whole file, created or left
+ * alone. That was enough while settings were edited in a text editor, and stops
+ * being enough the moment a `/model` command exists — so the operation lands
+ * here rather than inside a React component, where it would be untestable and
+ * would have to be written again for the next front end.
+ */
+
+export type ConfigLayer = "user" | "projectLocal";
+
+export interface SetConfigValue {
+  /** Defaults to the personal project layer when there is a project directory. */
+  layer?: ConfigLayer;
+  /** Dotted, e.g. "defaultModel" or "permissions.classifier.enabled". */
+  path: string;
+  /** `undefined` removes the key, which is not the same as setting it to null. */
+  value: unknown;
+}
+
+const RENAME_RETRIES = 5;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function invalid(message: string, details: Record<string, unknown> = {}): AgentError {
+  return new AgentError("config/invalid", message, { details });
+}
+
+/**
+ * Which file a change belongs in.
+ *
+ * Never the team's `.wraith/config.json`: it is committed, and a model switched
+ * from a status bar has no business travelling to everyone else's checkout. The
+ * personal layer beside it, or the user's own file when this is not a project
+ * at all (§5.10.2, rule 2).
+ */
+export function targetFor(paths: AppPaths, layer?: ConfigLayer): string {
+  if (layer === "user") return paths.userConfig;
+  if (layer === "projectLocal") return paths.projectLocalConfig;
+  return existsSync(paths.projectDir) ? paths.projectLocalConfig : paths.userConfig;
+}
+
+/** Windows renames fail transiently while an indexer holds the target open. */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= RENAME_RETRIES || (code !== "EPERM" && code !== "EBUSY")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
+}
+
+async function readLayer(path: string): Promise<Record<string, unknown>> {
+  let contents: string;
+  try {
+    contents = await readFile(path, "utf8");
+  } catch {
+    return {};
+  }
+
+  let parsed: unknown;
+  try {
+    // Same tolerance as the loader: Windows editors add a BOM and JSON.parse
+    // refuses it. Written back without one.
+    parsed = JSON.parse(contents.replace(/^﻿/, ""));
+  } catch (cause) {
+    throw new AgentError("config/unreadable", `Config file is not valid JSON: ${path}`, {
+      cause,
+      details: { path },
+    });
+  }
+
+  if (!isPlainObject(parsed)) {
+    throw new AgentError("config/unreadable", `Config file must contain an object: ${path}`, {
+      details: { path },
+    });
+  }
+  return parsed;
+}
+
+/** Applies the change to a copy, leaving the caller's object alone. */
+export function withValueAt(
+  source: Record<string, unknown>,
+  path: string,
+  value: unknown,
+): Record<string, unknown> {
+  const segments = path.split(".");
+  if (segments.length === 0 || segments.some((segment) => segment === "")) {
+    throw invalid(`"${path}" is not a settings path.`, { path });
+  }
+
+  const root: Record<string, unknown> = { ...source };
+  let cursor = root;
+
+  for (const [index, segment] of segments.entries()) {
+    const last = index === segments.length - 1;
+
+    if (last) {
+      if (value === undefined) delete cursor[segment];
+      else cursor[segment] = value;
+      break;
+    }
+
+    const existing = cursor[segment];
+    if (existing !== undefined && !isPlainObject(existing)) {
+      // Overwriting it would silently discard whatever is there; a scalar in
+      // the middle of a settings path is a file the user has to look at.
+      throw invalid(
+        `"${segments.slice(0, index + 1).join(".")}" is not a group of settings, so "${path}" cannot be set.`,
+        { path },
+      );
+    }
+    // Copied on the way down, so nothing shared with the caller is mutated.
+    const next = isPlainObject(existing) ? { ...existing } : {};
+    cursor[segment] = next;
+    cursor = next;
+  }
+
+  return root;
+}
+
+/**
+ * Secrets have their own command and their own file (§5.14).
+ *
+ * `redactConfig` protects what gets printed; nothing protects what gets
+ * written, so the refusal is here — otherwise `config set` is a documented way
+ * to put an API key into a file that is meant to be shareable.
+ */
+function assertNotASecret(path: string): void {
+  if (/^providers\.[^.]+\.apiKey$/.test(path)) {
+    throw invalid(
+      `Provider keys are not settings. Run "${APP_NAME} key set ${path.split(".")[1] ?? "<provider>"}" instead, which stores it outside the workspace.`,
+      { path },
+    );
+  }
+}
+
+/**
+ * Sets one key and answers with the file it changed.
+ *
+ * Four rules, each of which has cost somebody something:
+ *
+ *   1. what is written is the layer, never the merged configuration — saving
+ *      the merge would freeze today's defaults into the file, and no future
+ *      change to a default would ever reach this user again;
+ *   2. the file is the personal one (`targetFor`);
+ *   3. the path comes back, because writing to the wrong layer is silent and
+ *      looks exactly like "the setting did not save" — the shape of the M5 bug
+ *      where `config init` wrote to the home directory;
+ *   4. the result is validated *before* it lands. A file that fails the schema
+ *      breaks the *next* start, by which time the command that broke it is out
+ *      of sight — which is precisely how `permissions.classifier.enabled` set
+ *      to the string "true" would present itself.
+ */
+export async function setConfigValue(
+  paths: AppPaths,
+  change: SetConfigValue,
+): Promise<string> {
+  assertNotASecret(change.path);
+
+  const target = targetFor(paths, change.layer);
+  const layer = await readLayer(target);
+  const next = withValueAt(layer, change.path, change.value);
+
+  const parsed = configSchema.safeParse(next);
+  if (!parsed.success) {
+    const summary = parsed.error.issues
+      .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("; ");
+    throw invalid(`That setting would make the configuration invalid — ${summary}`, {
+      path: change.path,
+      file: target,
+    });
+  }
+
+  await mkdir(dirname(target), { recursive: true });
+
+  // Written aside and moved into place: a reader — including the next start of
+  // this very process — sees the old file or the new one, never half of either.
+  const temporary = `${target}.${String(process.pid)}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+    await renameWithRetry(temporary, target);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+
+  return target;
+}

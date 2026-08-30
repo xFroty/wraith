@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configSchema } from "@wraith-ai/core";
+import { CAPABILITY_CACHE_VERSION, configSchema } from "@wraith-ai/core";
 import { capabilityCachePath, fileCapabilityCache, loadCapabilities } from "../src/capabilities";
 
 /**
@@ -90,7 +90,9 @@ describe("loading for a run", () => {
     writeFileSync(
       capabilityCachePath(directory),
       JSON.stringify({
-        cacheVersion: 1,
+        // From the core, not a literal: what is cached is a projection, and a
+        // fixture pinned to an old version silently stops being read.
+        cacheVersion: CAPABILITY_CACHE_VERSION,
         fetchedAt: 0,
         byProvider: {},
         byModel: { "test-model": { contextLimit: 4_242 } },

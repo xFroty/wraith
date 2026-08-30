@@ -10,8 +10,12 @@ import {
   createToolRegistry,
   loadConfig,
   resolveAuxiliaryModel,
+  resolvePrices,
   run,
   type ApprovalHandler,
+  type Config,
+  type ModelPrices,
+  type ResolvedModel,
   type Session,
   type SessionStore,
 } from "@wraith-ai/core";
@@ -92,18 +96,28 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   // flag turns it on for this run even when config leaves it off, because that
   // is a decision somebody just made on the command line.
   const classifierConfig = config.permissions.classifier;
-  const classifier =
+  const classifierModel =
     !options.yolo && (options.auto || classifierConfig.enabled)
-      ? createClassifierApproval({
-          model: (
-            await resolveAuxiliaryModel(registry, {
-              ref: classifierConfig.model,
-              inheritFrom: resolved.ref,
-              // Its own prefix, so the judge's prompt and the run's do not
-              // evict one another from the provider's cache (§5.12).
-              cacheKey: `classifier:${session.id}`,
-            })
-          ).model,
+      ? await resolveAuxiliaryModel(registry, {
+          ref: classifierConfig.model,
+          inheritFrom: resolved.ref,
+          // Its own prefix, so the judge's prompt and the run's do not
+          // evict one another from the provider's cache (§5.12).
+          cacheKey: `classifier:${session.id}`,
+        })
+      : undefined;
+
+  const classifierPricing =
+    classifierModel === undefined ? undefined : pricesFor(config, classifierModel);
+
+  const classifier =
+    classifierModel === undefined
+      ? undefined
+      : createClassifierApproval({
+          model: classifierModel.model,
+          // Its own prices, not the run's: a cheap judge billed at the
+          // conversation's rate is invisible to every test (§5.16, decision 3).
+          ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
           decides: classifierConfig.decides,
           onUnsure: classifierConfig.onUnsure,
           escalateAfter: classifierConfig.escalateAfter,
@@ -115,8 +129,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
               : classifierConfig.environment,
           blockRules: classifierConfig.blockRules,
           allowExceptions: classifierConfig.allowExceptions,
-        })
-      : undefined;
+        });
 
   // Cheapest first, human last. An answer ends the chain; only silence — a
   // classifier that could not decide — travels to the next link (§5.13).
@@ -133,30 +146,42 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   });
 
   const contextLimit = capabilities.lookup(resolved.providerName, resolved.modelId)?.contextLimit;
-  const compactor =
+  const compactionModel =
     config.compaction.enabled && contextLimit !== undefined
-      ? createCompactor({
+      ? await resolveAuxiliaryModel(registry, {
+          ref: config.compaction.model,
+          inheritFrom: resolved.ref,
+          cacheKey: session.id,
+        })
+      : undefined;
+
+  const compactionPricing =
+    compactionModel === undefined ? undefined : pricesFor(config, compactionModel);
+
+  const compactor =
+    compactionModel === undefined || contextLimit === undefined
+      ? undefined
+      : createCompactor({
           // Reads `compaction.model`, which until now was a knob that validated,
           // displayed in `config show`, and changed nothing.
-          model: (
-            await resolveAuxiliaryModel(registry, {
-              ref: config.compaction.model,
-              inheritFrom: resolved.ref,
-              cacheKey: session.id,
-            })
-          ).model,
+          model: compactionModel.model,
+          ...(compactionPricing === undefined ? {} : { pricing: compactionPricing }),
           contextLimit,
           policy: {
             keepLastTurns: config.compaction.keepLastTurns,
             bufferTokens: config.compaction.bufferTokens,
           },
-        })
-      : undefined;
+        });
 
+  const pricing = pricesFor(config, resolved);
   const agent = agentForModel(resolved, {
     system: await loadSystemPrompt(paths, options.cwd, resolved.modelId),
     tools,
     maxSteps: options.maxSteps ?? config.limits.maxSteps,
+    // Prices and window travel with the agent so the bill and the context meter
+    // reach a front end that has no catalog of its own (§5.16).
+    ...(pricing === undefined ? {} : { pricing }),
+    ...(contextLimit === undefined ? {} : { contextLimit }),
     // No window size means no compactor, deliberately: one that cannot know
     // when to fire is a feature that looks present and does nothing (§5.11).
     ...(compactor === undefined ? {} : { compactor }),
@@ -206,6 +231,18 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     terminal?.close();
     await tools.close();
   }
+}
+
+/**
+ * What a model costs: the profile's own price, else the catalog's.
+ *
+ * Each model resolved in this command gets its own — the run's, the
+ * compactor's, the classifier's — because they can be three different models
+ * and pricing all three at the conversation's rate is a mistake no assertion
+ * about "cost greater than zero" can see (§5.16, decision 3).
+ */
+function pricesFor(config: Config, model: ResolvedModel): ModelPrices | undefined {
+  return resolvePrices(model.info, config.models[model.ref]?.pricing);
 }
 
 /**

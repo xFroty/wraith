@@ -50,6 +50,7 @@ export {
   credentialsSchema,
   defaultApiKeyEnv,
   maskSecret,
+  modelPricingSchema,
   INHERIT_MODEL,
   type CacheConfig,
   type Config,
@@ -57,6 +58,7 @@ export {
   type Credentials,
   type ProviderCacheConfig,
   type ClassifierConfig,
+  type ModelPricingConfig,
   type ModelProfile,
   type PermissionDecision,
   type PermissionMode,
@@ -72,6 +74,14 @@ export {
   type LoadConfigOptions,
   type LoadedConfig,
 } from "./config/load";
+
+export {
+  setConfigValue,
+  targetFor,
+  withValueAt,
+  type ConfigLayer,
+  type SetConfigValue,
+} from "./config/write";
 
 export {
   PROVIDER_SEPARATOR,
@@ -107,6 +117,7 @@ export {
 } from "./providers/capabilities";
 
 export {
+  CAPABILITY_CACHE_VERSION,
   DEFAULT_TTL_MS,
   MODELS_DEV_ENDPOINT,
   createModelsDevCapabilities,
@@ -128,8 +139,10 @@ export {
 export {
   USAGE_KEYS,
   addUsage,
+  normaliseUsage,
   type AgentEvent,
   type AgentEventType,
+  type CostSource,
   type FinishReason,
   type Usage,
 } from "./events/types";
@@ -158,6 +171,7 @@ export {
 export {
   COMPACTION_TEMPLATE,
   applyCompaction,
+  contextUsage,
   createCompactor,
   defaultCompactionPolicy,
   estimateTokens,
@@ -168,7 +182,21 @@ export {
   type CompactionResult,
   type Compactor,
   type CompactorOptions,
+  type ContextUsage,
 } from "./agent/compact";
+
+export {
+  CACHE_READ_MULTIPLIER,
+  CACHE_WRITE_MULTIPLIER,
+  billableInputTokens,
+  costOf,
+  estimateCost,
+  priceCall,
+  providerCostMicros,
+  resolvePrices,
+  routedProvider,
+  type ModelPrices,
+} from "./agent/cost";
 
 export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 
@@ -308,6 +336,7 @@ export {
   migrations,
   project,
   statsOf,
+  summaryFrom,
   summaryMessage,
   type LogStats,
   type Migration,

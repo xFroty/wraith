@@ -1,0 +1,232 @@
+import { describe, expect, test } from "bun:test";
+import type { SessionRecord } from "@wraith-ai/core";
+import {
+  costLine,
+  formatApproval,
+  formatCost,
+  formatMessage,
+  formatModelIdentity,
+  formatRecord,
+  formatSessionRow,
+} from "../src/format-session";
+import { usageLine } from "../src/format-event";
+
+/**
+ * L1 — the session formatters, shared by `wraith sessions` and the TUI picker.
+ *
+ * The money assertions carry the weight: `$0.00` where a price is unknown is
+ * the failure mode this whole area exists to avoid (§5.16.4).
+ */
+
+describe("formatCost", () => {
+  test("an absent figure is a dash, never a zero", () => {
+    expect(formatCost(undefined)).toBe("—");
+  });
+
+  test("a real zero is a zero", () => {
+    expect(formatCost(0)).toBe("$0.00");
+  });
+
+  test("shows four decimals where a run actually lands", () => {
+    expect(formatCost(4_075)).toBe("$0.0041");
+    expect(formatCost(1_500_000)).toBe("$1.50");
+  });
+
+  test("does not round a real spend down to nothing", () => {
+    expect(formatCost(12)).toBe("<$0.0001");
+  });
+
+  test("marks an estimate so a table column can carry the difference", () => {
+    expect(formatCost(4_075, true)).toBe("~$0.0041");
+  });
+});
+
+describe("costLine", () => {
+  test("says where the number came from", () => {
+    expect(costLine({ costMicros: 9_000, costSource: "provider" })).toContain("from the provider");
+    expect(costLine({ costMicros: 9_000, costSource: "estimate" })).toContain("estimated");
+  });
+
+  test("explains an absent cost rather than printing nothing", () => {
+    expect(costLine({ inputTokens: 10 })).toBe("— (no prices for this model)");
+  });
+});
+
+describe("usageLine", () => {
+  test("prints the cost beside the tokens, once there is one", () => {
+    expect(usageLine({ inputTokens: 10, outputTokens: 2, costMicros: 4_075 })).toBe(
+      "10 in, 2 out, ~$0.0041",
+    );
+  });
+
+  test("prints no money at all when nothing priced the call", () => {
+    expect(usageLine({ inputTokens: 10, outputTokens: 2 })).toBe("10 in, 2 out");
+  });
+});
+
+describe("formatMessage", () => {
+  test("heads the body with an index and a role", () => {
+    const lines = formatMessage({ role: "user", content: "hello\nthere" }, { index: 3 });
+    expect(lines[0]).toBe("[3] user");
+    expect(lines.slice(1)).toEqual(["hello", "there"]);
+  });
+
+  test("renders tool calls and results rather than raw JSON parts", () => {
+    const lines = formatMessage({
+      role: "assistant",
+      content: [{ type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "x" } }],
+    });
+    expect(lines[1]).toBe('→ grep({"pattern":"x"})');
+  });
+
+  test("truncates a body that would drown the transcript", () => {
+    const lines = formatMessage({ role: "user", content: "x".repeat(5_000) }, { limit: 100 });
+    expect(lines.join("\n")).toContain("… (truncated)");
+    expect(lines.join("\n").length).toBeLessThan(200);
+  });
+});
+
+describe("formatRecord", () => {
+  const base = { seq: 7, ts: 1_700_000_000_000 };
+
+  test("names the record type and its distinguishing field", () => {
+    const usage: SessionRecord = { ...base, type: "usage", usage: { inputTokens: 12 } };
+    expect(formatRecord(usage)).toContain("usage");
+    expect(formatRecord(usage)).toContain("12 in");
+  });
+
+  test("renders every record type the log can hold", () => {
+    // `--raw` is read when something has gone wrong with a session, so a record
+    // type it cannot name is a blank line exactly when one is least welcome.
+    const records: SessionRecord[] = [
+      {
+        ...base,
+        type: "header",
+        formatVersion: 3,
+        sdkMajor: 7,
+        id: "s1",
+        createdAt: base.ts,
+        meta: { source: "run" },
+      },
+      { ...base, type: "message", message: { role: "user", content: "hi" } },
+      {
+        ...base,
+        type: "compaction",
+        summary: "…",
+        keptMessages: 4,
+        droppedMessages: 20,
+        tokensBefore: 90_000,
+        tokensAfter: 6_000,
+      },
+      { ...base, type: "meta", meta: { model: "vendor/model" } },
+    ];
+
+    const lines = records.map((record) => formatRecord(record));
+    expect(lines[0]).toContain("format=3");
+    expect(lines[1]).toContain("message");
+    expect(lines[2]).toContain("90000→6000");
+    expect(lines[3]).toContain("vendor/model");
+    for (const line of lines) expect(line.trim()).not.toBe("#7");
+  });
+
+  test("flattens tool results and names parts it does not know", () => {
+    const lines = formatMessage({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "c1",
+          toolName: "grep",
+          output: { type: "text", value: "3 hits" },
+        },
+      ],
+    });
+    expect(lines[1]).toContain("← grep:");
+
+    const odd = formatMessage({
+      role: "assistant",
+      content: [{ type: "reasoning", text: "thinking" }],
+    });
+    expect(odd[1]).toBe("(reasoning)");
+  });
+
+  test("a checkpoint shows what a listing would read off it", () => {
+    const checkpoint: SessionRecord = {
+      ...base,
+      type: "checkpoint",
+      messages: 4,
+      usage: { costMicros: 1_000, costSource: "provider" },
+      title: "fix the loader",
+      model: "vendor/model",
+    };
+    const line = formatRecord(checkpoint);
+    expect(line).toContain("messages=4");
+    expect(line).toContain('title="fix the loader"');
+    expect(line).toContain("model=vendor/model");
+    expect(line).toContain("$0.0010");
+  });
+});
+
+describe("formatApproval", () => {
+  test("says who decided, why, and what deciding cost", () => {
+    const line = formatApproval({
+      seq: 1,
+      ts: 0,
+      type: "approval",
+      toolCallId: "c1",
+      toolName: "write_file",
+      decision: "approved",
+      decidedBy: "classifier",
+      reason: "inside the workspace",
+      usage: { inputTokens: 11, outputTokens: 7 },
+    });
+
+    expect(line).toContain("write_file: approved by classifier");
+    expect(line).toContain("inside the workspace");
+    expect(line).toContain("cost: 11 in, 7 out");
+  });
+});
+
+describe("formatModelIdentity", () => {
+  test("names the model, the provider and the profile", () => {
+    expect(formatModelIdentity({ model: "m", provider: "p", profile: "fast" })).toBe(
+      'p:m (profile "fast")',
+    );
+  });
+
+  test("shows which upstream actually served it, when the log knows", () => {
+    // The answer to "why is cacheReadTokens zero" (§5.16.7).
+    expect(formatModelIdentity({ model: "m", routedProvider: "Fireworks" })).toContain(
+      "via Fireworks",
+    );
+  });
+
+  test("does not pretend to know a model an old session never recorded", () => {
+    expect(formatModelIdentity({})).toContain("not recorded");
+  });
+});
+
+describe("formatSessionRow", () => {
+  test("carries the title, the kind and the spend", () => {
+    const row = formatSessionRow({
+      id: "20260830-120000-abcdef",
+      title: "fix the loader",
+      source: "run",
+      updatedAt: 1_700_000_000_000,
+      messageCount: 12,
+      costMicros: 23_400,
+    });
+
+    expect(row).toContain("20260830-120000-abcdef");
+    expect(row).toContain("run");
+    expect(row).toContain("12 msg");
+    expect(row).toContain("$0.0234");
+    expect(row).toContain("fix the loader");
+  });
+
+  test("an unpriced session shows a dash where the money goes", () => {
+    const row = formatSessionRow({ id: "s1", updatedAt: 0, messageCount: 0 });
+    expect(row).toContain("—");
+    expect(row).toContain("(no title)");
+  });
+});

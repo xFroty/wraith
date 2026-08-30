@@ -15,4 +15,18 @@ export {
   type Rendered,
 } from "./format-event";
 
+export {
+  costLine,
+  formatApproval,
+  formatCost,
+  formatMessage,
+  formatModelIdentity,
+  formatRecord,
+  formatSessionRow,
+  messageBody,
+  timestamp,
+  type MessageFormatOptions,
+  type SessionRow,
+} from "./format-session";
+
 export { ansiTheme, plainTheme, themeFor, type Paint, type Theme } from "./theme";

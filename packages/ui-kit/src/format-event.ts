@@ -1,4 +1,5 @@
 import type { AgentEvent, Usage } from "@wraith-ai/core";
+import { formatCost } from "./format-session";
 import type { Theme } from "./theme";
 
 /**
@@ -136,6 +137,14 @@ function summarizeOutput(output: unknown): string {
   return String(output);
 }
 
+/**
+ * Tokens and money on one line — the only place either is rendered.
+ *
+ * `wraith sessions` used to carry a second version of this and it drifted in
+ * the obvious way: the two agreed on input and output and disagreed about
+ * everything added later. One function means a counter reaches every screen or
+ * none of them (§5.16.1).
+ */
 export function usageLine(usage: Usage): string {
   const parts: string[] = [];
   if (usage.inputTokens !== undefined) parts.push(`${String(usage.inputTokens)} in`);
@@ -143,5 +152,13 @@ export function usageLine(usage: Usage): string {
   // Zero is worth printing: prompt caching fails silently, and a zero here is
   // the only sign that a run which should have hit the cache did not (§5.12).
   if (usage.cacheReadTokens !== undefined) parts.push(`${String(usage.cacheReadTokens)} cached`);
+  if (usage.cacheWriteTokens !== undefined) {
+    parts.push(`${String(usage.cacheWriteTokens)} written`);
+  }
+  // Absent means unpriced, so nothing is printed at all — a `$0.00` here would
+  // be indistinguishable from a model that really is free (§5.16.4).
+  if (usage.costMicros !== undefined) {
+    parts.push(formatCost(usage.costMicros, usage.costSource !== "provider"));
+  }
   return parts.length === 0 ? "no usage reported" : parts.join(", ");
 }

@@ -203,6 +203,67 @@ for (const [name, make] of implementations) {
       expect(listed.map((summary) => summary.source)).toEqual([undefined, "chat", "run"]);
     });
 
+    /**
+     * A picker shows a title, a model and a spend without opening anything
+     * (§5.7, format 3). Both stores answer from their running totals — the file
+     * one from the checkpoint at the back of the file — so this is the test that
+     * would have caught them drifting apart.
+     */
+    test("carries the title, the model and the bill into the listing", async () => {
+      const store = open();
+      const created = await store.create({ meta: { source: "run" } });
+      await store.append(created.id, [
+        { type: "meta", meta: { model: "vendor/model", provider: "openrouter" } },
+        { type: "message", message: userMessage("Rename the config loader\nand its tests") },
+        { type: "usage", usage: { costMicros: 1_250, costSource: "provider" } },
+        { type: "message", message: { role: "assistant", content: "done" } },
+      ]);
+
+      const [summary] = await store.list();
+      // First line of the first user turn, not the whole prompt.
+      expect(summary?.title).toBe("Rename the config loader");
+      expect(summary?.model).toBe("vendor/model");
+      expect(summary?.provider).toBe("openrouter");
+      expect(summary?.costMicros).toBe(1_250);
+    });
+
+    test("an unpriced session lists no cost rather than a zero", async () => {
+      const store = open();
+      const created = await store.create();
+      await store.append(created.id, [
+        { type: "message", message: userMessage("hi") },
+        { type: "usage", usage: { inputTokens: 10 } },
+      ]);
+
+      const [summary] = await store.list();
+      expect(summary?.costMicros).toBeUndefined();
+    });
+
+    test("the title survives a compaction that drops the turn it came from", async () => {
+      const store = open();
+      const created = await store.create();
+      await store.append(created.id, [
+        { type: "message", message: userMessage("the original question") },
+        { type: "message", message: { role: "assistant", content: "an answer" } },
+      ]);
+      await store.append(created.id, [
+        {
+          type: "compaction",
+          summary: "a summary",
+          keptMessages: 1,
+          droppedMessages: 1,
+          tokensBefore: 100,
+          tokensAfter: 10,
+        },
+        { type: "message", message: userMessage("a later question") },
+      ]);
+
+      // The summary re-enters as a user message; a title taken from "the first
+      // user message currently in history" would silently become that one.
+      const [summary] = await store.list();
+      expect(summary?.title).toBe("the original question");
+    });
+
     test("reports whether a delete removed anything", async () => {
       const store = open();
       const created = await store.create();

@@ -331,11 +331,12 @@ describe("migrate", () => {
   test("runs every step between the version it finds and this one", () => {
     const records = log();
     const migrated = migrate(records, 0, {
-      0: (input) => [...input, { seq: 98, ts: 1, type: "meta", meta: { first: true } }],
-      1: (input) => [...input, { seq: 99, ts: 1, type: "meta", meta: { second: true } }],
+      0: (input) => [...input, { seq: 97, ts: 1, type: "meta", meta: { first: true } }],
+      1: (input) => [...input, { seq: 98, ts: 1, type: "meta", meta: { second: true } }],
+      2: (input) => [...input, { seq: 99, ts: 1, type: "meta", meta: { third: true } }],
     });
 
-    expect(project(migrated).meta).toEqual({ first: true, second: true });
+    expect(project(migrated).meta).toEqual({ first: true, second: true, third: true });
   });
 
   /**
@@ -353,6 +354,31 @@ describe("migrate", () => {
     expect(session.messages).toHaveLength(1);
   });
 
+  /**
+   * Format 3 widened `checkpoint`, so a log written before it is a log whose
+   * checkpoints are missing three optional fields — and nothing else.
+   */
+  test("reads a log whose checkpoints predate the title", () => {
+    const records = log(
+      { type: "message", message: userMessage("one") },
+      { type: "usage", usage: { inputTokens: 10 } },
+    );
+    const head = records[0];
+    if (head?.type !== "header") throw new Error("expected a header");
+    head.formatVersion = 2;
+
+    const older = records.map((record) =>
+      record.type === "checkpoint"
+        ? { seq: record.seq, ts: record.ts, type: "checkpoint" as const, messages: record.messages, usage: record.usage }
+        : record,
+    );
+
+    const decoded = decodeLog(older.map((record) => encodeRecord(record)).join("\n"));
+    const session = project(migrate(decoded.records, 2));
+    expect(session.messages).toHaveLength(1);
+    expect(session.usage).toEqual({ inputTokens: 10 });
+  });
+
   test("refuses a version it has no step for", () => {
     const failure = (() => {
       try {
@@ -368,5 +394,52 @@ describe("migrate", () => {
   test("is a no-op at the current version", () => {
     const records = log();
     expect(migrate(records, SESSION_FORMAT_VERSION, {})).toBe(records);
+  });
+});
+
+describe("advanceStats", () => {
+  test("takes the title from the first user turn and never revises it", () => {
+    const stats = advanceStats(emptyStats, [
+      { type: "message", message: userMessage("  first thing  ") },
+      { type: "message", message: userMessage("second thing") },
+    ]);
+    expect(stats.title).toBe("first thing");
+  });
+
+  test("ignores an assistant turn that happens to come first", () => {
+    const stats = advanceStats(emptyStats, [
+      { type: "message", message: { role: "assistant", content: "unprompted" } },
+      { type: "message", message: userMessage("the actual question") },
+    ]);
+    expect(stats.title).toBe("the actual question");
+  });
+
+  test("truncates a long first line and marks it", () => {
+    const stats = advanceStats(emptyStats, [
+      { type: "message", message: userMessage("x".repeat(200)) },
+    ]);
+    expect(stats.title).toHaveLength(80);
+    expect(stats.title?.endsWith("…")).toBe(true);
+  });
+
+  test("reads text parts, not just plain strings", () => {
+    const stats = advanceStats(emptyStats, [
+      {
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text: "from a part" }] },
+      },
+    ]);
+    expect(stats.title).toBe("from a part");
+  });
+
+  test("follows the model across a session that changed it", () => {
+    const stats = advanceStats(emptyStats, [
+      { type: "meta", meta: { model: "first", provider: "openrouter" } },
+      { type: "message", message: userMessage("hi") },
+      { type: "meta", meta: { model: "second" } },
+    ]);
+    expect(stats.model).toBe("second");
+    // A meta record merges key by key, so the provider is not lost with it.
+    expect(stats.provider).toBe("openrouter");
   });
 });

@@ -26,6 +26,27 @@ export interface FakeProviderOptions {
    * endpoint is what lets an end-to-end test cover a run *and* its judge.
    */
   answers?: readonly string[];
+  /**
+   * A cost in the usage block, the way OpenRouter reports one.
+   *
+   * Added here rather than stubbed further up on purpose (§5.16, decision 8):
+   * the number then travels through the vendor's own metadata parser, so the
+   * test answers "can we read a real one" instead of checking our arithmetic
+   * against itself.
+   */
+  cost?: number;
+  /**
+   * What the upstream charged, under `cost_details`.
+   *
+   * Only additional money when `isByok` is set. On an ordinary account
+   * OpenRouter reports it **equal to `cost`** — the same spending described
+   * twice — which is exactly how a bill ends up doubled.
+   */
+  upstreamCost?: number;
+  /** `usage.is_byok`, the only field that tells the two billings apart. */
+  isByok?: boolean;
+  /** Which upstream OpenRouter says it routed to (§5.16.7). */
+  routedProvider?: string;
 }
 
 export interface FakeProvider {
@@ -35,7 +56,7 @@ export interface FakeProvider {
   close(): Promise<void>;
 }
 
-function completionFor(text: string): string {
+function completionFor(text: string, options: FakeProviderOptions): string {
   return JSON.stringify({
     id: "chat-1",
     object: "chat.completion",
@@ -44,7 +65,7 @@ function completionFor(text: string): string {
     choices: [
       { index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" },
     ],
-    usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+    usage: usageBlock(options),
   });
 }
 
@@ -52,7 +73,20 @@ function chunk(payload: unknown): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-function streamFor(turn: ScriptedTurn): string {
+/** The usage block, in the wire shape OpenRouter sends it. */
+function usageBlock(options: FakeProviderOptions): Record<string, unknown> {
+  return {
+    prompt_tokens: 11,
+    completion_tokens: 7,
+    total_tokens: 18,
+    ...(options.cost === undefined ? {} : { cost: options.cost, is_byok: options.isByok === true }),
+    ...(options.upstreamCost === undefined
+      ? {}
+      : { cost_details: { upstream_inference_cost: options.upstreamCost } }),
+  };
+}
+
+function streamFor(turn: ScriptedTurn, options: FakeProviderOptions): string {
   const base = { id: "chat-1", object: "chat.completion.chunk", created: 0, model: "fake" };
   const parts: string[] = [];
 
@@ -93,8 +127,9 @@ function streamFor(turn: ScriptedTurn): string {
   parts.push(
     chunk({
       ...base,
+      ...(options.routedProvider === undefined ? {} : { provider: options.routedProvider }),
       choices: [],
-      usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 },
+      usage: usageBlock(options),
     }),
   );
   parts.push("data: [DONE]\n\n");
@@ -123,7 +158,7 @@ export async function startFakeProvider(
         answer += 1;
 
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(completionFor(text));
+        response.end(completionFor(text, options));
         return;
       }
 
@@ -134,7 +169,7 @@ export async function startFakeProvider(
         "content-type": "text/event-stream",
         "cache-control": "no-cache",
       });
-      response.end(streamFor(scripted));
+      response.end(streamFor(scripted, options));
     });
   });
 

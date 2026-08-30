@@ -29,6 +29,20 @@ interface HarnessOptions {
   answers?: readonly string[];
   /** Merged over the fixture config, for settings a test is about. */
   config?: Record<string, unknown>;
+  /**
+   * Which factory the fake endpoint is reached through.
+   *
+   * `openrouter` matters for anything about cost: that vendor's metadata parser
+   * is the thing under test, and reaching the same endpoint through the generic
+   * factory would prove only that our own arithmetic agrees with itself
+   * (§5.16, decision 8).
+   */
+  providerType?: "openai-compatible" | "openrouter";
+  /** Cost fields the endpoint puts in its usage block, as OpenRouter does. */
+  cost?: number;
+  upstreamCost?: number;
+  isByok?: boolean;
+  routedProvider?: string;
 }
 
 async function harness(
@@ -37,17 +51,25 @@ async function harness(
 ): Promise<Harness> {
   const workspace = mkdtempSync(join(tmpdir(), "wraith-run-"));
   const home = mkdtempSync(join(tmpdir(), "wraith-run-home-"));
-  const provider = await startFakeProvider(
-    script,
-    options.answers === undefined ? {} : { answers: options.answers },
-  );
+  const provider = await startFakeProvider(script, {
+    ...(options.answers === undefined ? {} : { answers: options.answers }),
+    ...(options.cost === undefined ? {} : { cost: options.cost }),
+    ...(options.upstreamCost === undefined ? {} : { upstreamCost: options.upstreamCost }),
+    ...(options.isByok === undefined ? {} : { isByok: options.isByok }),
+    ...(options.routedProvider === undefined ? {} : { routedProvider: options.routedProvider }),
+  });
 
   writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "fixture" }), "utf8");
   mkdirSync(join(workspace, ".wraith"), { recursive: true });
   writeFileSync(
     join(workspace, ".wraith", "config.json"),
     JSON.stringify({
-      providers: { local: { type: "openai-compatible", baseURL: provider.baseURL } },
+      providers: {
+        local: {
+          type: options.providerType ?? "openai-compatible",
+          baseURL: provider.baseURL,
+        },
+      },
       defaultModel: "local:test-model",
       // Off: the catalog is a network call and this test is about the run.
       capabilities: { source: "off" },
@@ -178,7 +200,10 @@ describe("wraith run", () => {
     const listed = await active.run(["sessions"]);
 
     expect(listed.stdout).toContain("run");
-    expect(listed.stdout).toContain("messages");
+    expect(listed.stdout).toContain("msg");
+    // The row a picker is built from: the prompt is what a person recognises a
+    // session by, and it reaches the listing off the checkpoint (§5.7).
+    expect(listed.stdout).toContain("remember this");
 
     const filtered = await active.run(["sessions", "--source", "chat"]);
     expect(filtered.stdout).toContain("No sessions yet");
@@ -306,7 +331,7 @@ describe("wraith run --auto", () => {
 
     const shown = await active.run(["sessions", "show", sessionId ?? ""]);
     expect(shown.stdout).toContain("write_file: approved by classifier");
-    expect(shown.stdout).toMatch(/cost: in \d+/);
+    expect(shown.stdout).toMatch(/cost: \d+ in/);
 
     const raw = await active.run(["sessions", "show", sessionId ?? "", "--raw"]);
     expect(raw.stdout).toContain("approval");
@@ -398,5 +423,164 @@ describe("wraith run --auto", () => {
     expect(readFileSync(join(active.workspace, "note.txt"), "utf8")).toBe("hi\n");
     // Only the two conversation turns; nothing was asked of a judge.
     expect(active.provider.requests.every((body) => body.stream === true)).toBe(true);
+  });
+});
+
+/**
+ * L5 for the bill (§5.16).
+ *
+ * Through the `openrouter` factory, so the cost is read by that vendor's own
+ * metadata parser rather than handed to us pre-parsed. A run against the
+ * generic factory with the same numbers on both sides would pass whichever way
+ * the code went, which is the M5.5 lesson about a test green for the wrong
+ * reason, in its cost-shaped variant (decision 8).
+ */
+describe("wraith run — cost", () => {
+  interface CostEvent {
+    type: string;
+    usage?: { costMicros?: number; costSource?: string; inputTokens?: number };
+    stepUsage?: { costMicros?: number };
+    contextLimit?: number;
+  }
+
+  const eventsOf = (stdout: string): CostEvent[] =>
+    stdout
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as CostEvent);
+
+  /** Deliberately absurd, so an estimate is never mistaken for the invoice. */
+  const pricedProfile = {
+    models: { priced: { model: "local:test-model", pricing: { input: 1_000, output: 1_000 } } },
+    defaultModel: "priced",
+  };
+
+  test("the provider's own figure wins over the configured prices", async () => {
+    active = await harness([{ text: "done" }], {
+      providerType: "openrouter",
+      cost: 0.0042,
+      config: pricedProfile,
+    });
+
+    const { stdout, code } = await active.run(["run", "say hi", "--json"]);
+    const finish = eventsOf(stdout).find((event) => event.type === "run-finish");
+
+    expect(code).toBe(0);
+    // 0.0042 USD as micro-dollars, not the ~18_000 the configured prices give.
+    expect(finish?.usage?.costMicros).toBe(4_200);
+    expect(finish?.usage?.costSource).toBe("provider");
+  });
+
+  /**
+   * The regression for a bill that was doubled for three hours.
+   *
+   * On an ordinary account OpenRouter reports `upstream_inference_cost` **equal
+   * to** `cost` — the same money twice — so summing them silently charged every
+   * user 2×. Measured on a live call before it was believed: `is_byok: false`,
+   * both fields `7.78e-6`. Nothing in the type system or the earlier tests said
+   * a word, because the sum of two plausible numbers is a plausible number.
+   */
+  test("an ordinary account is billed once, not twice", async () => {
+    active = await harness([{ text: "done" }], {
+      providerType: "openrouter",
+      cost: 0.0042,
+      upstreamCost: 0.0042,
+      isByok: false,
+      config: pricedProfile,
+    });
+
+    const { stdout } = await active.run(["run", "say hi", "--json"]);
+    const finish = eventsOf(stdout).find((event) => event.type === "run-finish");
+
+    expect(finish?.usage?.costMicros).toBe(4_200);
+  });
+
+  test("a BYOK bill is the commission plus what the upstream charged", async () => {
+    active = await harness([{ text: "done" }], {
+      providerType: "openrouter",
+      cost: 0.001,
+      upstreamCost: 0.004,
+      isByok: true,
+      config: pricedProfile,
+    });
+
+    const { stdout } = await active.run(["run", "say hi", "--json"]);
+    const finish = eventsOf(stdout).find((event) => event.type === "run-finish");
+
+    // Here the two are different money: reading `cost` alone would show a BYOK
+    // user nothing but the commission.
+    expect(finish?.usage?.costMicros).toBe(5_000);
+  });
+
+  test("without a figure from the provider the prices are used, and labelled", async () => {
+    active = await harness([{ text: "done" }], {
+      providerType: "openrouter",
+      config: pricedProfile,
+    });
+
+    const { stdout } = await active.run(["run", "say hi", "--json"]);
+    const finish = eventsOf(stdout).find((event) => event.type === "run-finish");
+
+    // 11 prompt tokens and 7 completion tokens at 1000 USD per million each.
+    expect(finish?.usage?.costMicros).toBe(18_000);
+    expect(finish?.usage?.costSource).toBe("estimate");
+  });
+
+  test("a model nobody priced costs an unknown amount, not nothing", async () => {
+    active = await harness([{ text: "done" }], { providerType: "openrouter" });
+
+    const { stdout } = await active.run(["run", "say hi", "--json"]);
+    const finish = eventsOf(stdout).find((event) => event.type === "run-finish");
+
+    expect(finish?.usage?.costMicros).toBeUndefined();
+    expect(finish?.usage?.costSource).toBeUndefined();
+  });
+
+  /**
+   * The road between an event field and a stored one, walked end to end.
+   *
+   * "It shows up in `sessions show`" survived the whole of M5.5 in the document
+   * as a truth, because it reads like a consequence of adding a field to an
+   * event — and it was a separate piece of work. This is the test that stands
+   * astride both.
+   */
+  test("the same cost is there after the process has gone", async () => {
+    active = await harness([{ text: "done" }], {
+      providerType: "openrouter",
+      cost: 0.0042,
+      routedProvider: "Fireworks",
+      config: pricedProfile,
+    });
+
+    const { stdout } = await active.run(["run", "count the files", "--json"]);
+    const sessionId = (JSON.parse(stdout.split("\n")[0] ?? "{}") as { sessionId?: string })
+      .sessionId;
+
+    const shown = await active.run(["sessions", "show", sessionId ?? ""]);
+    expect(shown.stdout).toContain("$0.0042");
+    expect(shown.stdout).toContain("from the provider");
+    // And which upstream served it, the answer to "why did the cache miss".
+    expect(shown.stdout).toContain("Fireworks");
+
+    const listed = await active.run(["sessions"]);
+    expect(listed.stdout).toContain("$0.0042");
+    expect(listed.stdout).toContain("count the files");
+  });
+
+  test("run-start carries the window, so a remote front end can draw a meter", async () => {
+    active = await harness([{ text: "done" }], {
+      config: {
+        capabilities: { source: "off" },
+        models: { sized: { model: "local:test-model" } },
+        defaultModel: "sized",
+      },
+    });
+
+    const { stdout } = await active.run(["run", "say hi", "--json"]);
+    const start = eventsOf(stdout).find((event) => event.type === "run-start");
+
+    // No catalog here, so there is no window to report — and the field is
+    // absent rather than guessed (§5.16.6).
+    expect(start?.contextLimit).toBeUndefined();
   });
 });

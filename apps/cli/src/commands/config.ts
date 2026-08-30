@@ -7,6 +7,7 @@ import {
   defaultApiKeyEnv,
   loadConfig,
   redactConfig,
+  setConfigValue,
 } from "@wraith-ai/core";
 
 /**
@@ -93,6 +94,73 @@ export async function configInit(cwd: string, force: boolean): Promise<string> {
   }
 
   return [`Wrote ${target}.`, `Run "${APP_NAME} config show" to see the merged result.`].join("\n");
+}
+
+export interface ConfigSetOptions {
+  cwd: string;
+  /** Write to `~/.wraith/config.json` instead of this project's personal layer. */
+  user?: boolean;
+  /** Remove the key rather than setting it. */
+  unset?: boolean;
+}
+
+/**
+ * `wraith config set <path> <value>` — one setting, from the command line.
+ *
+ * First consumer of `setConfigValue` (§5.10.2), and deliberately a command
+ * rather than a TUI screen: `/model` will depend on the same function, and a
+ * mechanism that can only be exercised through Ink is a mechanism whose tests
+ * are about Ink.
+ */
+export async function configSet(
+  path: string | undefined,
+  raw: string | undefined,
+  options: ConfigSetOptions,
+): Promise<string> {
+  if (path === undefined || path === "") {
+    return [
+      `Usage: ${APP_NAME} config set <path> <value>`,
+      `       ${APP_NAME} config set <path> --unset`,
+      "",
+      "Examples:",
+      `  ${APP_NAME} config set defaultModel openrouter:openai/gpt-5`,
+      `  ${APP_NAME} config set permissions.classifier.enabled true`,
+      `  ${APP_NAME} config set limits.maxSteps 40`,
+    ].join("\n");
+  }
+
+  const unset = options.unset === true;
+  if (!unset && raw === undefined) {
+    return `Nothing to set. Pass a value, or --unset to remove "${path}".`;
+  }
+
+  const { paths } = loadConfig({ cwd: options.cwd });
+  const written = await setConfigValue(paths, {
+    path,
+    value: unset ? undefined : parseValue(raw ?? ""),
+    ...(options.user === true ? { layer: "user" as const } : {}),
+  });
+
+  // Which file changed, always: writing to the layer the user did not mean is
+  // silent, and reads as "the setting did not save" (§5.10.2, rule 3).
+  return unset
+    ? `Removed ${path} from ${written}.`
+    : `Set ${path} in ${written}.`;
+}
+
+/**
+ * JSON first, plain string when that fails.
+ *
+ * `true` is a boolean, `"true"` is the word, `3` is a number. Without this the
+ * schema rejects the file at the *next* start — long after the command that
+ * wrote it is out of sight (§5.16, decision 6).
+ */
+export function parseValue(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
 }
 
 export function configPath(): string {

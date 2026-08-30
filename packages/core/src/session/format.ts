@@ -1,14 +1,14 @@
 import type { ModelMessage } from "../agent/messages";
 import { WRAITH } from "../app";
 import { AgentError } from "../errors";
-import { USAGE_KEYS, type Usage, addUsage } from "../events/types";
+import { USAGE_KEYS, type CostSource, type Usage, addUsage } from "../events/types";
 import {
   APPROVAL_DECIDED_BY,
   APPROVAL_DECISIONS,
   type ApprovalDecidedBy,
   type ApprovalDecision,
 } from "../permissions/types";
-import type { Session } from "./session";
+import { type Session, type SessionSummary, sourceOf } from "./session";
 
 /**
  * A stored session is a log of records, not a serialised object (§5.7).
@@ -24,7 +24,7 @@ import type { Session } from "./session";
  * of history, and it marks the last point known to be complete.
  */
 
-export const SESSION_FORMAT_VERSION = 2;
+export const SESSION_FORMAT_VERSION = 3;
 
 /** Major of `ai` that wrote the file. Bumped together with the dependency. */
 export const SDK_MAJOR = 7;
@@ -82,7 +82,22 @@ export type SessionRecord = RecordBase &
         usage?: Usage;
       }
     | { type: "meta"; meta: Record<string, unknown> }
-    | { type: "checkpoint"; messages: number; usage: Usage }
+    /**
+     * The closing record of every append, and the only one `list()` reads.
+     *
+     * Format 3 adds three fields that were already in the log and unreachable
+     * from its last few kilobytes: the model, its provider, and a title. A
+     * session picker that had to parse whole histories to show a list is a
+     * picker that gets written without them (§5.7).
+     */
+    | {
+        type: "checkpoint";
+        messages: number;
+        usage: Usage;
+        title?: string;
+        model?: string;
+        provider?: string;
+      }
   );
 
 export type SessionRecordType = SessionRecord["type"];
@@ -158,6 +173,8 @@ function requireOneOf<T extends string>(
   return value as T;
 }
 
+const COST_SOURCES: readonly CostSource[] = ["provider", "estimate"];
+
 function readUsage(value: unknown): Usage {
   const source = asRecord(value);
   if (source === null) return {};
@@ -165,6 +182,14 @@ function readUsage(value: unknown): Usage {
   for (const key of USAGE_KEYS) {
     const found = source[key];
     if (typeof found === "number" && Number.isFinite(found)) usage[key] = found;
+  }
+
+  // The one field in `Usage` that is not a counter, so the one field this loop
+  // cannot carry. Named here rather than added to `USAGE_KEYS`, because a list
+  // of numbers that quietly contains a string is worse than two lists (§5.16.1).
+  const costSource = source.costSource;
+  if (typeof costSource === "string" && COST_SOURCES.includes(costSource as CostSource)) {
+    usage.costSource = costSource as CostSource;
   }
   return usage;
 }
@@ -236,14 +261,22 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
     }
     case "meta":
       return { seq, ts, type: "meta", meta: readMeta(source.meta) };
-    case "checkpoint":
-      return {
+    case "checkpoint": {
+      const record: Extract<SessionRecord, { type: "checkpoint" }> = {
         seq,
         ts,
         type: "checkpoint",
         messages: requireNumber(source, "messages", where),
         usage: readUsage(source.usage),
       };
+      // Absent in every log written before format 3, which is why they are
+      // optional rather than defaulted to an empty string: "not recorded" and
+      // "recorded as nothing" are different answers in a listing.
+      if (typeof source.title === "string") record.title = source.title;
+      if (typeof source.model === "string") record.model = source.model;
+      if (typeof source.provider === "string") record.provider = source.provider;
+      return record;
+    }
   }
 }
 
@@ -298,6 +331,13 @@ export type Migration = (records: SessionRecord[]) => SessionRecord[];
  */
 export const migrations: Record<number, Migration> = {
   1: (records) => records,
+  /**
+   * 2 → 3 added three optional fields to `checkpoint`. Nothing already written
+   * changes meaning, so this is identity too — and back-filling would mean
+   * replaying whole logs on open, which is the cost the format exists to avoid.
+   * A listing of older sessions shows the fields as absent, which they are.
+   */
+  2: (records) => records,
 };
 
 export function migrate(
@@ -447,9 +487,40 @@ export function applyRecords(
 export interface LogStats {
   messages: number;
   usage: Usage;
+  /** First user turn, one line. Set once and never revised (§5.16, decision 5). */
+  title?: string;
+  model?: string;
+  provider?: string;
 }
 
 export const emptyStats: LogStats = { messages: 0, usage: {} };
+
+const TITLE_LIMIT = 80;
+
+/**
+ * A session's name, taken from the first thing the user asked for.
+ *
+ * Written by the fold rather than by a store, because a store's job is to save
+ * state, not to invent it — and because a model writing titles would be a
+ * hidden call on somebody's bill, which is trap 3 in §5.16.4.
+ */
+function titleFrom(message: ModelMessage): string | undefined {
+  if (message.role !== "user") return undefined;
+
+  const text =
+    typeof message.content === "string"
+      ? message.content
+      : (message.content as readonly unknown[])
+          .map((part) => {
+            const record = part as Record<string, unknown>;
+            return record.type === "text" ? String(record.text ?? "") : "";
+          })
+          .join(" ");
+
+  const line = text.split("\n").find((candidate) => candidate.trim() !== "")?.trim();
+  if (line === undefined || line === "") return undefined;
+  return line.length <= TITLE_LIMIT ? line : `${line.slice(0, TITLE_LIMIT - 1)}…`;
+}
 
 /**
  * Running totals, advanced record by record.
@@ -463,11 +534,17 @@ export function advanceStats(
 ): LogStats {
   let messages = stats.messages;
   let usage = stats.usage;
+  let title = stats.title;
+  let model = stats.model;
+  let provider = stats.provider;
 
   for (const record of records) {
     switch (record.type) {
       case "message":
         messages += 1;
+        // The first user turn only: a summary re-entering as a user message
+        // after compaction must not rename a session halfway through.
+        if (title === undefined) title = titleFrom(record.message);
         break;
       case "compaction":
         messages = record.keptMessages + 1;
@@ -475,12 +552,24 @@ export function advanceStats(
       case "usage":
         usage = addUsage(usage, record.usage);
         break;
+      case "meta":
+        // The loop writes these only when the identity changes, so the last one
+        // is what the session is running now.
+        if (typeof record.meta.model === "string") model = record.meta.model;
+        if (typeof record.meta.provider === "string") provider = record.meta.provider;
+        break;
       default:
         break;
     }
   }
 
-  return { messages, usage };
+  return {
+    messages,
+    usage,
+    ...(title === undefined ? {} : { title }),
+    ...(model === undefined ? {} : { model }),
+    ...(provider === undefined ? {} : { provider }),
+  };
 }
 
 export function statsOf(records: readonly SessionRecord[]): LogStats {
@@ -507,9 +596,49 @@ export function planAppend(
   const advanced = advanceStats(stats, inputs);
   const withCheckpoint: SessionRecordInput[] = [
     ...inputs,
-    { type: "checkpoint", messages: advanced.messages, usage: advanced.usage },
+    {
+      type: "checkpoint",
+      messages: advanced.messages,
+      usage: advanced.usage,
+      // Copied, exactly the way `messages` and `usage` are: the checkpoint
+      // duplicates what the log already says so a listing can stop reading.
+      ...(advanced.title === undefined ? {} : { title: advanced.title }),
+      ...(advanced.model === undefined ? {} : { model: advanced.model }),
+      ...(advanced.provider === undefined ? {} : { provider: advanced.provider }),
+    },
   ];
   return { records: stampRecords(withCheckpoint, startSeq, ts), stats: advanced };
+}
+
+/**
+ * One listing row, built from a header and the totals beside it.
+ *
+ * Both stores go through this. They used to derive a summary differently — the
+ * file store from its last checkpoint, the memory store by projecting the whole
+ * log — which is two answers to one question, and the contract suite could only
+ * ever catch the parts they both happened to fill in.
+ */
+export function summaryFrom(
+  header: Extract<SessionRecord, { type: "header" }>,
+  updatedAt: number,
+  stats: LogStats,
+): SessionSummary {
+  const summary: SessionSummary = {
+    id: header.id,
+    createdAt: header.createdAt,
+    updatedAt,
+    messageCount: stats.messages,
+  };
+
+  const source = sourceOf(header.meta);
+  if (source !== undefined) summary.source = source;
+  if (stats.title !== undefined) summary.title = stats.title;
+  if (stats.model !== undefined) summary.model = stats.model;
+  if (stats.provider !== undefined) summary.provider = stats.provider;
+  // Absent stays absent: a session whose provider published no prices costs an
+  // unknown amount, not nothing (§5.16.4).
+  if (stats.usage.costMicros !== undefined) summary.costMicros = stats.usage.costMicros;
+  return summary;
 }
 
 /** The opening records of a fresh session: its header, then any seeded history. */

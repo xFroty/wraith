@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -327,6 +327,113 @@ describe("agent CLI", () => {
     const { stderr, code } = await runAgent(["config", "nope"]);
     expect(stderr).toContain("Unknown subcommand");
     expect(code).toBe(2);
+  });
+
+  /**
+   * `config set` is the first consumer of `setConfigValue` (§5.10.2) and the
+   * one `/model` will lean on, so it is exercised as a process: the value
+   * arrives as an argv string, and everything about whether it lands correctly
+   * happens between there and the file.
+   */
+  describe("config set", () => {
+    const project = mkdtempSync(join(tmpdir(), "wraith-cli-set-"));
+    afterAll(() => rmSync(project, { recursive: true, force: true }));
+
+    const localConfig = join(project, ".wraith", "config.local.json");
+    const teamConfig = join(project, ".wraith", "config.json");
+
+    test("writes the personal layer and says which file it changed", async () => {
+      writeFileSync(join(project, "package.json"), "{}", "utf8");
+      // A project directory with the team's file in it: the one this must not
+      // touch, however tempting the shorter path is.
+      mkdirSync(join(project, ".wraith"), { recursive: true });
+      writeFileSync(teamConfig, JSON.stringify({ logLevel: "warn" }), "utf8");
+
+      const { stdout, code } = await runAgent([
+        "config",
+        "set",
+        "defaultModel",
+        "vendor:model",
+        "--cwd",
+        project,
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout).toContain("config.local.json");
+      expect(JSON.parse(readFileSync(localConfig, "utf8"))).toEqual({
+        defaultModel: "vendor:model",
+      });
+      expect(JSON.parse(readFileSync(teamConfig, "utf8"))).toEqual({ logLevel: "warn" });
+    });
+
+    test("parses the value as JSON, so a boolean is a boolean", async () => {
+      const { code } = await runAgent([
+        "config",
+        "set",
+        "permissions.classifier.enabled",
+        "true",
+        "--cwd",
+        project,
+      ]);
+
+      expect(code).toBe(0);
+      const written = JSON.parse(readFileSync(localConfig, "utf8")) as {
+        permissions: { classifier: { enabled: unknown } };
+      };
+      // The string "true" would be accepted here and rejected at the *next*
+      // start, with the command that wrote it long out of sight (decision 6).
+      expect(written.permissions.classifier.enabled).toBe(true);
+
+      // And the file it just wrote is one the CLI can still read.
+      const show = await runAgent(["config", "show", "--cwd", project]);
+      expect(show.code).toBe(0);
+    });
+
+    test("a value the schema refuses is reported and not written", async () => {
+      const before = readFileSync(localConfig, "utf8");
+      const { stderr, code } = await runAgent([
+        "config",
+        "set",
+        "limits.maxSteps",
+        "0",
+        "--cwd",
+        project,
+      ]);
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("config/invalid");
+      expect(readFileSync(localConfig, "utf8")).toBe(before);
+    });
+
+    test("--unset removes a setting", async () => {
+      const { stdout, code } = await runAgent([
+        "config",
+        "set",
+        "defaultModel",
+        "--unset",
+        "--cwd",
+        project,
+      ]);
+
+      expect(code).toBe(0);
+      expect(stdout).toContain("Removed defaultModel");
+      expect(readFileSync(localConfig, "utf8")).not.toContain("defaultModel");
+    });
+
+    test("refuses to store a provider key", async () => {
+      const { stderr, code } = await runAgent([
+        "config",
+        "set",
+        "providers.openrouter.apiKey",
+        "sk-not-a-setting",
+        "--cwd",
+        project,
+      ]);
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("key set");
+      expect(readFileSync(localConfig, "utf8")).not.toContain("sk-not-a-setting");
+    });
   });
 
   describe("sessions", () => {

@@ -148,9 +148,27 @@ export const credentialsSchema = z.record(
 
 export type Credentials = z.infer<typeof credentialsSchema>;
 
+/**
+ * What this model costs, in USD per million tokens (§5.16.4).
+ *
+ * The other half of "absent is not zero": a gateway or a private deployment the
+ * catalog has never heard of has no price, so it gets no cost — unless whoever
+ * runs it writes one here. It sits on the profile because that is where the
+ * model is already named, and it wins over the catalog: this is a statement
+ * about the bill that actually arrives, not a public list price.
+ */
+export const modelPricingSchema = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  /** Optional; missing rates fall back to multipliers of `input` (§5.12). */
+  cacheRead: z.number().nonnegative().optional(),
+  cacheWrite: z.number().nonnegative().optional(),
+});
+
 export const modelProfileSchema = z.object({
   /** "provider:model", or a bare model id when only one provider is configured. */
   model: z.string().min(1),
+  pricing: modelPricingSchema.optional(),
   reasoning: reasoningEffortSchema.optional(),
   temperature: z.number().min(0).max(2).optional(),
   topP: z.number().min(0).max(1).optional(),
@@ -243,6 +261,7 @@ export type ProviderConfig = z.infer<typeof providerSchema>;
 export type CacheConfig = z.infer<typeof cacheSchema>;
 export type ProviderCacheConfig = z.infer<typeof providerCacheSchema>;
 export type ModelProfile = z.infer<typeof modelProfileSchema>;
+export type ModelPricingConfig = z.infer<typeof modelPricingSchema>;
 export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
 
 /** Conventional environment variable for a provider that declares none. */

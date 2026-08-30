@@ -1,7 +1,8 @@
 import { generateText } from "ai";
-import { type Usage, addUsage } from "../events/types";
+import { type Usage, normaliseUsage } from "../events/types";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { summaryMessage } from "../session/format";
+import { type ModelPrices, priceCall } from "./cost";
 import type { ModelMessage } from "./messages";
 
 /**
@@ -93,6 +94,14 @@ export interface CompactorOptions {
   /** Overrides the built-in summarization template. */
   template?: string;
   settings?: ModelCallSettings;
+  /**
+   * Prices for *this* model, not the run's.
+   *
+   * Compaction may run on a cheaper model than the conversation (§5.11), and
+   * pricing its tokens at the run's rate is invisible to every test that only
+   * checks the cost is above zero (§5.16, decision 3).
+   */
+  pricing?: ModelPrices;
 }
 
 /**
@@ -134,6 +143,41 @@ Rules:
 - Record failures and dead ends — they stop the work being repeated.
 - Omit pleasantries, reasoning that led nowhere, and anything already superseded.
 - Write it for the agent that continues the work, not for a reader of the chat.`;
+
+/**
+ * How full the context is — for the compactor and for a status bar, from one
+ * function (§5.16.6).
+ *
+ * The percentage is measured against the compaction threshold, not against the
+ * bare window. A bar reading 60% at the moment compaction takes half the
+ * history away is worse than no bar: it says there is room exactly when there
+ * is none. Two implementations of this one sum would drift at the first change
+ * to the policy, and the symptom would be a meter that lies precisely while
+ * somebody is looking at it.
+ */
+export interface ContextUsage {
+  /** Input tokens the last request reported, or an estimate before the first. */
+  used: number;
+  /** `contextLimit − reserveOutputTokens − bufferTokens`. */
+  threshold: number;
+  limit: number;
+  /** `used / threshold`, capped at 1. Zero when the window leaves no room. */
+  fraction: number;
+}
+
+export function contextUsage(
+  policy: CompactionPolicy,
+  contextLimit: number,
+  lastInputTokens?: number,
+): ContextUsage {
+  const threshold = contextLimit - policy.reserveOutputTokens - policy.bufferTokens;
+  const used = lastInputTokens ?? 0;
+  // A window smaller than its own reserve cannot be compacted into shape, and
+  // there is nothing honest to draw for it either — so it reads as empty rather
+  // than as full, and the compactor below leaves it alone.
+  const fraction = threshold <= 0 ? 0 : Math.min(1, used / threshold);
+  return { used, threshold, limit: contextLimit, fraction };
+}
 
 /** Cheap and deliberately rough; the provider's own count corrects it (§5.11). */
 export function estimateTokens(messages: readonly ModelMessage[]): number {
@@ -220,11 +264,12 @@ export function createCompactor(options: CompactorOptions): Compactor {
 
   return {
     async maybeCompact(input: CompactionInput): Promise<CompactionResult | null> {
-      const threshold = options.contextLimit - policy.reserveOutputTokens - policy.bufferTokens;
       // The provider's count measured a prefix of what we are about to send, so
       // it is a floor; the estimate covers everything added since.
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
-      if (threshold <= 0 || tokensBefore <= threshold) return null;
+      // The same sum a status bar draws, asked as a question instead of
+      // recomputed here — that is what keeps the two from disagreeing (§5.16.6).
+      if (contextUsage(policy, options.contextLimit, tokensBefore).fraction < 1) return null;
 
       const cut = findCut(input.messages, policy.keepLastTurns);
       if (cut === 0) return null;
@@ -258,16 +303,12 @@ export function createCompactor(options: CompactorOptions): Compactor {
         droppedMessages: dropped.length,
         tokensBefore,
         tokensAfter: estimateTokens(compacted),
-        usage: addUsage({}, {
-          ...(generated.usage.inputTokens === undefined
-            ? {}
-            : { inputTokens: generated.usage.inputTokens }),
-          ...(generated.usage.outputTokens === undefined
-            ? {}
-            : { outputTokens: generated.usage.outputTokens }),
-          ...(generated.usage.totalTokens === undefined
-            ? {}
-            : { totalTokens: generated.usage.totalTokens }),
+        // Priced here, where the model that ran is known. The loop folds this
+        // into the session total through the one door every spend goes through
+        // (§5.16.4, trap 3).
+        usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
+          providerUsage: (generated.usage as { raw?: unknown }).raw,
+          metadata: generated.providerMetadata,
         }),
       };
     },

@@ -14,13 +14,13 @@ import {
   planAppend,
   project,
   statsOf,
+  summaryFrom,
 } from "./format";
 import {
   type CreateSessionInit,
   type Session,
   type SessionSummary,
   createSession,
-  sourceOf,
 } from "./session";
 import type { SessionStore } from "./store";
 
@@ -346,15 +346,15 @@ async function summarizeFile(path: string): Promise<SessionSummary | null> {
 
   const header = headerOf([parseRecord(JSON.parse(firstLine), "in the log header")]);
   const tail = await scanTail(path);
+  const checkpoint = tail?.lastCheckpoint;
 
-  const summary: SessionSummary = {
-    id: header.id,
-    createdAt: header.createdAt,
-    updatedAt: tail?.lastRecord?.ts ?? header.ts,
-    messageCount: tail?.lastCheckpoint?.messages ?? 0,
-  };
-  // Free: the header is the line this function already reads.
-  const source = sourceOf(header.meta);
-  if (source !== undefined) summary.source = source;
-  return summary;
+  // The checkpoint is a `LogStats` written down, so the summary is built from
+  // it by the same function the memory store uses (§5.7).
+  return summaryFrom(header, tail?.lastRecord?.ts ?? header.ts, {
+    messages: checkpoint?.messages ?? 0,
+    usage: checkpoint?.usage ?? {},
+    ...(checkpoint?.title === undefined ? {} : { title: checkpoint.title }),
+    ...(checkpoint?.model === undefined ? {} : { model: checkpoint.model }),
+    ...(checkpoint?.provider === undefined ? {} : { provider: checkpoint.provider }),
+  });
 }

@@ -480,3 +480,136 @@ describe("cancellation", () => {
     expect(eventsOfType(events, "error")[0]?.error.code).toBe("run/aborted");
   });
 });
+
+/**
+ * L2 — what the loop reads out of `finish-step` (§5.16.5).
+ *
+ * The counters were always there; what is new is that the same part carries the
+ * provider's own bookkeeping, so both arrive by one route instead of the usage
+ * coming from an awaited promise and the metadata from nowhere.
+ */
+describe("cost and context", () => {
+  const prices = { input: 3, output: 15 };
+
+  test("estimates from the injected prices, and says the number is an estimate", async () => {
+    const { agent } = agentWith([{ text: "hi", inputTokens: 1_000, outputTokens: 100 }], {
+      pricing: prices,
+    });
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    // 1000 fresh input × 3 + 100 output × 15
+    expect(result.usage.costMicros).toBe(4_500);
+    expect(result.usage.costSource).toBe("estimate");
+    expect(eventsOfType(events, "run-finish")[0]?.usage.costMicros).toBe(4_500);
+  });
+
+  test("the provider's own figure wins over prices set to something else", async () => {
+    const { agent } = agentWith(
+      [
+        {
+          text: "hi",
+          inputTokens: 1_000,
+          outputTokens: 100,
+          providerMetadata: { openrouter: { usage: { cost: 0.02 } } },
+        },
+      ],
+      { pricing: prices },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    // Deliberately not 4_500: with the same number on both sides this test
+    // would pass whichever route the code took (§5.16, decision 8).
+    expect(result.usage.costMicros).toBe(20_000);
+    expect(result.usage.costSource).toBe("provider");
+  });
+
+  test("no prices means no cost, all the way into the log", async () => {
+    const { agent } = agentWith([{ text: "hi", inputTokens: 10, outputTokens: 2 }]);
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(result.usage.costMicros).toBeUndefined();
+    expect(result.usage.costSource).toBeUndefined();
+    const usageRecords = result.records.filter((record) => record.type === "usage");
+    expect(usageRecords[0]).toMatchObject({ usage: { inputTokens: 10 } });
+    const [first] = usageRecords;
+    expect(first?.type === "usage" ? first.usage.costMicros : "no record").toBeUndefined();
+  });
+
+  test("a run mixing an invoice with a guess reports a guess", async () => {
+    const { agent } = agentWith(
+      [
+        {
+          toolCalls: [{ toolCallId: "call-1", toolName: "tool", input: {} }],
+          inputTokens: 100,
+          outputTokens: 10,
+          providerMetadata: { openrouter: { usage: { cost: 0.001 } } },
+        },
+        { text: "done", inputTokens: 200, outputTokens: 20 },
+      ],
+      { tools: recordingTools(), pricing: prices },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(result.usage.costSource).toBe("estimate");
+    expect(result.usage.costMicros).toBe(1_000 + (200 * 3 + 20 * 15));
+  });
+
+  test("step-finish carries this step alone beside the running total", async () => {
+    const { agent } = agentWith(
+      [
+        {
+          toolCalls: [{ toolCallId: "call-1", toolName: "tool", input: {} }],
+          inputTokens: 100,
+          outputTokens: 10,
+        },
+        { text: "done", inputTokens: 200, outputTokens: 20 },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { events } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const steps = eventsOfType(events, "step-finish");
+
+    expect(steps[0]?.stepUsage.inputTokens).toBe(100);
+    expect(steps[1]?.stepUsage.inputTokens).toBe(200);
+    // The total keeps meaning what it always meant.
+    expect(steps[1]?.usage.inputTokens).toBe(300);
+  });
+
+  test("run-start carries the window when the host knows it, and nothing when it does not", async () => {
+    const { agent } = agentWith([{ text: "hi" }], { contextLimit: 128_000 });
+    const { events } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    expect(eventsOfType(events, "run-start")[0]?.contextLimit).toBe(128_000);
+
+    const { agent: blind } = agentWith([{ text: "hi" }]);
+    const { events: without } = await collect(run(blind, { session: session(), prompt: "hi" }));
+    expect(eventsOfType(without, "run-start")[0]?.contextLimit).toBeUndefined();
+  });
+
+  test("records which upstream served the turn, and only when it changes", async () => {
+    const { agent } = agentWith(
+      [
+        {
+          toolCalls: [{ toolCallId: "call-1", toolName: "tool", input: {} }],
+          providerMetadata: { openrouter: { provider: "Fireworks" } },
+        },
+        { text: "done", providerMetadata: { openrouter: { provider: "Fireworks" } } },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const routed = result.records.filter(
+      (record) => record.type === "meta" && "routedProvider" in record.meta,
+    );
+
+    // One record, not one per step: this exists to answer "why did the cache
+    // miss", and a line repeated every turn answers nothing (§5.16.7).
+    expect(routed).toHaveLength(1);
+    expect(routed[0]).toMatchObject({ meta: { routedProvider: "Fireworks" } });
+  });
+});

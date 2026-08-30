@@ -5,6 +5,7 @@ import {
   type FinishReason,
   type Usage,
   addUsage,
+  normaliseUsage,
 } from "../events/types";
 import { AgentError, serializeError } from "../errors";
 import { mapProviderError } from "../providers/errors";
@@ -12,6 +13,7 @@ import type { SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
 import { applyCompaction } from "./compact";
+import { priceCall, routedProvider } from "./cost";
 import { toolResultMessage, userMessage } from "./messages";
 import type { ToolCall, ToolOutcome } from "./tools";
 
@@ -81,6 +83,9 @@ export async function* run(
   records.push({ type: "message", message: prompt });
   let usage: Usage = {};
   let lastInputTokens: number | undefined;
+  let lastRoutedProvider = typeof input.session.meta.routedProvider === "string"
+    ? input.session.meta.routedProvider
+    : undefined;
   let text = "";
 
   const addUsageRecord = (delta: Usage): void => {
@@ -102,6 +107,9 @@ export async function* run(
     sessionId: input.session.id,
     model: agent.modelId,
     provider: agent.providerName,
+    // Only when known: a front end without it draws no context meter at all,
+    // rather than a bar against a window somebody guessed (§5.16.6).
+    ...(agent.contextLimit === undefined ? {} : { contextLimit: agent.contextLimit }),
   });
 
   for (let step = 0; step < agent.maxSteps; step += 1) {
@@ -155,10 +163,30 @@ export async function* run(
 
     let aborted = false;
     let streamError: unknown;
+    /**
+     * The one part carrying tokens *and* provider bookkeeping, which is why the
+     * bill is read here and not from `await result.usage` (§5.16.5). This
+     * replaces that await rather than joining it: two sources for one number
+     * agree until the stream is interrupted, which is where nobody compares.
+     */
+    let stepUsage: Usage = {};
+    let stepMetadata: unknown;
+    /**
+     * The vendor's own usage block, kept beside the normalised counters: it is
+     * the only place `is_byok` survives, and without that flag OpenRouter's
+     * `upstream_inference_cost` cannot be told apart from the same money
+     * reported twice (§5.16.2).
+     */
+    let stepProviderUsage: unknown;
 
     try {
       for await (const part of result.fullStream) {
         switch (part.type) {
+          case "finish-step":
+            stepUsage = normaliseUsage(part.usage);
+            stepProviderUsage = (part.usage as { raw?: unknown }).raw;
+            stepMetadata = part.providerMetadata;
+            break;
           case "text-delta":
             text += part.text;
             yield event({ type: "text-delta", text: part.text });
@@ -205,9 +233,22 @@ export async function* run(
       return finish("error");
     }
 
-    const stepUsage = normaliseUsage(await result.usage);
-    lastInputTokens = stepUsage.inputTokens;
-    addUsageRecord(stepUsage);
+    const priced = priceCall(stepUsage, agent.pricing, {
+      providerUsage: stepProviderUsage,
+      metadata: stepMetadata,
+    });
+    lastInputTokens = priced.inputTokens;
+    addUsageRecord(priced);
+
+    // Which upstream OpenRouter actually routed to. Recorded the same way the
+    // model is — only when it changes — because it answers the question a bare
+    // "cacheReadTokens: 0" cannot: sticky routing sent this turn somewhere that
+    // had never seen the prefix (§5.16.7).
+    const routed = routedProvider(stepMetadata);
+    if (routed !== undefined && routed !== lastRoutedProvider) {
+      lastRoutedProvider = routed;
+      records.push({ type: "meta", meta: { routedProvider: routed } });
+    }
 
     const responseMessages = (await result.response).messages;
     messages = [...messages, ...responseMessages];
@@ -220,7 +261,12 @@ export async function* run(
       toolName: call.toolName,
       input: call.input,
     }));
-    yield event({ type: "step-finish", step, usage });
+    // `usage` stays the running total it has always been — the meaning of a
+    // field already reaching consumers is not changed quietly. `stepUsage` is
+    // the new one: recovering "what did the last request weigh" from a
+    // difference of two totals is state every front end would keep separately,
+    // and two of them would keep it differently (§5.16.6).
+    yield event({ type: "step-finish", step, usage, stepUsage: priced });
 
     if (calls.length === 0) {
       const reason = toFinishReason(await result.finishReason);
@@ -396,35 +442,6 @@ function identityChanged(meta: Record<string, unknown>, identity: Record<string,
     meta.provider !== identity.provider ||
     meta.profile !== identity.profile
   );
-}
-
-/**
- * The SDK normalises cache counters across vendors under `inputTokenDetails`,
- * so keeping them is a matter of not dropping them. They matter because prompt
- * caching fails silently: a prompt below the model's minimum is simply not
- * cached and nobody reports it — a zero here is the only signal (§5.12).
- */
-function normaliseUsage(usage: {
-  inputTokens?: number | undefined;
-  outputTokens?: number | undefined;
-  totalTokens?: number | undefined;
-  inputTokenDetails?:
-    | { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined }
-    | undefined;
-}): Usage {
-  const result: Usage = {};
-  if (typeof usage.inputTokens === "number") result.inputTokens = usage.inputTokens;
-  if (typeof usage.outputTokens === "number") result.outputTokens = usage.outputTokens;
-  if (typeof usage.totalTokens === "number") result.totalTokens = usage.totalTokens;
-
-  const details = usage.inputTokenDetails;
-  if (typeof details?.cacheReadTokens === "number") {
-    result.cacheReadTokens = details.cacheReadTokens;
-  }
-  if (typeof details?.cacheWriteTokens === "number") {
-    result.cacheWriteTokens = details.cacheWriteTokens;
-  }
-  return result;
 }
 
 const KNOWN_REASONS: readonly FinishReason[] = [

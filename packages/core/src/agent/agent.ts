@@ -1,5 +1,6 @@
 import type { ModelCallSettings, ResolvedModel } from "../providers/types";
 import type { Compactor } from "./compact";
+import { type ModelPrices, resolvePrices } from "./cost";
 import { type Logger, noopLogger } from "../logger";
 import { type StopCondition, isStepCount } from "./stop";
 import { type ToolRunner, emptyToolRunner } from "./tools";
@@ -21,6 +22,18 @@ export interface AgentOptions {
   system?: string;
   settings?: ModelCallSettings;
   tools?: ToolRunner;
+  /**
+   * What this model costs. Injected rather than looked up, the same way
+   * `contextLimit` reaches the compactor: the core owns no catalog (§5.9), and
+   * a host with no prices gets no cost figure instead of an invented one.
+   */
+  pricing?: ModelPrices;
+  /**
+   * Window size, for `run-start`. A remote front end cannot reach the capability
+   * catalog, so without this there is no context meter anywhere but the CLI
+   * (§5.16.6).
+   */
+  contextLimit?: number;
   /** Absent means no compaction, which is what most tests and short runs want. */
   compactor?: Compactor;
   maxSteps?: number;
@@ -38,6 +51,8 @@ export interface Agent {
   readonly system: string | undefined;
   readonly settings: ModelCallSettings;
   readonly tools: ToolRunner;
+  readonly pricing: ModelPrices | undefined;
+  readonly contextLimit: number | undefined;
   readonly compactor: Compactor | undefined;
   readonly maxSteps: number;
   readonly stopWhen: StopCondition;
@@ -64,6 +79,8 @@ export function createAgent(options: AgentOptions): Agent {
     system: options.system,
     settings: options.settings ?? {},
     tools: options.tools ?? emptyToolRunner,
+    pricing: options.pricing,
+    contextLimit: options.contextLimit,
     compactor: options.compactor,
     maxSteps,
     stopWhen: options.stopWhen ?? isStepCount(maxSteps),
@@ -73,7 +90,14 @@ export function createAgent(options: AgentOptions): Agent {
   };
 }
 
-/** Builds an agent straight from a resolved model, carrying its call settings. */
+/**
+ * Builds an agent straight from a resolved model, carrying its call settings.
+ *
+ * Prices and window size default to what the resolved model already knows, so a
+ * host that has a catalog gets a bill and a context meter without wiring them —
+ * and one that priced the model itself passes its own and wins. Still no lookup
+ * here: `info` was handed in with the model (§5.9).
+ */
 export function agentForModel(
   resolved: ResolvedModel,
   options: Omit<
@@ -81,6 +105,9 @@ export function agentForModel(
     "model" | "modelId" | "providerName" | "modelRef" | "settings"
   > = {},
 ): Agent {
+  const pricing = options.pricing ?? resolvePrices(resolved.info);
+  const contextLimit = options.contextLimit ?? resolved.info?.contextLimit;
+
   return createAgent({
     ...options,
     model: resolved.model,
@@ -88,5 +115,7 @@ export function agentForModel(
     providerName: resolved.providerName,
     modelRef: resolved.ref,
     settings: resolved.settings,
+    ...(pricing === undefined ? {} : { pricing }),
+    ...(contextLimit === undefined ? {} : { contextLimit }),
   });
 }

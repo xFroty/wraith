@@ -21,6 +21,13 @@ export interface ModelInfo {
   supportsToolCall?: boolean;
   inputPricePerMillion?: number;
   outputPricePerMillion?: number;
+  /**
+   * Cache rates, when the catalog publishes them. Missing ones are derived
+   * from the input rate (§5.12 multipliers) — which is why a bill computed
+   * from these is labelled an estimate whatever the catalog knew (§5.16.2).
+   */
+  cacheReadPricePerMillion?: number;
+  cacheWritePricePerMillion?: number;
 }
 
 export interface ModelCapabilities {

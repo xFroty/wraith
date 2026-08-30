@@ -3,16 +3,17 @@ import {
   type SessionRecord,
   type SessionRecordInput,
   emptyStats,
+  headerOf,
   initialRecords,
   planAppend,
   project,
+  summaryFrom,
 } from "./format";
 import {
   type CreateSessionInit,
   type Session,
   type SessionSummary,
   createSession,
-  summarize,
 } from "./session";
 import type { SessionStore } from "./store";
 import { AgentError } from "../errors";
@@ -100,8 +101,17 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions = {}
     },
 
     async list(limit?: number): Promise<SessionSummary[]> {
+      // From the running totals, not from a projection: the file store answers
+      // this from its last checkpoint, and a summary derived two ways is two
+      // summaries that agree until one of them gains a field.
       const all = [...sessions.values()]
-        .map((found) => summarize(project(found.records)))
+        .map((found) =>
+          summaryFrom(
+            headerOf(found.records),
+            found.records[found.records.length - 1]?.ts ?? 0,
+            found.stats,
+          ),
+        )
         .sort((left, right) => right.updatedAt - left.updatedAt);
       return limit === undefined ? all : all.slice(0, limit);
     },

@@ -14,14 +14,30 @@ import type { DangerLevel } from "../tools/define";
  *     later: adding it to a shipped UI would be the breaking change
  */
 
+/** Where a cost figure came from. A mixture is only as good as its worst half. */
+export type CostSource = "provider" | "estimate";
+
 export interface Usage {
+  /**
+   * The whole prompt, cache reads included — that is the SDK's contract, and
+   * our own M4.5 measurement agrees (6071 = 5852 read + 216 written + 3).
+   *
+   * Which makes it the right number for a context meter and the wrong one for a
+   * bill: multiplying it by the input rate charges cache reads at ten times
+   * their price. The bill uses `noCacheTokens` (§5.16.1).
+   */
   inputTokens?: number;
+  /** The part of the input billed at the full rate. */
+  noCacheTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
   /** Read from the prompt cache — billed at 0.1x the input rate. */
   cacheReadTokens?: number;
   /** Written to the prompt cache — billed at 1.25x (5m) or 2x (1h). */
   cacheWriteTokens?: number;
+  /** Micro-dollars, integer. Absent means unknown, never free (§5.16.4). */
+  costMicros?: number;
+  costSource?: CostSource;
 }
 
 export type FinishReason =
@@ -43,7 +59,18 @@ interface EventBase {
 
 export type AgentEvent = EventBase &
   (
-    | { type: "run-start"; sessionId: string; model: string; provider: string }
+    /**
+     * `contextLimit` is optional because it is knowledge, not state: a host
+     * without a capability catalog has none, and a front end that gets none
+     * draws no meter rather than one against an invented window (§5.16.6).
+     */
+    | {
+        type: "run-start";
+        sessionId: string;
+        model: string;
+        provider: string;
+        contextLimit?: number;
+      }
     | { type: "step-start"; step: number }
     /**
      * History was summarized mid-run. Without this a front end sees half the
@@ -89,7 +116,8 @@ export type AgentEvent = EventBase &
       }
     | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
     | { type: "tool-error"; toolCallId: string; toolName: string; error: SerializedError }
-    | { type: "step-finish"; step: number; usage: Usage }
+    /** `usage` is the run's running total; `stepUsage` is this request alone. */
+    | { type: "step-finish"; step: number; usage: Usage; stepUsage: Usage }
     | { type: "run-finish"; reason: FinishReason; usage: Usage; text: string }
     | { type: "error"; error: SerializedError }
   );
@@ -110,11 +138,69 @@ export type AgentEventPayload = DistributiveOmit<AgentEvent, "runId" | "parentRu
  */
 export const USAGE_KEYS = [
   "inputTokens",
+  "noCacheTokens",
   "outputTokens",
   "totalTokens",
   "cacheReadTokens",
   "cacheWriteTokens",
+  "costMicros",
 ] as const satisfies readonly (keyof Usage)[];
+
+/**
+ * The weakest source wins, and the empty accumulator is not a source.
+ *
+ * A total in which one turn is an invoice and the next is a guess is a guess,
+ * so a mixture degrades to "estimate" — the one direction in which being wrong
+ * does not flatter us. `costSource` stays out of `USAGE_KEYS` on purpose: added
+ * there it would be summed like a number, and `"providerestimate"` in a field
+ * nobody prints is invisible in a way a NaN never is (§5.16.1).
+ */
+function mergeCostSource(left?: CostSource, right?: CostSource): CostSource | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return left === "provider" && right === "provider" ? "provider" : "estimate";
+}
+
+/**
+ * The SDK's usage object, reduced to ours.
+ *
+ * Structural on purpose — no import from `ai` — so it can live beside `Usage`
+ * instead of beside one of its three callers. It used to live beside all three:
+ * the loop, the compactor and the classifier each wrote out the field list, and
+ * the two auxiliary ones silently dropped every cache counter, which is the
+ * M4.5 illness in a place nobody reads (§5.16.1).
+ *
+ * Counters are copied, never computed: what the bill does when a provider omits
+ * `noCacheTokens` is `cost.ts`'s decision, and a number derived here would be
+ * indistinguishable from one the provider sent.
+ */
+export function normaliseUsage(usage: {
+  inputTokens?: number | undefined;
+  outputTokens?: number | undefined;
+  totalTokens?: number | undefined;
+  inputTokenDetails?:
+    | {
+        noCacheTokens?: number | undefined;
+        cacheReadTokens?: number | undefined;
+        cacheWriteTokens?: number | undefined;
+      }
+    | undefined;
+}): Usage {
+  const result: Usage = {};
+  if (typeof usage.inputTokens === "number") result.inputTokens = usage.inputTokens;
+  if (typeof usage.outputTokens === "number") result.outputTokens = usage.outputTokens;
+  if (typeof usage.totalTokens === "number") result.totalTokens = usage.totalTokens;
+
+  const details = usage.inputTokenDetails;
+  if (typeof details?.noCacheTokens === "number") result.noCacheTokens = details.noCacheTokens;
+  if (typeof details?.cacheReadTokens === "number") {
+    result.cacheReadTokens = details.cacheReadTokens;
+  }
+  if (typeof details?.cacheWriteTokens === "number") {
+    result.cacheWriteTokens = details.cacheWriteTokens;
+  }
+  return result;
+}
 
 export function addUsage(left: Usage, right: Usage): Usage {
   const total: Usage = {};
@@ -124,5 +210,8 @@ export function addUsage(left: Usage, right: Usage): Usage {
     if (a === undefined && b === undefined) continue;
     total[key] = (a ?? 0) + (b ?? 0);
   }
+
+  const source = mergeCostSource(left.costSource, right.costSource);
+  if (source !== undefined) total.costSource = source;
   return total;
 }

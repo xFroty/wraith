@@ -28,6 +28,13 @@ export interface ScriptedStep {
   cacheWriteTokens?: number;
   /** Defaults to "tool-calls" when the step calls tools, "stop" otherwise. */
   finishReason?: string;
+  /**
+   * Vendor bookkeeping, as it rides on the provider's finish chunk: the real
+   * cost of the call and which upstream served it (§5.16.5). Scriptable because
+   * a loop that reads it has to be testable without a bill — the end-to-end
+   * check that we can *parse* a real one goes through `fake-provider.ts`.
+   */
+  providerMetadata?: Record<string, Record<string, unknown>>;
 }
 
 function chunksFor(step: ScriptedStep, index: number): unknown[] {
@@ -75,6 +82,9 @@ function chunksFor(step: ScriptedStep, index: number): unknown[] {
       },
       outputTokens: { total: step.outputTokens ?? 0 },
     },
+    ...(step.providerMetadata === undefined
+      ? {}
+      : { providerMetadata: step.providerMetadata }),
   });
 
   return chunks;

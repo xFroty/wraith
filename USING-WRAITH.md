@@ -194,6 +194,53 @@ history the live run saw.
 
 A complete, compiled version lives in `examples/session-resume.ts`.
 
+### What a run costs, and how full the context is
+
+Both are read off the event stream, so a front end that never sees a catalog can
+still draw them. Three facts carry everything:
+
+| Where | What |
+| --- | --- |
+| `run-start.contextLimit` | the window, when the host knows one |
+| `step-finish.stepUsage` | what *this* request weighed and cost |
+| `run-finish.usage` | the running total, with `costSource` |
+
+```ts
+// Prices and the window come off the resolved model; pass your own to override.
+const agent = agentForModel(model, { tools });
+
+// The percentage is against the compaction threshold, never the raw window —
+// one function, shared with the compactor, so the two cannot disagree.
+const context = contextUsage(defaultCompactionPolicy, contextLimit, lastInputTokens);
+`${Math.round(context.fraction * 100)}% of the way to compaction`;
+```
+
+`usage.costMicros` is an integer number of micro-dollars, and `usage.costSource`
+says whether it is the provider's own figure (`"provider"`) or our arithmetic
+(`"estimate"`). A total that mixes the two reports `"estimate"`: the weakest
+source wins, because that is the only direction in which being wrong does not
+flatter us.
+
+The two differ by less than you might expect and for a reason worth knowing:
+OpenRouter prices a model **per upstream provider**, while a catalog publishes
+one price per model id. Pin an upstream — or let routing pick one — and the
+estimate is off by whatever that provider charges over the list price. Measured
+here: 1.19× on DeepInfra. `sessions show` names the upstream that served the
+turn, which is also the answer to "why did my cache read come back zero".
+
+A model nobody has priced produces **no** `costMicros` at all. Print `—` for
+that, not `$0.00` — zero is true for a local Ollama and false for a company
+gateway, and the only thing separating them is whether somebody wrote a price
+down. You can write one, next to where the model is already named:
+
+```json
+{ "models": { "gateway": { "model": "corp:llama-70b",
+                           "pricing": { "input": 0.9, "output": 0.9 } } } }
+```
+
+`examples/cost-and-context.ts` is a complete status bar built from those three
+facts and nothing else.
+
 ---
 
 ## 4. Rules and traps
@@ -392,6 +439,30 @@ will not tell you.
     the directory already namespaces them. A complete, compiled version, with
     the one guard worth verifying before you ship, lives in
     `examples/custom-app-name.ts`.
+39. **Never bill `inputTokens`.** It includes the tokens read from the prompt
+    cache — that is the SDK's contract — so multiplying it by the input rate
+    charges those at ten times their price. On a measured turn of ours that was
+    a sevenfold overcharge, on exactly the turn caching was meant to make cheap.
+    The bill uses `noCacheTokens`, or the input minus the cache counters when a
+    provider does not report it. The *context meter* is the opposite: it takes
+    `inputTokens` alone, because adding the cache read would count the same
+    prompt twice. Two sums, one field, opposite rules — and both implementations
+    look identical and return a number.
+40. **Cost is frozen when a record is written, and reading only ever sums.** The
+    log says which model wrote which turn, so pricing history at display time
+    looks possible and would change the past: switch to a cheaper model and
+    yesterday's spend drops. `costMicros` is computed once, at the call.
+41. **Measure the context against the compaction threshold, not the window.**
+    `contextUsage(policy, limit, lastInputTokens)` is the one implementation,
+    shared with the compactor. A bar drawn against the raw window reads 60% at
+    the moment compaction takes half the history away — it says there is room
+    exactly when there is none. No `contextLimit` means **no bar**: not 0%, not
+    100%, nothing.
+42. **A field on an event is not a field in the log.** They are separate type
+    families with separate readers, and a value that reaches a live terminal can
+    still be absent from `sessions show` an hour later. If it matters after the
+    process exits, follow it all the way to a record and write the regression
+    that walks both halves.
 
 ---
 
@@ -409,7 +480,24 @@ wraith key list                                 # which source wins, never the k
 wraith run "add a test for parseArgs" --json
 echo "what changed?" | wraith run --json        # prompt on stdin
 wraith run "and now fix it" --session <id>      # continue that conversation
+wraith sessions                                 # title, model and spend per row
 ```
+
+One setting at a time, without opening an editor:
+
+```bash
+wraith config set defaultModel openrouter:openai/gpt-5
+wraith config set permissions.classifier.enabled true    # a boolean, not "true"
+wraith config set defaultModel --unset
+```
+
+The value is parsed as JSON and falls back to a plain string, so `true` is a
+boolean and `3` is a number — the alternative writes `"true"` into the file and
+fails the *next* start, long after the command that did it. It writes your
+personal layer (`.wraith/config.local.json`, or `~/.wraith/config.json` outside
+a project), never the team's committed `.wraith/config.json`, and it prints the
+file it changed. API keys are not settings and are refused here; they have
+`wraith key set` and a file of their own.
 
 **Where the key comes from, in order:** `OPENROUTER_API_KEY` (or whatever
 `apiKeyEnv` names), then `~/.wraith/credentials.json`, then a key written into a

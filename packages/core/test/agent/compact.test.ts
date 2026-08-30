@@ -3,7 +3,9 @@ import { scriptedSummary } from "@wraith-ai/testing";
 import {
   COMPACTION_TEMPLATE,
   applyCompaction,
+  contextUsage,
   createCompactor,
+  defaultCompactionPolicy,
   estimateTokens,
   findCut,
   renderTranscript,
@@ -106,8 +108,64 @@ describe("renderTranscript", () => {
   });
 });
 
+/**
+ * L1 — the one sum a status bar and the compactor must agree on (§5.16.6).
+ */
+describe("contextUsage", () => {
+  const policy = { ...defaultCompactionPolicy, bufferTokens: 100, reserveOutputTokens: 100 };
+
+  test("measures against the compaction threshold, not the window", () => {
+    const usage = contextUsage(policy, 1_000, 400);
+
+    expect(usage.limit).toBe(1_000);
+    expect(usage.threshold).toBe(800);
+    // 50% of the threshold, not the 40% a bar drawn against the window shows —
+    // and the difference is the whole point: the second number says there is
+    // room at the moment compaction takes half the history away.
+    expect(usage.fraction).toBe(0.5);
+  });
+
+  test("caps at one instead of reporting more than full", () => {
+    expect(contextUsage(policy, 1_000, 5_000).fraction).toBe(1);
+  });
+
+  test("a window with no room left over reads as empty, not as full", () => {
+    // A bar would draw nothing here, and the compactor below leaves it alone:
+    // summarizing cannot make a 150-token window usable.
+    expect(contextUsage(policy, 150, 100).fraction).toBe(0);
+  });
+
+  test("before the first request there is nothing measured yet", () => {
+    expect(contextUsage(policy, 1_000).used).toBe(0);
+  });
+});
+
 describe("createCompactor", () => {
   const summarizer = () => scriptedSummary("## Goal\nship M4", { inputTokens: 90, outputTokens: 20 });
+
+  /**
+   * The compactor asks `contextUsage` rather than computing a threshold of its
+   * own, and this is where that is checked: two thresholds computed separately
+   * would drift, and the first symptom would be a bar that is wrong only at the
+   * moment somebody watches it fill.
+   */
+  test("fires exactly where the shared sum reaches one", async () => {
+    const policy = { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 1 };
+    const compactor = createCompactor({
+      model: summarizer().model as never,
+      contextLimit: 1_000,
+      policy,
+    });
+    const messages = conversation(3);
+    const full = { ...defaultCompactionPolicy, ...policy };
+    const threshold = contextUsage(full, 1_000).threshold;
+
+    expect(contextUsage(full, 1_000, threshold - 1).fraction).toBeLessThan(1);
+    expect(await compactor.maybeCompact({ messages, lastInputTokens: threshold - 1 })).toBeNull();
+
+    expect(contextUsage(full, 1_000, threshold).fraction).toBe(1);
+    expect(await compactor.maybeCompact({ messages, lastInputTokens: threshold })).not.toBeNull();
+  });
 
   test("does nothing while the history still fits", async () => {
     const compactor = createCompactor({

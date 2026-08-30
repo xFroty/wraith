@@ -78,6 +78,24 @@ describe("parseCapabilityIndex", () => {
     expect(parseCapabilityIndex(payload).byModel["vendor/big"]?.contextLimit).toBe(200_000);
   });
 
+  test("keeps the cache rates, so a cached turn is not priced by multiplier", () => {
+    const priced = parseCapabilityIndex({
+      openrouter: {
+        models: {
+          "vendor/cached": {
+            id: "vendor/cached",
+            cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+          },
+        },
+      },
+    });
+
+    expect(priced.byProvider.openrouter?.["vendor/cached"]).toMatchObject({
+      cacheReadPricePerMillion: 0.3,
+      cacheWritePricePerMillion: 3.75,
+    });
+  });
+
   test("keeps only the requested providers, but every model in the flat index", () => {
     const index = parseCapabilityIndex(payload, ["openrouter"]);
     expect(Object.keys(index.byProvider)).toEqual(["openrouter"]);
@@ -227,6 +245,26 @@ describe("createModelsDevCapabilities", () => {
     const cache = memoryCache("{ not json");
     const models = capabilities(cache);
 
+    await models.load();
+    expect(models.lookup("openrouter", "vendor/big")).toBeNull();
+  });
+
+  /**
+   * What is stored is our projection, so a cache written before a field existed
+   * answers without it — and an ETag would make that permanent, since a 304
+   * keeps the old index and refreshes only its timestamp. Bumping the version
+   * is what turns "silently missing a field for ever" into an ordinary miss.
+   */
+  test("a cache written by an older projection is a miss", async () => {
+    const stale = JSON.stringify({
+      cacheVersion: 1,
+      fetchedAt: 900,
+      etag: '"v1"',
+      byProvider: { openrouter: { "vendor/big": { contextLimit: 200_000 } } },
+      byModel: {},
+    });
+
+    const models = capabilities(memoryCache(stale));
     await models.load();
     expect(models.lookup("openrouter", "vendor/big")).toBeNull();
   });

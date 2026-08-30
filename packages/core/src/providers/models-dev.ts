@@ -20,7 +20,22 @@ export const MODELS_DEV_ENDPOINT = "https://models.dev/api.json";
 /** One day. The catalog changes weekly; nobody needs it fresher than this. */
 export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
 
-const CACHE_VERSION = 1;
+/**
+ * Bumped whenever `toModelInfo` learns a new field.
+ *
+ * What is cached is our *projection*, not the payload, so widening it leaves
+ * every existing cache answering without the new fields — and an ETag makes
+ * that permanent, because a 304 keeps the old index and refreshes only its
+ * timestamp. Found by looking: after cache prices were added, a year-old cache
+ * would have gone on pricing cached tokens by multiplier for ever, with nothing
+ * anywhere reporting it.
+ *
+ * 2: cache read and write prices (M6.5).
+ *
+ * Exported so a host writing a cache fixture follows the bump instead of
+ * pinning a number that quietly stops meaning "current".
+ */
+export const CAPABILITY_CACHE_VERSION = 2;
 
 export interface CapabilityCache {
   read(): Promise<string | null>;
@@ -120,6 +135,14 @@ function toModelInfo(raw: unknown): ModelInfo | null {
   const outputPrice = asNumber(cost?.output);
   if (outputPrice !== undefined) info.outputPricePerMillion = outputPrice;
 
+  // Kept from M6.5 on: without them a cached turn is priced with a multiplier
+  // when the catalog knew the real rate all along (§5.16.2).
+  const cacheRead = asNumber(cost?.cache_read);
+  if (cacheRead !== undefined) info.cacheReadPricePerMillion = cacheRead;
+
+  const cacheWrite = asNumber(cost?.cache_write);
+  if (cacheWrite !== undefined) info.cacheWritePricePerMillion = cacheWrite;
+
   return Object.keys(info).length === 0 ? null : info;
 }
 
@@ -173,7 +196,7 @@ async function readCache(cache: CapabilityCache): Promise<CachedIndex | null> {
 
   try {
     const cached = JSON.parse(text) as CachedIndex;
-    return cached.cacheVersion === CACHE_VERSION ? cached : null;
+    return cached.cacheVersion === CAPABILITY_CACHE_VERSION ? cached : null;
   } catch {
     // A damaged cache is a cache miss, never a failed start.
     return null;
@@ -230,7 +253,7 @@ export function createModelsDevCapabilities(
 
   const persist = async (): Promise<void> => {
     const cached: CachedIndex = {
-      cacheVersion: CACHE_VERSION,
+      cacheVersion: CAPABILITY_CACHE_VERSION,
       fetchedAt,
       ...(etag === undefined ? {} : { etag }),
       byProvider: index.byProvider,

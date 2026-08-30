@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { APP_NAME, CORE_VERSION, isAgentError, type AgentErrorCode } from "@wraith-ai/core";
-import { configInit, configPath, configShow } from "./commands/config";
+import { configInit, configPath, configSet, configShow } from "./commands/config";
 import { doctor } from "./commands/doctor";
 import { keyList, keyRemove, keySet } from "./commands/key";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
@@ -33,6 +33,7 @@ Commands:
   config show            Print the merged configuration and where it came from
   config path            Print the config and data file locations
   config init            Write a config file with every setting and its default
+  config set <path> <v>  Set one setting; writes your personal layer, not the team's
   doctor                 Report what this environment can actually do; exits 2 if not
   key set <provider>     Store a provider's API key (asks for it, never echoes)
   key list               Show where each provider's key comes from, not the key
@@ -61,6 +62,8 @@ Options:
       --verbose         Show steps and token counts
       --source <kind>   With "sessions": show only "run" or "chat" sessions
       --raw             With "sessions show": print the stored records
+      --user            With "config set": write ~/.wraith/config.json
+      --unset           With "config set": remove the setting instead
   -v, --version         Print the version and exit
   -h, --help            Print this help and exit
 
@@ -133,6 +136,10 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
           return answer(configPath());
         case "init":
           return answer(await configInit(cwd, flag("force")));
+        case "set":
+          return answer(
+            await configSet(argument, extra, { cwd, user: flag("user"), unset: flag("unset") }),
+          );
         default:
           return unknown(`subcommand: config ${subcommand}`);
       }
@@ -225,6 +232,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         source: { type: "string" },
         raw: { type: "boolean" },
         force: { type: "boolean" },
+        user: { type: "boolean" },
+        unset: { type: "boolean" },
       },
       allowPositionals: true,
       strict: true,
