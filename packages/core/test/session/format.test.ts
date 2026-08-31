@@ -329,14 +329,20 @@ describe("approval records", () => {
 
 describe("migrate", () => {
   test("runs every step between the version it finds and this one", () => {
-    const records = log();
-    const migrated = migrate(records, 0, {
-      0: (input) => [...input, { seq: 97, ts: 1, type: "meta", meta: { first: true } }],
-      1: (input) => [...input, { seq: 98, ts: 1, type: "meta", meta: { second: true } }],
-      2: (input) => [...input, { seq: 99, ts: 1, type: "meta", meta: { third: true } }],
-    });
+    // Built from the constant rather than listed, so a format bump does not
+    // fail this test for a reason that has nothing to do with what it checks.
+    const table: Record<number, (input: SessionRecord[]) => SessionRecord[]> = {};
+    const expected: Record<string, boolean> = {};
+    for (let version = 0; version < SESSION_FORMAT_VERSION; version += 1) {
+      const key = `step${String(version)}`;
+      expected[key] = true;
+      table[version] = (input) => [
+        ...input,
+        { seq: 90 + version, ts: 1, type: "meta", meta: { [key]: true } },
+      ];
+    }
 
-    expect(project(migrated).meta).toEqual({ first: true, second: true, third: true });
+    expect(project(migrate(log(), 0, table)).meta).toEqual(expected);
   });
 
   /**
@@ -430,6 +436,58 @@ describe("advanceStats", () => {
       },
     ]);
     expect(stats.title).toBe("from a part");
+  });
+
+  /**
+   * The precedence rule from §5.7, checked as behaviour rather than trusted to
+   * whoever appends the record. A front end that forgot it would otherwise let
+   * an auto-title quietly undo a rename, and nothing would look broken.
+   */
+  describe("title precedence", () => {
+    const derived = { type: "message", message: userMessage("fix this") } as const;
+
+    test("a model may replace the line taken from the first message", () => {
+      const stats = advanceStats(emptyStats, [
+        derived,
+        { type: "title", title: "Add a --dry-run flag to the build script", source: "model" },
+      ]);
+      expect(stats.title).toBe("Add a --dry-run flag to the build script");
+      expect(stats.titleSource).toBe("model");
+    });
+
+    test("a person outranks the model", () => {
+      const stats = advanceStats(emptyStats, [
+        derived,
+        { type: "title", title: "by the model", source: "model" },
+        { type: "title", title: "by hand", source: "user" },
+      ]);
+      expect(stats.title).toBe("by hand");
+    });
+
+    test("and the model never takes it back", () => {
+      const stats = advanceStats(emptyStats, [
+        { type: "title", title: "by hand", source: "user" },
+        { type: "title", title: "by the model", source: "model" },
+      ]);
+      expect(stats.title).toBe("by hand");
+      expect(stats.titleSource).toBe("user");
+    });
+
+    test("but a second rename does", () => {
+      const stats = advanceStats(emptyStats, [
+        { type: "title", title: "first name", source: "user" },
+        { type: "title", title: "better name", source: "user" },
+      ]);
+      expect(stats.title).toBe("better name");
+    });
+
+    test("a derived title never overwrites one already set", () => {
+      const stats = advanceStats(emptyStats, [
+        { type: "title", title: "by hand", source: "user" },
+        derived,
+      ]);
+      expect(stats.title).toBe("by hand");
+    });
   });
 
   test("follows the model across a session that changed it", () => {

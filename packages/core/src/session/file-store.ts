@@ -13,6 +13,7 @@ import {
   parseRecord,
   planAppend,
   project,
+  statsFromCheckpoint,
   statsOf,
   summaryFrom,
 } from "./format";
@@ -190,7 +191,7 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
       stats:
         tail.lastCheckpoint === null
           ? statsOf((await readRecords(id)) ?? [])
-          : { messages: tail.lastCheckpoint.messages, usage: tail.lastCheckpoint.usage },
+          : statsFromCheckpoint(tail.lastCheckpoint),
       // After the repair above, the complete prefix is the whole file.
       bytes: tail.completeBytes,
     };
@@ -346,15 +347,12 @@ async function summarizeFile(path: string): Promise<SessionSummary | null> {
 
   const header = headerOf([parseRecord(JSON.parse(firstLine), "in the log header")]);
   const tail = await scanTail(path);
-  const checkpoint = tail?.lastCheckpoint;
 
   // The checkpoint is a `LogStats` written down, so the summary is built from
   // it by the same function the memory store uses (§5.7).
-  return summaryFrom(header, tail?.lastRecord?.ts ?? header.ts, {
-    messages: checkpoint?.messages ?? 0,
-    usage: checkpoint?.usage ?? {},
-    ...(checkpoint?.title === undefined ? {} : { title: checkpoint.title }),
-    ...(checkpoint?.model === undefined ? {} : { model: checkpoint.model }),
-    ...(checkpoint?.provider === undefined ? {} : { provider: checkpoint.provider }),
-  });
+  return summaryFrom(
+    header,
+    tail?.lastRecord?.ts ?? header.ts,
+    statsFromCheckpoint(tail?.lastCheckpoint),
+  );
 }

@@ -1,0 +1,351 @@
+import {
+  AgentError,
+  agentForModel,
+  builtinToolSource,
+  chainApproval,
+  createClassifierApproval,
+  createCompactor,
+  createPermissionPolicy,
+  createProviderRegistry,
+  createTitler,
+  createToolRegistry,
+  loadConfig,
+  resolveAuxiliaryModel,
+  resolvePrices,
+  type Agent,
+  type AppPaths,
+  type ApprovalHandler,
+  type Config,
+  type ModelCapabilities,
+  type ModelMessage,
+  type ModelPrices,
+  type ProviderRegistry,
+  type ResolvedModel,
+  type Session,
+  type SessionRecordInput,
+  type SessionStore,
+  type ToolRegistry,
+} from "@wraith-ai/core";
+import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
+import { surprisingKeySources } from "./key-notice";
+import { loadSystemPrompt, trustBoundary } from "./prompt";
+import { openSessionStore } from "./store";
+import { builtinToolOptions } from "./tool-options";
+
+/**
+ * Putting an agent together, in two halves.
+ *
+ * `wraith run` needs this once and could have kept it inline — it did, for two
+ * milestones. The TUI cannot: `/model` changes the model in the middle of a
+ * live session, and the model, the classifier and the compactor are bound to
+ * `session.id` through `cacheKey` (§5.12), so switching means assembling them
+ * *again* while the process runs. A function that does it once on the way to a
+ * renderer has no second call to give.
+ *
+ * The split is along what changes. A **workspace** is what the disk and the
+ * network handed us — config, catalog, provider registry, session store — and
+ * it is read once. A **build** is what one turn's settings make of that: the
+ * permission policy, the tools, the auxiliary models, the agent. Switching the
+ * model, or the permission mode, is a second build against the same workspace.
+ *
+ * The two also differ in who may call them. `openWorkspace` touches the disk
+ * and the network, so it stays here in `apps/cli`; the TUI is handed the
+ * builder and can only ask for another agent (§8.3).
+ */
+
+export interface Workspace {
+  /** Workspace root the tools act in. */
+  cwd: string;
+  config: Config;
+  paths: AppPaths;
+  capabilities: ModelCapabilities;
+  /** Present when there is a catalog that can be refreshed in the background. */
+  catalog: CapabilitiesForRun["catalog"];
+  registry: ProviderRegistry;
+  store: SessionStore;
+  /**
+   * Anything surprising about where the API key came from (§5.14). Returned as
+   * lines rather than written here: this module has no terminal, and the TUI
+   * puts them somewhere quite different from the CLI.
+   */
+  notices: string[];
+}
+
+export async function openWorkspace(options: { cwd: string }): Promise<Workspace> {
+  const loaded = loadConfig({ cwd: options.cwd });
+  const { config, paths } = loaded;
+  const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
+
+  return {
+    cwd: options.cwd,
+    config,
+    paths,
+    capabilities,
+    catalog,
+    registry: createProviderRegistry(config, (variable) => process.env[variable], { capabilities }),
+    store: openSessionStore(config, paths),
+    notices: surprisingKeySources(loaded),
+  };
+}
+
+export interface BuildOptions {
+  /**
+   * The session this agent answers in. It has to exist before the model is
+   * resolved: `cacheKey` is the provider's routing hint, and without it every
+   * invocation of a continued conversation lands somewhere that has never seen
+   * its prefix (§5.12).
+   */
+  session: Session;
+  /** Profile name or `provider:model`; absent means the configured default. */
+  model?: string;
+  maxSteps?: number;
+  /** Approve everything without asking anyone. */
+  yolo: boolean;
+  /** Put the classifier in front of the human for this build (§5.13). */
+  auto: boolean;
+  /**
+   * The last link of the approval chain. The CLI passes a terminal prompt, the
+   * TUI a card, a server an unresolved promise — the chain is composed here so
+   * that ordering rule lives in one place (§5.13).
+   */
+  human?: ApprovalHandler;
+}
+
+export interface Build {
+  agent: Agent;
+  resolved: ResolvedModel;
+  /** What the catalog says the model's window is, when it says anything. */
+  contextLimit?: number;
+  tools: ToolRegistry;
+  /**
+   * Releases what the build holds. A second build against the same workspace
+   * has to close the first, or every `/model` leaks a tool registry.
+   */
+  close(): Promise<void>;
+}
+
+export async function buildAgent(workspace: Workspace, options: BuildOptions): Promise<Build> {
+  const { config, paths, cwd } = workspace;
+
+  const permissions = options.yolo ? { mode: "yolo" as const, rules: [] } : config.permissions;
+  const policy = createPermissionPolicy(permissions, { cwd });
+
+  const resolved = await workspace.registry.resolve(options.model, {
+    cacheKey: options.session.id,
+  });
+
+  // `--yolo` asks nothing, so there is nothing for a classifier to shorten; the
+  // flag turns it on for this build even when config leaves it off, because
+  // that is a decision somebody just made.
+  const classifierConfig = config.permissions.classifier;
+  const classifierModel =
+    !options.yolo && (options.auto || classifierConfig.enabled)
+      ? await resolveAuxiliaryModel(workspace.registry, {
+          ref: classifierConfig.model,
+          inheritFrom: resolved.ref,
+          // Its own prefix, so the judge's prompt and the run's do not evict
+          // one another from the provider's cache (§5.12).
+          cacheKey: `classifier:${options.session.id}`,
+        })
+      : undefined;
+
+  const classifierPricing =
+    classifierModel === undefined ? undefined : pricesFor(config, classifierModel);
+
+  const classifier =
+    classifierModel === undefined
+      ? undefined
+      : createClassifierApproval({
+          model: classifierModel.model,
+          // Its own prices, not the run's: a cheap judge billed at the
+          // conversation's rate is invisible to every test (§5.16, decision 3).
+          ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
+          decides: classifierConfig.decides,
+          onUnsure: classifierConfig.onUnsure,
+          escalateAfter: classifierConfig.escalateAfter,
+          // Empty means "use the default", and the default is composed here
+          // rather than in the core, which may not read the disk (§4).
+          environment:
+            classifierConfig.environment.trim() === ""
+              ? await trustBoundary(paths, cwd)
+              : classifierConfig.environment,
+          blockRules: classifierConfig.blockRules,
+          allowExceptions: classifierConfig.allowExceptions,
+        });
+
+  // Cheapest first, human last. An answer ends the chain; only silence — a
+  // classifier that could not decide — travels to the next link (§5.13).
+  const approval: ApprovalHandler | undefined = chainApproval(classifier, options.human);
+
+  const tools = await createToolRegistry({
+    sources: [builtinToolSource(await builtinToolOptions(config, paths))],
+    cwd,
+    policy,
+    ...(approval === undefined ? {} : { approval }),
+    ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
+    deny: config.tools.deny,
+    timeoutMs: config.limits.toolTimeoutMs,
+  });
+
+  const contextLimit = workspace.capabilities.lookup(
+    resolved.providerName,
+    resolved.modelId,
+  )?.contextLimit;
+
+  const compactionModel =
+    config.compaction.enabled && contextLimit !== undefined
+      ? await resolveAuxiliaryModel(workspace.registry, {
+          ref: config.compaction.model,
+          inheritFrom: resolved.ref,
+          cacheKey: options.session.id,
+        })
+      : undefined;
+
+  const compactionPricing =
+    compactionModel === undefined ? undefined : pricesFor(config, compactionModel);
+
+  const compactor =
+    compactionModel === undefined || contextLimit === undefined
+      ? undefined
+      : createCompactor({
+          // Reads `compaction.model`, which until M5.5 was a knob that
+          // validated, displayed in `config show`, and changed nothing.
+          model: compactionModel.model,
+          ...(compactionPricing === undefined ? {} : { pricing: compactionPricing }),
+          contextLimit,
+          policy: {
+            keepLastTurns: config.compaction.keepLastTurns,
+            bufferTokens: config.compaction.bufferTokens,
+          },
+        });
+
+  const pricing = pricesFor(config, resolved);
+  const agent = agentForModel(resolved, {
+    system: await loadSystemPrompt(paths, cwd, resolved.modelId),
+    tools,
+    maxSteps: options.maxSteps ?? config.limits.maxSteps,
+    // Prices and window travel with the agent so the bill and the context meter
+    // reach a front end that has no catalog of its own (§5.16).
+    ...(pricing === undefined ? {} : { pricing }),
+    ...(contextLimit === undefined ? {} : { contextLimit }),
+    // No window size means no compactor, deliberately: one that cannot know
+    // when to fire is a feature that looks present and does nothing (§5.11).
+    ...(compactor === undefined ? {} : { compactor }),
+  });
+
+  return {
+    agent,
+    resolved,
+    ...(contextLimit === undefined ? {} : { contextLimit }),
+    tools,
+    close: () => tools.close(),
+  };
+}
+
+/**
+ * What a model costs: the profile's own price, else the catalog's.
+ *
+ * Each model in a build gets its own — the run's, the compactor's, the
+ * classifier's — because they can be three different models, and pricing all
+ * three at the conversation's rate is a mistake no assertion about "cost
+ * greater than zero" can see (§5.16, decision 3).
+ */
+function pricesFor(config: Config, model: ResolvedModel): ModelPrices | undefined {
+  return resolvePrices(model.info, config.models[model.ref]?.pricing);
+}
+
+/**
+ * A name for the session, written by a model, as records ready to append.
+ *
+ * Returns nothing at all when it is switched off, when there is no model to
+ * ask, or when the model said nothing usable — and "nothing" is the right
+ * answer in all three cases, because the derived title is already there and
+ * this only ever improves on it (§5.7).
+ *
+ * **`wraith chat` calls this and `wraith run` does not**, deliberately. `run`
+ * creates a fresh session on every invocation by default, so titling there
+ * would put an extra model call on every scripted run of a loop that never
+ * opens a picker — the kind of per-invocation tax §5.16.4 is about. The derived
+ * name still applies to those sessions.
+ */
+export async function titleRecords(
+  workspace: Workspace,
+  input: { session: Session; messages: readonly ModelMessage[]; inheritFrom: string },
+): Promise<SessionRecordInput[]> {
+  if (!workspace.config.session.autoTitle) return [];
+
+  let model;
+  try {
+    model = await resolveAuxiliaryModel(workspace.registry, {
+      ref: workspace.config.session.titleModel,
+      inheritFrom: input.inheritFrom,
+      // Its own prefix: a two-hundred-token question must not evict the
+      // conversation's prompt from the provider's cache (§5.12).
+      cacheKey: `title:${input.session.id}`,
+    });
+  } catch {
+    return [];
+  }
+
+  const pricing = pricesFor(workspace.config, model);
+  const titler = createTitler({
+    model: model.model,
+    ...(pricing === undefined ? {} : { pricing }),
+  });
+
+  const suggestion = await titler.suggest(input.messages);
+  if (suggestion === undefined) return [];
+
+  // Usage first, and as its own record: the title is an artefact, the tokens
+  // are money, and only `usage` records move the running totals (§5.16.4).
+  return [
+    { type: "usage", usage: suggestion.usage },
+    { type: "title", title: suggestion.title, source: "model" },
+  ];
+}
+
+/** Which front end started a session, for `--continue` to filter by (§8.2.2). */
+export type SessionSource = "run" | "chat";
+
+export interface OpenedSession {
+  session: Session;
+  /** True when a new session was created rather than an existing one resumed. */
+  startedFresh: boolean;
+}
+
+/**
+ * New session by default; continuing is something you ask for.
+ *
+ * `--continue` with nothing to continue creates one and says so instead of
+ * failing: the first run of a scheduled job has no predecessor, and an error
+ * there would be hostile. Silence would be worse than either (§8.2.2).
+ */
+export async function openSession(
+  store: SessionStore,
+  options: { source: SessionSource; sessionId?: string; continueSession: boolean },
+): Promise<OpenedSession> {
+  if (options.sessionId !== undefined) {
+    const found = await store.get(options.sessionId);
+    if (found === null) {
+      throw new AgentError(
+        "session/not-found",
+        `No session with id "${options.sessionId}" in this project.`,
+        { details: { id: options.sessionId } },
+      );
+    }
+    return { session: found, startedFresh: false };
+  }
+
+  if (options.continueSession) {
+    // Newest first, and only this front end's own sessions: a scheduled run
+    // that latched onto somebody's interactive conversation would inherit its
+    // history and write turns nobody typed (§8.2.2).
+    const previous = (await store.list()).find((summary) => summary.source === options.source);
+    if (previous !== undefined) {
+      const found = await store.get(previous.id);
+      if (found !== null) return { session: found, startedFresh: false };
+    }
+  }
+
+  return { session: await store.create({ meta: { source: options.source } }), startedFresh: true };
+}

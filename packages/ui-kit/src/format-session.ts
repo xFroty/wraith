@@ -88,6 +88,8 @@ export function formatRecord(record: SessionRecord, theme: Theme = plainTheme): 
       return `${head}approval  ${formatApproval(record, theme)}`;
     case "meta":
       return `${head}meta      ${JSON.stringify(record.meta)}`;
+    case "title":
+      return `${head}title     ${JSON.stringify(record.title)} ${theme.dim(`by ${record.source}`)}`;
     case "checkpoint":
       return `${head}checkpoint messages=${String(record.messages)}${
         record.title === undefined ? "" : ` title=${JSON.stringify(record.title)}`

@@ -24,7 +24,23 @@ import { type Session, type SessionSummary, sourceOf } from "./session";
  * of history, and it marks the last point known to be complete.
  */
 
-export const SESSION_FORMAT_VERSION = 3;
+export const SESSION_FORMAT_VERSION = 4;
+
+/**
+ * Where a session's name came from, weakest first.
+ *
+ * The order is the rule: a model may replace the line taken from the first
+ * message, and nothing may replace a name a person chose. Ranking them here
+ * rather than in whoever appends the record makes "the human wins forever"
+ * executable instead of merely written down — a second front end cannot get it
+ * wrong by forgetting to check (§5.7).
+ */
+export const TITLE_SOURCES = ["message", "model", "user"] as const;
+export type TitleSource = (typeof TITLE_SOURCES)[number];
+
+function titleRank(source: TitleSource): number {
+  return TITLE_SOURCES.indexOf(source);
+}
 
 /** Major of `ai` that wrote the file. Bumped together with the dependency. */
 export const SDK_MAJOR = 7;
@@ -83,6 +99,20 @@ export type SessionRecord = RecordBase &
       }
     | { type: "meta"; meta: Record<string, unknown> }
     /**
+     * A name for the session, from a model or from a person (format 4).
+     *
+     * Until now the name was derived — the first line of the first user turn —
+     * and derived names are often useless: "fix this", "and now the same for
+     * Windows", a pasted stack trace. A picker showing those is barely better
+     * than one showing identifiers, which is what the fields in `checkpoint`
+     * were added to avoid.
+     *
+     * A record rather than a store method, because the log is the truth here as
+     * everywhere else: it makes `/rename` the same mechanism as auto-titling
+     * instead of a second one, and it keeps `SessionStore` at six methods.
+     */
+    | { type: "title"; title: string; source: TitleSource }
+    /**
      * The closing record of every append, and the only one `list()` reads.
      *
      * Format 3 adds three fields that were already in the log and unreachable
@@ -95,6 +125,12 @@ export type SessionRecord = RecordBase &
         messages: number;
         usage: Usage;
         title?: string;
+        /**
+         * Format 4. Carried so a process that resumes an existing session knows
+         * whether it is allowed to re-title it without replaying the whole log
+         * to find out.
+         */
+        titleSource?: TitleSource;
         model?: string;
         provider?: string;
       }
@@ -115,6 +151,7 @@ const RECORD_TYPES: readonly SessionRecordType[] = [
   "compaction",
   "approval",
   "meta",
+  "title",
   "checkpoint",
 ];
 
@@ -261,6 +298,14 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
     }
     case "meta":
       return { seq, ts, type: "meta", meta: readMeta(source.meta) };
+    case "title":
+      return {
+        seq,
+        ts,
+        type: "title",
+        title: requireString(source, "title", where),
+        source: requireOneOf(source, "source", TITLE_SOURCES, where),
+      };
     case "checkpoint": {
       const record: Extract<SessionRecord, { type: "checkpoint" }> = {
         seq,
@@ -273,6 +318,10 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
       // optional rather than defaulted to an empty string: "not recorded" and
       // "recorded as nothing" are different answers in a listing.
       if (typeof source.title === "string") record.title = source.title;
+      const titleSource = source.titleSource;
+      if (typeof titleSource === "string" && (TITLE_SOURCES as readonly string[]).includes(titleSource)) {
+        record.titleSource = titleSource as TitleSource;
+      }
       if (typeof source.model === "string") record.model = source.model;
       if (typeof source.provider === "string") record.provider = source.provider;
       return record;
@@ -338,6 +387,13 @@ export const migrations: Record<number, Migration> = {
    * A listing of older sessions shows the fields as absent, which they are.
    */
   2: (records) => records,
+  /**
+   * 3 → 4 added the `title` record and one more optional checkpoint field.
+   * Identity for the third time, and for the third time the bump is not
+   * pointless: an older build meets "update wraith" rather than reading a
+   * `title` record as a corrupt one.
+   */
+  3: (records) => records,
 };
 
 export function migrate(
@@ -487,8 +543,9 @@ export function applyRecords(
 export interface LogStats {
   messages: number;
   usage: Usage;
-  /** First user turn, one line. Set once and never revised (§5.16, decision 5). */
+  /** The session's name. Which of the three sources set it decides who may replace it. */
   title?: string;
+  titleSource?: TitleSource;
   model?: string;
   provider?: string;
 }
@@ -501,8 +558,9 @@ const TITLE_LIMIT = 80;
  * A session's name, taken from the first thing the user asked for.
  *
  * Written by the fold rather than by a store, because a store's job is to save
- * state, not to invent it — and because a model writing titles would be a
- * hidden call on somebody's bill, which is trap 3 in §5.16.4.
+ * state, not to invent it. It is the floor, not the answer: a model writes a
+ * better one from M7, and this is what a session is called until it does — and
+ * what it stays called when there is no model to ask (§5.7).
  */
 function titleFrom(message: ModelMessage): string | undefined {
   if (message.role !== "user") return undefined;
@@ -535,16 +593,33 @@ export function advanceStats(
   let messages = stats.messages;
   let usage = stats.usage;
   let title = stats.title;
+  let titleSource = stats.titleSource;
   let model = stats.model;
   let provider = stats.provider;
 
   for (const record of records) {
     switch (record.type) {
-      case "message":
+      case "message": {
         messages += 1;
         // The first user turn only: a summary re-entering as a user message
-        // after compaction must not rename a session halfway through.
-        if (title === undefined) title = titleFrom(record.message);
+        // after compaction must not rename a session halfway through, and
+        // neither must the first prompt of a resumed one.
+        if (title === undefined) {
+          const derived = titleFrom(record.message);
+          if (derived !== undefined) {
+            title = derived;
+            titleSource = "message";
+          }
+        }
+        break;
+      }
+      case "title":
+        // Equal rank replaces, so a second `/rename` works; lower rank does
+        // not, so a model cannot undo one.
+        if (titleSource === undefined || titleRank(record.source) >= titleRank(titleSource)) {
+          title = record.title;
+          titleSource = record.source;
+        }
         break;
       case "compaction":
         messages = record.keptMessages + 1;
@@ -567,6 +642,7 @@ export function advanceStats(
     messages,
     usage,
     ...(title === undefined ? {} : { title }),
+    ...(titleSource === undefined ? {} : { titleSource }),
     ...(model === undefined ? {} : { model }),
     ...(provider === undefined ? {} : { provider }),
   };
@@ -574,6 +650,36 @@ export function advanceStats(
 
 export function statsOf(records: readonly SessionRecord[]): LogStats {
   return advanceStats(emptyStats, records);
+}
+
+/**
+ * The checkpoint read back as what it is: a `LogStats` written down.
+ *
+ * Two callers needed this and each built it by hand — the file store when it
+ * resumes a cursor, and the same store when it answers `list()` — which is one
+ * question with two answers, the shape `summaryFrom` was introduced to end
+ * (§5.7). The hand-built version in the resume path also dropped everything but
+ * `messages` and `usage`, so a session appended to after a restart lost its
+ * title, its model and its provider, and then re-derived the title from
+ * whatever the user typed *next*. "Set once and never revised" held inside one
+ * process and quietly did not across two.
+ */
+export function statsFromCheckpoint(
+  checkpoint: Extract<SessionRecord, { type: "checkpoint" }> | null | undefined,
+): LogStats {
+  if (checkpoint === null || checkpoint === undefined) return emptyStats;
+  return {
+    messages: checkpoint.messages,
+    usage: checkpoint.usage,
+    ...(checkpoint.title === undefined ? {} : { title: checkpoint.title }),
+    // A log written in format 3 has a title and no source for it. Treating that
+    // as `message` is the honest reading: it is what every title was back then.
+    ...(checkpoint.title === undefined
+      ? {}
+      : { titleSource: checkpoint.titleSource ?? ("message" as const) }),
+    ...(checkpoint.model === undefined ? {} : { model: checkpoint.model }),
+    ...(checkpoint.provider === undefined ? {} : { provider: checkpoint.provider }),
+  };
 }
 
 export interface AppendPlan {
@@ -603,6 +709,7 @@ export function planAppend(
       // Copied, exactly the way `messages` and `usage` are: the checkpoint
       // duplicates what the log already says so a listing can stop reading.
       ...(advanced.title === undefined ? {} : { title: advanced.title }),
+      ...(advanced.titleSource === undefined ? {} : { titleSource: advanced.titleSource }),
       ...(advanced.model === undefined ? {} : { model: advanced.model }),
       ...(advanced.provider === undefined ? {} : { provider: advanced.provider }),
     },

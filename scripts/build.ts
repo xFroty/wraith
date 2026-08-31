@@ -332,6 +332,18 @@ async function compile(
     `WRAITH_VERSION=${JSON.stringify(options.version)}`,
     "--define",
     `WRAITH_RIPGREP_VERSION=${JSON.stringify(RIPGREP_VERSION)}`,
+    // Ink guards two top-level awaits and its `react-devtools-core` import
+    // behind DEV, and the bundler walks a branch it cannot know is dead.
+    // Folding the constant lets minification delete all three, which is what
+    // keeps a package nobody installed out of the module graph. Without it the
+    // build either fails to resolve it or — with `--external` — produces a
+    // binary that dies on every invocation, `--version` included (measured).
+    "--define",
+    'process.env.DEV="false"',
+    // React ships a development build unless this is folded away, and the
+    // reconciler is the hottest thing in the TUI (§8.3.2).
+    "--define",
+    'process.env.NODE_ENV="production"',
   ];
 
   if (target.windows) {
@@ -379,7 +391,7 @@ async function main(): Promise<number> {
       version: { type: "string" },
       "no-ripgrep": { type: "boolean" },
       "no-snapshot": { type: "boolean" },
-      "no-bytecode": { type: "boolean" },
+      bytecode: { type: "boolean" },
     },
     strict: true,
   });
@@ -416,7 +428,15 @@ async function main(): Promise<number> {
         version,
         outDir,
         single: targets.length === 1 && values.targets === undefined,
-        bytecode: values["no-bytecode"] !== true,
+        // Off by default since M7, and the flag is opt-in rather than opt-out
+        // because it cannot currently succeed: `--bytecode` rejects top-level
+        // await, and `yoga-layout` — which Ink hard-depends on — awaits its
+        // WebAssembly at module scope. That one is not behind a flag the way
+        // Ink's own two are, so no define can fold it away. Measured on Bun
+        // 1.4.0 the loss is ~11 ms of a ~260 ms start, and the binary comes out
+        // 6.4 MB *smaller*, so this is a cheap fallback rather than a wound
+        // (§13, risk 7). Keep the flag: a future yoga or Bun may lift the limit.
+        bytecode: values.bytecode === true,
       });
     }
   } finally {

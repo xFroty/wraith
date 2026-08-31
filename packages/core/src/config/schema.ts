@@ -224,6 +224,15 @@ export const configSchema = z.object({
     .object({
       store: z.enum(["memory", "file"]).default("file"),
       dir: z.string().optional(),
+      /**
+       * Let a model name the session after its first turn (§5.7). Default on,
+       * because the derived name — the first line of the first prompt — is
+       * often "fix this". Off is for whoever pays per call or runs a local
+       * model only; the derived name stays either way.
+       */
+      autoTitle: z.boolean().default(true),
+      /** Profile that writes it, or `INHERIT_MODEL` for the conversation's own. */
+      titleModel: z.string().min(1).default(INHERIT_MODEL),
     })
     .prefault({}),
   compaction: z

@@ -10,7 +10,7 @@
 export type Paint = (text: string) => string;
 
 export interface Theme {
-  /** Secondary information: step numbers, token counts, timings. */
+  /** Secondary information: step numbers, token counts, timings — and, in prose, everything that frames rather than says: quote bars, list bullets, rules, code comments. */
   dim: Paint;
   /** The model's own words. */
   text: Paint;
@@ -21,6 +21,26 @@ export interface Theme {
   success: Paint;
   warning: Paint;
   danger: Paint;
+
+  // Markdown (M7, §8.1). Separate from the verdict colours above on purpose:
+  // tying "added" to "success" means recolouring one silently recolours the
+  // other, and a diff is not a verdict.
+  heading: Paint;
+  bold: Paint;
+  italic: Paint;
+  strike: Paint;
+  /** Inline code, and the body of a code block that nothing highlighted. */
+  code: Paint;
+  link: Paint;
+
+  // Diffs.
+  added: Paint;
+  removed: Paint;
+
+  // Syntax highlighting. Comments use `dim`, which is what they are.
+  keyword: Paint;
+  string: Paint;
+  number: Paint;
 }
 
 const identity: Paint = (text) => text;
@@ -33,6 +53,17 @@ export const plainTheme: Theme = {
   success: identity,
   warning: identity,
   danger: identity,
+  heading: identity,
+  bold: identity,
+  italic: identity,
+  strike: identity,
+  code: identity,
+  link: identity,
+  added: identity,
+  removed: identity,
+  keyword: identity,
+  string: identity,
+  number: identity,
 };
 
 // Built rather than typed: a literal escape byte in source is invisible, and an
@@ -52,6 +83,17 @@ export const ansiTheme: Theme = {
   success: sgr("32"),
   warning: sgr("33"),
   danger: sgr("31"),
+  heading: sgr("1;36"),
+  bold: sgr("1"),
+  italic: sgr("3"),
+  strike: sgr("9"),
+  code: sgr("33"),
+  link: sgr("4;34"),
+  added: sgr("32"),
+  removed: sgr("31"),
+  keyword: sgr("35"),
+  string: sgr("32"),
+  number: sgr("33"),
 };
 
 /**

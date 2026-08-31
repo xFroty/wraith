@@ -161,3 +161,45 @@ describe("a session that was compacted", () => {
     expect(runTwo.result.messages.some((message) => message.role === "tool")).toBe(false);
   });
 });
+
+/**
+ * "Set once and never revised" used to hold inside one process and quietly not
+ * across two: a store resuming an existing log rebuilt its running totals from
+ * the checkpoint and kept only the message count and the usage, so the title,
+ * the model and the provider were gone. The next append then took the title
+ * from whatever the user typed *that* time — a session silently renaming itself
+ * to its own second question, which is the failure the title exists to prevent.
+ *
+ * Nothing threw and no listing looked broken, so only a test that reopens the
+ * store can see it (§5.7).
+ */
+describe("a session appended to after a restart", () => {
+  test("keeps the title, model and provider it already had", async () => {
+    const { openStore, agentWith } = setup();
+
+    const first = openStore();
+    const created = await first.create();
+    const one = agentWith([{ text: "first answer" }], false);
+    const runOne = await collect(
+      run(one.agent, { session: created, prompt: "the original question" }),
+    );
+    await first.append(created.id, runOne.result.records);
+
+    const beforeRestart = (await first.list()).find((row) => row.id === created.id);
+    expect(beforeRestart?.title).toBe("the original question");
+    expect(beforeRestart?.model).toBe("vendor/model");
+
+    const second = openStore();
+    const resumed = (await second.get(created.id)) ?? created;
+    const two = agentWith([{ text: "second answer" }], false);
+    const runTwo = await collect(
+      run(two.agent, { session: resumed, prompt: "a completely different question" }),
+    );
+    await second.append(created.id, runTwo.result.records);
+
+    const afterRestart = (await second.list()).find((row) => row.id === created.id);
+    expect(afterRestart?.title).toBe("the original question");
+    expect(afterRestart?.model).toBe("vendor/model");
+    expect(afterRestart?.provider).toBe("stub");
+  });
+});

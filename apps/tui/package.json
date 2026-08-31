@@ -4,10 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/main.ts"
+    ".": "./src/main.tsx"
   },
   "dependencies": {
     "@wraith-ai/core": "workspace:*",
-    "@wraith-ai/ui-kit": "workspace:*"
+    "@wraith-ai/ui-kit": "workspace:*",
+    "ink": "^7.1.1",
+    "react": "^19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.18",
+    "react-devtools-core": "file:./vendor/react-devtools-core"
   }
 }

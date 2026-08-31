@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { APP_NAME, CORE_VERSION, isAgentError, type AgentErrorCode } from "@wraith-ai/core";
+import { chatCommand } from "./commands/chat";
 import { configInit, configPath, configSet, configShow } from "./commands/config";
 import { doctor } from "./commands/doctor";
 import { keyList, keyRemove, keySet } from "./commands/key";
@@ -30,6 +31,7 @@ Usage:
 
 Commands:
   run "<prompt>"         Run the agent once and stream the result
+  chat                   Open the interactive front end
   config show            Print the merged configuration and where it came from
   config path            Print the config and data file locations
   config init            Write a config file with every setting and its default
@@ -53,6 +55,7 @@ Options:
       --yolo            Allow every tool call without asking
       --auto            Let a model vet tool calls instead of asking about each
       --explain         With "tools call": show the classifier's verdict, run nothing
+      --classic         With "chat": draw in the terminal's own scrollback
       --json            With "run": one AgentEvent per line (NDJSON)
       --model <ref>     Profile name or "provider:model" for this run
       --max-steps <n>   Stop the run after this many steps
@@ -125,6 +128,19 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         ...(maxSteps === undefined ? {} : { maxSteps: Number(maxSteps) }),
       };
       return runCommand(io, options);
+    }
+
+    case "chat": {
+      // Refused here rather than inside the command: the dispatcher already
+      // owns the vocabulary for "the invocation is wrong" (§8.2.4), and a TUI
+      // with nobody at the keyboard is exactly that.
+      if (!io.interactive) {
+        return answer(
+          'No terminal on stdin, so there is nobody to chat with. Use "wraith run" for a pipe.',
+          EXIT.usageError,
+        );
+      }
+      return chatCommand({ cwd, classic: flag("classic") });
     }
 
     case "config":
@@ -222,6 +238,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         yolo: { type: "boolean" },
         auto: { type: "boolean" },
         explain: { type: "boolean" },
+        classic: { type: "boolean" },
         json: { type: "boolean" },
         model: { type: "string" },
         "max-steps": { type: "string" },

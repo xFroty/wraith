@@ -1,5 +1,5 @@
 import type { AgentEvent } from "@wraith-ai/core";
-import { formatEvent, themeFor, type FormatOptions } from "@wraith-ai/ui-kit";
+import { createProseStream, formatEvent, themeFor, type FormatOptions } from "@wraith-ai/ui-kit";
 import { type CliIO, type Writer, writeLine } from "./io";
 import { createSpinner, silentSpinner, type Spinner } from "./spinner";
 
@@ -29,13 +29,15 @@ export function jsonRenderer(out: Writer): Renderer {
 export interface TextRendererOptions extends FormatOptions {
   /** Animate while waiting on the model. Off unless stdout is a terminal. */
   progress?: boolean;
+  /** Wrap prose to this width. Absent means the terminal's, else no wrapping. */
+  width?: number;
 }
 
 export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Renderer {
   const theme = themeFor({ colour: io.colour });
   const spinner: Spinner = options.progress === true ? createSpinner(io.err) : silentSpinner;
-  // Model text streams without line breaks of its own, so the renderer has to
-  // remember whether it is mid-line before printing anything structural.
+  // Reasoning still streams without line breaks of its own, so the renderer has
+  // to remember whether it is mid-line before printing anything structural.
   let openLine = false;
 
   const closeLine = (): void => {
@@ -44,12 +46,45 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
     openLine = false;
   };
 
+  /**
+   * The model's prose goes out a block at a time rather than a token at a time.
+   *
+   * A one-shot command writes to a stream it cannot take back, so the live
+   * typing effect and formatted markdown are exclusive here: showing tokens as
+   * they arrive means showing raw `**` and half-open fences, and a pipe would
+   * carry them too. Blocks it is, with the spinner covering the wait — the TUI
+   * gets both, because a frame it can redraw is exactly what this lacks (§8.1).
+   */
+  const prose = createProseStream({
+    theme,
+    ...(options.width === undefined ? {} : { width: options.width }),
+  });
+  let proseOpen = false;
+
   return {
     handle(event: AgentEvent): void {
       // Anything about to reach the screen erases the animation first, or the
       // frame is left stranded in the middle of the output. Re-armed after the
       // write, not before it, so `--verbose`'s own step line is not overwritten.
       spinner.stop();
+
+      if (event.type === "text-delta") {
+        proseOpen = true;
+        const settled = prose.push(event.text);
+        if (settled.length > 0) {
+          closeLine();
+          for (const line of settled) writeLine(io.out, line);
+        }
+        return;
+      }
+
+      // Whatever comes next is structure, so the paragraph in hand is finished
+      // whether or not a blank line ever arrived to say so.
+      if (proseOpen) {
+        closeLine();
+        for (const line of prose.flush()) writeLine(io.out, line);
+        proseOpen = false;
+      }
 
       const rendered = formatEvent(event, theme, options);
 
@@ -70,6 +105,9 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
     finish(): void {
       spinner.stop();
       closeLine();
+      if (!proseOpen) return;
+      for (const line of prose.flush()) writeLine(io.out, line);
+      proseOpen = false;
     },
   };
 }

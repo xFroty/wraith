@@ -29,4 +29,17 @@ export {
   type SessionRow,
 } from "./format-session";
 
+export {
+  createProseStream,
+  markdownStream,
+  renderMarkdown,
+  type MarkdownOptions,
+  type MarkdownStream,
+  type ProseStream,
+} from "./markdown";
+
+export { highlight, noHighlight, type HighlightFn } from "./highlight";
+
+export { diffStat, formatDiff, type DiffOptions, type DiffStat } from "./diff";
+
 export { ansiTheme, plainTheme, themeFor, type Paint, type Theme } from "./theme";

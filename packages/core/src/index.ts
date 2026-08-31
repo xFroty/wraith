@@ -186,6 +186,15 @@ export {
 } from "./agent/compact";
 
 export {
+  TITLE_TEMPLATE,
+  cleanTitle,
+  createTitler,
+  type TitleSuggestion,
+  type Titler,
+  type TitlerOptions,
+} from "./agent/title";
+
+export {
   CACHE_READ_MULTIPLIER,
   CACHE_WRITE_MULTIPLIER,
   billableInputTokens,
@@ -328,6 +337,7 @@ export type { SessionStore } from "./session/store";
 
 export {
   SESSION_FORMAT_VERSION,
+  TITLE_SOURCES,
   advanceStats,
   applyRecords,
   decodeLog,
@@ -335,6 +345,7 @@ export {
   migrate,
   migrations,
   project,
+  statsFromCheckpoint,
   statsOf,
   summaryFrom,
   summaryMessage,
@@ -343,6 +354,7 @@ export {
   type SessionRecord,
   type SessionRecordInput,
   type SessionRecordType,
+  type TitleSource,
 } from "./session/format";
 
 export {
