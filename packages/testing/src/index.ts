@@ -18,6 +18,13 @@ export {
 
 export { collect, eventsOfType, type Collected } from "./collect";
 
+export {
+  fakeTerminal,
+  plainText,
+  type FakeTerminal,
+  type FakeTerminalOptions,
+} from "./fake-tty";
+
 export { fixedClock, sequentialIds } from "./determinism";
 
 export { stubToolRunner, type StubToolOptions, type StubToolRunner } from "./stub-tools";

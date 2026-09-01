@@ -1,0 +1,70 @@
+import type { Theme } from "@wraith-ai/ui-kit";
+
+/**
+ * The slash commands, as a table.
+ *
+ * Two naming rules from §8.3.4, both free and both easy to lose: a slash
+ * command carries the name of the CLI command doing the same thing and calls
+ * the same code, and a command that is a switch turns itself off with the same
+ * word. The one deliberate exception is `models` versus `model` — the CLI
+ * command lists, the slash command chooses.
+ *
+ * A table rather than a switch with the help text written twice: the second
+ * copy is the one that goes stale.
+ */
+
+export interface CommandSpec {
+  name: string;
+  /** Argument syntax, for the help listing. */
+  args?: string;
+  summary: string;
+}
+
+export const COMMANDS: readonly CommandSpec[] = [
+  { name: "help", summary: "list these commands" },
+  { name: "new", summary: "start a fresh session, keeping this one on disk" },
+  { name: "model", args: "[ref]", summary: "switch model for this session, or list the profiles" },
+  { name: "compact", summary: "summarize the history now, if it is long enough to need it" },
+  { name: "context", summary: "how full the context window is" },
+  { name: "quit", summary: "leave" },
+];
+
+export interface ParsedCommand {
+  name: string;
+  /** Everything after the name, trimmed. Empty when there was nothing. */
+  rest: string;
+}
+
+/** A line is a command only when it opens with a slash; everything else is a prompt. */
+export function parseCommand(line: string): ParsedCommand | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("/")) return null;
+
+  const space = trimmed.search(/\s/);
+  return space === -1
+    ? { name: trimmed.slice(1), rest: "" }
+    : { name: trimmed.slice(1, space), rest: trimmed.slice(space + 1).trim() };
+}
+
+export function helpLines(theme: Theme): string[] {
+  const width = Math.max(...COMMANDS.map((command) => label(command).length));
+
+  return [
+    theme.label("commands"),
+    ...COMMANDS.map(
+      (command) => `  ${label(command).padEnd(width)}  ${theme.dim(command.summary)}`,
+    ),
+    "",
+    theme.label("keys"),
+    `  ${"Enter".padEnd(width)}  ${theme.dim("send; Ctrl+J adds a line instead")}`,
+    `  ${"Esc".padEnd(width)}  ${theme.dim("cancel the turn in progress")}`,
+    `  ${"Shift+Tab".padEnd(width)}  ${theme.dim("ask → auto → yolo")}`,
+    `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts")}`,
+    `  ${"Ctrl+C".padEnd(width)}  ${theme.dim("clear the line; twice within two seconds leaves")}`,
+    "",
+  ];
+}
+
+function label(command: CommandSpec): string {
+  return command.args === undefined ? `/${command.name}` : `/${command.name} ${command.args}`;
+}

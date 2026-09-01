@@ -59,7 +59,7 @@ Options:
       --json            With "run": one AgentEvent per line (NDJSON)
       --model <ref>     Profile name or "provider:model" for this run
       --max-steps <n>   Stop the run after this many steps
-  -c, --continue        Continue this project's most recent run
+  -c, --continue        Continue this project's most recent run or chat
       --session <id>    Continue a specific session; it has to exist
       --reasoning       Show the model's reasoning, when it emits any
       --verbose         Show steps and token counts
@@ -140,7 +140,14 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
           EXIT.usageError,
         );
       }
-      return chatCommand({ cwd, classic: flag("classic") });
+      return chatCommand(io, {
+        cwd,
+        classic: flag("classic"),
+        yolo: flag("yolo"),
+        auto: flag("auto"),
+        continueSession: flag("continue"),
+        ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
+      });
     }
 
     case "config":

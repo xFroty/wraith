@@ -1,0 +1,613 @@
+import {
+  applyCompaction,
+  isAgentError,
+  run,
+  userMessage,
+  type ApprovalHandler,
+  type ApprovalResolution,
+  type ModelMessage,
+  type Session,
+} from "@wraith-ai/core";
+import {
+  createProseStream,
+  formatCost,
+  formatEvent,
+  formatMessage,
+  type Theme,
+} from "@wraith-ai/ui-kit";
+import { helpLines, parseCommand } from "./commands";
+import type { TuiBuild, TuiDeps } from "./deps";
+import { contextMeter, contextPercent } from "./meter";
+import { createTuiStore, nextApprovalMode, type TuiStore } from "./state";
+
+/**
+ * The conversation, as one object that owns everything React must not.
+ *
+ * `run()` is one prompt in and one `RunResult` out; a chat is many of those on
+ * one session in one process, and the five rules that keeps honest are in
+ * §8.3.1. They are all here, in one turn loop, because a second front end
+ * getting one of them wrong is silent: the history looks right, the bill looks
+ * right, and the session behaves differently after a restart.
+ */
+
+export interface ControllerOptions {
+  theme: Theme;
+  /** Column width prose is wrapped to, decided once by whoever renders. */
+  width: number;
+}
+
+export interface Controller {
+  store: TuiStore;
+  /** A line from the composer: a prompt, or a command when it opens with `/`. */
+  submit(line: string): void;
+  /** `Esc`: answers an open card, else aborts the turn (§8.3.1, rule 4). */
+  cancel(): void;
+  answerApproval(resolution: ApprovalResolution): void;
+  /** Answers the open card and stops asking for the rest of this turn. */
+  approveRest(): void;
+  cycleApprovalMode(): void;
+  requestExit(code: number): void;
+  close(): Promise<void>;
+}
+
+export async function createController(
+  deps: TuiDeps,
+  options: ControllerOptions,
+): Promise<Controller> {
+  const { theme, width } = options;
+
+  const store = createTuiStore({
+    session: deps.session,
+    transcript: [],
+    pending: [],
+    queue: [],
+    status: "idle",
+    permission: deps.permission,
+    model: { ref: "", id: "", provider: "" },
+    draft: "",
+    cursor: 0,
+    history: [],
+  });
+
+  let build: TuiBuild | undefined;
+  let abort: AbortController | undefined;
+  /** What `/model` chose, replayed into every later build (`Shift+Tab` too). */
+  let modelOverride: string | undefined;
+  /**
+   * "Yes to everything from here on" — for this turn only, and reset when the
+   * next one starts. A blanket approval that outlived the request it was given
+   * for would be `--yolo` arrived at by accident.
+   */
+  let approveEverything = false;
+
+  /**
+   * The person at the keyboard, as an `ApprovalHandler`.
+   *
+   * The same seam `terminalApproval` uses in the CLI, with a card instead of a
+   * question on stderr: the handler parks a promise in the state and the
+   * component resolves it. Nothing about the chain is decided here — the CLI
+   * composes the classifier in front of this one (§5.13).
+   */
+  const human: ApprovalHandler = (request) => {
+    if (approveEverything) {
+      return Promise.resolve<ApprovalResolution>({
+        decision: "approved",
+        reason: "approved for the rest of this turn",
+      });
+    }
+
+    return new Promise<ApprovalResolution>((resolve) => {
+      store.update({
+        approval: {
+          request,
+          resolve: (resolution) => {
+            store.update({ approval: undefined });
+            resolve(resolution);
+          },
+        },
+      });
+    });
+  };
+
+  /**
+   * A new agent against the same workspace, then the old one closed.
+   *
+   * That order is the point: a `/model` naming something the registry cannot
+   * resolve throws, and closing first would leave the application with no agent
+   * and a live conversation.
+   */
+  const rebuild = async (overrides: { session?: Session } = {}): Promise<void> => {
+    const mode = store.get().permission;
+    const next = await deps.buildAgent({
+      session: overrides.session ?? store.get().session,
+      yolo: mode === "yolo",
+      auto: mode === "auto",
+      human,
+      ...(modelOverride === undefined ? {} : { model: modelOverride }),
+    });
+
+    const previous = build;
+    build = next;
+    await previous?.close();
+
+    store.update({
+      model: { ref: next.modelRef, id: next.modelId, provider: next.providerName },
+      contextLimit: next.contextLimit,
+      contextPolicy: next.contextPolicy,
+    });
+  };
+
+  const say = (lines: readonly string[]): void => store.append(lines);
+
+  const problem = (error: unknown): string =>
+    isAgentError(error)
+      ? `${error.code}: ${error.message}`
+      : error instanceof Error
+        ? error.message
+        : String(error);
+
+  const busy = (what: string): boolean => {
+    if (store.get().status !== "running") return false;
+    say([theme.dim(`${what} waits until the turn finishes — press Esc to stop it`)]);
+    return true;
+  };
+
+  /**
+   * Session totals, read back from the store rather than accumulated here.
+   *
+   * `list()` answers from the head and tail of the log, so this costs a small
+   * read per turn and keeps the bar out of the business of adding runs
+   * together (§8.3.1, rule 3). A listing that fails is not worth ending a turn
+   * over — the number goes stale, nothing else.
+   */
+  const refreshTotals = async (id: string): Promise<void> => {
+    try {
+      const summary = (await deps.store.list()).find((entry) => entry.id === id);
+      if (summary === undefined) return;
+      store.update({ costMicros: summary.costMicros, title: summary.title });
+    } catch {
+      /* the totals are decoration; the conversation is not */
+    }
+  };
+
+  const titleSession = async (
+    session: Session,
+    messages: readonly ModelMessage[],
+  ): Promise<void> => {
+    if (deps.titleRecords === undefined || build === undefined) return;
+    try {
+      const records = await deps.titleRecords({
+        session,
+        messages,
+        inheritFrom: build.modelRef,
+      });
+      if (records.length === 0) return;
+      await deps.store.append(session.id, records);
+    } catch {
+      /* a session that ends up named after its first line is not a failure (§5.7) */
+    }
+  };
+
+  const runTurn = async (prompt: string): Promise<void> => {
+    const active = build;
+    if (active === undefined) return;
+
+    const session = store.get().session;
+    // Asked before the turn, because after it there is a user message either
+    // way and a resumed session must not be re-titled from its middle (§5.7).
+    const firstTurn = session.messages.length === 0;
+    approveEverything = false;
+
+    store.update((state) => ({
+      status: "running",
+      hint: undefined,
+      transcript: [...state.transcript, ...formatMessage(userMessage(prompt), { theme }), ""],
+    }));
+
+    const controller = new AbortController();
+    abort = controller;
+
+    /**
+     * The whole difference between this and `wraith run`, and the entire value
+     * of the frame: settled blocks go to the transcript exactly as the CLI
+     * writes them, and the block still being written is redrawn on every delta
+     * instead of waiting for its closing fence (§8.1).
+     */
+    const prose = createProseStream({ theme, width });
+    let proseOpen = false;
+    let inline = "";
+
+    const flushInline = (): void => {
+      if (inline === "") return;
+      say(inline.split("\n"));
+      inline = "";
+    };
+
+    const flushProse = (): void => {
+      if (!proseOpen) return;
+      const rest = prose.flush();
+      proseOpen = false;
+      store.update((state) => ({
+        transcript: [...state.transcript, ...rest],
+        pending: [],
+      }));
+    };
+
+    try {
+      const stream = run(active.agent, { session, prompt }, { signal: controller.signal });
+
+      let step = await stream.next();
+      while (step.done !== true) {
+        const event = step.value;
+
+        if (event.type === "text-delta") {
+          proseOpen = true;
+          const settled = prose.push(event.text);
+          const tail = prose.pending();
+          store.update((state) => ({
+            transcript: settled.length === 0 ? state.transcript : [...state.transcript, ...settled],
+            pending: tail,
+          }));
+          step = await stream.next();
+          continue;
+        }
+
+        // Anything that is not prose is structure, so the paragraph in hand is
+        // finished whether or not a blank line arrived to say so.
+        flushProse();
+
+        // One remembered number, never a sum: the window holds this
+        // conversation, not every request the session ever made (§5.16.1).
+        if (event.type === "step-finish") {
+          store.update({ lastInputTokens: event.stepUsage.inputTokens });
+        }
+
+        // The card asks and shows the answer, so rendering the approval events
+        // as well would say all of it twice — the lesson from M5.
+        const rendered = formatEvent(event, theme, { approvalsPromptedElsewhere: true });
+        if (rendered.inline !== undefined) inline += rendered.inline;
+        if (rendered.lines !== undefined && rendered.lines.length > 0) {
+          flushInline();
+          say(rendered.lines);
+        }
+
+        step = await stream.next();
+      }
+
+      flushInline();
+      flushProse();
+
+      const result = step.value;
+
+      // Rule 1 (§8.3.1): the next turn continues from what the run returned.
+      // Compaction may have rewritten the history mid-run, and re-reading the
+      // log would be a second road to the same place — the illness
+      // `applyCompaction` already cured once in this project (§5.11).
+      const advanced: Session = {
+        ...session,
+        messages: result.messages,
+        updatedAt: Date.now(),
+      };
+      store.update({ session: advanced });
+
+      // The loop produces records and stores nothing itself, so this is the
+      // only place the log grows (§5.7).
+      await deps.store.append(session.id, result.records);
+
+      if (firstTurn) {
+        // Not awaited: a name is worth a model call, never a wait. The totals
+        // are refreshed again when it lands, because that call costs money too.
+        void titleSession(advanced, result.messages).then(() => refreshTotals(session.id));
+      }
+      await refreshTotals(session.id);
+    } catch (error) {
+      flushInline();
+      flushProse();
+      say([theme.danger(problem(error))]);
+    } finally {
+      abort = undefined;
+      // A card left open would hold a promise nobody is going to answer, and
+      // the next turn would deadlock on a question already off the screen.
+      store.get().approval?.resolve({
+        decision: "denied",
+        reason: "the turn ended before this was answered",
+      });
+      store.update({ status: "idle", pending: [] });
+    }
+  };
+
+  /** One turn after another until the queue runs dry (§8.3.1, rule 2). */
+  const drive = async (first: string): Promise<void> => {
+    let next: string | undefined = first;
+    while (next !== undefined) {
+      await runTurn(next);
+      const queue = store.get().queue;
+      next = queue[0];
+      if (next !== undefined) store.update({ queue: queue.slice(1) });
+    }
+  };
+
+  const modelLines = (): string[] => {
+    const model = store.get().model;
+    return [
+      `${theme.label("model")} ${model.provider}:${model.id}${
+        model.ref === model.id ? "" : theme.dim(` (${model.ref})`)
+      }`,
+      ...(deps.modelProfiles.length === 0
+        ? [theme.dim("no profiles configured — pass provider:model to /model")]
+        : [
+            theme.dim("profiles:"),
+            ...deps.modelProfiles.map((profile) => `  ${profile}`),
+          ]),
+    ];
+  };
+
+  const setModel = async (ref: string): Promise<void> => {
+    if (ref === "") {
+      say(modelLines());
+      return;
+    }
+    if (busy("/model")) return;
+
+    const previous = modelOverride;
+    modelOverride = ref;
+    try {
+      await rebuild();
+      const model = store.get().model;
+      say([theme.success(`model → ${model.provider}:${model.id}`)]);
+      // The history and the transcript stay; only the model changed. Writing
+      // this to the config file would turn one experiment into the project's
+      // default, which is somebody else's decision (§8.3.1, rule 5).
+      say([theme.dim("this session only — wraith config set models.default to keep it")]);
+    } catch (error) {
+      modelOverride = previous;
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const startNewSession = async (): Promise<void> => {
+    if (busy("/new")) return;
+
+    try {
+      const session = await deps.newSession();
+      await rebuild({ session });
+      store.update({
+        session,
+        queue: [],
+        costMicros: undefined,
+        title: undefined,
+        lastInputTokens: undefined,
+      });
+      // The transcript is not cleared: in the classic frame it is the
+      // terminal's own scrollback, and lines already printed cannot be taken
+      // back. A rule, not an omission (§8.3.2).
+      say(["", theme.label(`— new session ${session.id} —`), ""]);
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const contextLines = (): string[] => {
+    const state = store.get();
+    const meter = contextMeter(state);
+    if (meter === undefined) {
+      return [
+        theme.dim("no context window known for this model, so there is no meter to draw"),
+      ];
+    }
+    return [
+      `${theme.label("context")} ${String(contextPercent(meter))}% of the compaction threshold`,
+      theme.dim(
+        `  ${String(meter.used)} tokens used, ${String(meter.threshold)} before compaction, ${String(meter.limit)} in the window`,
+      ),
+    ];
+  };
+
+  /**
+   * `/compact` is a button on the mechanism from M4, not a second one.
+   *
+   * It asks the same `maybeCompact` the loop asks before every request, which
+   * means it declines while the history still fits — and says so, rather than
+   * pretending. Forcing a summary below the threshold would need a second
+   * entry point in the core's `Compactor`, and M7 changes the core in exactly
+   * one place (§M7).
+   */
+  const compactNow = async (): Promise<void> => {
+    if (busy("/compact")) return;
+
+    const compactor = build?.agent.compactor;
+    if (compactor === undefined) {
+      say([theme.dim("compaction is off: no context window is known for this model")]);
+      return;
+    }
+
+    const state = store.get();
+    const session = state.session;
+    try {
+      const result = await compactor.maybeCompact({
+        messages: session.messages,
+        ...(state.lastInputTokens === undefined
+          ? {}
+          : { lastInputTokens: state.lastInputTokens }),
+      });
+
+      if (result === null) {
+        const meter = contextMeter(state);
+        say([
+          theme.dim(
+            meter === undefined
+              ? "nothing to compact yet"
+              : `nothing to compact yet — ${String(contextPercent(meter))}% of the threshold is in use`,
+          ),
+        ]);
+        return;
+      }
+
+      // Rebuilt from the decision, never taken from the compactor: the live
+      // history and the one a reload projects have to be the same by
+      // construction. The loop does this too, and both go through the one
+      // function that defines it (§5.11).
+      const messages = applyCompaction(session.messages, result);
+      await deps.store.append(session.id, [
+        {
+          type: "compaction",
+          summary: result.summary,
+          keptMessages: result.keptMessages,
+          droppedMessages: result.droppedMessages,
+          tokensBefore: result.tokensBefore,
+          tokensAfter: result.tokensAfter,
+        },
+        { type: "usage", usage: result.usage },
+      ]);
+
+      store.update({
+        session: { ...session, messages, updatedAt: Date.now() },
+        lastInputTokens: result.tokensAfter,
+      });
+      say([
+        theme.dim(
+          `compacted ${String(result.droppedMessages)} messages, ${String(result.tokensBefore)} → ${String(result.tokensAfter)} tokens`,
+        ),
+      ]);
+      await refreshTotals(session.id);
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const command = async (line: string): Promise<void> => {
+    const parsed = parseCommand(line);
+    if (parsed === null) return;
+
+    switch (parsed.name) {
+      case "help":
+        say(helpLines(theme));
+        return;
+      case "quit":
+      case "exit":
+        store.update({ exitCode: 0 });
+        return;
+      case "context":
+        say(contextLines());
+        return;
+      case "model":
+        await setModel(parsed.rest);
+        return;
+      case "new":
+        await startNewSession();
+        return;
+      case "compact":
+        await compactNow();
+        return;
+      default:
+        say([
+          theme.danger(`unknown command: /${parsed.name}`),
+          theme.dim("type /help for the list"),
+        ]);
+    }
+  };
+
+  await rebuild();
+
+  const opening = [
+    theme.dim(`${deps.version}  ${deps.cwd}`),
+    theme.dim(`session ${deps.session.id}  ·  ${store.get().model.ref}  ·  /help for commands`),
+    ...deps.notices.map((notice) => theme.warning(notice)),
+    "",
+  ];
+  if (deps.session.messages.length > 0) {
+    // A resumed conversation is shown with the same formatter `sessions show`
+    // uses, so the history reads the same wherever it is printed (§8.1).
+    for (const message of deps.session.messages) {
+      opening.push(...formatMessage(message, { theme }), "");
+    }
+  }
+  say(opening);
+  if (store.get().costMicros === undefined) void refreshTotals(deps.session.id);
+
+  return {
+    store,
+
+    submit(line) {
+      const text = line.trim();
+      if (text === "") return;
+
+      store.update((state) => ({
+        history: [...state.history, text],
+        historyIndex: undefined,
+        draft: "",
+        cursor: 0,
+        hint: undefined,
+      }));
+
+      if (text.startsWith("/")) {
+        void command(text);
+        return;
+      }
+
+      // A turn takes minutes and a composer that stops accepting characters is
+      // worse than no queue at all (§8.3.1, rule 2).
+      if (store.get().status === "running") {
+        store.update((state) => ({ queue: [...state.queue, text] }));
+        say([theme.dim(`queued: ${text}`)]);
+        return;
+      }
+
+      void drive(text);
+    },
+
+    cancel() {
+      if (abort === undefined) return;
+      abort.abort();
+      // A card left open would hold the tool call, and the abort would be
+      // waiting on the very question it is trying to walk away from. Refusing
+      // it here is what lets the step end at all — `Esc` cancels the *turn*,
+      // and a single call is refused with `n` (§8.3.1).
+      store.get().approval?.resolve({
+        decision: "denied",
+        reason: "the user cancelled the turn",
+      });
+      say([theme.warning("cancelling — finishing the current step")]);
+    },
+
+    answerApproval(resolution) {
+      store.get().approval?.resolve(resolution);
+    },
+
+    approveRest() {
+      approveEverything = true;
+      store.get().approval?.resolve({
+        decision: "approved",
+        reason: "approved for the rest of this turn",
+      });
+    },
+
+    cycleApprovalMode() {
+      if (busy("the permission mode")) return;
+
+      const mode = nextApprovalMode(store.get().permission);
+      store.update({ permission: mode });
+      // Not a flag on a state object: the policy is made inside `buildAgent`,
+      // so changing the mode is a second build, exactly like `/model` (§M7).
+      void rebuild()
+        .then(() => say([theme.success(`permissions → ${mode}`)]))
+        .catch((error: unknown) => say([theme.danger(problem(error))]));
+    },
+
+    requestExit(code) {
+      const state = store.get();
+      say([
+        "",
+        theme.dim(
+          `session ${state.session.id}${state.costMicros === undefined ? "" : `  ·  ${formatCost(state.costMicros, true)}`}`,
+        ),
+      ]);
+      store.update({ exitCode: code });
+    },
+
+    close: async () => {
+      await build?.close();
+      build = undefined;
+    },
+  };
+}

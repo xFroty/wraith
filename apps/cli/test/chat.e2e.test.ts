@@ -1,0 +1,224 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
+import { chatCommand } from "../src/commands/chat";
+import { captureIO, type CapturedIO } from "../src/io";
+import { startFakeProvider, type FakeProvider, type ScriptedTurn } from "./fake-provider";
+
+/**
+ * L5 for `wraith chat`: the real command, the real workspace on disk, the real
+ * SDK against a scripted endpoint, and the real Ink tree.
+ *
+ * Not a spawned process, and that was a decision rather than a shortcut
+ * (§M7, step 6): `useInput` needs raw mode, raw mode needs a tty, and a pty is
+ * a native dependency this project does not have on Windows. The command takes
+ * its streams instead, so everything above them is genuine — including the
+ * assembly in `chat.ts`, which is the part a test that rebuilt the wiring
+ * itself would quietly stop covering.
+ */
+
+const RETURN = "\r";
+const ETX = String.fromCharCode(3);
+
+interface Harness {
+  workspace: string;
+  home: string;
+  provider: FakeProvider;
+  terminal: FakeTerminal;
+  io: CapturedIO;
+  /** Runs the command; resolves when the front end leaves. */
+  start(): Promise<number>;
+  press(...keys: readonly string[]): Promise<void>;
+  screen(): string;
+  /** The last few writes — the current frame, for asking about live state. */
+  frame(): string;
+  /** Every session log the run wrote, parsed. */
+  records(): Record<string, unknown>[][];
+  cleanup(): Promise<void>;
+}
+
+interface HarnessOptions {
+  /** Answers for the non-streaming calls — here, the session's name. */
+  answers?: readonly string[];
+  config?: Record<string, unknown>;
+}
+
+async function harness(
+  script: readonly ScriptedTurn[],
+  options: HarnessOptions = {},
+): Promise<Harness> {
+  const workspace = mkdtempSync(join(tmpdir(), "wraith-chat-"));
+  const home = mkdtempSync(join(tmpdir(), "wraith-chat-home-"));
+  const provider = await startFakeProvider(script, {
+    answers: options.answers ?? ["A scripted conversation"],
+  });
+
+  writeFileSync(join(workspace, "package.json"), JSON.stringify({ name: "fixture" }), "utf8");
+  mkdirSync(join(workspace, ".wraith"), { recursive: true });
+  writeFileSync(
+    join(workspace, ".wraith", "config.json"),
+    JSON.stringify({
+      providers: { local: { type: "openai-compatible", baseURL: provider.baseURL } },
+      defaultModel: "local:test-model",
+      models: { quick: { model: "local:other-model" } },
+      // Off: the catalog is a network call and this test is about the chat.
+      capabilities: { source: "off" },
+      compaction: { enabled: false },
+      ...options.config,
+    }),
+    "utf8",
+  );
+
+  const previousHome = process.env.WRAITH_HOME;
+  const previousKey = process.env.LOCAL_API_KEY;
+  process.env.WRAITH_HOME = home;
+  process.env.LOCAL_API_KEY = "not-checked";
+
+  const terminal = fakeTerminal({ columns: 100, rows: 30 });
+  const io = captureIO({ interactive: true, colour: false });
+
+  return {
+    workspace,
+    home,
+    provider,
+    terminal,
+    io,
+    start: () =>
+      chatCommand(io, {
+        cwd: workspace,
+        classic: true,
+        yolo: false,
+        auto: false,
+        continueSession: false,
+        stdin: terminal.stdin,
+        stdout: terminal.stdout,
+      }),
+    press: async (...keys) => {
+      for (const key of keys) {
+        terminal.type(key);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    },
+    screen: () => plainText(terminal.output()),
+    frame: () => plainText(terminal.frames().slice(-4).join("")),
+    records: () =>
+      readdirSync(home, { recursive: true, encoding: "utf8" })
+        .filter((entry) => entry.endsWith(".jsonl"))
+        .map((entry) =>
+          readFileSync(join(home, entry), "utf8")
+            .split("\n")
+            .filter((line) => line.trim() !== "")
+            .map((line) => JSON.parse(line) as Record<string, unknown>),
+        ),
+    async cleanup() {
+      if (previousHome === undefined) delete process.env.WRAITH_HOME;
+      else process.env.WRAITH_HOME = previousHome;
+      if (previousKey === undefined) delete process.env.LOCAL_API_KEY;
+      else process.env.LOCAL_API_KEY = previousKey;
+      await provider.close();
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * The tail of the screen rides on the failure message.
+ *
+ * A frontend test that times out with nothing but "did not happen" sends the
+ * next person back to reproducing it by hand; the last thing drawn usually
+ * says why on its own.
+ */
+async function until(predicate: () => boolean, what: string): Promise<void> {
+  for (let attempt = 0; attempt < 1_000; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const tail = (active?.screen() ?? "").slice(-1_500);
+  throw new Error(`timed out waiting for ${what}\n--- last drawn ---\n${tail}`);
+}
+
+let active: Harness | undefined;
+afterEach(async () => {
+  await active?.cleanup();
+  active = undefined;
+});
+
+describe("wraith chat", () => {
+  test("holds a conversation, writes the log, and names the session", async () => {
+    active = await harness([{ text: "hello from the fake" }], {
+      answers: ["Talking to a fixture"],
+    });
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("say hi", RETURN);
+    await until(
+      () => active?.screen().includes("hello from the fake") === true,
+      "the model's answer",
+    );
+
+    // The name is written after the turn, by a second call to the endpoint.
+    await until(
+      () => active?.records().some((log) => log.some((record) => record.type === "title")) === true,
+      "the session to be named",
+    );
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    const log = active.records()[0] ?? [];
+    const title = log.find((record) => record.type === "title");
+    // The source, not just the text: a test on the text alone passes for the
+    // wrong reason when the model says nothing and the derived name survives
+    // (§5.7).
+    expect(title).toMatchObject({ type: "title", source: "model" });
+    expect(log.filter((record) => record.type === "message").length).toBe(2);
+
+    // The id has to be discoverable, or the conversation is in practice lost.
+    expect(active.io.stderr()).toMatch(/session \S+/);
+  }, 30_000);
+
+  /**
+   * The regression the whole of §M7 step 1 exists for. Switching the model has
+   * to keep the conversation *and* go through a real second assembly, because
+   * the model, the classifier and the compactor are bound to the session
+   * through `cacheKey` (§5.12).
+   */
+  test("/model switches mid-session without losing the history", async () => {
+    active = await harness([{ text: "first answer" }, { text: "second answer" }]);
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("one", RETURN);
+    await until(() => active?.screen().includes("first answer") === true, "the first answer");
+    // Waiting for the answer is not waiting for the turn: the log is still
+    // being written and `/model` refuses mid-turn, on purpose (§8.3.1).
+    await until(() => active?.frame().includes("ready") === true, "the turn to finish");
+
+    await active.press("/model quick", RETURN);
+    await until(() => active?.screen().includes("local:other-model") === true, "the new model");
+
+    await active.press("two", RETURN);
+    await until(() => active?.screen().includes("second answer") === true, "the second answer");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    const log = active.records()[0] ?? [];
+    // Four messages: both prompts and both answers, in one session.
+    expect(log.filter((record) => record.type === "message").length).toBe(4);
+
+    // The second request carried the first exchange, so the switch did not
+    // start the conversation over.
+    const last = active.provider.requests.at(-1) as { messages?: unknown[] } | undefined;
+    expect((last?.messages ?? []).length).toBeGreaterThan(2);
+
+    // And it really was a different model, not just a different label.
+    const models = active.provider.requests.map((request) => request.model);
+    expect(models).toContain("test-model");
+    expect(models).toContain("other-model");
+  }, 30_000);
+});

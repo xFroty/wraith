@@ -1,0 +1,147 @@
+import type {
+  ApprovalRequest,
+  ApprovalResolution,
+  CompactionPolicy,
+  Session,
+} from "@wraith-ai/core";
+
+/**
+ * Everything the application knows, kept deliberately outside React.
+ *
+ * The reason is not taste. Switching the renderer (§8.3.2) is `unmount()`
+ * followed by `render()` with a different option, and anything living in
+ * `useState` disappears at that moment — the conversation, the queue, the
+ * permission mode, the half-typed line. Claude Code solved the same problem by
+ * restarting the process and hand-carrying the state across, with a list of
+ * things it cannot carry; we do not have to restart anything if the state never
+ * entered the tree in the first place (§8.3).
+ *
+ * Components read it through `useSyncExternalStore`, so the store is the single
+ * writer and the tree is a projection — the same relationship the session log
+ * has with `Session`.
+ */
+
+export type TurnStatus = "idle" | "running";
+
+/**
+ * Who answers a permission question: a person, the classifier first, or nobody
+ * because everything is approved (§8.3.1). Its own type rather than the core's
+ * `PermissionMode`: that one is a policy setting with a `deny` value, this one
+ * is which handler sits in the chain.
+ */
+export type ApprovalMode = "ask" | "auto" | "yolo";
+
+export const APPROVAL_MODES: readonly ApprovalMode[] = ["ask", "auto", "yolo"];
+
+/** `Shift+Tab` walks the list and wraps, so one key reaches all three. */
+export function nextApprovalMode(mode: ApprovalMode): ApprovalMode {
+  const index = APPROVAL_MODES.indexOf(mode);
+  return APPROVAL_MODES[(index + 1) % APPROVAL_MODES.length] ?? "ask";
+}
+
+/** A question on screen, and the promise the tool registry is waiting on. */
+export interface OpenApproval {
+  request: ApprovalRequest;
+  resolve(resolution: ApprovalResolution): void;
+}
+
+export interface ModelIdentity {
+  /** Profile name or `provider:model`, as the user would type it. */
+  ref: string;
+  id: string;
+  provider: string;
+}
+
+export interface TuiState {
+  session: Session;
+  /**
+   * Finished lines, already on screen. It grows and is never recomputed: a
+   * settled markdown block that re-renders is the flicker the block split in
+   * `ui-kit` exists to remove (§8.1).
+   */
+  transcript: string[];
+  /** The live tail — the block still being written, from `ProseStream.pending()`. */
+  pending: string[];
+  /** Prompts typed during a turn. They start the next one (§8.3.1, rule 2). */
+  queue: string[];
+  status: TurnStatus;
+  permission: ApprovalMode;
+  /**
+   * What the session has cost, in micro-dollars, as the store projects it.
+   * Never summed here — a status bar that adds up runs is a second place
+   * computing the same number (§8.3.1, rule 3).
+   */
+  costMicros?: number | undefined;
+  /** The name the log has for this session, refreshed after every turn (§5.7). */
+  title?: string | undefined;
+  contextLimit?: number | undefined;
+  /**
+   * Thresholds the context meter measures against. Carried in the state rather
+   * than recomputed by the bar, so the bar and the compactor cannot disagree
+   * about when the window is full (§5.16.6).
+   */
+  contextPolicy?: CompactionPolicy | undefined;
+  /**
+   * Input tokens the last request reported — the meter's numerator. One
+   * remembered number, not a running total: the window holds a conversation,
+   * not the sum of every conversation so far.
+   */
+  lastInputTokens?: number | undefined;
+  approval?: OpenApproval | undefined;
+  model: ModelIdentity;
+
+  /**
+   * The composer, which lives here for the same reason as everything else: a
+   * frame switch must not eat a half-written prompt, and `Ctrl+C` clears it
+   * from outside the component that draws it (§8.3.1).
+   */
+  draft: string;
+  cursor: number;
+  /** Prompts submitted this session, oldest first; `↑` walks back through them. */
+  history: string[];
+  /** Where `↑` has walked to. Absent means the draft is the user's own text. */
+  historyIndex?: number | undefined;
+
+  /** One line under the composer: a warning, a hint, an armed `Ctrl+C`. */
+  hint?: string | undefined;
+  /** Set once, when the application should leave, to the code it leaves with. */
+  exitCode?: number | undefined;
+}
+
+export interface TuiStore {
+  /** Stable identity between updates, as `useSyncExternalStore` requires. */
+  get(): TuiState;
+  subscribe(listener: () => void): () => void;
+  update(patch: Partial<TuiState> | ((state: TuiState) => Partial<TuiState>)): void;
+  /** Adds finished lines to the transcript, which only ever grows. */
+  append(lines: readonly string[]): void;
+}
+
+export function createTuiStore(initial: TuiState): TuiStore {
+  let state = initial;
+  const listeners = new Set<() => void>();
+
+  const notify = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
+
+  const store: TuiStore = {
+    get: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    update: (patch) => {
+      const next = typeof patch === "function" ? patch(state) : patch;
+      state = { ...state, ...next };
+      notify();
+    },
+    append: (lines) => {
+      if (lines.length === 0) return;
+      state = { ...state, transcript: [...state.transcript, ...lines] };
+      notify();
+    },
+  };
+
+  return store;
+}

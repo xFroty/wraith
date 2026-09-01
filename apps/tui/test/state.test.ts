@@ -1,0 +1,119 @@
+import { describe, expect, test } from "bun:test";
+import { createSession, defaultCompactionPolicy } from "@wraith-ai/core";
+import { contextMeter, contextPercent } from "../src/meter";
+import { createTuiStore, nextApprovalMode, type TuiState } from "../src/state";
+import { COMMANDS, helpLines, parseCommand } from "../src/commands";
+import { plainTheme } from "@wraith-ai/ui-kit";
+
+function baseState(patch: Partial<TuiState> = {}): TuiState {
+  return {
+    session: createSession("s1"),
+    transcript: [],
+    pending: [],
+    queue: [],
+    status: "idle",
+    permission: "ask",
+    model: { ref: "default", id: "m", provider: "p" },
+    draft: "",
+    cursor: 0,
+    history: [],
+    ...patch,
+  };
+}
+
+describe("the store", () => {
+  test("hands out a stable snapshot until something changes", () => {
+    const store = createTuiStore(baseState());
+    const first = store.get();
+    expect(store.get()).toBe(first);
+
+    store.update({ status: "running" });
+    expect(store.get()).not.toBe(first);
+    expect(store.get().status).toBe("running");
+  });
+
+  test("notifies subscribers, and stops once they unsubscribe", () => {
+    const store = createTuiStore(baseState());
+    let notified = 0;
+    const stop = store.subscribe(() => (notified += 1));
+
+    store.update({ status: "running" });
+    store.append(["a line"]);
+    expect(notified).toBe(2);
+
+    stop();
+    store.update({ status: "idle" });
+    expect(notified).toBe(2);
+  });
+
+  test("appending nothing is not a change", () => {
+    const store = createTuiStore(baseState());
+    const before = store.get();
+    store.append([]);
+    expect(store.get()).toBe(before);
+  });
+
+  test("an updater sees the current state", () => {
+    const store = createTuiStore(baseState({ queue: ["one"] }));
+    store.update((state) => ({ queue: [...state.queue, "two"] }));
+    expect(store.get().queue).toEqual(["one", "two"]);
+  });
+
+  /**
+   * `Shift+Tab` is the only route to the classifier for somebody who does not
+   * read flags (§8.3.1), so it has to reach every mode and come back.
+   */
+  test("the permission key walks all three modes and wraps", () => {
+    expect(nextApprovalMode("ask")).toBe("auto");
+    expect(nextApprovalMode("auto")).toBe("yolo");
+    expect(nextApprovalMode("yolo")).toBe("ask");
+  });
+});
+
+describe("the context meter", () => {
+  test("is absent when nothing knows the window size", () => {
+    expect(contextMeter(baseState())).toBeUndefined();
+    expect(contextMeter(baseState({ contextLimit: 1000 }))).toBeUndefined();
+  });
+
+  /**
+   * The percentage is of the compaction threshold, not of the window: a bar
+   * reading 60% at the moment half the history is taken away is worse than no
+   * bar at all (§5.16.6).
+   */
+  test("measures against the compaction threshold, not the window", () => {
+    const policy = { ...defaultCompactionPolicy, bufferTokens: 1_000, reserveOutputTokens: 1_000 };
+    const meter = contextMeter(
+      baseState({ contextLimit: 10_000, contextPolicy: policy, lastInputTokens: 4_000 }),
+    );
+
+    expect(meter?.threshold).toBe(8_000);
+    expect(contextPercent(meter!)).toBe(50);
+  });
+
+  test("reads empty before the first request rather than hiding", () => {
+    const meter = contextMeter(
+      baseState({ contextLimit: 10_000, contextPolicy: defaultCompactionPolicy }),
+    );
+    expect(meter?.used).toBe(0);
+  });
+});
+
+describe("slash commands", () => {
+  test("a line is a command only when it opens with a slash", () => {
+    expect(parseCommand("what does /model do?")).toBeNull();
+    expect(parseCommand("/help")).toEqual({ name: "help", rest: "" });
+  });
+
+  test("the rest of the line is the argument", () => {
+    expect(parseCommand("  /model  openrouter:some/model  ")).toEqual({
+      name: "model",
+      rest: "openrouter:some/model",
+    });
+  });
+
+  test("the help listing covers every command in the table", () => {
+    const lines = helpLines(plainTheme).join("\n");
+    for (const command of COMMANDS) expect(lines).toContain(`/${command.name}`);
+  });
+});

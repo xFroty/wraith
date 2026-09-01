@@ -4,8 +4,8 @@ A single file you can drop next to `CLAUDE.md` in a project that depends on
 `@wraith-ai/core`. It is written for an agent that has to produce working code on
 the first try, so every snippet is complete and every rule is stated outright.
 
-Sections 5 and 6 (the anti-patterns and the source map) arrive with the
-milestones that make them true. What is here is true today.
+Sections grow with the milestones that make them true. What is here is true
+today.
 
 ---
 
@@ -193,6 +193,32 @@ When it fires, the run emits a `compaction` event and the log gains a
 history the live run saw.
 
 A complete, compiled version lives in `examples/session-resume.ts`.
+
+### Naming a session
+
+A session picker showing ids and dates is a picker nobody uses, so a session
+carries a title. It is a **record**, not a field: `/rename`, an auto-title and a
+name derived from the first message are then one mechanism rather than three,
+and `SessionStore` stays at six methods.
+
+```ts
+await store.append(session.id, [
+  { type: "usage", usage: suggestion.usage },              // money first, on its own
+  { type: "title", title: suggestion.title, source: "model" },
+]);
+```
+
+`source` is the whole design. It ranks `message < model < user`, and the ranking
+is enforced when the log is replayed, not by whoever appends — so a second front
+end cannot get it wrong by forgetting to check. A name a person chose is final;
+a model may improve on the line taken from the first prompt; nothing may
+downgrade. `SessionSummary.title` is what comes back out, and it is absent for a
+session that has no user turn yet — inventing one is worse than showing none.
+
+`createTitler({ model })` writes it, `session.autoTitle` turns it off, and
+`session.titleModel` points it at a cheaper model. Ask once, after the first
+turn, and never block on it: the derived name is already there, so a titler that
+fails costs nothing.
 
 ### What a run costs, and how full the context is
 
@@ -463,6 +489,32 @@ will not tell you.
     still be absent from `sessions show` an hour later. If it matters after the
     process exits, follow it all the way to a record and write the regression
     that walks both halves.
+43. **Between turns, the history comes from `RunResult.messages`.** Not from
+    re-reading the store, and not from appending the answer to your own copy.
+    Compaction can rewrite the history in the middle of a run, and the result is
+    by definition "the history as the model now sees it, compaction applied". A
+    second road to the same place is the illness `applyCompaction` already cured
+    once here.
+44. **Changing the model mid-session means assembling again.** There is no
+    setter: the model, the classifier and the compactor are all bound to
+    `session.id` through `cacheKey`, so switching is a second
+    `resolve` + `createToolRegistry` + `agentForModel`, and the old registry has
+    to be closed or every switch leaks one. Build the new one *before* closing
+    the old, or a model name the registry rejects leaves you with no agent and a
+    live conversation. The same is true of changing the permission mode: the
+    policy is made at assembly.
+45. **Streamed prose is finished in blocks, never in tokens.** `text-delta` has
+    no line boundaries and markdown has no meaning until a block closes, so
+    rendering deltas directly shows raw `**` and half-open fences.
+    `createProseStream()` holds the partial block and hands back only the lines
+    that will never change again; a frame you can redraw shows `pending()` as a
+    live tail, a stream you cannot take back simply waits. Both call the same
+    function, which is the only reason the two look alike.
+46. **A long transcript is append-only or it is slow.** Keep finished lines in a
+    list you never recompute. Re-rendering settled markdown on every delta is
+    the flicker the block split exists to remove, and in Ink it is also the
+    reason `<Static>` exists — which in turn means shrinking that list does not
+    un-print anything.
 
 ---
 
@@ -614,7 +666,41 @@ Three more things worth knowing before turning it on:
 
 ---
 
-## 6. Antipatterns
+## 6. Building an interactive front end
+
+`run()` is one prompt in and one `RunResult` out. A conversation is many of
+those on one session in one process, and the difference is entirely yours. Four
+rules cover it; `examples/chat-loop.ts` is all four with no screen attached, and
+our own TUI is that file with a frame around it.
+
+1. **History from the run** (rule 43), **records to the store** (rule 20).
+2. **Input during a turn queues; it never blocks.** A turn takes minutes. A
+   composer that stops accepting characters while one is in flight is worse than
+   having no queue at all — start the next run when the current one finishes.
+3. **Do not add anything up in the status bar.** `usage` on `step-finish` and
+   `run-finish` accumulates *within a run*. The session's spend comes from the
+   store's own summary, and the context percentage from `contextUsage()`. A bar
+   that sums is a second place computing the same number, and the two disagree
+   exactly while somebody is looking at it.
+4. **Cancelling is already safe.** An abort in the model stream lands before the
+   assistant message is added; an abort inside a tool produces `tool-error`, and
+   a `tool-result` is still built for every call of the step — so the history is
+   never left holding a `tool_call` with no answer, which no provider would
+   accept. Adding "cleanup" after a cancel breaks that.
+
+Two things about approvals specifically. The handler is where a screen plugs in:
+park a promise, resolve it from a card, and keep that card modal — it is
+answered with single keys, and a question where `n` both refuses and types a
+letter has no predictable answer. And if you are also rendering `AgentEvent`s,
+pass `approvalsPromptedElsewhere: true` to `formatEvent`, or every question
+appears twice: once live, once as the event that says it was asked.
+
+If you cancel a turn while a card is open, refuse the card as well. Aborting
+alone leaves the tool call waiting on a question nobody is going to answer.
+
+---
+
+## 7. Antipatterns
 
 Each of these compiles, runs, and is wrong.
 

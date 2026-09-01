@@ -1,0 +1,103 @@
+import { describe, expect, test } from "bun:test";
+import {
+  backspace,
+  composerRows,
+  deleteForward,
+  insert,
+  moveLeft,
+  moveLineEnd,
+  moveLineStart,
+  moveRight,
+  recallNext,
+  recallPrevious,
+} from "../src/composer";
+
+describe("editing the draft", () => {
+  test("inserts at the caret and moves it past what was inserted", () => {
+    expect(insert({ draft: "helo", cursor: 3 }, "l")).toEqual({ draft: "hello", cursor: 4 });
+  });
+
+  test("a paste lands as one edit, however long it is", () => {
+    const pasted = "line one\nline two";
+    expect(insert({ draft: "", cursor: 0 }, pasted)).toEqual({
+      draft: pasted,
+      cursor: pasted.length,
+    });
+  });
+
+  test("backspace at the start of the draft changes nothing", () => {
+    expect(backspace({ draft: "hi", cursor: 0 })).toEqual({ draft: "hi", cursor: 0 });
+  });
+
+  test("delete removes forwards and leaves the caret where it was", () => {
+    expect(deleteForward({ draft: "hello", cursor: 1 })).toEqual({ draft: "hllo", cursor: 1 });
+  });
+
+  test("the caret never leaves the text, whatever it is asked to do", () => {
+    expect(moveLeft({ draft: "a", cursor: 0 }).cursor).toBe(0);
+    expect(moveRight({ draft: "a", cursor: 9 }).cursor).toBe(1);
+  });
+
+  test("Home and End work on the current line, not on the whole prompt", () => {
+    const draft = "first\nsecond\nthird";
+    const middle = draft.indexOf("second") + 3;
+    expect(moveLineStart({ draft, cursor: middle }).cursor).toBe(draft.indexOf("second"));
+    expect(moveLineEnd({ draft, cursor: middle }).cursor).toBe(draft.indexOf("second") + 6);
+  });
+
+  test("End on the last line stops at the end of the text", () => {
+    expect(moveLineEnd({ draft: "one\ntwo", cursor: 5 }).cursor).toBe(7);
+  });
+});
+
+describe("laying the draft out", () => {
+  test("the caret sits on exactly one row", () => {
+    const rows = composerRows({ draft: "one\ntwo", cursor: 5 });
+    expect(rows.map((row) => row.text)).toEqual(["one", "two"]);
+    expect(rows[0]?.cursor).toBeUndefined();
+    expect(rows[1]?.cursor).toBe(1);
+  });
+
+  /**
+   * The end of a line and the start of the next are the same offset in the
+   * string, and putting the caret on the second is how a composer starts
+   * jumping a row ahead of the person typing.
+   */
+  test("the caret after the last character belongs to that row", () => {
+    const rows = composerRows({ draft: "one\ntwo", cursor: 3 });
+    expect(rows[0]?.cursor).toBe(3);
+    expect(rows[1]?.cursor).toBeUndefined();
+  });
+});
+
+describe("walking the history", () => {
+  const history = ["first", "second", "third"];
+
+  test("the first press of up recalls the newest prompt", () => {
+    expect(recallPrevious({ history, draft: "", index: undefined })).toEqual({
+      draft: "third",
+      cursor: 5,
+      index: 2,
+    });
+  });
+
+  test("walking past the oldest prompt leaves the composer alone", () => {
+    expect(recallPrevious({ history, draft: "first", index: 0 })).toBeUndefined();
+  });
+
+  test("an empty history has nothing to recall", () => {
+    expect(recallPrevious({ history: [], draft: "", index: undefined })).toBeUndefined();
+  });
+
+  test("walking forward past the newest empties the composer", () => {
+    expect(recallNext({ history, draft: "third", index: 2 })).toEqual({
+      draft: "",
+      cursor: 0,
+      index: undefined,
+    });
+  });
+
+  test("down does nothing when the draft is the user's own text", () => {
+    expect(recallNext({ history, draft: "half written", index: undefined })).toBeUndefined();
+  });
+});

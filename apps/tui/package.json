@@ -14,6 +14,7 @@
   },
   "devDependencies": {
     "@types/react": "^19.2.18",
+    "@wraith-ai/testing": "workspace:*",
     "react-devtools-core": "file:./vendor/react-devtools-core"
   }
 }

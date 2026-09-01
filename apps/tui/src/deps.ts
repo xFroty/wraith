@@ -1,0 +1,108 @@
+import type {
+  Agent,
+  ApprovalHandler,
+  CompactionPolicy,
+  ModelMessage,
+  Session,
+  SessionRecordInput,
+  SessionStore,
+} from "@wraith-ai/core";
+import type { ApprovalMode } from "./state";
+
+/**
+ * What the front end needs from whoever starts it — declared here, not imported
+ * from `apps/cli`.
+ *
+ * §4 puts `apps/tui` on `ink`, `react`, `@wraith-ai/core` and
+ * `@wraith-ai/ui-kit`, and on nothing from the other application. So the TUI
+ * states the shape it needs and the CLI satisfies it structurally; `Workspace`
+ * and `Build` from `assemble.ts` fit without either side importing the other.
+ *
+ * The important half is `buildAgent`. The TUI never assembles an agent: that
+ * needs the disk and the network, which belong to the CLI (§8.3). But it does
+ * need one built *again* — `/model` and `Shift+Tab` both change something the
+ * agent was made with, and the model, the classifier and the compactor are tied
+ * to the session through `cacheKey` (§5.12).
+ */
+
+export interface TuiBuild {
+  agent: Agent;
+  /** Profile name or `provider:model`, as the user would type it. */
+  modelRef: string;
+  modelId: string;
+  providerName: string;
+  contextLimit?: number | undefined;
+  /**
+   * The compactor's own thresholds, so the status bar measures against the
+   * point where history is taken away rather than against the bare window
+   * (§5.16.6). Handed over rather than rebuilt here: two compositions of one
+   * policy disagree at the first change to it.
+   */
+  contextPolicy: CompactionPolicy;
+  /** Releases the tool registry. A second build must close the first. */
+  close(): Promise<void>;
+}
+
+export interface BuildRequest {
+  /**
+   * The session this agent answers in. Passed on every build rather than
+   * captured once: `/new` swaps the session, and an agent still routing on the
+   * old `cacheKey` would send every request of the new conversation to a
+   * provider that has never seen its prefix (§5.12).
+   */
+  session: Session;
+  /** Profile name or `provider:model`; absent means the configured default. */
+  model?: string;
+  yolo: boolean;
+  auto: boolean;
+  /** The last link of the approval chain — here, the card on screen (§5.13). */
+  human?: ApprovalHandler;
+}
+
+export interface TitleRequest {
+  session: Session;
+  messages: readonly ModelMessage[];
+  /** Model the conversation is running, for `inherit` to resolve against. */
+  inheritFrom: string;
+}
+
+export interface TuiDeps {
+  /** Workspace root the agent acts in. */
+  cwd: string;
+  /** Reported by the CLI, which is the only side that knows it. */
+  version: string;
+  /** Which frame to draw (§8.3.2). The fullscreen one arrives in session 2. */
+  mode: "fullscreen" | "classic";
+  /** Whether to paint. The CLI has already weighed `NO_COLOR` and the TTY. */
+  colour: boolean;
+  session: Session;
+  store: SessionStore;
+  /** Which handler answers permission questions when the run starts (§8.3.1). */
+  permission: ApprovalMode;
+  buildAgent(request: BuildRequest): Promise<TuiBuild>;
+  /** A fresh session for `/new`. The CLI owns what `meta.source` says (§8.2.2). */
+  newSession(): Promise<Session>;
+  /**
+   * A name for the session, written by a model after the first turn. Absent
+   * means we do not title at all, which is what `session.autoTitle: false`
+   * looks like from here (§5.7).
+   */
+  titleRecords?(request: TitleRequest): Promise<SessionRecordInput[]>;
+  /** Model profiles the config names, for `/model` with no argument. */
+  modelProfiles: readonly string[];
+  /** Anything surprising about where the API key came from (§5.14). */
+  notices: readonly string[];
+
+  /**
+   * Where the frame is drawn and where keys come from. Absent means the real
+   * terminal, which is every invocation that is not a test.
+   *
+   * This is a widening of the contract and it was a decision, not an oversight
+   * (§M7, step 6): `useInput` needs raw mode, so an end-to-end test either
+   * spawns a pty — a native dependency we do not have on Windows — or is handed
+   * the streams. The second costs one optional field and buys a test that runs
+   * the real Ink tree, the real loop and the real SDK.
+   */
+  stdin?: NodeJS.ReadStream;
+  stdout?: NodeJS.WriteStream;
+}

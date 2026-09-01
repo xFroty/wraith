@@ -1,0 +1,465 @@
+import { describe, expect, test } from "bun:test";
+import { createMemorySessionStore, userMessage } from "@wraith-ai/core";
+import { plainTheme } from "@wraith-ai/ui-kit";
+import { createController, type Controller } from "../src/controller";
+import { fakeDeps, titleAs, type FakeWorkspace } from "./fake-deps";
+
+/**
+ * L2 for the front end: the turn loop, which is where §8.3.1's five rules
+ * either hold or fail silently.
+ *
+ * Assertions are on what the store and the state say afterwards, never on a
+ * rendered frame — a frame proves the drawing, and everything worth breaking
+ * here happens before anything is drawn.
+ */
+
+const OPTIONS = { theme: plainTheme, width: 80 };
+
+async function until(
+  predicate: () => boolean | Promise<boolean>,
+  what: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function idle(controller: Controller): Promise<void> {
+  await until(() => controller.store.get().status === "idle", "the turn to finish");
+}
+
+function transcript(controller: Controller): string {
+  return controller.store.get().transcript.join("\n");
+}
+
+describe("a turn", () => {
+  test("shows the prompt, the answer, and stores what the run produced", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "hello there" }] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("say hello");
+    await idle(controller);
+
+    expect(transcript(controller)).toContain("say hello");
+    expect(transcript(controller)).toContain("hello there");
+
+    // Rule 1 (§8.3.1): the next turn continues from what the run returned, not
+    // from a second reading of the log.
+    const messages = controller.store.get().session.messages;
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages[0]?.role).toBe("user");
+
+    const records = await workspace.store.records(workspace.deps.session.id);
+    expect(records?.some((record) => record.type === "message")).toBe(true);
+    await controller.close();
+  });
+
+  test("input during a turn is queued, not dropped and not blocking", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "first done" },
+        { text: "second done" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("first");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+
+    // The composer is still live while the turn waits on a person.
+    controller.submit("second");
+    expect(controller.store.get().queue).toEqual(["second"]);
+
+    controller.answerApproval({ decision: "approved" });
+    await idle(controller);
+
+    expect(controller.store.get().queue).toEqual([]);
+    expect(transcript(controller)).toContain("second done");
+    await controller.close();
+  });
+
+  test("a cancelled turn ends without leaving a card waiting on nobody", async () => {
+    const workspace = await fakeDeps({
+      steps: [{ toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] }],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("go");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+
+    controller.cancel();
+    await idle(controller);
+
+    expect(controller.store.get().approval).toBeUndefined();
+    await controller.close();
+  });
+});
+
+describe("approvals", () => {
+  test("a yes lets the call through", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "done" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("run the probe");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    expect(controller.store.get().approval?.request.toolName).toBe("probe");
+
+    controller.answerApproval({ decision: "approved" });
+    await idle(controller);
+
+    expect(workspace.executed).toEqual(["probe"]);
+    await controller.close();
+  });
+
+  test("anything that is not a yes is a no, and the tool never runs", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "fine" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("run the probe");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+
+    controller.answerApproval({ decision: "denied", reason: "no" });
+    await idle(controller);
+
+    expect(workspace.executed).toEqual([]);
+    await controller.close();
+  });
+
+  /**
+   * "Yes to the rest" is scoped to the turn on purpose: a blanket approval that
+   * outlived the request it was given for is `--yolo` arrived at by accident.
+   */
+  test("approving the rest of a turn stops asking, and expires with the turn", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        {
+          toolCalls: [
+            { toolCallId: "c1", toolName: "probe", input: {} },
+            { toolCallId: "c2", toolName: "probe", input: {} },
+          ],
+        },
+        { text: "done" },
+        { toolCalls: [{ toolCallId: "c3", toolName: "probe", input: {} }] },
+        { text: "done again" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("twice");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    controller.approveRest();
+    await idle(controller);
+    expect(workspace.executed).toEqual(["probe", "probe"]);
+
+    controller.submit("again");
+    await until(() => controller.store.get().approval !== undefined, "a fresh approval card");
+    controller.answerApproval({ decision: "denied" });
+    await idle(controller);
+    await controller.close();
+  });
+});
+
+describe("/model", () => {
+  /**
+   * The regression the whole of step 1 exists for: switching a model in the
+   * middle of a session must keep the conversation and must go through a real
+   * second build, because the cache routing key is bound to the session (§5.12).
+   */
+  test("switches without losing the history, and closes the agent it replaced", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "first" }, { text: "second" }] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("hello");
+    await idle(controller);
+    const before = controller.store.get().session.messages.length;
+
+    controller.submit("/model other/model");
+    await until(() => workspace.builds.length === 2, "the second build");
+
+    expect(workspace.builds[1]?.model).toBe("other/model");
+    expect(workspace.builds[1]?.session.id).toBe(workspace.deps.session.id);
+    expect(workspace.closed).toEqual([0]);
+    expect(controller.store.get().session.messages.length).toBe(before);
+    expect(controller.store.get().model.id).toBe("other/model");
+    await controller.close();
+  });
+
+  test("with no argument it lists what there is to choose from", async () => {
+    const workspace = await fakeDeps({ modelProfiles: ["default", "cheap"] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/model");
+    await until(() => transcript(controller).includes("cheap"), "the profile listing");
+    expect(workspace.builds.length).toBe(1);
+    await controller.close();
+  });
+
+  test("a model the registry refuses leaves the working one in place", async () => {
+    const workspace = await fakeDeps();
+    let failNext = false;
+    const original = workspace.deps.buildAgent.bind(workspace.deps);
+    const deps = {
+      ...workspace.deps,
+      buildAgent: async (request: Parameters<typeof original>[0]) => {
+        if (failNext) throw new Error("no such model");
+        return original(request);
+      },
+    };
+
+    const controller = await createController(deps, OPTIONS);
+    failNext = true;
+    controller.submit("/model nonsense");
+    await until(() => transcript(controller).includes("no such model"), "the error");
+
+    // Still usable: the old build was never closed, so there is an agent left.
+    expect(workspace.closed).toEqual([]);
+    controller.submit("still works");
+    await idle(controller);
+    expect(transcript(controller)).toContain("still works");
+    await controller.close();
+  });
+});
+
+describe("permissions and sessions", () => {
+  test("Shift+Tab is a second build, because the policy is made there", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.cycleApprovalMode();
+    await until(() => workspace.builds.length === 2, "the rebuild");
+
+    expect(controller.store.get().permission).toBe("auto");
+    expect(workspace.builds[1]?.auto).toBe(true);
+    expect(workspace.builds[1]?.yolo).toBe(false);
+
+    controller.cycleApprovalMode();
+    await until(() => workspace.builds.length === 3, "the second rebuild");
+    expect(workspace.builds[2]?.yolo).toBe(true);
+    await controller.close();
+  });
+
+  test("/new moves to a fresh session and builds against it", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    const first = workspace.deps.session.id;
+
+    controller.submit("/new");
+    await until(() => controller.store.get().session.id !== first, "the new session");
+
+    const second = controller.store.get().session.id;
+    expect(workspace.builds[1]?.session.id).toBe(second);
+    // The transcript is scrollback in this frame; lines already printed cannot
+    // be taken back, so it is marked rather than cleared.
+    expect(transcript(controller)).toContain(second);
+    await controller.close();
+  });
+});
+
+describe("naming the session", () => {
+  test("a model names it after the first turn, and the record says so", async () => {
+    const workspace = await fakeDeps({
+      steps: [{ text: "one" }, { text: "two" }],
+      titleRecords: titleAs("Naming things"),
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+    const id = workspace.deps.session.id;
+
+    controller.submit("first question");
+    await idle(controller);
+    await untilTitled(workspace, id, "Naming things");
+
+    const records = await workspace.store.records(id);
+    const title = records?.find((record) => record.type === "title");
+    // The source, not just the text: a test on the text alone passes for the
+    // wrong reason when the model says nothing and the derived name survives.
+    expect(title).toMatchObject({ type: "title", source: "model" });
+    await controller.close();
+  });
+
+  test("a second turn does not pay for a second name", async () => {
+    let asked = 0;
+    const workspace = await fakeDeps({
+      steps: [{ text: "one" }, { text: "two" }],
+      titleRecords: async () => {
+        asked += 1;
+        return [{ type: "title", title: "Once", source: "model" }];
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("first");
+    await idle(controller);
+    controller.submit("second");
+    await idle(controller);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(asked).toBe(1);
+    await controller.close();
+  });
+
+  test("the running cost comes from the store, never from adding runs up", async () => {
+    const workspace = await fakeDeps({
+      steps: [{ text: "hello", inputTokens: 10, outputTokens: 2 }],
+      titleRecords: titleAs("Costly"),
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("hello");
+    await idle(controller);
+    await until(
+      () => controller.store.get().costMicros !== undefined,
+      "the cost from the store",
+    );
+
+    const summary = (await workspace.store.list()).find(
+      (entry) => entry.id === workspace.deps.session.id,
+    );
+    expect(controller.store.get().costMicros).toBe(summary?.costMicros);
+    await controller.close();
+  });
+});
+
+describe("the other commands", () => {
+  test("/help lists them", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/help");
+    await until(() => transcript(controller).includes("/compact"), "the help");
+    await controller.close();
+  });
+
+  test("/context says how full the window is", async () => {
+    const workspace = await fakeDeps({ contextLimit: 100_000 });
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/context");
+    await until(() => transcript(controller).includes("context"), "the meter");
+    await controller.close();
+  });
+
+  test("/context says so plainly when no window size is known", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/context");
+    await until(() => transcript(controller).includes("no context window"), "the excuse");
+    await controller.close();
+  });
+
+  test("/compact says so plainly when there is no compactor to press", async () => {
+    const workspace = await fakeDeps({ contextLimit: 100_000 });
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("compaction is off"), "the answer");
+    await controller.close();
+  });
+
+  test("/compact declines while the history still fits, and says how full it is", async () => {
+    const workspace = await fakeDeps({
+      compaction: {
+        contextLimit: 1_000_000,
+        policy: { keepLastTurns: 1, bufferTokens: 0, summaryMaxTokens: 100, reserveOutputTokens: 0 },
+        summary: "unused",
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("nothing to compact yet"), "the refusal");
+    await controller.close();
+  });
+
+  /**
+   * The half worth testing is what it writes. History is rebuilt from the
+   * decision through the one function that defines it, and the records have to
+   * be the pair the loop writes — a `compaction` record and the `usage` the
+   * summarizing call cost, in that order (§5.11, §5.16.4).
+   */
+  test("/compact summarizes, and writes what a reload would replay", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({
+      meta: { source: "chat" },
+      messages: [
+        userMessage("one"),
+        { role: "assistant", content: "the first answer, at some length" },
+        userMessage("two"),
+        { role: "assistant", content: "the second answer, also long enough to count" },
+        userMessage("three"),
+        { role: "assistant", content: "the third answer" },
+      ],
+    });
+
+    const workspace = await fakeDeps({
+      store,
+      session: seeded,
+      compaction: {
+        contextLimit: 10,
+        policy: { keepLastTurns: 1, bufferTokens: 0, summaryMaxTokens: 100, reserveOutputTokens: 0 },
+        summary: "## Goal\nkeep going",
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("compacted"), "the summary");
+
+    const messages = controller.store.get().session.messages;
+    expect(messages.length).toBe(3);
+    expect(JSON.stringify(messages[0])).toContain("keep going");
+
+    const records = (await store.records("seeded")) ?? [];
+    const written = records.filter(
+      (record) => record.type === "compaction" || record.type === "usage",
+    );
+    expect(written.map((record) => record.type)).toEqual(["compaction", "usage"]);
+    expect(written[0]).toMatchObject({ keptMessages: 2, droppedMessages: 4 });
+    await controller.close();
+  });
+
+  test("an unknown command is refused rather than sent to the model", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/nope");
+    await until(() => transcript(controller).includes("unknown command"), "the refusal");
+    expect(controller.store.get().session.messages).toEqual([]);
+    await controller.close();
+  });
+
+  test("/quit sets the exit code the front end leaves with", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("/quit");
+    await until(() => controller.store.get().exitCode === 0, "the exit code");
+    await controller.close();
+  });
+
+  test("leaving after an interrupt reports 130 and names the session", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.requestExit(130);
+    expect(controller.store.get().exitCode).toBe(130);
+    expect(transcript(controller)).toContain(workspace.deps.session.id);
+    await controller.close();
+  });
+});
+
+async function untilTitled(
+  workspace: FakeWorkspace,
+  id: string,
+  title: string,
+): Promise<void> {
+  await until(async () => {
+    const summaries = await workspace.store.list();
+    return summaries.some((entry) => entry.id === id && entry.title === title);
+  }, `the session to be named "${title}"`);
+}

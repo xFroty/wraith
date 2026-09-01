@@ -1,0 +1,41 @@
+import { Box, Static, Text } from "ink";
+import { ApprovalCard } from "../components/ApprovalCard";
+import { Composer } from "../components/Composer";
+import { MessageList } from "../components/MessageList";
+import { StatusBar } from "../components/StatusBar";
+import type { TuiState } from "../state";
+
+/**
+ * The frame that writes into the terminal's own scrollback.
+ *
+ * `<Static>` is the condition here, not an optimisation: it prints each line
+ * once and never looks at it again, so the ten-thousandth line of a long
+ * session does not get re-laid-out on every token of the current one. Below it
+ * sits the only part that redraws — the block still being written, the card,
+ * the composer and the bar.
+ *
+ * This is also the fallback renderer for terminals where the fullscreen frame
+ * fails (§8.3.2), which is why it has to work on its own rather than as a
+ * degraded mode of something else.
+ */
+
+export interface ClassicProps {
+  readonly state: TuiState;
+}
+
+export function Classic({ state }: ClassicProps) {
+  return (
+    <Box flexDirection="column">
+      <Static items={state.transcript}>
+        {(line, index) => <Text key={index}>{line === "" ? " " : line}</Text>}
+      </Static>
+
+      <Box flexDirection="column">
+        {state.pending.length === 0 ? null : <MessageList lines={state.pending} />}
+        {state.approval === undefined ? null : <ApprovalCard approval={state.approval} />}
+        <Composer state={state} />
+        <StatusBar state={state} />
+      </Box>
+    </Box>
+  );
+}

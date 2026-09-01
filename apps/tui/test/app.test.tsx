@@ -1,0 +1,235 @@
+import { describe, expect, test } from "bun:test";
+import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
+import { startTui } from "../src/main";
+import { fakeDeps, type FakeWorkspace } from "./fake-deps";
+
+/**
+ * The frame, driven through streams that are not a terminal.
+ *
+ * `useInput` needs raw mode and raw mode needs a tty, so this either spawns a
+ * pty — a native dependency we do not have here — or is handed its streams.
+ * The second was the decision (§M7, step 6), and it buys assertions on the real
+ * component tree rather than on a state object nobody can see.
+ */
+
+const RETURN = "\r";
+const ETX = String.fromCharCode(3);
+const ESCAPE = String.fromCharCode(27);
+const SHIFT_TAB = `${ESCAPE}[Z`;
+const UP = `${ESCAPE}[A`;
+const BACKSPACE = String.fromCharCode(127);
+
+async function until(predicate: () => boolean, what: string): Promise<void> {
+  for (let attempt = 0; attempt < 600; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+interface Running {
+  terminal: FakeTerminal;
+  workspace: FakeWorkspace;
+  exit: Promise<number>;
+  /** Everything written so far, with the escapes taken out. */
+  screen(): string;
+  /** Just the last few writes — what is on screen now, rather than ever. */
+  frame(): string;
+}
+
+/**
+ * One keystroke at a time, with a gap.
+ *
+ * Sending them back to back lets the stream hand Ink a single chunk, and a
+ * terminal only does that for a paste — so without the gap the test would be
+ * exercising the paste path while claiming to type.
+ */
+async function press(running: Running, ...keys: readonly string[]): Promise<void> {
+  for (const key of keys) {
+    running.terminal.type(key);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+async function open(workspace: FakeWorkspace): Promise<Running> {
+  const terminal = fakeTerminal({ columns: 80, rows: 24 });
+  const exit = startTui({
+    ...workspace.deps,
+    stdin: terminal.stdin,
+    stdout: terminal.stdout,
+  });
+
+  const running: Running = {
+    terminal,
+    workspace,
+    exit,
+    screen: () => plainText(terminal.output()),
+    frame: () => plainText(terminal.frames().slice(-4).join("")),
+  };
+  await until(() => running.screen().includes("/help for commands"), "the first frame");
+  return running;
+}
+
+async function leave(running: Running): Promise<number> {
+  await press(running, ETX, ETX);
+  return running.exit;
+}
+
+describe("the classic frame", () => {
+  test("shows the session, the model and the permission mode", async () => {
+    const running = await open(await fakeDeps());
+
+    const screen = running.screen();
+    expect(screen).toContain("stub:vendor/model");
+    expect(screen).toContain("ask");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("types a prompt, sends it, and shows the answer", async () => {
+    const running = await open(await fakeDeps({ steps: [{ text: "the answer" }] }));
+
+    await press(running, "what is it");
+    await until(() => running.screen().includes("what is it"), "the typed prompt");
+
+    await press(running, RETURN);
+    await until(() => running.screen().includes("the answer"), "the model's reply");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("the card is drawn, and a key answers it", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "all done" },
+        ],
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    await press(running, "y");
+    await until(() => running.screen().includes("all done"), "the turn to finish");
+    expect(running.workspace.executed).toEqual(["probe"]);
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("Shift+Tab moves the permission mode, and the bar says so", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, SHIFT_TAB);
+    await until(() => running.screen().includes("permissions"), "the mode change");
+    expect(running.workspace.builds[1]?.auto).toBe(true);
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * The first `Ctrl+C` clears the composer and the second leaves: in a terminal
+   * `Ctrl+C` means "get me out" at the level of reflex, and the moment somebody
+   * reaches for it is the moment it must not be a gesture with no exit (§8.3.1).
+   */
+  test("the first Ctrl+C clears the line, the second leaves with 130", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, "half a thought");
+    await until(() => running.screen().includes("half a thought"), "the typed text");
+
+    await press(running, ETX);
+    await until(() => running.screen().includes("press Ctrl+C again"), "the armed interrupt");
+
+    await press(running, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
+  test("a trailing backslash continues the prompt on the next line", async () => {
+    const running = await open(await fakeDeps({ steps: [{ text: "two lines seen" }] }));
+
+    await press(running, "first\\", RETURN, "second");
+    // Still composing: nothing has been sent, so the model has not answered.
+    expect(running.screen()).not.toContain("two lines seen");
+
+    await press(running, RETURN);
+    await until(() => running.screen().includes("two lines seen"), "the answer");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("the caret moves, and backspace takes back what it should", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, "a", "b", "c");
+    await until(() => running.frame().includes("abc"), "the typed text");
+
+    // Left, then backspace: the character before the caret goes, not the last
+    // one typed. Getting this wrong looks right until somebody edits mid-line.
+    await press(running, `${ESCAPE}[D`, BACKSPACE);
+    await until(() => running.frame().includes("ac"), "the edited text");
+    expect(running.frame()).not.toContain("abc");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("a paste arrives whole, newlines and all", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, `${ESCAPE}[200~pasted line one\npasted line two${ESCAPE}[201~`);
+    await until(() => running.frame().includes("pasted line two"), "the pasted text");
+    expect(running.frame()).toContain("pasted line one");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * The card answers with single keys, so while one is open the composer must
+   * not also be taking them: a question where `n` both refuses and types a
+   * letter is a question whose answer nobody can predict.
+   */
+  test("a card is modal, and refusing it lets the turn carry on", async () => {
+    const running = await open(
+      await fakeDeps({
+        contextLimit: 200_000,
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "carried on" },
+        ],
+      }),
+    );
+
+    // A window size means the bar can draw a meter; without one it draws none
+    // rather than one against a guess (§5.16.6).
+    expect(running.frame()).toContain("ctx");
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    await press(running, "later");
+    expect(running.frame()).not.toContain("later");
+
+    await press(running, "n");
+    await until(() => running.screen().includes("carried on"), "the rest of the turn");
+    expect(running.workspace.executed).toEqual([]);
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("up recalls the previous prompt into an empty composer", async () => {
+    const running = await open(await fakeDeps({ steps: [{ text: "ok" }] }));
+
+    await press(running, "remember me", RETURN);
+    await until(() => running.screen().includes("ok"), "the first turn");
+
+    const before = running.terminal.output().length;
+    await press(running, UP);
+    await until(
+      () => plainText(running.terminal.output().slice(before)).includes("remember me"),
+      "the recalled prompt",
+    );
+
+    expect(await leave(running)).toBe(130);
+  });
+});

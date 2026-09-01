@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DEV_VERSION } from "@wraith-ai/core";
@@ -140,5 +140,33 @@ describe.if(binary !== undefined)("the compiled binary", () => {
 
     expect(system).toContain("You are Wraith");
     expect(system).toContain("## Environment");
+  });
+
+  /**
+   * The guard that stands between a pipe and Ink's own "Raw mode is not
+   * supported", which is what a user would otherwise see (§M7).
+   */
+  test("refuses to chat into a pipe, in words rather than a stack trace", async () => {
+    active = await harness();
+    const { stderr, code } = await active.run(["chat"]);
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("nobody to chat with");
+    expect(stderr).not.toContain("Raw mode");
+  });
+
+  /**
+   * `wraith chat` imports the front end dynamically so a non-interactive run
+   * does not pay for React, and the bundler has to pull it in statically anyway
+   * (§13, risk 6). Nothing this suite can run proves that — the guard above
+   * refuses before the import — so the check is on the artifact: if the bundler
+   * ever stops following that import, these markers leave with it and `chat`
+   * fails on a user's machine and nowhere else.
+   */
+  test("carries the front end it loads dynamically", () => {
+    const bytes = readFileSync(binary as string);
+    for (const marker of ["Raw mode is not supported on the stdin provided to Ink", "/help for commands"]) {
+      expect(bytes.includes(Buffer.from(marker, "utf8"))).toBe(true);
+    }
   });
 });

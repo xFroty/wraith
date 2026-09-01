@@ -9,12 +9,14 @@ import {
   createProviderRegistry,
   createTitler,
   createToolRegistry,
+  defaultCompactionPolicy,
   loadConfig,
   resolveAuxiliaryModel,
   resolvePrices,
   type Agent,
   type AppPaths,
   type ApprovalHandler,
+  type CompactionPolicy,
   type Config,
   type ModelCapabilities,
   type ModelMessage,
@@ -116,6 +118,15 @@ export interface Build {
   resolved: ResolvedModel;
   /** What the catalog says the model's window is, when it says anything. */
   contextLimit?: number;
+  /**
+   * The thresholds compaction works to, composed once here.
+   *
+   * Handed out because a context meter has to measure against the point where
+   * history is taken away, not against the bare window — and a front end that
+   * composed the policy a second time would disagree with the compactor at the
+   * first change to it (§5.16.6).
+   */
+  contextPolicy: CompactionPolicy;
   tools: ToolRegistry;
   /**
    * Releases what the build holds. A second build against the same workspace
@@ -192,6 +203,12 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     resolved.modelId,
   )?.contextLimit;
 
+  const contextPolicy: CompactionPolicy = {
+    ...defaultCompactionPolicy,
+    keepLastTurns: config.compaction.keepLastTurns,
+    bufferTokens: config.compaction.bufferTokens,
+  };
+
   const compactionModel =
     config.compaction.enabled && contextLimit !== undefined
       ? await resolveAuxiliaryModel(workspace.registry, {
@@ -213,10 +230,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
           model: compactionModel.model,
           ...(compactionPricing === undefined ? {} : { pricing: compactionPricing }),
           contextLimit,
-          policy: {
-            keepLastTurns: config.compaction.keepLastTurns,
-            bufferTokens: config.compaction.bufferTokens,
-          },
+          policy: contextPolicy,
         });
 
   const pricing = pricesFor(config, resolved);
@@ -237,6 +251,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     agent,
     resolved,
     ...(contextLimit === undefined ? {} : { contextLimit }),
+    contextPolicy,
     tools,
     close: () => tools.close(),
   };
