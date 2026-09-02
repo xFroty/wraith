@@ -18,7 +18,13 @@ import {
 import { helpLines, parseCommand } from "./commands";
 import type { TuiBuild, TuiDeps } from "./deps";
 import { contextMeter, contextPercent } from "./meter";
-import { createTuiStore, nextApprovalMode, type TuiStore } from "./state";
+import {
+  createTuiStore,
+  FRAME_MODES,
+  nextApprovalMode,
+  type FrameMode,
+  type TuiStore,
+} from "./state";
 
 /**
  * The conversation, as one object that owns everything React must not.
@@ -32,8 +38,6 @@ import { createTuiStore, nextApprovalMode, type TuiStore } from "./state";
 
 export interface ControllerOptions {
   theme: Theme;
-  /** Column width prose is wrapped to, decided once by whoever renders. */
-  width: number;
 }
 
 export interface Controller {
@@ -54,7 +58,7 @@ export async function createController(
   deps: TuiDeps,
   options: ControllerOptions,
 ): Promise<Controller> {
-  const { theme, width } = options;
+  const { theme } = options;
 
   const store = createTuiStore({
     session: deps.session,
@@ -67,6 +71,9 @@ export async function createController(
     draft: "",
     cursor: 0,
     history: [],
+    scroll: 0,
+    frame: deps.mode,
+    ...(deps.frameFallback === undefined ? {} : { frameFallback: deps.frameFallback }),
   });
 
   let build: TuiBuild | undefined;
@@ -213,7 +220,12 @@ export async function createController(
      * writes them, and the block still being written is redrawn on every delta
      * instead of waiting for its closing fence (§8.1).
      */
-    const prose = createProseStream({ theme, width });
+    // No width: the transcript holds logical lines and the frame wraps them at
+    // paint time. Wrapping here would bake the terminal's width at the moment
+    // the sentence arrived into a line nobody can re-wrap afterwards, which is
+    // the whole reason a resize looks broken in every other Ink front end
+    // (§8.3.2).
+    const prose = createProseStream({ theme });
     let proseOpen = false;
     let inline = "";
 
@@ -475,6 +487,51 @@ export async function createController(
     }
   };
 
+  /**
+   * `/tui` — say which frame is drawing, or ask for the other one.
+   *
+   * With no argument it answers rather than toggling, and that is the whole
+   * point of the command existing in this shape: when the fullscreen frame
+   * failed to start, the fallback is silent from then on, and asking has to be
+   * the way to find out. Claude Code arrived at the same answer after shipping
+   * the silent version first.
+   *
+   * Session-scoped, like `/model`: the file is written only when somebody says
+   * so, and then with the file named on screen (§8.3.1, rule 5).
+   */
+  const switchFrame = (argument: string): void => {
+    const current = store.get();
+
+    if (argument === "") {
+      const fallback = current.frameFallback;
+      say([
+        theme.label(`frame: ${current.frame}`),
+        ...(fallback === undefined ? [] : [theme.warning(fallback)]),
+        theme.dim(`/tui ${current.frame === "fullscreen" ? "classic" : "fullscreen"} switches`),
+      ]);
+      return;
+    }
+
+    if (!FRAME_MODES.includes(argument as FrameMode)) {
+      say([
+        theme.danger(`unknown frame: ${argument}`),
+        theme.dim(`/tui takes ${FRAME_MODES.join(" or ")}`),
+      ]);
+      return;
+    }
+
+    const wanted = argument as FrameMode;
+    if (wanted === current.frame) {
+      say([theme.dim(`already drawing the ${wanted} frame`)]);
+      return;
+    }
+
+    // The fallback note is cleared here on purpose: it explained a frame the
+    // user has now overruled, and leaving it would make `/tui` keep blaming a
+    // failure for a mode they chose.
+    store.update({ frameRequest: wanted, frameFallback: undefined });
+  };
+
   const command = async (line: string): Promise<void> => {
     const parsed = parseCommand(line);
     if (parsed === null) return;
@@ -489,6 +546,9 @@ export async function createController(
         return;
       case "context":
         say(contextLines());
+        return;
+      case "tui":
+        switchFrame(parsed.rest);
         return;
       case "model":
         await setModel(parsed.rest);

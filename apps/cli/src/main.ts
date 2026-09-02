@@ -56,6 +56,7 @@ Options:
       --auto            Let a model vet tool calls instead of asking about each
       --explain         With "tools call": show the classifier's verdict, run nothing
       --classic         With "chat": draw in the terminal's own scrollback
+      --fullscreen      With "chat": take the screen, even after a failed start
       --json            With "run": one AgentEvent per line (NDJSON)
       --model <ref>     Profile name or "provider:model" for this run
       --max-steps <n>   Stop the run after this many steps
@@ -140,9 +141,13 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
           EXIT.usageError,
         );
       }
+      if (flag("classic") && flag("fullscreen")) {
+        return answer('Pick one: "--classic" or "--fullscreen".', EXIT.usageError);
+      }
       return chatCommand(io, {
         cwd,
         classic: flag("classic"),
+        fullscreen: flag("fullscreen"),
         yolo: flag("yolo"),
         auto: flag("auto"),
         continueSession: flag("continue"),
@@ -246,6 +251,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         auto: { type: "boolean" },
         explain: { type: "boolean" },
         classic: { type: "boolean" },
+        fullscreen: { type: "boolean" },
         json: { type: "boolean" },
         model: { type: "string" },
         "max-steps": { type: "string" },

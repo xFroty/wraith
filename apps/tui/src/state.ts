@@ -29,6 +29,15 @@ export type TurnStatus = "idle" | "running";
  * `PermissionMode`: that one is a policy setting with a `deny` value, this one
  * is which handler sits in the chain.
  */
+/**
+ * Which of the two frames draws (§8.3.2). Named because it stops being a
+ * start-up decision the moment `/tui` exists: the same value is a dependency,
+ * a setting and a piece of runtime state.
+ */
+export type FrameMode = "fullscreen" | "classic";
+
+export const FRAME_MODES: readonly FrameMode[] = ["fullscreen", "classic"];
+
 export type ApprovalMode = "ask" | "auto" | "yolo";
 
 export const APPROVAL_MODES: readonly ApprovalMode[] = ["ask", "auto", "yolo"];
@@ -101,6 +110,46 @@ export interface TuiState {
   history: string[];
   /** Where `↑` has walked to. Absent means the draft is the user's own text. */
   historyIndex?: number | undefined;
+
+  /**
+   * How far the fullscreen viewport has been scrolled up, counted in rows from
+   * the bottom. Zero means following, which is why it is the default and why a
+   * growing transcript needs no recalculation to stay on screen (§8.3.2).
+   *
+   * Meaningless in the classic frame, where the terminal scrolls — but it lives
+   * here rather than in the frame, because `/tui` swaps frames without losing
+   * anything else and this must not be the exception.
+   */
+  scroll: number;
+  /** Which frame is drawing right now. */
+  frame: FrameMode;
+  /**
+   * A frame the user asked for and has not got yet. Switching means unmounting
+   * the tree and mounting it again with the other alternate-screen setting —
+   * Ink says that outright — so the request has to survive the gap, which is
+   * exactly why the state was never allowed inside the tree (§8.3).
+   */
+  frameRequest?: FrameMode | undefined;
+  /**
+   * Why the classic frame is drawing when fullscreen was asked for. Kept so
+   * `/tui` with no argument can answer it: Claude Code falls back silently and
+   * the only way to find out is to ask, which is the part worth copying.
+   */
+  frameFallback?: string | undefined;
+  /**
+   * Set by the frame once Ink has laid it out — which, for the fullscreen one,
+   * is the moment the alternate screen demonstrably works. Nothing earlier
+   * distinguishes that from Ink having ignored the request.
+   */
+  frameReady?: boolean | undefined;
+  /**
+   * What the fullscreen frame measured on the last pass: the viewport's height
+   * and the furthest `scroll` can usefully go. Reported by the frame rather
+   * than computed by the keys, because only the frame knows how many rows the
+   * layout gave it once a card is open.
+   */
+  viewportRows?: number | undefined;
+  maxScroll?: number | undefined;
 
   /** One line under the composer: a warning, a hint, an armed `Ctrl+C`. */
   hint?: string | undefined;

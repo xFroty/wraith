@@ -1,6 +1,7 @@
 import { CORE_VERSION, type Session } from "@wraith-ai/core";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
+import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
 
 /**
@@ -20,12 +21,15 @@ import { type CliIO, writeLine } from "../io";
 export interface ChatOptions {
   cwd: string;
   /**
-   * Session-scoped override of `tui.mode`. It exists because the frame is the
-   * one thing that can fail before there is any way to type `/tui classic`:
-   * a terminal that mishandles the alternate screen needs an escape hatch on
-   * the command line (§8.3.2).
+   * Session-scoped overrides of `tui.mode`. `--classic` exists because the
+   * frame is the one thing that can fail before there is any way to type
+   * `/tui classic`: a terminal that mishandles the alternate screen needs an
+   * escape hatch on the command line. `--fullscreen` is the other half — it
+   * asks for the frame again after a failed start stopped us offering it, and
+   * such a session is not counted (§8.3.2).
    */
   classic: boolean;
+  fullscreen: boolean;
   /** Approve everything without asking anyone, for this session. */
   yolo: boolean;
   /** Start with the classifier in front of the human (§5.13). */
@@ -68,11 +72,32 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   // nobody a wait.
   refreshInBackground(workspace.catalog);
 
+  const failures = await readFailures(workspace.paths, CORE_VERSION);
+  const frame = decideFrame({
+    config: workspace.config,
+    classic: options.classic,
+    fullscreen: options.fullscreen,
+    interactive: (options.stdout ?? process.stdout).isTTY === true,
+    failures,
+  });
+  if (frame.counted) await recordAttempt(workspace.paths, CORE_VERSION, failures);
+
   const code = await startTui({
     cwd: options.cwd,
     version: CORE_VERSION,
-    mode: options.classic ? "classic" : "fullscreen",
+    mode: frame.mode,
+    ...(frame.fallback === undefined ? {} : { frameFallback: frame.fallback }),
+    onFrameReady: (mode) => {
+      // Proof, not optimism: the counter is cleared by a frame that drew, not
+      // by a process that started (§8.3.2).
+      if (mode === "fullscreen") void recordSuccess(workspace.paths, CORE_VERSION);
+    },
     colour: io.colour,
+    // The env switch is read here because the core may not (§4), and it exists
+    // because taking the wheel takes the terminal's own selection with it —
+    // the first person working over ssh needs an answer other than "sorry".
+    mouse: workspace.config.tui.mouse && process.env.WRAITH_DISABLE_MOUSE !== "1",
+    scrollSpeed: workspace.config.tui.scrollSpeed,
     session: opened.session,
     store: workspace.store,
     permission: options.yolo ? "yolo" : options.auto ? "auto" : "ask",

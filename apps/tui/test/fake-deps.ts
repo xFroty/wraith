@@ -149,6 +149,10 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     version: "0.0.0-test",
     mode: "classic",
     colour: false,
+    // Off by default so a test that does not care about the wheel never has to
+    // reason about escape codes appearing in what it asserts on.
+    mouse: false,
+    scrollSpeed: 3,
     session,
     store,
     permission: "ask",

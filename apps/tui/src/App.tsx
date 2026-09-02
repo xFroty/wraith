@@ -13,6 +13,9 @@ import {
 } from "./composer";
 import type { Controller } from "./controller";
 import { Classic } from "./frames/Classic";
+import { Fullscreen } from "./frames/Fullscreen";
+import { parseMouse } from "./mouse";
+import type { FrameMode } from "./state";
 
 /**
  * Keys in, one frame out.
@@ -40,17 +43,23 @@ const ETX = String.fromCharCode(3);
 
 export interface AppProps {
   readonly controller: Controller;
+  readonly mode: FrameMode;
+  /** Lines per wheel notch, from `tui.scrollSpeed`. */
+  readonly scrollSpeed: number;
 }
 
-export function App({ controller }: AppProps) {
+export function App({ controller, mode, scrollSpeed }: AppProps) {
   const store = controller.store;
   const state = useSyncExternalStore(store.subscribe, store.get);
   const { exit } = useApp();
   const interruptedAt = useRef(0);
 
+  // Two reasons to unmount, and only one of them is leaving: a frame switch
+  // takes the tree down so `startTui` can put it up again with the other
+  // alternate-screen setting.
   useEffect(() => {
-    if (state.exitCode !== undefined) exit();
-  }, [state.exitCode, exit]);
+    if (state.exitCode !== undefined || state.frameRequest !== undefined) exit();
+  }, [state.exitCode, state.frameRequest, exit]);
 
   const edit = (next: { draft: string; cursor: number }): void => {
     store.update({ draft: next.draft, cursor: next.cursor, historyIndex: undefined });
@@ -64,8 +73,27 @@ export function App({ controller }: AppProps) {
     edit(insert({ draft: current.draft, cursor: current.cursor }, text));
   });
 
+  /** Clamped here rather than in the frame: only the frame knows the ceiling. */
+  const scrollBy = (rows: number): void => {
+    const current = store.get();
+    const ceiling = current.maxScroll ?? 0;
+    store.update({ scroll: Math.min(ceiling, Math.max(0, current.scroll + rows)) });
+  };
+
   useInput((input, key) => {
     const current = store.get();
+
+    // Mouse reports are swallowed whether or not they mean anything here: a
+    // click that fell through would type `[<0;12;7M` into the composer, and a
+    // wheel event in the classic frame belongs to the terminal, which still
+    // owns the scrollback there.
+    const mouse = parseMouse(input);
+    if (mouse !== undefined) {
+      if (mouse.kind === "wheel" && mode === "fullscreen" && current.approval === undefined) {
+        scrollBy(mouse.direction === "up" ? scrollSpeed : -scrollSpeed);
+      }
+      return;
+    }
 
     // A card is a modal question. Anything that is not clearly a yes is a no —
     // a prompt that takes a stray keypress for consent is worse than none.
@@ -105,6 +133,22 @@ export function App({ controller }: AppProps) {
     if (key.escape) {
       controller.cancel();
       return;
+    }
+
+    // Scrolling the viewport. Only the fullscreen frame has one — in the
+    // classic frame the terminal scrolls, and taking `PgUp` away from it would
+    // replace something that works with something that does not.
+    //
+    // `Ctrl+Home`/`Ctrl+End` rather than bare `Home`/`End`, which belong to the
+    // composer: a key that means two things depending on where the eye is
+    // means neither (§8.3.3, point 6).
+    if (mode === "fullscreen") {
+      const page = Math.max(1, (current.viewportRows ?? 1) - 1);
+
+      if (key.pageUp) return void scrollBy(page);
+      if (key.pageDown) return void scrollBy(-page);
+      if (key.ctrl && key.home) return void store.update({ scroll: current.maxScroll ?? 0 });
+      if (key.ctrl && key.end) return void store.update({ scroll: 0 });
     }
 
     // `Shift+Tab` is the only way the classifier from M5.5 reaches somebody who
@@ -167,5 +211,9 @@ export function App({ controller }: AppProps) {
     edit(insert(caret, input));
   });
 
-  return <Classic state={state} />;
+  return mode === "fullscreen" ? (
+    <Fullscreen state={state} store={store} />
+  ) : (
+    <Classic state={state} />
+  );
 }

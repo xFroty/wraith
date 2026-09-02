@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import { formatCost } from "@wraith-ai/ui-kit";
 import { contextMeter, contextPercent } from "../meter";
 import type { TuiState } from "../state";
+import { tuiTheme } from "../theme";
 
 /**
  * Model, permissions, context and money, on one line.
@@ -17,30 +18,24 @@ export interface StatusBarProps {
   readonly state: TuiState;
 }
 
-const MODE_COLOUR = {
-  ask: "green",
-  auto: "yellow",
-  yolo: "red",
-} as const;
-
 export function StatusBar({ state }: StatusBarProps) {
   const meter = contextMeter(state);
 
   return (
     <Box>
-      <Text dimColor>{state.status === "running" ? "· running " : "· ready   "}</Text>
-      <Text color="cyan">
+      <Text {...tuiTheme.muted}>{state.status === "running" ? "· running " : "· ready   "}</Text>
+      <Text {...tuiTheme.model}>
         {state.model.provider}:{state.model.id}
       </Text>
-      <Text dimColor>{"  "}</Text>
-      <Text color={MODE_COLOUR[state.permission]}>{state.permission}</Text>
+      <Text {...tuiTheme.muted}>{"  "}</Text>
+      <Text {...tuiTheme.mode[state.permission]}>{state.permission}</Text>
       {meter === undefined ? null : (
-        <Text dimColor>
+        <Text {...tuiTheme.muted}>
           {"  ctx "}
           {contextPercent(meter)}%
         </Text>
       )}
-      <Text dimColor>
+      <Text {...tuiTheme.muted}>
         {"  "}
         {/*
           Always marked as an estimate. The session total is a sum over turns
@@ -51,7 +46,7 @@ export function StatusBar({ state }: StatusBarProps) {
         {formatCost(state.costMicros, true)}
       </Text>
       {state.queue.length === 0 ? null : (
-        <Text dimColor>
+        <Text {...tuiTheme.muted}>
           {"  +"}
           {state.queue.length} queued
         </Text>

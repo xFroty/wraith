@@ -254,6 +254,31 @@ export const configSchema = z.object({
     .prefault({}),
   /** On by default: a provider that cannot cache ignores it (§5.12). */
   cache: cacheSchema.prefault({}),
+  /**
+   * Read by the front end and by nothing else (§8.3). It lives in the core
+   * schema anyway because `Config` is inferred from this object and unknown
+   * keys are stripped: a `tui.mode` nobody declared here can be written to the
+   * file and never read back, which is a setting that looks like it works.
+   */
+  tui: z
+    .object({
+      /**
+       * Fullscreen by default. The classic frame is not a lesser mode — it is
+       * the fallback for terminals where the alternate screen fails, and it has
+       * to keep working on its own (§8.3.2).
+       */
+      mode: z.enum(["fullscreen", "classic"]).default("fullscreen"),
+      /**
+       * Mouse reporting takes the terminal's own selection away, and no
+       * protocol offers the wheel without it — so the switch exists from the
+       * first day rather than after the first person over ssh cannot copy
+       * anything (§8.3.3).
+       */
+      mouse: z.boolean().default(true),
+      /** Lines per wheel notch. No terminal says, and it cannot be detected. */
+      scrollSpeed: z.number().int().positive().max(20).default(3),
+    })
+    .prefault({}),
   logLevel: logLevelSchema.default("info"),
 });
 

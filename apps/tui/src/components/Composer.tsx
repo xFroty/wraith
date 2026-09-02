@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import { composerRows } from "../composer";
 import type { TuiState } from "../state";
+import { tuiTheme } from "../theme";
 
 /**
  * The line being typed, with the caret drawn as an inverted cell.
@@ -23,7 +24,7 @@ export function Composer({ state }: ComposerProps) {
     <Box flexDirection="column">
       {rows.map((row, index) => (
         <Box key={index}>
-          <Text color={state.status === "running" ? "gray" : "cyan"}>
+          <Text {...(state.status === "running" ? tuiTheme.promptBusy : tuiTheme.prompt)}>
             {index === 0 ? "› " : "  "}
           </Text>
           {row.cursor === undefined ? (
@@ -37,7 +38,7 @@ export function Composer({ state }: ComposerProps) {
           )}
         </Box>
       ))}
-      {state.hint === undefined ? null : <Text dimColor>{state.hint}</Text>}
+      {state.hint === undefined ? null : <Text {...tuiTheme.muted}>{state.hint}</Text>}
     </Box>
   );
 }

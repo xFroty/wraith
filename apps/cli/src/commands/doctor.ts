@@ -10,6 +10,7 @@ import {
   loadConfig,
 } from "@wraith-ai/core";
 import { catalogStatus } from "../capabilities";
+import { readFailures } from "../frame";
 import { bundledRipgrep } from "../ripgrep";
 
 /**
@@ -69,6 +70,8 @@ export async function doctor(cwd: string): Promise<{ output: string; ok: boolean
   const { config, paths, configFiles, workspaceEnvKeys } = loaded;
 
   const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+
+  const frameFailures = await readFailures(paths, CORE_VERSION);
 
   const bundled = await bundledRipgrep();
   const [bash, ripgrep, catalog] = await Promise.all([
@@ -131,6 +134,17 @@ export async function doctor(cwd: string): Promise<{ output: string; ok: boolean
     {
       label: "project",
       value: `${paths.projectRoot} (${configFiles.length === 0 ? "no config file" : `${String(configFiles.length)} config file(s)`})`,
+      ok: true,
+    },
+    {
+      label: "chat frame",
+      value:
+        frameFailures === 0
+          ? `${config.tui.mode} (tui.mode)`
+          : `${config.tui.mode} (tui.mode) · ${String(frameFailures)} failed fullscreen start(s) on ${CORE_VERSION}`,
+      // Never a failure. A terminal that cannot take the screen still runs the
+      // classic frame, and calling that broken would put a red line in front of
+      // somebody whose setup works (§8.3.2).
       ok: true,
     },
   );

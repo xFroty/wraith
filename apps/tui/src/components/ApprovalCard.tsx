@@ -1,7 +1,7 @@
 import { Box, Text } from "ink";
-import type { DangerLevel } from "@wraith-ai/core";
 import { oneLine } from "@wraith-ai/ui-kit";
 import type { OpenApproval } from "../state";
+import { tuiTheme } from "../theme";
 
 /**
  * The permission question, as a card.
@@ -13,34 +13,26 @@ import type { OpenApproval } from "../state";
  * handled, and this only draws.
  */
 
-const DANGER_COLOUR: Record<DangerLevel, string> = {
-  safe: "green",
-  read: "green",
-  write: "yellow",
-  exec: "red",
-  network: "red",
-};
-
 export interface ApprovalCardProps {
   readonly approval: OpenApproval;
 }
 
 export function ApprovalCard({ approval }: ApprovalCardProps) {
   const { request } = approval;
-  const colour = DANGER_COLOUR[request.danger];
+  const danger = tuiTheme.danger[request.danger];
   const input = oneLine(request.input, 200);
 
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor={colour} paddingX={1}>
+    <Box flexDirection="column" borderStyle="round" borderColor={danger.color} paddingX={1}>
       <Text>
-        <Text bold color={colour}>
+        <Text bold {...danger}>
           {request.toolName}
         </Text>
-        <Text dimColor> wants to run ({request.danger})</Text>
+        <Text {...tuiTheme.muted}> wants to run ({request.danger})</Text>
       </Text>
       <Text>{request.summary}</Text>
-      {input === "" ? null : <Text dimColor>{input}</Text>}
-      <Text dimColor>y allow · a allow the rest of this turn · n or Esc refuse</Text>
+      {input === "" ? null : <Text {...tuiTheme.muted}>{input}</Text>}
+      <Text {...tuiTheme.muted}>y allow · a allow the rest of this turn · n or Esc refuse</Text>
     </Box>
   );
 }

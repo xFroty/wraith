@@ -89,6 +89,7 @@ async function harness(
       chatCommand(io, {
         cwd: workspace,
         classic: true,
+        fullscreen: false,
         yolo: false,
         auto: false,
         continueSession: false,

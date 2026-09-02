@@ -17,6 +17,8 @@ function baseState(patch: Partial<TuiState> = {}): TuiState {
     draft: "",
     cursor: 0,
     history: [],
+    scroll: 0,
+    frame: "classic",
     ...patch,
   };
 }

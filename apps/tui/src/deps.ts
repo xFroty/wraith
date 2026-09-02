@@ -7,7 +7,7 @@ import type {
   SessionRecordInput,
   SessionStore,
 } from "@wraith-ai/core";
-import type { ApprovalMode } from "./state";
+import type { ApprovalMode, FrameMode } from "./state";
 
 /**
  * What the front end needs from whoever starts it — declared here, not imported
@@ -71,10 +71,30 @@ export interface TuiDeps {
   cwd: string;
   /** Reported by the CLI, which is the only side that knows it. */
   version: string;
-  /** Which frame to draw (§8.3.2). The fullscreen one arrives in session 2. */
-  mode: "fullscreen" | "classic";
+  /** Which frame to draw at startup; `/tui` changes it later (§8.3.2). */
+  mode: FrameMode;
+  /**
+   * Why the classic frame is drawing when the settings asked for the other
+   * one. Shown by `/tui` with no argument and nowhere else: a fallback that
+   * announces itself every session becomes noise, and one that never can be
+   * asked about becomes a mystery (§8.3.2).
+   */
+  frameFallback?: string;
+  /**
+   * Called once a frame has actually drawn. The only proof that the fullscreen
+   * frame started: Ink refuses the alternate screen in silence, so nothing
+   * before this point distinguishes a working viewport from a missing one.
+   */
+  onFrameReady?(mode: FrameMode): void;
   /** Whether to paint. The CLI has already weighed `NO_COLOR` and the TTY. */
   colour: boolean;
+  /**
+   * Whether to take the wheel from the terminal (§8.3.3). The CLI has already
+   * weighed `tui.mouse` and `WRAITH_DISABLE_MOUSE`; this side only obeys.
+   */
+  mouse: boolean;
+  /** Lines per wheel notch. No terminal reports it and it cannot be detected. */
+  scrollSpeed: number;
   session: Session;
   store: SessionStore;
   /** Which handler answers permission questions when the run starts (§8.3.1). */

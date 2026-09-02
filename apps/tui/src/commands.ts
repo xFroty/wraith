@@ -26,6 +26,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "model", args: "[ref]", summary: "switch model for this session, or list the profiles" },
   { name: "compact", summary: "summarize the history now, if it is long enough to need it" },
   { name: "context", summary: "how full the context window is" },
+  { name: "tui", args: "[fullscreen|classic]", summary: "switch frame, or say which one is drawing" },
   { name: "quit", summary: "leave" },
 ];
 
