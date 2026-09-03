@@ -55,6 +55,46 @@ describe("the store", () => {
     expect(store.get()).toBe(before);
   });
 
+  /**
+   * A notification costs a React pass, a Yoga layout and a repainted screen,
+   * and the keys people hold down are exactly the ones that stop changing
+   * anything: backspace on an empty composer, the wheel at the bottom of the
+   * transcript, an arrow at the end of the line. Each of those used to buy a
+   * frame to redraw what was already on it.
+   */
+  test("a patch that changes nothing is not a change", () => {
+    const store = createTuiStore(baseState({ draft: "hi", cursor: 2, scroll: 0 }));
+    let notified = 0;
+    store.subscribe(() => (notified += 1));
+    const before = store.get();
+
+    store.update({ draft: "hi", cursor: 2, historyIndex: undefined });
+    store.update({ scroll: 0 });
+    store.update((state) => ({ status: state.status }));
+
+    expect(notified).toBe(0);
+    expect(store.get()).toBe(before);
+
+    // One changed field is enough to make the whole patch a change.
+    store.update({ draft: "hi", cursor: 1 });
+    expect(notified).toBe(1);
+    expect(store.get().cursor).toBe(1);
+  });
+
+  /**
+   * Identity, not contents: everything the store holds is a primitive or an
+   * array its writer replaces wholesale, and a deep compare over the transcript
+   * would cost more than the frame it saves.
+   */
+  test("an equal-looking array is still a change", () => {
+    const store = createTuiStore(baseState({ queue: ["one"] }));
+    let notified = 0;
+    store.subscribe(() => (notified += 1));
+
+    store.update({ queue: ["one"] });
+    expect(notified).toBe(1);
+  });
+
   test("an updater sees the current state", () => {
     const store = createTuiStore(baseState({ queue: ["one"] }));
     store.update((state) => ({ queue: [...state.queue, "two"] }));

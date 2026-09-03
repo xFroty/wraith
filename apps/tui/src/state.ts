@@ -161,9 +161,34 @@ export interface TuiStore {
   /** Stable identity between updates, as `useSyncExternalStore` requires. */
   get(): TuiState;
   subscribe(listener: () => void): () => void;
+  /** Writes and notifies — unless the patch changes nothing, which is silent. */
   update(patch: Partial<TuiState> | ((state: TuiState) => Partial<TuiState>)): void;
   /** Adds finished lines to the transcript, which only ever grows. */
   append(lines: readonly string[]): void;
+}
+
+/**
+ * Whether a patch would leave the state exactly as it is.
+ *
+ * Cheap to ask and expensive not to: a notification costs a React pass, a Yoga
+ * layout of the whole tree and — in the fullscreen frame — a repainted screen,
+ * and several of the commonest keys produce no change at all. `backspace` on an
+ * empty composer returns the same `{draft, cursor}` by design (`composer.ts`),
+ * an arrow at the end of the line returns the same cursor, and the wheel clamps
+ * to the same offset for as long as somebody keeps turning it at the bottom of
+ * the transcript. Held down, each of those was buying a full frame to draw
+ * precisely what was already on screen.
+ *
+ * `Object.is` rather than a deep compare: everything the store holds is either
+ * a primitive or an array the writer replaces wholesale, so identity is the
+ * right question, and a deep compare over the transcript would cost more than
+ * the frame it saves.
+ */
+function unchanged(state: TuiState, patch: Partial<TuiState>): boolean {
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.is(state[key as keyof TuiState], value)) return false;
+  }
+  return true;
 }
 
 export function createTuiStore(initial: TuiState): TuiStore {
@@ -182,6 +207,7 @@ export function createTuiStore(initial: TuiState): TuiStore {
     },
     update: (patch) => {
       const next = typeof patch === "function" ? patch(state) : patch;
+      if (unchanged(state, next)) return;
       state = { ...state, ...next };
       notify();
     },

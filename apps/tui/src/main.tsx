@@ -109,6 +109,42 @@ async function draw(
     // one is supposed to clear the composer (§8.3.1).
     exitOnCtrlC: false,
     /**
+     * Write the lines that changed, not the screen.
+     *
+     * Ink defaults this off, and off means `log-update` erases every row it
+     * drew last time and writes the frame again — measured at 10.7 KB for one
+     * backspace on a 200×60 terminal, to change one character. With it on the
+     * same keystroke costs 218 bytes. It buys nothing while scrolling, where
+     * every row genuinely does change, and it is not a substitute for drawing
+     * fewer frames: the cost of *building* a frame is unaffected (§8.3.2).
+     */
+    incrementalRendering: true,
+    /**
+     * Above the rate input arrives at, which is the whole point of the number.
+     *
+     * This cap never *creates* a frame — a frame happens when something
+     * changes, and nothing changes between keypresses. All it decides is
+     * whether two events that arrive close together get one frame or two. So
+     * it has to sit above the fastest thing a person can send, or the front end
+     * draws their input at half rate and looks like it is dropping some.
+     *
+     * Both input devices were measured rather than guessed, and the wheel is
+     * the demanding one:
+     *
+     *   - a held key repeats at ~30/s on Windows (33 ms). Ink's default of 30
+     *     puts the window at 34 ms, right on top of it: 21 of 40 held
+     *     backspaces never got their own frame and the echo came 39,6 ms late.
+     *   - the wheel sends a notch every ~11,8 ms — 85/s, one report per read.
+     *     At 60 that is 41 frames for 80 notches: every other step drawn twice
+     *     as long, which reads as a lost notch rather than as a merged one.
+     *
+     * At 120 both are drawn one for one (80/80 notches, echo 7 ms on a 200×60
+     * terminal) for about a fifth more CPU while the wheel is actually
+     * turning. A flick faster than this still merges, and should: falling back
+     * to coarser steps is the right way to run out of headroom.
+     */
+    maxFps: 120,
+    /**
      * The alternate screen belongs to the fullscreen frame and to nothing else.
      * The classic frame writes into the terminal's own scrollback, and a screen
      * thrown away on exit would take the whole conversation with it — the

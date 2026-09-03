@@ -16,6 +16,7 @@ import { fakeDeps, type FakeWorkspace } from "./fake-deps";
 const ESC = String.fromCharCode(27);
 const ETX = String.fromCharCode(3);
 const RETURN = "\r";
+const BACKSPACE = String.fromCharCode(0x7f);
 const PAGE_UP = `${ESC}[5~`;
 /** `Ctrl+End`, in the modifier encoding xterm uses: 5 is control. */
 const CTRL_END = `${ESC}[1;5F`;
@@ -60,6 +61,26 @@ async function press(running: Running, ...keys: readonly string[]): Promise<void
     running.terminal.type(key);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+}
+
+/**
+ * Waits until the application stops writing.
+ *
+ * The cost tests below count writes, and a mark taken while the frame is still
+ * settling counts somebody else's work as the keystroke's.
+ */
+async function settle(running: Running): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const before = running.mark();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    if (running.mark() === before) return;
+  }
+  throw new Error("the frame never stopped redrawing");
+}
+
+/** Raw bytes written after a mark — escapes included, because they are the cost. */
+function bytesSince(running: Running, mark: number): number {
+  return running.terminal.frames().slice(mark).join("").length;
 }
 
 async function open(
@@ -139,6 +160,75 @@ describe("the fullscreen frame", () => {
     // The bar is pinned: scrolling the transcript must not scroll the chrome
     // away, or there is no way to see what the model is costing while reading.
     expect(running.screen()).toContain("stub:vendor/model");
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
+/**
+ * What a keystroke costs.
+ *
+ * Both of these are performance properties, and a performance property nobody
+ * asserts is one the next change quietly removes — neither shows up as a wrong
+ * frame, only as a front end that lags when a key is held down. They are
+ * written as ratios and as "nothing at all" rather than as byte budgets, so
+ * they survive an Ink upgrade that changes the escapes.
+ */
+describe("what a keystroke costs", () => {
+  test("a key that changes nothing draws nothing", async () => {
+    const running = await open(await fakeDeps({ steps: [{ text: LONG_ANSWER }] }), {
+      mouse: true,
+      scrollSpeed: 5,
+    });
+
+    await press(running, "say a lot", RETURN);
+    await until(() => running.screen().includes("line-40"), "the answer", running.screen);
+    await settle(running);
+
+    // Backspace on an empty composer, and the wheel already at the bottom of
+    // the transcript: two keys somebody holds down, neither of which can change
+    // anything. Every one of them used to buy a repaint of the whole screen.
+    const idle = running.mark();
+    await press(running, BACKSPACE, BACKSPACE, BACKSPACE, WHEEL_DOWN, WHEEL_DOWN);
+    await settle(running);
+
+    expect(bytesSince(running, idle)).toBe(0);
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
+  test("changing one line costs less than changing the screen", async () => {
+    const running = await open(await fakeDeps({ steps: [{ text: LONG_ANSWER }] }));
+
+    await press(running, "say a lot", RETURN);
+    await until(() => running.screen().includes("line-40"), "the answer", running.screen);
+    await settle(running);
+
+    const typing = running.mark();
+    await press(running, "x");
+    await until(() => running.since(typing).includes("x"), "the typed character", () =>
+      running.since(typing),
+    );
+    await settle(running);
+    const oneLine = bytesSince(running, typing);
+
+    // One page: every row of the viewport is replaced, which is the frame this
+    // compares against. Waiting for the "more below" marker rather than for the
+    // top of the answer, because one page does not reach it.
+    const paging = running.mark();
+    await press(running, PAGE_UP);
+    await until(() => running.since(paging).includes("more"), "the paged frame", () =>
+      running.since(paging),
+    );
+    await settle(running);
+    const wholeScreen = bytesSince(running, paging);
+
+    // A ratio, not a budget: without incremental rendering both of these write
+    // the entire frame and come out roughly equal, which is the regression this
+    // is here to catch. Measured at 80×24 the real gap is far wider than three.
+    expect(oneLine * 3).toBeLessThan(wholeScreen);
 
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(130);

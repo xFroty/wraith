@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Box, Text } from "ink";
 
 /**
@@ -7,13 +8,19 @@ import { Box, Text } from "ink";
  * this component formats nothing. That is the whole arrangement (§8.1): the CLI
  * writes those lines to stdout, the TUI puts each in a `<Text>`, and neither
  * can drift from the other because neither decides what a line looks like.
+ *
+ * Memoised because this is the widest part of the tree — a screenful of rows —
+ * and the two things that redraw most often, a keystroke and a wheel notch,
+ * leave it alone. It only pays off if the caller hands over the same array
+ * twice, which is why the fullscreen viewport computes its slice under
+ * `useMemo`; a fresh array of identical strings defeats this entirely.
  */
 
 export interface MessageListProps {
   readonly lines: readonly string[];
 }
 
-export function MessageList({ lines }: MessageListProps) {
+export const MessageList = memo(function MessageList({ lines }: MessageListProps) {
   return (
     <Box flexDirection="column">
       {lines.map((line, index) => (
@@ -23,4 +30,4 @@ export function MessageList({ lines }: MessageListProps) {
       ))}
     </Box>
   );
-}
+});

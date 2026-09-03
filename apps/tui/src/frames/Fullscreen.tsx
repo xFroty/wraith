@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Box, Text, useBoxMetrics, useWindowSize } from "ink";
 import type { DOMElement } from "ink";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
+import { MessageList } from "../components/MessageList";
 import { StatusBar } from "../components/StatusBar";
 import type { TuiState, TuiStore } from "../state";
 import { tuiTheme } from "../theme";
@@ -46,10 +47,15 @@ const ROWS_BEFORE_MEASURED = 6;
  * Ink decides a frame is "fullscreen" when it is at least as tall as the
  * viewport, and on Windows every such frame is redrawn by clearing the whole
  * screen and painting it again (`shouldClearTerminalForFrame`: `isWindowsConsole
- * && (wasFullscreen || isFullscreen)`). Measured here, that made one keystroke
- * cost an `ESC[2J` plus the entire screen; one row shorter and the same
- * keystroke costs an eight-byte diff, because Ink then updates only the line
- * that changed.
+ * && (wasFullscreen || isFullscreen)`). One row shorter and that path is not
+ * taken, so a keystroke costs a diff against the last frame instead of an
+ * `ESC[2J` and a screen from scratch.
+ *
+ * How small that diff is belongs to `incrementalRendering`, which is set where
+ * the renderer is mounted (`main.tsx`) and was *not* set when this margin was
+ * first measured: without it, "a diff" still means erasing and rewriting every
+ * row. The two are worth keeping straight, because each looks like it explains
+ * the other's saving.
  */
 const FRAME_MARGIN = 1;
 
@@ -66,9 +72,20 @@ export function Fullscreen({ state, store }: FullscreenProps) {
 
   // The settled transcript is cached and only ever appended to; the live tail
   // is re-wrapped every frame, which is free because it is one block.
-  const settled = cache.current.rows(state.transcript, window.columns);
-  const tail = state.pending.flatMap((line) => wrapLine(line, window.columns));
-  const view = slice([...settled, ...tail], height, state.scroll);
+  //
+  // Under `useMemo` for a reason that outlives the arithmetic: `useBoxMetrics`
+  // sets state from an effect that runs after every render, so Ink commits this
+  // component twice per keystroke (measured). The second pass changes nothing,
+  // and memoising here is what makes it cheap — the same `rows` array comes
+  // back, so the memoised `MessageList` below bails out and Yoga finds a clean
+  // subtree instead of a screenful of new nodes.
+  const view = useMemo(() => {
+    const settled = cache.current.rows(state.transcript, window.columns);
+    const tail = state.pending.flatMap((line) => wrapLine(line, window.columns));
+    // Copied only when there is a tail to append: while somebody is typing,
+    // this is every keystroke, and the transcript is the whole conversation.
+    return slice(tail.length === 0 ? settled : [...settled, ...tail], height, state.scroll);
+  }, [state.transcript, state.pending, window.columns, height, state.scroll]);
 
   // Reported back so the keys can page by a screen and stop at the top. Written
   // from an effect, not during render: the store notifies subscribers, and a
@@ -98,9 +115,7 @@ export function Fullscreen({ state, store }: FullscreenProps) {
   return (
     <Box flexDirection="column" height={frameRows}>
       <Box ref={viewRef} flexDirection="column" flexGrow={1} overflow="hidden">
-        {view.rows.map((row, index) => (
-          <Text key={index}>{row === "" ? " " : row}</Text>
-        ))}
+        <MessageList lines={view.rows} />
       </Box>
 
       {view.below === 0 ? null : (
