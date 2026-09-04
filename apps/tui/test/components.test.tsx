@@ -23,6 +23,8 @@ function state(patch: Partial<TuiState> = {}): TuiState {
     queue: [],
     status: "idle",
     permission: "ask",
+    modes: ["ask", "auto"],
+    approvalChoice: 0,
     model: { ref: "default", id: "some/model", provider: "vendor" },
     draft: "",
     cursor: 0,
@@ -82,49 +84,106 @@ describe("the status bar", () => {
   });
 });
 
+function asking(patch: Partial<TuiState> = {}): TuiState {
+  return state({
+    approval: {
+      request: {
+        approvalId: "a1",
+        toolCallId: "c1",
+        toolName: "bash",
+        input: { command: "rm -rf build" },
+        danger: "exec",
+        claim: {},
+        summary: "run: rm -rf build",
+      },
+      resolve: () => {},
+    },
+    ...patch,
+  });
+}
+
 describe("the approval card", () => {
-  test("shows the tool, what it would do, and the keys that answer", () => {
-    const card = drawn(
-      <ApprovalCard
-        approval={{
-          request: {
-            approvalId: "a1",
-            toolCallId: "c1",
-            toolName: "bash",
-            input: { command: "rm -rf build" },
-            danger: "exec",
-            claim: {},
-            summary: "run: rm -rf build",
-          },
-          resolve: () => {},
-        }}
-      />,
-    );
+  test("shows the tool, what it would do, and the rows that answer", () => {
+    const card = drawn(<ApprovalCard state={asking()} />);
 
     expect(card).toContain("bash");
     expect(card).toContain("run: rm -rf build");
     expect(card).toContain("rm -rf build");
-    expect(card).toContain("y allow");
+    expect(card).toContain("allow once");
+    expect(card).toContain("refuse");
   });
 
   test("a call with no arguments does not draw an empty line for them", () => {
     const card = drawn(
       <ApprovalCard
-        approval={{
-          request: {
-            approvalId: "a2",
-            toolCallId: "c2",
-            toolName: "list_dir",
-            input: undefined,
-            danger: "read",
-            claim: {},
-            summary: "list the workspace",
+        state={asking({
+          approval: {
+            request: {
+              approvalId: "a2",
+              toolCallId: "c2",
+              toolName: "list_dir",
+              input: undefined,
+              danger: "read",
+              claim: {},
+              summary: "list the workspace",
+            },
+            resolve: () => {},
           },
-          resolve: () => {},
-        }}
+        })}
       />,
     );
 
     expect(card).toContain("list the workspace");
+  });
+
+  /**
+   * The cursor has to be visible on the row it is on. Colour cannot carry it —
+   * Ink emits none without a terminal, so a test asserting "this row is blue"
+   * asserts nothing (see `theme.test.ts`) — which is why the marker is a
+   * character and not only a style.
+   */
+  test("marks the row the cursor is on", () => {
+    expect(drawn(<ApprovalCard state={asking()} />)).toContain("❯ 1. allow once");
+    expect(drawn(<ApprovalCard state={asking({ approvalChoice: 1 })} />)).toContain(
+      "❯ 2. allow for the rest",
+    );
+  });
+
+  /**
+   * A row that would hand the next decision to a classifier there is none of
+   * has to say so, not disappear and not silently do nothing (§5.10.1).
+   */
+  test("says why the classifier row cannot be chosen", () => {
+    // Short on purpose: a longer reason wraps inside the box and the assertion
+    // would then be about where the break landed rather than about the reason.
+    const card = drawn(<ApprovalCard state={asking({ classifierProblem: "no key" })} />);
+
+    expect(card).toContain("let the classifier decide");
+    expect(card).toContain("unavailable: no key");
+  });
+
+  test("offers no classifier row in a session that cannot reach auto", () => {
+    const card = drawn(<ApprovalCard state={asking({ permission: "yolo", modes: ["yolo"] })} />);
+
+    expect(card).not.toContain("classifier");
+    expect(card).toContain("allow once");
+  });
+
+  /** In `auto` the row would promise what just failed to happen. */
+  test("offers no classifier row when the classifier is already in the chain", () => {
+    const card = drawn(<ApprovalCard state={asking({ permission: "auto" })} />);
+
+    expect(card).not.toContain("classifier");
+  });
+
+  /**
+   * No row enters `yolo`, and this is the assertion that keeps it that way: a
+   * blanket approval one keystroke from a question is `--yolo` reached by
+   * accident, and the flag exists so that decision leaves a trace (§8.3.1).
+   */
+  test("no row offers to skip the checks", () => {
+    const card = drawn(<ApprovalCard state={asking({ modes: ["ask", "auto", "yolo"] })} />);
+
+    expect(card).not.toContain("yolo");
   });
 });

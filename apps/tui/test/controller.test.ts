@@ -234,20 +234,107 @@ describe("/model", () => {
 });
 
 describe("permissions and sessions", () => {
-  test("Shift+Tab is a second build, because the policy is made there", async () => {
+  /**
+   * The regression that holds the whole of step 4: a mode change is *not* a
+   * build. It used to be one, which is why it had to wait for the turn to end —
+   * a second build closes the tool registry the running turn is using. If
+   * somebody puts `rebuild()` back into `cycleApprovalMode`, everything else
+   * still passes and only this fails (§8.3.1, rule 6).
+   */
+  test("Shift+Tab changes the mode without building anything", async () => {
     const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    expect(workspace.builds.length).toBe(1);
+
+    controller.cycleApprovalMode();
+    expect(controller.store.get().permission).toBe("auto");
+
+    controller.cycleApprovalMode();
+    expect(controller.store.get().permission).toBe("ask");
+
+    expect(workspace.builds.length).toBe(1);
+    expect(workspace.closed).toEqual([]);
+    await controller.close();
+  });
+
+  /** The build was handed a question, so it answers with today's mode. */
+  test("the agent reads the mode when a call needs deciding, not when it was built", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+    const asked = workspace.builds[0]?.mode;
+
+    expect(asked?.()).toBe("ask");
+    controller.cycleApprovalMode();
+    expect(asked?.()).toBe("auto");
+    await controller.close();
+  });
+
+  /**
+   * The point of the live seam, end to end. The mode is flipped **while the
+   * turn is running**, with a card already on screen, and the assertion is on
+   * *who decided* the next call rather than on whether it ran — a test on the
+   * effect alone passes for the wrong reason when the handler simply falls
+   * silent (M5.5).
+   */
+  test("a mode change mid-turn sends the next question to the classifier", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { toolCalls: [{ toolCallId: "c2", toolName: "probe", input: {} }] },
+        { text: "done" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("twice, please");
+    await until(() => controller.store.get().approval !== undefined, "the first card");
+
+    controller.cycleApprovalMode();
+    expect(controller.store.get().permission).toBe("auto");
+    // The open card is not answered by the key: it was asked under the old
+    // mode, and the new one governs the next question (§M7, step 4).
+    expect(controller.store.get().approval).toBeDefined();
+
+    controller.answerApproval({ decision: "approved" });
+    await idle(controller);
+
+    expect(workspace.approvals.map((entry) => entry.decidedBy)).toEqual(["user", "classifier"]);
+    expect(workspace.executed).toEqual(["probe", "probe"]);
+    expect(workspace.builds.length).toBe(1);
+    await controller.close();
+  });
+
+  /** The card row, which is a mode change and an answer in one gesture. */
+  test("the classifier row approves this call and hands over the next", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { toolCalls: [{ toolCallId: "c2", toolName: "probe", input: {} }] },
+        { text: "done" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("go");
+    await until(() => controller.store.get().approval !== undefined, "the card");
+
+    controller.approveAndAuto();
+    await idle(controller);
+
+    expect(controller.store.get().permission).toBe("auto");
+    expect(workspace.approvals.map((entry) => entry.decidedBy)).toEqual(["user", "classifier"]);
+    await controller.close();
+  });
+
+  /** `--yolo` and `permissions.mode` are the only doors, so this one says so. */
+  test("a session with one reachable mode says the key cannot move it", async () => {
+    const workspace = await fakeDeps({ permission: "yolo", modes: ["yolo"] });
     const controller = await createController(workspace.deps, OPTIONS);
 
     controller.cycleApprovalMode();
-    await until(() => workspace.builds.length === 2, "the rebuild");
 
-    expect(controller.store.get().permission).toBe("auto");
-    expect(workspace.builds[1]?.auto).toBe(true);
-    expect(workspace.builds[1]?.yolo).toBe(false);
-
-    controller.cycleApprovalMode();
-    await until(() => workspace.builds.length === 3, "the second rebuild");
-    expect(workspace.builds[2]?.yolo).toBe(true);
+    expect(controller.store.get().permission).toBe("yolo");
+    expect(transcript(controller)).toContain("fixed at yolo");
     await controller.close();
   });
 

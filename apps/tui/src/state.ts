@@ -40,12 +40,27 @@ export const FRAME_MODES: readonly FrameMode[] = ["fullscreen", "classic"];
 
 export type ApprovalMode = "ask" | "auto" | "yolo";
 
+/**
+ * Every mode there is, in cycle order. What a given session may *reach* is a
+ * subset settled at launch and carried in `TuiState.modes`.
+ */
 export const APPROVAL_MODES: readonly ApprovalMode[] = ["ask", "auto", "yolo"];
 
-/** `Shift+Tab` walks the list and wraps, so one key reaches all three. */
-export function nextApprovalMode(mode: ApprovalMode): ApprovalMode {
-  const index = APPROVAL_MODES.indexOf(mode);
-  return APPROVAL_MODES[(index + 1) % APPROVAL_MODES.length] ?? "ask";
+/**
+ * `Shift+Tab` walks the reachable set and wraps.
+ *
+ * The set, not the constant above. `yolo` is in it only for a session started
+ * with `--yolo` or a config file that says so, and testing for that here
+ * instead would put the rule in the place where the next person editing the
+ * cycle would not look (§8.3.1).
+ */
+export function nextApprovalMode(
+  mode: ApprovalMode,
+  modes: readonly ApprovalMode[],
+): ApprovalMode {
+  if (modes.length === 0) return mode;
+  const index = modes.indexOf(mode);
+  return modes[(index + 1) % modes.length] ?? mode;
 }
 
 /** A question on screen, and the promise the tool registry is waiting on. */
@@ -76,6 +91,17 @@ export interface TuiState {
   status: TurnStatus;
   permission: ApprovalMode;
   /**
+   * Modes `Shift+Tab` may reach in this session, in cycle order. Fixed at
+   * launch and never widened from in here (§8.3.1).
+   */
+  modes: readonly ApprovalMode[];
+  /**
+   * Why this session has no classifier, when it could have had one. Kept so the
+   * card row that would hand the decision over can say why it cannot, the way
+   * `frameFallback` keeps the reason a frame is not the one that was asked for.
+   */
+  classifierProblem?: string | undefined;
+  /**
    * What the session has cost, in micro-dollars, as the store projects it.
    * Never summed here — a status bar that adds up runs is a second place
    * computing the same number (§8.3.1, rule 3).
@@ -97,6 +123,16 @@ export interface TuiState {
    */
   lastInputTokens?: number | undefined;
   approval?: OpenApproval | undefined;
+  /**
+   * Which row of the open card the cursor sits on.
+   *
+   * Out here rather than in the component for the reason everything else is out
+   * here: `/tui` unmounts the tree and mounts it again, and a card open at that
+   * moment must not lose the answer somebody was in the middle of choosing
+   * (§8.3). Reset wherever the card is cleared, or the next question opens with
+   * the cursor resting on the most permissive row anybody last used.
+   */
+  approvalChoice: number;
   model: ModelIdentity;
 
   /**

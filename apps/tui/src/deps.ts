@@ -39,6 +39,13 @@ export interface TuiBuild {
    * policy disagree at the first change to it.
    */
   contextPolicy: CompactionPolicy;
+  /**
+   * Why this build has no classifier, when one could have been composed and
+   * could not be. Shown on the card row that would have handed the decision
+   * over, because an option that silently does nothing is worse than one that
+   * says why it cannot (§5.10.1).
+   */
+  classifierProblem?: string | undefined;
   /** Releases the tool registry. A second build must close the first. */
   close(): Promise<void>;
 }
@@ -53,8 +60,18 @@ export interface BuildRequest {
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */
   model?: string;
-  yolo: boolean;
-  auto: boolean;
+  /**
+   * The permission mode, asked when a call needs deciding rather than passed as
+   * a value (§8.3.1, rule 6).
+   *
+   * This is what makes `Shift+Tab` work during a turn. A mode handed over as a
+   * value would have to be handed over again to change, and handing over
+   * another agent means closing this one — with its tool registry, which the
+   * running turn is in the middle of using.
+   */
+  mode: () => ApprovalMode;
+  /** Every mode this process can reach, decided at launch (§8.3.1). */
+  modes: readonly ApprovalMode[];
   /** The last link of the approval chain — here, the card on screen (§5.13). */
   human?: ApprovalHandler;
 }
@@ -99,6 +116,14 @@ export interface TuiDeps {
   store: SessionStore;
   /** Which handler answers permission questions when the run starts (§8.3.1). */
   permission: ApprovalMode;
+  /**
+   * Every mode `Shift+Tab` may reach in this session, in cycle order.
+   *
+   * Decided by whoever started us and never widened here: `yolo` is in the set
+   * only when a flag or the config file put it there, which is the whole reason
+   * a keystroke cannot arrive at it (§8.3.1).
+   */
+  modes: readonly ApprovalMode[];
   buildAgent(request: BuildRequest): Promise<TuiBuild>;
   /** A fresh session for `/new`. The CLI owns what `meta.source` says (§8.2.2). */
   newSession(): Promise<Session>;

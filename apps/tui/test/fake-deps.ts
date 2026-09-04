@@ -3,7 +3,10 @@ import {
   createCompactor,
   createMemorySessionStore,
   defaultCompactionPolicy,
+  type ApprovalDecidedBy,
+  type ApprovalDecision,
   type ApprovalHandler,
+  type ApprovalRequest,
   type CompactionPolicy,
   type Session,
   type SessionRecordInput,
@@ -20,6 +23,7 @@ import {
   type ScriptedStep,
 } from "@wraith-ai/testing";
 import type { BuildRequest, TuiBuild, TuiDeps } from "../src/deps";
+import type { ApprovalMode } from "../src/state";
 
 /**
  * A workspace the CLI would have opened, assembled without a disk.
@@ -46,6 +50,27 @@ export interface FakeDepsOptions {
    * would leave the interesting half — the records it writes — untested.
    */
   compaction?: { contextLimit: number; policy: CompactionPolicy; summary: string };
+  /** Where the session starts. Defaults to `ask`, like a bare `wraith chat`. */
+  permission?: ApprovalMode;
+  /** What `Shift+Tab` may reach. Defaults to the pair without `yolo` (§8.3.1). */
+  modes?: readonly ApprovalMode[];
+  /**
+   * Stands in for the classifier `assemble.ts` composes, and is consulted on
+   * exactly the same condition: only while the **live** mode says `auto`. A
+   * fake that asked it regardless would pass whether or not the mode is read
+   * late, which is the one thing these tests exist to hold.
+   */
+  classifier?: ApprovalHandler;
+  /** A classifier that could not be composed, so the card row can say why. */
+  classifierProblem?: string;
+}
+
+/** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
+export interface FakeApproval {
+  toolName: string;
+  decision: ApprovalDecision;
+  decidedBy: ApprovalDecidedBy;
+  reason?: string;
 }
 
 export interface FakeWorkspace {
@@ -57,6 +82,8 @@ export interface FakeWorkspace {
   closed: number[];
   /** Tool calls that reached the runner, meaning approval let them through. */
   executed: string[];
+  /** Every settled permission question, and who settled it. */
+  approvals: FakeApproval[];
 }
 
 export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorkspace> {
@@ -68,26 +95,61 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
   const builds: BuildRequest[] = [];
   const closed: number[] = [];
   const executed: string[] = [];
+  const approvals: FakeApproval[] = [];
 
-  const runnerFor = (human: ApprovalHandler | undefined): ToolRunner => {
+  const classifier: ApprovalHandler =
+    options.classifier ??
+    (async () => ({
+      decision: "approved",
+      decidedBy: "classifier",
+      reason: "the classifier allowed this",
+    }));
+
+  const runnerFor = (request: BuildRequest): ToolRunner => {
     const stub = stubToolRunner({ names: options.toolNames ?? ["probe"], output: "ok" });
     return {
       modelTools: stub.modelTools,
       execute: async (call, context): Promise<ToolOutcome> => {
-        const answer = await human?.(
-          {
-            approvalId: `approval-${call.toolCallId}`,
-            toolCallId: call.toolCallId,
-            toolName: call.toolName,
-            input: call.input,
-            danger: "exec",
-            claim: {},
-            summary: `${call.toolName} would run`,
-          },
-          { sessionId: context.sessionId, runId: context.runId, messages: [] },
-        );
+        const asked: ApprovalRequest = {
+          approvalId: `approval-${call.toolCallId}`,
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          input: call.input,
+          danger: "exec",
+          claim: {},
+          summary: `${call.toolName} would run`,
+        };
+        const where = { sessionId: context.sessionId, runId: context.runId, messages: [] };
+
+        /**
+         * The chain `assemble.ts` composes, in miniature — and read the same
+         * way: the mode is asked for *now*, never remembered from the moment
+         * this agent was built (§8.3.1, rule 6). A fake that captured it would
+         * pass just as happily against a front end that rebuilds.
+         */
+        const mode = request.mode();
+        const answer =
+          mode === "yolo"
+            ? { decision: "approved" as const, reason: "permission mode is yolo" }
+            : mode === "auto" && options.classifierProblem === undefined
+              ? ((await classifier(asked, where)) ?? (await request.human?.(asked, where)))
+              : await request.human?.(asked, where);
 
         const decision = typeof answer === "string" ? answer : answer?.decision;
+        approvals.push({
+          toolName: call.toolName,
+          decision: decision ?? "denied",
+          decidedBy:
+            answer === undefined || typeof answer === "string"
+              ? answer === undefined
+                ? "unattended"
+                : "user"
+              : (answer.decidedBy ?? "user"),
+          ...(typeof answer === "object" && answer?.reason !== undefined
+            ? { reason: answer.reason }
+            : {}),
+        });
+
         if (decision !== "approved") {
           return {
             toolCallId: call.toolCallId,
@@ -126,7 +188,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
       model: scripted.model as never,
       modelId: request.model ?? "vendor/model",
       providerName: "stub",
-      tools: runnerFor(request.human),
+      tools: runnerFor(request),
       maxSteps: 4,
       now: fixedClock(),
       newId: sequentialIds(),
@@ -140,6 +202,9 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
       providerName: "stub",
       contextLimit,
       contextPolicy,
+      ...(options.classifierProblem === undefined
+        ? {}
+        : { classifierProblem: options.classifierProblem }),
       close: async () => void closed.push(index),
     };
   };
@@ -155,7 +220,8 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     scrollSpeed: 3,
     session,
     store,
-    permission: "ask",
+    permission: options.permission ?? "ask",
+    modes: options.modes ?? ["ask", "auto"],
     buildAgent,
     newSession: () => store.create({ meta: { source: "chat" } }),
     modelProfiles: options.modelProfiles ?? ["default", "fast"],
@@ -163,7 +229,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     ...(options.titleRecords === undefined ? {} : { titleRecords: options.titleRecords }),
   };
 
-  return { deps, store, builds, closed, executed };
+  return { deps, store, builds, closed, executed, approvals };
 }
 
 /** Records a titler would return, without a model to write them. */

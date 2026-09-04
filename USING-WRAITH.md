@@ -669,9 +669,9 @@ Three more things worth knowing before turning it on:
 ## 6. Building an interactive front end
 
 `run()` is one prompt in and one `RunResult` out. A conversation is many of
-those on one session in one process, and the difference is entirely yours. Four
-rules cover it; `examples/chat-loop.ts` is all four with no screen attached, and
-our own TUI is that file with a frame around it.
+those on one session in one process, and the difference is entirely yours. Five
+rules cover it; `examples/chat-loop.ts` is the first four with no screen
+attached, and our own TUI is that file with a frame around it.
 
 1. **History from the run** (rule 43), **records to the store** (rule 20).
 2. **Input during a turn queues; it never blocks.** A turn takes minutes. A
@@ -687,11 +687,21 @@ our own TUI is that file with a frame around it.
    a `tool-result` is still built for every call of the step — so the history is
    never left holding a `tool_call` with no answer, which no provider would
    accept. Adding "cleanup" after a cancel breaks that.
+5. **Anything a user can change mid-turn has to be read mid-turn.** The
+   permission mode is the one that bites. `createToolRegistry` asks the policy
+   and the approval handler on *every* call, so a host that hands it a policy
+   reading a live setting — and a handler that asks which mode it is in when the
+   question arrives — can switch modes while the agent is working. A host that
+   bakes the mode in has to build a second agent to change it, and building the
+   second one closes the tool registry the running turn is using. The seam costs
+   one thunk instead of one boolean.
 
 Two things about approvals specifically. The handler is where a screen plugs in:
-park a promise, resolve it from a card, and keep that card modal — it is
-answered with single keys, and a question where `n` both refuses and types a
-letter has no predictable answer. And if you are also rendering `AgentEvent`s,
+park a promise, resolve it from a card, and keep that card modal — every key
+belongs to the question while it is open, and a letter that both answers and
+types into the composer has no predictable meaning. (We answer ours from a
+cursor and `Enter` for that reason: a keypress that lands nowhere then moves a
+cursor at worst.) And if you are also rendering `AgentEvent`s,
 pass `approvalsPromptedElsewhere: true` to `formatEvent`, or every question
 appears twice: once live, once as the event that says it was asked.
 

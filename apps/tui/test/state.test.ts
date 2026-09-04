@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createSession, defaultCompactionPolicy } from "@wraith-ai/core";
 import { contextMeter, contextPercent } from "../src/meter";
-import { createTuiStore, nextApprovalMode, type TuiState } from "../src/state";
+import {
+  createTuiStore,
+  nextApprovalMode,
+  type ApprovalMode,
+  type TuiState,
+} from "../src/state";
 import { COMMANDS, helpLines, parseCommand } from "../src/commands";
 import { plainTheme } from "@wraith-ai/ui-kit";
 
@@ -13,6 +18,8 @@ function baseState(patch: Partial<TuiState> = {}): TuiState {
     queue: [],
     status: "idle",
     permission: "ask",
+    modes: ["ask", "auto"],
+    approvalChoice: 0,
     model: { ref: "default", id: "m", provider: "p" },
     draft: "",
     cursor: 0,
@@ -103,12 +110,33 @@ describe("the store", () => {
 
   /**
    * `Shift+Tab` is the only route to the classifier for somebody who does not
-   * read flags (§8.3.1), so it has to reach every mode and come back.
+   * read flags (§8.3.1), so it has to reach `auto` and come back.
    */
-  test("the permission key walks all three modes and wraps", () => {
-    expect(nextApprovalMode("ask")).toBe("auto");
-    expect(nextApprovalMode("auto")).toBe("yolo");
-    expect(nextApprovalMode("yolo")).toBe("ask");
+  test("the permission key walks the reachable modes and wraps", () => {
+    const pair: readonly ApprovalMode[] = ["ask", "auto"];
+    expect(nextApprovalMode("ask", pair)).toBe("auto");
+    expect(nextApprovalMode("auto", pair)).toBe("ask");
+  });
+
+  /**
+   * The rule the whole of step 4 rests on: `yolo` is reachable only where a
+   * flag or the config file put it in the set. A cycle that walked the constant
+   * would let a keystroke arrive at "approve everything" — and on the way back
+   * to `ask`, since the mode is now read live, it would do so in passing
+   * (§8.3.1).
+   */
+  test("no keystroke reaches yolo unless the session was launched into it", () => {
+    expect(nextApprovalMode("ask", ["ask", "auto"])).not.toBe("yolo");
+    expect(nextApprovalMode("auto", ["ask", "auto"])).not.toBe("yolo");
+
+    const unlocked: readonly ApprovalMode[] = ["ask", "auto", "yolo"];
+    expect(nextApprovalMode("auto", unlocked)).toBe("yolo");
+    expect(nextApprovalMode("yolo", unlocked)).toBe("ask");
+  });
+
+  /** One reachable mode is `--yolo` or `permissions.mode`: nothing to cycle. */
+  test("a session with one reachable mode stays where it is", () => {
+    expect(nextApprovalMode("yolo", ["yolo"])).toBe("yolo");
   });
 });
 

@@ -1,4 +1,5 @@
 import { CORE_VERSION, type Session } from "@wraith-ai/core";
+import { approvalModes } from "../approval";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
@@ -72,6 +73,15 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   // nobody a wait.
   refreshInBackground(workspace.catalog);
 
+  // Where the session starts and what `Shift+Tab` may reach — both settled here
+  // and never widened afterwards, which is the whole of the `yolo` rule: the
+  // flag adds it to the set, so no keystroke can arrive at it (§8.3.1).
+  const modes = approvalModes(workspace.config, {
+    yolo: options.yolo,
+    auto: options.auto,
+    switchable: true,
+  });
+
   const failures = await readFailures(workspace.paths, CORE_VERSION);
   const frame = decideFrame({
     config: workspace.config,
@@ -100,13 +110,17 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     scrollSpeed: workspace.config.tui.scrollSpeed,
     session: opened.session,
     store: workspace.store,
-    permission: options.yolo ? "yolo" : options.auto ? "auto" : "ask",
+    permission: modes.initial,
+    modes: modes.reachable,
 
     buildAgent: async (request) => {
       const built = await buildAgent(workspace, {
         session: request.session,
-        yolo: request.yolo,
-        auto: request.auto,
+        // Passed through, not read: the front end is asking us to build an
+        // agent that will consult it later, and reading it here would put the
+        // mode back into the build (§8.3.1, rule 6).
+        mode: request.mode,
+        modes: request.modes,
         ...(request.model === undefined ? {} : { model: request.model }),
         ...(request.human === undefined ? {} : { human: request.human }),
       });
@@ -120,6 +134,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         providerName: built.resolved.providerName,
         contextLimit: built.contextLimit,
         contextPolicy: built.contextPolicy,
+        classifierProblem: built.classifierProblem,
         close: built.close,
       };
     },

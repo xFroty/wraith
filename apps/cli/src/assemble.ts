@@ -21,6 +21,7 @@ import {
   type ModelCapabilities,
   type ModelMessage,
   type ModelPrices,
+  type PermissionPolicy,
   type ProviderRegistry,
   type ResolvedModel,
   type Session,
@@ -28,6 +29,7 @@ import {
   type SessionStore,
   type ToolRegistry,
 } from "@wraith-ai/core";
+import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { surprisingKeySources } from "./key-notice";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
@@ -101,10 +103,22 @@ export interface BuildOptions {
   /** Profile name or `provider:model`; absent means the configured default. */
   model?: string;
   maxSteps?: number;
-  /** Approve everything without asking anyone. */
-  yolo: boolean;
-  /** Put the classifier in front of the human for this build (§5.13). */
-  auto: boolean;
+  /**
+   * Who answers permission questions — **asked at the moment a call needs
+   * deciding, never captured here** (§8.3.1, rule 6).
+   *
+   * A thunk rather than a value because that is the entire difference between
+   * `Shift+Tab` working during a turn and waiting for the end of one. The
+   * registry asks the policy and the handler per call, so a build that reads
+   * the mode late never has to be replaced; a build that reads it early has to
+   * be, and replacing it closes the tool registry the running turn is using.
+   */
+  mode: () => ApprovalMode;
+  /**
+   * Every mode this process can reach, decided at launch (§8.3.1). Read for one
+   * thing only: whether a classifier is worth composing at all.
+   */
+  modes: readonly ApprovalMode[];
   /**
    * The last link of the approval chain. The CLI passes a terminal prompt, the
    * TUI a card, a server an unresolved promise — the chain is composed here so
@@ -129,6 +143,12 @@ export interface Build {
   contextPolicy: CompactionPolicy;
   tools: ToolRegistry;
   /**
+   * Why there is no classifier, when `auto` was reachable and one could not be
+   * composed. Present only for a build that does not need it yet — needing it
+   * now throws instead (§M7, session 2, step 4).
+   */
+  classifierProblem?: string;
+  /**
    * Releases what the build holds. A second build against the same workspace
    * has to close the first, or every `/model` leaks a tool registry.
    */
@@ -138,55 +158,103 @@ export interface Build {
 export async function buildAgent(workspace: Workspace, options: BuildOptions): Promise<Build> {
   const { config, paths, cwd } = workspace;
 
-  const permissions = options.yolo ? { mode: "yolo" as const, rules: [] } : config.permissions;
-  const policy = createPermissionPolicy(permissions, { cwd });
+  /**
+   * Two policies, composed once, and the live one chosen per call.
+   *
+   * `decide` stays synchronous and deterministic, which is what §5.13 asks of
+   * it: the mode is an input read late, not a question put to anybody. And
+   * `yolo` is enforced *here*, by the policy — so the handler keeps its one job
+   * of narrowing the space of questions and can never widen the space of
+   * actions, whatever the mode says.
+   */
+  const configured = createPermissionPolicy(config.permissions, { cwd });
+  // `--yolo` drops the rules along with the mode, as it always has: it means
+  // "skip the check", not "check against a friendlier table". A config file
+  // saying the same thing is not a flag — its rules are written down, and a
+  // `deny` written down means never — so that spelling keeps them.
+  const unchecked =
+    config.permissions.mode === "yolo"
+      ? configured
+      : createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
+
+  const policy: PermissionPolicy = {
+    decide: (query) => (options.mode() === "yolo" ? unchecked : configured).decide(query),
+  };
 
   const resolved = await workspace.registry.resolve(options.model, {
     cacheKey: options.session.id,
   });
 
-  // `--yolo` asks nothing, so there is nothing for a classifier to shorten; the
-  // flag turns it on for this build even when config leaves it off, because
-  // that is a decision somebody just made.
+  /**
+   * The classifier is composed when `auto` is *reachable*, not when it is
+   * current, and that is two decisions in one line.
+   *
+   * `Shift+Tab` must not leave the next question waiting on a model resolve.
+   * And the escalation counter — three refusals in a row, twenty in total —
+   * lives inside this closure, so a classifier rebuilt on every mode change
+   * would be a counter cleared by two keystrokes, which is not a counter
+   * (§5.13).
+   */
   const classifierConfig = config.permissions.classifier;
-  const classifierModel =
-    !options.yolo && (options.auto || classifierConfig.enabled)
-      ? await resolveAuxiliaryModel(workspace.registry, {
-          ref: classifierConfig.model,
-          inheritFrom: resolved.ref,
-          // Its own prefix, so the judge's prompt and the run's do not evict
-          // one another from the provider's cache (§5.12).
-          cacheKey: `classifier:${options.session.id}`,
-        })
-      : undefined;
+  let classifier: ApprovalHandler | undefined;
+  let classifierProblem: string | undefined;
 
-  const classifierPricing =
-    classifierModel === undefined ? undefined : pricesFor(config, classifierModel);
+  if (options.modes.includes("auto")) {
+    try {
+      const classifierModel = await resolveAuxiliaryModel(workspace.registry, {
+        ref: classifierConfig.model,
+        inheritFrom: resolved.ref,
+        // Its own prefix, so the judge's prompt and the run's do not evict
+        // one another from the provider's cache (§5.12).
+        cacheKey: `classifier:${options.session.id}`,
+      });
+      const classifierPricing = pricesFor(config, classifierModel);
 
-  const classifier =
-    classifierModel === undefined
+      classifier = createClassifierApproval({
+        model: classifierModel.model,
+        // Its own prices, not the run's: a cheap judge billed at the
+        // conversation's rate is invisible to every test (§5.16, decision 3).
+        ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
+        decides: classifierConfig.decides,
+        onUnsure: classifierConfig.onUnsure,
+        escalateAfter: classifierConfig.escalateAfter,
+        // Empty means "use the default", and the default is composed here
+        // rather than in the core, which may not read the disk (§4).
+        environment:
+          classifierConfig.environment.trim() === ""
+            ? await trustBoundary(paths, cwd)
+            : classifierConfig.environment,
+        blockRules: classifierConfig.blockRules,
+        allowExceptions: classifierConfig.allowExceptions,
+      });
+    } catch (error) {
+      // Fatal only for somebody who needs it now. A session that merely *could*
+      // switch into auto keeps the reason instead and shows it on the card row
+      // that would have used it: an option that silently does nothing is worse
+      // than one that says why it cannot (§5.10.1).
+      if (options.mode() === "auto") throw error;
+      classifierProblem = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /**
+   * Cheapest first, human last — but only while the mode says so.
+   *
+   * The chain is composed once and keeps its rule where it belongs: an answer
+   * ends it, only silence travels on (§5.13). What is read per call is whether
+   * the classifier is in it at all — which is why `permissions.classifier.
+   * enabled` is folded into the *mode* by `approvalModes` rather than consulted
+   * here. Two roads to "a model answers" mean the bar can say `ask` while one
+   * does.
+   */
+  const chained = chainApproval(classifier, options.human);
+  const approval: ApprovalHandler | undefined =
+    chained === undefined
       ? undefined
-      : createClassifierApproval({
-          model: classifierModel.model,
-          // Its own prices, not the run's: a cheap judge billed at the
-          // conversation's rate is invisible to every test (§5.16, decision 3).
-          ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
-          decides: classifierConfig.decides,
-          onUnsure: classifierConfig.onUnsure,
-          escalateAfter: classifierConfig.escalateAfter,
-          // Empty means "use the default", and the default is composed here
-          // rather than in the core, which may not read the disk (§4).
-          environment:
-            classifierConfig.environment.trim() === ""
-              ? await trustBoundary(paths, cwd)
-              : classifierConfig.environment,
-          blockRules: classifierConfig.blockRules,
-          allowExceptions: classifierConfig.allowExceptions,
-        });
-
-  // Cheapest first, human last. An answer ends the chain; only silence — a
-  // classifier that could not decide — travels to the next link (§5.13).
-  const approval: ApprovalHandler | undefined = chainApproval(classifier, options.human);
+      : (request, context) =>
+          classifier !== undefined && options.mode() === "auto"
+            ? chained(request, context)
+            : (options.human?.(request, context) ?? Promise.resolve(undefined));
 
   const tools = await createToolRegistry({
     sources: [builtinToolSource(await builtinToolOptions(config, paths))],
@@ -253,6 +321,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     ...(contextLimit === undefined ? {} : { contextLimit }),
     contextPolicy,
     tools,
+    ...(classifierProblem === undefined ? {} : { classifierProblem }),
     close: () => tools.close(),
   };
 }

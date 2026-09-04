@@ -49,6 +49,9 @@ export interface Controller {
   answerApproval(resolution: ApprovalResolution): void;
   /** Answers the open card and stops asking for the rest of this turn. */
   approveRest(): void;
+  /** Answers the open card and hands the next question to the classifier. */
+  approveAndAuto(): void;
+  /** `Shift+Tab`: the next mode this session can reach. Works mid-turn. */
   cycleApprovalMode(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
@@ -67,6 +70,8 @@ export async function createController(
     queue: [],
     status: "idle",
     permission: deps.permission,
+    modes: deps.modes,
+    approvalChoice: 0,
     model: { ref: "", id: "", provider: "" },
     draft: "",
     cursor: 0,
@@ -108,10 +113,14 @@ export async function createController(
         approval: {
           request,
           resolve: (resolution) => {
-            store.update({ approval: undefined });
+            store.update({ approval: undefined, approvalChoice: 0 });
             resolve(resolution);
           },
         },
+        // Every card opens on its least committing row. Carrying the cursor
+        // over from the last question would put it wherever somebody left it,
+        // which for one of the rows means "and change the mode too".
+        approvalChoice: 0,
       });
     });
   };
@@ -124,11 +133,15 @@ export async function createController(
    * and a live conversation.
    */
   const rebuild = async (overrides: { session?: Session } = {}): Promise<void> => {
-    const mode = store.get().permission;
     const next = await deps.buildAgent({
       session: overrides.session ?? store.get().session,
-      yolo: mode === "yolo",
-      auto: mode === "auto",
+      // Handed over as a question, not as an answer. This is the whole of why
+      // `Shift+Tab` can land in the middle of a turn: the mode a call is judged
+      // by is read when the call happens, so changing it never needs another
+      // build — and another build would close the tool registry this turn is
+      // using (§8.3.1, rule 6).
+      mode: () => store.get().permission,
+      modes: deps.modes,
       human,
       ...(modelOverride === undefined ? {} : { model: modelOverride }),
     });
@@ -141,6 +154,7 @@ export async function createController(
       model: { ref: next.modelRef, id: next.modelId, provider: next.providerName },
       contextLimit: next.contextLimit,
       contextPolicy: next.contextPolicy,
+      classifierProblem: next.classifierProblem,
     });
   };
 
@@ -324,7 +338,7 @@ export async function createController(
         decision: "denied",
         reason: "the turn ended before this was answered",
       });
-      store.update({ status: "idle", pending: [] });
+      store.update({ status: "idle", pending: [], approvalChoice: 0 });
     }
   };
 
@@ -642,16 +656,34 @@ export async function createController(
       });
     },
 
-    cycleApprovalMode() {
-      if (busy("the permission mode")) return;
+    approveAndAuto() {
+      // The mode moves first and the answer second, because answering releases
+      // the loop: the next call can be judged before the next line of this
+      // function would have run.
+      store.update({ permission: "auto" });
+      store.get().approval?.resolve({
+        decision: "approved",
+        reason: "approved; the classifier decides from here",
+      });
+      say([theme.success("permissions → auto")]);
+    },
 
-      const mode = nextApprovalMode(store.get().permission);
+    cycleApprovalMode() {
+      const state = store.get();
+      const mode = nextApprovalMode(state.permission, state.modes);
+
+      // A session with one reachable mode is `--yolo` or `permissions.mode` in
+      // the file, and saying so beats a keystroke that looks broken (§8.3.1).
+      if (mode === state.permission) {
+        say([theme.dim(`permission mode is fixed at ${mode} in this session`)]);
+        return;
+      }
+
+      // No rebuild, and that is the point: `buildAgent` was handed a question
+      // rather than an answer, so this is the whole of the change and it lands
+      // mid-turn (§8.3.1, rule 6).
       store.update({ permission: mode });
-      // Not a flag on a state object: the policy is made inside `buildAgent`,
-      // so changing the mode is a second build, exactly like `/model` (§M7).
-      void rebuild()
-        .then(() => say([theme.success(`permissions → ${mode}`)]))
-        .catch((error: unknown) => say([theme.danger(problem(error))]));
+      say([theme.success(`permissions → ${mode}`)]);
     },
 
     requestExit(code) {

@@ -1,6 +1,6 @@
 import { run } from "@wraith-ai/core";
 import { buildAgent, openSession, openWorkspace } from "../assemble";
-import { terminalApproval } from "../approval";
+import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
 import { type CliIO, writeLine } from "../io";
 import { createRenderer } from "../render";
@@ -59,10 +59,19 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   });
   const session = opened.session;
 
-  const built = await buildAgent(workspace, {
-    session,
+  // Fixed for the life of the process: this command has no keyboard to change
+  // the mode with, so the thunk the builder asks for is a constant one and the
+  // reachable set has exactly one member (§8.3.1, rule 6).
+  const modes = approvalModes(workspace.config, {
     yolo: options.yolo,
     auto: options.auto,
+    switchable: false,
+  });
+
+  const built = await buildAgent(workspace, {
+    session,
+    mode: () => modes.initial,
+    modes: modes.reachable,
     ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
     ...(terminal === undefined ? {} : { human: terminal.handler }),

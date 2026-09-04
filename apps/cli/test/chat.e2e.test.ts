@@ -21,6 +21,7 @@ import { startFakeProvider, type FakeProvider, type ScriptedTurn } from "./fake-
 
 const RETURN = "\r";
 const ETX = String.fromCharCode(3);
+const SHIFT_TAB = `${String.fromCharCode(27)}[Z`;
 
 interface Harness {
   workspace: string;
@@ -221,5 +222,59 @@ describe("wraith chat", () => {
     const models = active.provider.requests.map((request) => request.model);
     expect(models).toContain("test-model");
     expect(models).toContain("other-model");
+  }, 30_000);
+
+  /**
+   * The whole of step 4, end to end and through the real assembly.
+   *
+   * Everything below the keystroke is genuine here — the delegating policy, the
+   * chain composed once and consulted per call, a real classifier over a real
+   * HTTP endpoint — which matters because the seam is invisible from any one
+   * layer: the mode a *fake* builder reads late looks the same as one it reads
+   * early until something actually asks twice.
+   *
+   * The assertion is on **who decided**, not on whether the files appeared. A
+   * test on the effect alone goes green for the wrong reason the moment a
+   * handler falls silent instead of answering, which is exactly the shape of
+   * the M5.5 mistake. And it is asserted against the *log*, because a field in
+   * an event is not a field on disk — two sets of types with a road between
+   * them, and nothing standing astride it but a test like this one.
+   */
+  test("Shift+Tab mid-turn hands the next call to the classifier, and the log says so", async () => {
+    active = await harness(
+      [
+        { toolCall: { name: "write_file", arguments: { path: "one.txt", content: "1\n" } } },
+        { toolCall: { name: "write_file", arguments: { path: "two.txt", content: "2\n" } } },
+        { text: "both written" },
+      ],
+      // The judge answers first — it is asked during the turn, and the session
+      // is not named until the turn is over.
+      { answers: ["allow", "Two files"] },
+    );
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("write two files", RETURN);
+    await until(() => active?.screen().includes("wants to run") === true, "the first card");
+
+    // The mode moves while the turn is running and a card is on screen. Before
+    // this step the key answered "later" and the card kept waiting.
+    await active.press(SHIFT_TAB);
+    await until(() => active?.screen().includes("permissions → auto") === true, "the mode change");
+    expect(active.frame()).toContain("wants to run");
+
+    // The open card was asked under the old mode, so a person still answers it.
+    await active.press(RETURN);
+    await until(() => active?.screen().includes("both written") === true, "the rest of the turn");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    const log = active.records()[0] ?? [];
+    const approvals = log.filter((record) => record.type === "approval");
+    expect(approvals.map((record) => record.decidedBy)).toEqual(["user", "classifier"]);
+    expect(approvals[1]).toMatchObject({ toolName: "write_file", decision: "approved" });
+
+    expect(readFileSync(join(active.workspace, "two.txt"), "utf8")).toBe("2\n");
   }, 30_000);
 });

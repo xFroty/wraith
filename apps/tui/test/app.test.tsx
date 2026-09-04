@@ -111,9 +111,82 @@ describe("the classic frame", () => {
     await press(running, "go", RETURN);
     await until(() => running.screen().includes("wants to run"), "the approval card");
 
-    await press(running, "y");
+    await press(running, RETURN);
     await until(() => running.screen().includes("all done"), "the turn to finish");
     expect(running.workspace.executed).toEqual(["probe"]);
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * The cursor has to move and `Enter` has to act on where it is. Anything less
+   * and the rows are decoration over a card that still answers "allow once" to
+   * everything.
+   */
+  test("the arrows move the cursor and Enter answers the row it is on", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "refused then" },
+        ],
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    // Up from the first row wraps to the last, which is `refuse`.
+    await press(running, UP);
+    await until(() => running.frame().includes("❯ 4. refuse"), "the cursor on refuse");
+
+    await press(running, RETURN);
+    await until(() => running.screen().includes("refused then"), "the turn to finish");
+    expect(running.workspace.executed).toEqual([]);
+    expect(running.workspace.approvals[0]?.decision).toBe("denied");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * `Ctrl+C` used to be swallowed by the card, which is to say it stopped
+   * working at exactly the moment somebody reaches for it: the application is
+   * waiting and will not go on until they answer (§8.3.1).
+   */
+  test("Ctrl+C still leaves while a card is waiting for an answer", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "never reached" },
+        ],
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /** The mode key outranks the card, and does not answer it (§M7, step 4). */
+  test("Shift+Tab works while a card is open, without answering it", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "all done" },
+        ],
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    await press(running, SHIFT_TAB);
+    await until(() => running.screen().includes("permissions → auto"), "the mode change");
+    expect(running.frame()).toContain("wants to run");
+    expect(running.workspace.approvals).toEqual([]);
 
     expect(await leave(running)).toBe(130);
   });
@@ -123,7 +196,9 @@ describe("the classic frame", () => {
 
     await press(running, SHIFT_TAB);
     await until(() => running.screen().includes("permissions"), "the mode change");
-    expect(running.workspace.builds[1]?.auto).toBe(true);
+    expect(running.workspace.builds[0]?.mode()).toBe("auto");
+    // Not a rebuild any more, and the count is the assertion that says so.
+    expect(running.workspace.builds.length).toBe(1);
 
     expect(await leave(running)).toBe(130);
   });
@@ -185,9 +260,10 @@ describe("the classic frame", () => {
   });
 
   /**
-   * The card answers with single keys, so while one is open the composer must
-   * not also be taking them: a question where `n` both refuses and types a
-   * letter is a question whose answer nobody can predict.
+   * A card is modal, so while one is open the composer must not be taking
+   * keys either: a question where a letter both answers and types is a question
+   * whose answer nobody can predict. That is why letters stopped answering at
+   * all — the card is a cursor now — and why they still must not fall through.
    */
   test("a card is modal, and refusing it lets the turn carry on", async () => {
     const running = await open(
@@ -210,7 +286,7 @@ describe("the classic frame", () => {
     await press(running, "later");
     expect(running.frame()).not.toContain("later");
 
-    await press(running, "n");
+    await press(running, ESCAPE);
     await until(() => running.screen().includes("carried on"), "the rest of the turn");
     expect(running.workspace.executed).toEqual([]);
 

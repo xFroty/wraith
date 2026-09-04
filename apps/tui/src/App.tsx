@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useApp, useInput, usePaste } from "ink";
+import { approvalRows, chooseRow, moveChoice, type ApprovalRow } from "./approval";
 import {
   backspace,
   deleteForward,
@@ -41,6 +42,20 @@ const INTERRUPT_WINDOW_MS = 2_000;
  */
 const ETX = String.fromCharCode(3);
 
+/**
+ * `Shift+Tab` as some terminals send it: SS3 `Z` rather than CSI `Z`.
+ *
+ * Ink's table knows `ESC [ Z` and nothing else, so on a terminal using the SS3
+ * form the key produces no `key.tab` at all. That is a cluster of reports
+ * against gemini-cli on Windows (#20929, #18185), and the cheapest moment to
+ * cover it is the one where this key stops being cosmetic and starts changing
+ * who approves a tool call.
+ */
+const SS3_BACKTAB = `${String.fromCharCode(27)}OZ`;
+
+/** A single digit picks a card row outright, as it does in every other agent. */
+const DIGIT = /^[1-9]$/;
+
 export interface AppProps {
   readonly controller: Controller;
   readonly mode: FrameMode;
@@ -73,6 +88,34 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
     edit(insert({ draft: current.draft, cursor: current.cursor }, text));
   });
 
+  /**
+   * What each row of the card means, in one place.
+   *
+   * Both `Enter` and the digits land here, so a row cannot come to mean one
+   * thing when chosen with the cursor and another when chosen by number — which
+   * is the mistake a second switch statement makes eventually.
+   */
+  const answer = (row: ApprovalRow | undefined): void => {
+    if (row === undefined) return;
+
+    switch (row.choice) {
+      case "once":
+        controller.answerApproval({ decision: "approved" });
+        return;
+      case "turn":
+        controller.approveRest();
+        return;
+      case "auto":
+        controller.approveAndAuto();
+        return;
+      case "refuse":
+        controller.answerApproval({
+          decision: "denied",
+          reason: "the user declined at the card",
+        });
+    }
+  };
+
   /** Clamped here rather than in the frame: only the frame knows the ceiling. */
   const scrollBy = (rows: number): void => {
     const current = store.get();
@@ -95,22 +138,12 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       return;
     }
 
-    // A card is a modal question. Anything that is not clearly a yes is a no —
-    // a prompt that takes a stray keypress for consent is worse than none.
-    if (current.approval !== undefined) {
-      if (input === "y" || input === "Y") {
-        controller.answerApproval({ decision: "approved" });
-      } else if (input === "a" || input === "A") {
-        controller.approveRest();
-      } else if (input === "n" || input === "N" || key.escape || key.return) {
-        controller.answerApproval({
-          decision: "denied",
-          reason: "the user declined at the card",
-        });
-      }
-      return;
-    }
-
+    // Two keys outrank an open card, and only these two. `Ctrl+C` is the way
+    // out of an application that has stopped making sense — and until this step
+    // the card swallowed it, which is to say it stopped working at exactly the
+    // moment somebody reaches for it. `Shift+Tab` changes who answers the
+    // *next* question without answering the one on screen (§8.3.1).
+    //
     // `startsWith` rather than equality: a terminal may hand over two presses
     // in one chunk, and a `Ctrl+C` that only counts when it arrives alone is a
     // `Ctrl+C` that does nothing exactly when somebody is hammering it.
@@ -127,6 +160,55 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
         historyIndex: undefined,
         hint: "press Ctrl+C again within two seconds to leave",
       });
+      return;
+    }
+
+    // The only way the classifier from M5.5 reaches somebody who does not read
+    // command-line flags. It cycles `ask ↔ auto`; `yolo` is reachable only in a
+    // session launched with the flag or configured for it, which is also why
+    // this key needs no "not during a turn" exception (§8.3.1).
+    if ((key.tab && key.shift) || input === SS3_BACKTAB) {
+      controller.cycleApprovalMode();
+      return;
+    }
+
+    /**
+     * A card is a modal question, answered from a cursor rather than a letter.
+     *
+     * The old rule — anything that is not clearly a yes is a no — is now
+     * enforced by the shape instead of by a list of accepted letters: a
+     * keypress that lands nowhere moves a cursor at worst, and consent is
+     * `Enter` on a row somebody chose. `Esc` refuses this call and leaves the
+     * turn running, as it does in both references; a second `Esc`, with no card
+     * left, then means "cancel the turn" without anything having to remember a
+     * mode.
+     */
+    if (current.approval !== undefined) {
+      const rows = approvalRows(current);
+
+      if (key.upArrow || key.downArrow) {
+        store.update({
+          approvalChoice: moveChoice(rows, current.approvalChoice, key.upArrow ? -1 : 1),
+        });
+        return;
+      }
+
+      if (key.return) {
+        answer(chooseRow(rows, current.approvalChoice));
+        return;
+      }
+
+      if (DIGIT.test(input)) {
+        answer(chooseRow(rows, Number(input) - 1));
+        return;
+      }
+
+      if (key.escape) {
+        controller.answerApproval({
+          decision: "denied",
+          reason: "the user declined at the card",
+        });
+      }
       return;
     }
 
@@ -149,13 +231,6 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       if (key.pageDown) return void scrollBy(-page);
       if (key.ctrl && key.home) return void store.update({ scroll: current.maxScroll ?? 0 });
       if (key.ctrl && key.end) return void store.update({ scroll: 0 });
-    }
-
-    // `Shift+Tab` is the only way the classifier from M5.5 reaches somebody who
-    // does not read command-line flags (§8.3.1).
-    if (key.tab && key.shift) {
-      controller.cycleApprovalMode();
-      return;
     }
 
     if (key.return) {

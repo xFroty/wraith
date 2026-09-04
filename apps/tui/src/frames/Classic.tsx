@@ -32,7 +32,7 @@ export function Classic({ state }: ClassicProps) {
 
       <Box flexDirection="column">
         {state.pending.length === 0 ? null : <MessageList lines={state.pending} />}
-        {state.approval === undefined ? null : <ApprovalCard approval={state.approval} />}
+        <ApprovalCard state={state} />
         <Composer state={state} />
         <StatusBar state={state} />
       </Box>

@@ -1,5 +1,10 @@
 import { createInterface, type Interface } from "node:readline/promises";
-import type { ApprovalHandler, ApprovalRequest, ApprovalResolution } from "@wraith-ai/core";
+import type {
+  ApprovalHandler,
+  ApprovalRequest,
+  ApprovalResolution,
+  Config,
+} from "@wraith-ai/core";
 import { oneLine, themeFor } from "@wraith-ai/ui-kit";
 import { type CliIO, writeLine } from "./io";
 
@@ -88,3 +93,56 @@ export function terminalApproval(
  * is the only part that is this application's decision: who is in the chain,
  * and in what order (see `commands/run.ts`).
  */
+
+/**
+ * Who answers a permission question, as the front ends name it (§8.3.1).
+ *
+ * Its own type rather than the core's `PermissionMode`: that one is a policy
+ * setting with a `deny` value, this one says which handler sits in the chain.
+ */
+export type ApprovalMode = "ask" | "auto" | "yolo";
+
+export interface ApprovalModes {
+  /** Where this process starts. */
+  initial: ApprovalMode;
+  /**
+   * Every mode this process can reach. Decided at launch and never widened —
+   * which is the whole of the `yolo` rule: it is in the set only when a flag or
+   * the config file put it there, so no keystroke can arrive at it (§8.3.1).
+   */
+  reachable: readonly ApprovalMode[];
+}
+
+export interface ApprovalModeOptions {
+  yolo: boolean;
+  auto: boolean;
+  /** Whether the front end can switch at all. `run` cannot; the TUI can. */
+  switchable: boolean;
+}
+
+/**
+ * The launch-time half of the permission mode: where we start, and what the
+ * keyboard may reach.
+ *
+ * `classifier.enabled` folds into the *mode* rather than being read again when
+ * the chain is composed, and that is deliberate: two roads to "the classifier
+ * answers" mean the status bar can say `ask` while a model is deciding, and
+ * switching to `ask` would then turn nothing off. The mode is the single truth
+ * about who answers (§M7, session 2, step 4).
+ */
+export function approvalModes(config: Config, options: ApprovalModeOptions): ApprovalModes {
+  // A config file that already says yolo leaves nothing to switch to: `ask` and
+  // `auto` would both run the configured policy, and the configured policy is
+  // the one passing everything. Saying so beats offering a cycle that changes
+  // the label and nothing else.
+  if (config.permissions.mode === "yolo") return { initial: "yolo", reachable: ["yolo"] };
+
+  const initial: ApprovalMode = options.yolo
+    ? "yolo"
+    : options.auto || config.permissions.classifier.enabled
+      ? "auto"
+      : "ask";
+
+  if (!options.switchable) return { initial, reachable: [initial] };
+  return { initial, reachable: options.yolo ? ["ask", "auto", "yolo"] : ["ask", "auto"] };
+}

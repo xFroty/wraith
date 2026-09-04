@@ -54,6 +54,14 @@ export interface TuiTheme {
   readonly mode: Readonly<Record<ApprovalMode, TextStyle>>;
   /** What a tool call would touch, on the approval card. */
   readonly danger: Readonly<Record<DangerLevel, TextStyle>>;
+  /**
+   * The row the cursor rests on, wherever there is a list to choose from.
+   *
+   * Bold as well as coloured on purpose: in a 16-colour terminal the accent may
+   * quantise to something close to the surrounding text, and "which row am I
+   * about to approve" must not depend on telling two blues apart.
+   */
+  readonly selected: TextStyle;
   /** The composer's marker: lit when it takes input, dim while a turn runs. */
   readonly prompt: TextStyle;
   readonly promptBusy: TextStyle;
@@ -74,6 +82,7 @@ export const tuiTheme: TuiTheme = {
     exec: { color: palette.red },
     network: { color: palette.red },
   },
+  selected: { color: palette.blue, bold: true },
   prompt: { color: palette.blue },
   promptBusy: { dimColor: true },
 };

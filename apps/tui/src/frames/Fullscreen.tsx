@@ -123,7 +123,7 @@ export function Fullscreen({ state, store }: FullscreenProps) {
           ▼ {view.below} more · End jumps to the bottom
         </Text>
       )}
-      {state.approval === undefined ? null : <ApprovalCard approval={state.approval} />}
+      <ApprovalCard state={state} />
       <Composer state={state} />
       <StatusBar state={state} />
     </Box>
