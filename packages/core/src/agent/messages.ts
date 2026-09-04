@@ -46,6 +46,33 @@ export function toolResultMessage(outcomes: readonly ToolOutcome[]): ModelMessag
   };
 }
 
+/**
+ * What a stored tool result was before `renderOutput` flattened it.
+ *
+ * A live `tool-result` event carries the tool's own value; the same result read
+ * back out of a message carries `{ type: "text", value: "<json>" }`, because
+ * that is what a model can read. Anything describing both has to undo that,
+ * and quietly: a describer handed the wrapper produces a line like "written,
+ * undefined bytes" — wrong without throwing, which is the worst of the two.
+ */
+export function toolResultValue(output: unknown): unknown {
+  if (output === null || typeof output !== "object") return output;
+
+  const part = output as { type?: unknown; value?: unknown };
+  // An error has its own line and its own colour; describing it as a result
+  // would say the call succeeded.
+  if (part.type === "error-text") return undefined;
+  if (part.type === "json") return part.value;
+  if (part.type !== "text" || typeof part.value !== "string") return output;
+
+  try {
+    return JSON.parse(part.value);
+  } catch {
+    // A tool that returned a plain string round-trips as itself.
+    return part.value;
+  }
+}
+
 /** Tools return data; the model reads text. Objects go over as JSON. */
 function renderOutput(output: unknown): string {
   if (typeof output === "string") return output;

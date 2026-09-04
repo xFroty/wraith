@@ -51,8 +51,11 @@ describe("write_file", () => {
   test("is declared as a write, so the policy can stop it", () => {
     expect(writeFileTool.danger).toBe("write");
     expect(writeFileTool.resources({ path: "a.txt", content: "" })).toEqual({ paths: ["a.txt"] });
-    expect(writeFileTool.summarize({ path: "a.txt", content: "hello" })).toBe(
-      "write a.txt (5 bytes)",
+    // The path, and never the content: this line goes to a screen and into an
+    // event, so a file body here would travel to both (§5.4).
+    expect(writeFileTool.describe({ path: "a.txt", content: "hello" })).toBe("a.txt");
+    expect(writeFileTool.describeResult({ path: "a.txt", bytes: 5, created: true })).toBe(
+      "created, 5 bytes",
     );
   });
 });

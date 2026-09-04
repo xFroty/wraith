@@ -79,6 +79,54 @@ describe("formatMessage", () => {
     expect(lines[1]).toBe('→ grep({"pattern":"x"})');
   });
 
+  /**
+   * The same seam the live stream uses, so a session reads the same whether it
+   * is being had or being re-read (§8.1). Without it the history stays on raw
+   * arguments — which is what the test above shows.
+   */
+  test("a resumed conversation reads like the turn that produced it", () => {
+    const tools = {
+      call: (name: string, input: unknown) =>
+        name === "grep" ? String((input as { pattern: string }).pattern) : undefined,
+      // Reads a field on purpose: a describer that ignored its argument would
+      // pass whether or not the stored result was unwrapped first.
+      result: (name: string, output: unknown) =>
+        name === "grep"
+          ? `${String((output as { matchCount: number }).matchCount)} matches`
+          : undefined,
+    };
+
+    const lines = formatMessage(
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "x" } },
+        ],
+      },
+      { tools },
+    );
+    expect(lines[1]).toBe("→ grep(x)");
+
+    // Stored the way the loop stores it: the text a model reads, not the value
+    // the tool returned. Describing the wrapper instead would answer with
+    // confident nonsense, so the formatter unwraps first (§8.1).
+    const back = formatMessage(
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c1",
+            toolName: "grep",
+            output: { type: "text", value: JSON.stringify({ matchCount: 3, matches: [] }) },
+          },
+        ],
+      },
+      { tools },
+    );
+    expect(back[1]).toBe("← grep: 3 matches");
+  });
+
   test("truncates a body that would drown the transcript", () => {
     const lines = formatMessage({ role: "user", content: "x".repeat(5_000) }, { limit: 100 });
     expect(lines.join("\n")).toContain("… (truncated)");

@@ -86,7 +86,7 @@ export function createGrepTool(options: GrepToolOptions = {}) {
       limit: z.number().int().min(1).max(MAX_LIMIT).optional().describe("Maximum number of matches."),
     }),
     resources: (input) => ({ paths: [input.path ?? "."] }),
-    summarize: (input) => `grep ${input.pattern}${input.path === undefined ? "" : ` in ${input.path}`}`,
+    describe: (input) => `${input.pattern}${input.path === undefined ? "" : ` in ${input.path}`}`,
     execute: async (input, context) => {
       const searchPath = input.path ?? ".";
       resolveInWorkspace(context.cwd, searchPath);
@@ -153,6 +153,10 @@ export function createGrepTool(options: GrepToolOptions = {}) {
         truncated: parsed.truncated || result.truncated,
       };
     },
+    describeResult: (output) =>
+      `${String(output.matchCount)} ${output.matchCount === 1 ? "match" : "matches"}${
+        output.truncated ? ", truncated" : ""
+      }`,
   });
 }
 

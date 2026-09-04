@@ -2,6 +2,7 @@ import {
   createAgent,
   createCompactor,
   createMemorySessionStore,
+  describeTools,
   defaultCompactionPolicy,
   type ApprovalDecidedBy,
   type ApprovalDecision,
@@ -11,6 +12,7 @@ import {
   type Session,
   type SessionRecordInput,
   type SessionStore,
+  type ToolDescriber,
   type ToolOutcome,
   type ToolRunner,
 } from "@wraith-ai/core";
@@ -63,6 +65,8 @@ export interface FakeDepsOptions {
   classifier?: ApprovalHandler;
   /** A classifier that could not be composed, so the card row can say why. */
   classifierProblem?: string;
+  /** How this build's tools name their own calls (§8.1). */
+  toolDescriber?: ToolDescriber;
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -202,6 +206,11 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
       providerName: "stub",
       contextLimit,
       contextPolicy,
+      // A stub runner has no `AgentTool` behind it, so by default nothing can
+      // be described and the transcript falls back to raw arguments — which is
+      // exactly what a host with unknown tools sees. A test proving the wiring
+      // passes its own describer instead.
+      tools: options.toolDescriber ?? describeTools([]),
       ...(options.classifierProblem === undefined
         ? {}
         : { classifierProblem: options.classifierProblem }),

@@ -10,6 +10,7 @@ import {
   type PermissionPolicy,
 } from "../permissions/types";
 import type { AgentTool, ToolContext } from "./define";
+import { callLine, describeCall } from "./describe";
 import { exposedName, type ToolSource } from "./source";
 import { toModelTools } from "./to-model";
 
@@ -137,7 +138,11 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
         if (verdict.decision === "ask") {
           const approvalId = newId("approval");
-          const summary = entry.tool.summarize(call.input);
+          // The same line the transcript shows, built the same way, so the
+          // question and the record of it cannot read differently (§8.1). Full
+          // arguments still travel beside it in `input`: shortening belongs to
+          // whoever draws, and an approval prompt never shortens.
+          const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
 
           publish({
             type: "tool-approval-request",

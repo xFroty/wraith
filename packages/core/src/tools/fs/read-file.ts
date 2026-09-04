@@ -30,6 +30,9 @@ export const readFileTool = defineTool({
     limit: z.number().int().min(1).max(MAX_LINES).optional().describe("How many lines to return."),
   }),
   resources: (input) => ({ paths: [input.path] }),
+  // No `describe`: the path is already declared to the permission policy, and
+  // the default line is built from that. Deliberately left as the one built-in
+  // proving that fallback works (§5.4).
   execute: async (input, context) => {
     const absolute = resolveInWorkspace(context.cwd, input.path);
     const handle = await open(absolute, "r").catch((cause: unknown) => {
@@ -84,6 +87,8 @@ export const readFileTool = defineTool({
       await handle.close();
     }
   },
+  describeResult: (output) =>
+    `${String(output.lineCount)} lines${output.truncated ? ", truncated" : ""}`,
 });
 
 function clampLine(line: string): string {

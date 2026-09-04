@@ -18,7 +18,9 @@ export const writeFileTool = defineTool({
     content: z.string().describe("Full contents of the file."),
   }),
   resources: (input) => ({ paths: [input.path] }),
-  summarize: (input) => `write ${input.path} (${Buffer.byteLength(input.content)} bytes)`,
+  // The path, never the content: this line reaches the screen and the event
+  // stream, and a tool that puts a file body there puts it in both (§5.4).
+  describe: (input) => input.path,
   execute: async (input, context) => {
     const absolute = resolveInWorkspace(context.cwd, input.path);
     const existed = await exists(absolute);
@@ -37,6 +39,8 @@ export const writeFileTool = defineTool({
       created: !existed,
     };
   },
+  describeResult: (output) =>
+    `${output.created ? "created" : "written"}, ${String(output.bytes)} bytes`,
 });
 
 async function exists(path: string): Promise<boolean> {

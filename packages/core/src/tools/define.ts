@@ -46,8 +46,29 @@ export interface AgentToolDefinition<TInput, TOutput> {
   inputSchema: ZodType<TInput>;
   danger: DangerLevel;
   resources?: (input: TInput) => ResourceClaim;
-  /** One line for the approval prompt. */
-  summarize?: (input: TInput) => string;
+  /**
+   * The call's arguments in one line — **without the tool's own name**.
+   *
+   * `src/app.ts`, never `read_file src/app.ts`: the name and the parentheses
+   * belong to whoever draws the line (§8.1), so a name repeated here comes out
+   * twice. Only the tool can write this, because only the tool knows that
+   * `write_file` shows a path and never its `content` — which is also the rule
+   * that keeps secrets and 4 KB of file out of an event (§9).
+   *
+   * Absent is fine: the line is then built from `resources()`, which most tools
+   * declare anyway for the permission policy.
+   */
+  describe?: (input: TInput) => string;
+  /**
+   * What came back, in one line. Absent leaves the front end to summarise it.
+   *
+   * **Write it after `execute`, not before.** The output type is inferred from
+   * `execute`, and TypeScript resolves these two function properties in the
+   * order they appear — put this one first and `output` is `unknown`. `NoInfer`
+   * keeps this parameter from becoming a second source of that inference, which
+   * would make `unknown` the answer everywhere rather than an error here.
+   */
+  describeResult?: (output: NoInfer<TOutput>) => string;
   execute: (input: TInput, context: ToolContext) => Promise<TOutput>;
 }
 
@@ -65,7 +86,8 @@ export interface AgentTool {
   /** Re-validates model input, because an MCP or hand-built host may not have. */
   parseInput(input: unknown): unknown;
   resources(input: unknown): ResourceClaim;
-  summarize(input: unknown): string;
+  describe(input: unknown): string;
+  describeResult(output: unknown): string | undefined;
   execute(input: unknown, context: ToolContext): Promise<unknown>;
 }
 
@@ -94,17 +116,20 @@ export function defineTool<TInput, TOutput>(
     inputSchema: definition.inputSchema as ZodType,
     parseInput,
     resources,
-    summarize: (input) =>
-      definition.summarize?.(parseInput(input)) ??
-      defaultSummary(definition.name, resources(input)),
+    describe: (input) => definition.describe?.(parseInput(input)) ?? claimed(resources(input)),
+    describeResult: (output) => definition.describeResult?.(output as TOutput),
     execute: (input, context) => definition.execute(parseInput(input), context),
   };
 }
 
-/** Enough for a human to say yes or no without reading the raw arguments. */
-function defaultSummary(name: string, claim: ResourceClaim): string {
-  const subject = claim.command ?? claim.url ?? claim.paths?.join(", ") ?? "";
-  return subject === "" ? name : `${name} ${subject}`;
+/**
+ * What a tool told the permission policy, reused as words.
+ *
+ * A tool that declares nothing gets an empty line rather than its own name:
+ * the name is added by the caller, and `glob(glob)` is worse than `glob()`.
+ */
+function claimed(claim: ResourceClaim): string {
+  return claim.command ?? claim.url ?? claim.paths?.join(", ") ?? "";
 }
 
 function describeIssues(error: { issues: readonly { path: PropertyKey[]; message: string }[] }): string {

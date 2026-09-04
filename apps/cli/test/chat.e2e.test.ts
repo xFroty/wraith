@@ -267,6 +267,12 @@ describe("wraith chat", () => {
     await active.press(RETURN);
     await until(() => active?.screen().includes("both written") === true, "the rest of the turn");
 
+    // The same regression as in `run`, on the other front end: the tools reach
+    // the formatter, or every call reads as its arguments (§8.1). The result
+    // line is the half a card never shows, so it can only come from the wire.
+    expect(active.screen()).toContain("write_file(two.txt)");
+    expect(active.screen()).toContain("created, 2 bytes");
+
     await active.press(ETX, ETX);
     expect(await chat).toBe(130);
 

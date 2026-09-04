@@ -6,6 +6,7 @@ import type {
   Session,
   SessionRecordInput,
   SessionStore,
+  ToolDescriber,
 } from "@wraith-ai/core";
 import type { ApprovalMode, FrameMode } from "./state";
 
@@ -46,6 +47,12 @@ export interface TuiBuild {
    * says why it cannot (§5.10.1).
    */
   classifierProblem?: string | undefined;
+  /**
+   * How this build's tools describe their own calls, so the transcript shows
+   * `grep(TODO in src)` instead of the arguments (§8.1). Comes with the build
+   * because the set of tools can change with it.
+   */
+  tools: ToolDescriber;
   /** Releases the tool registry. A second build must close the first. */
   close(): Promise<void>;
 }

@@ -1,4 +1,4 @@
-import { CORE_VERSION, type Session } from "@wraith-ai/core";
+import { CORE_VERSION, describeTools, type Session } from "@wraith-ai/core";
 import { approvalModes } from "../approval";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
@@ -135,6 +135,10 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         contextLimit: built.contextLimit,
         contextPolicy: built.contextPolicy,
         classifierProblem: built.classifierProblem,
+        // Rebuilt with the agent on purpose: `/model` can bring a different set
+        // of tools, and a describer outliving its registry would name calls
+        // after tools this build no longer has (§8.1).
+        tools: describeTools(built.tools.entries),
         close: built.close,
       };
     },

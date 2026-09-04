@@ -32,14 +32,73 @@ describe("streamed text", () => {
 });
 
 describe("tool activity", () => {
-  test("names the tool and shows its input on one line", () => {
+  /**
+   * What the tools say about themselves, as a host supplies it. A real one
+   * comes from the registry (§8.1); this is the same shape by hand, so the test
+   * says what the formatter does with it rather than what the tools contain.
+   */
+  const describer = {
+    call: (name: string, input: unknown) =>
+      name === "grep" ? String((input as { pattern: string }).pattern) : undefined,
+    result: (name: string) => (name === "grep" ? "12 matches" : undefined),
+  };
+
+  test("a call reads as a call, not as its arguments", () => {
+    const rendered = format(
+      { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "TODO" } },
+      { tools: describer },
+    );
+    expect(rendered.lines).toEqual(["grep(TODO)"]);
+  });
+
+  test("a tool nobody can describe still shows its arguments", () => {
+    const rendered = format(
+      {
+        type: "tool-call",
+        toolCallId: "c1",
+        toolName: "mcp__x__thing",
+        input: { path: "src/a.ts" },
+      },
+      { tools: describer },
+    );
+    // Raw JSON is the honest answer for a call this process cannot identify —
+    // and the fallback is deliberate, not a gap left over from before.
+    expect(rendered.lines).toEqual(['mcp__x__thing({"path":"src/a.ts"})']);
+  });
+
+  test("without a describer nothing breaks, it just reads worse", () => {
     const rendered = format({
       type: "tool-call",
       toolCallId: "c1",
       toolName: "read_file",
       input: { path: "src/a.ts" },
     });
-    expect(rendered.lines).toEqual(['read_file {"path":"src/a.ts"}']);
+    expect(rendered.lines).toEqual(['read_file({"path":"src/a.ts"})']);
+  });
+
+  test("only the arguments are shortened — the name is what a reader scans", () => {
+    const long = "x".repeat(200);
+    const rendered = format(
+      { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: long } },
+      { tools: describer },
+    );
+    const line = rendered.lines?.[0] ?? "";
+    expect(line.startsWith("grep(")).toBe(true);
+    expect(line.endsWith("…)")).toBe(true);
+    expect(line.length).toBeLessThan(90);
+  });
+
+  test("a described result replaces the raw output", () => {
+    const rendered = format(
+      {
+        type: "tool-result",
+        toolCallId: "c1",
+        toolName: "grep",
+        output: { matches: [1, 2], matchCount: 12 },
+      },
+      { tools: describer },
+    );
+    expect(rendered.lines).toEqual(["  12 matches"]);
   });
 
   test("an approval records who decided and why", () => {

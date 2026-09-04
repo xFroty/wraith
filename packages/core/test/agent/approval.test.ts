@@ -138,7 +138,7 @@ describe("a write the user approves", () => {
       "run-finish",
     ]);
 
-    expect(result.asked).toEqual(["write notes.txt (6 bytes)"]);
+    expect(result.asked).toEqual(["write_file(notes.txt)"]);
     expect(result.contents()).toBe("after\n");
   });
 

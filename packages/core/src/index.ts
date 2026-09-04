@@ -211,6 +211,7 @@ export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 
 export {
   toolResultMessage,
+  toolResultValue,
   userMessage,
   withUserPrompt,
   type ModelMessage,
@@ -249,6 +250,14 @@ export {
 } from "./tools/define";
 
 export { BUILTIN_SOURCE_ID, exposedName, type ToolSource } from "./tools/source";
+
+export {
+  callLine,
+  describeCall,
+  describeTools,
+  type ToolDescriber,
+  type ToolDescription,
+} from "./tools/describe";
 
 export {
   builtinToolSource,

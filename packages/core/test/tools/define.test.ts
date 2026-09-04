@@ -39,7 +39,7 @@ describe("defineTool", () => {
     expect(echo.resources({ message: "hi" })).toEqual({});
   });
 
-  test("summarises itself from what it claims", () => {
+  test("describes itself from what it claims, and never repeats its own name", () => {
     const writer = defineTool({
       name: "write_thing",
       description: "Write a thing.",
@@ -49,19 +49,40 @@ describe("defineTool", () => {
       execute: async () => null,
     });
 
-    expect(writer.summarize({ path: "src/a.ts" })).toBe("write_thing src/a.ts");
+    // The name belongs to whoever draws the line, so `write_thing(src/a.ts)`
+    // is composed by the caller — putting it here too gives it twice (§5.4).
+    expect(writer.describe({ path: "src/a.ts" })).toBe("src/a.ts");
   });
 
-  test("a custom summary wins", () => {
+  test("a tool that claims nothing describes nothing, rather than its own name", () => {
+    expect(echo.describe({ message: "hi" })).toBe("");
+  });
+
+  test("a custom description wins", () => {
     const custom = defineTool({
       name: "thing",
       description: "A thing.",
       danger: "safe",
       inputSchema: z.object({ n: z.number() }),
-      summarize: (input) => `do it ${String(input.n)} times`,
+      describe: (input) => `${String(input.n)} times`,
       execute: async () => null,
     });
 
-    expect(custom.summarize({ n: 2 })).toBe("do it 2 times");
+    expect(custom.describe({ n: 2 })).toBe("2 times");
+  });
+
+  test("results describe themselves only when the tool says how", () => {
+    const counter = defineTool({
+      name: "count",
+      description: "Count.",
+      danger: "safe",
+      inputSchema: z.object({ n: z.number() }),
+      execute: async (input) => ({ total: input.n }),
+      // After `execute`, which is where the output type comes from (§5.4).
+      describeResult: (output) => `${String(output.total)} found`,
+    });
+
+    expect(counter.describeResult({ total: 3 })).toBe("3 found");
+    expect(echo.describeResult({ anything: true })).toBeUndefined();
   });
 });

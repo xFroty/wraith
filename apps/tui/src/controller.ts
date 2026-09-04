@@ -290,7 +290,10 @@ export async function createController(
 
         // The card asks and shows the answer, so rendering the approval events
         // as well would say all of it twice — the lesson from M5.
-        const rendered = formatEvent(event, theme, { approvalsPromptedElsewhere: true });
+        const rendered = formatEvent(event, theme, {
+          approvalsPromptedElsewhere: true,
+          tools: active.tools,
+        });
         if (rendered.inline !== undefined) inline += rendered.inline;
         if (rendered.lines !== undefined && rendered.lines.length > 0) {
           flushInline();
@@ -593,7 +596,13 @@ export async function createController(
     // A resumed conversation is shown with the same formatter `sessions show`
     // uses, so the history reads the same wherever it is printed (§8.1).
     for (const message of deps.session.messages) {
-      opening.push(...formatMessage(message, { theme }), "");
+      opening.push(
+        ...formatMessage(message, {
+          theme,
+          ...(build === undefined ? {} : { tools: build.tools }),
+        }),
+        "",
+      );
     }
   }
   say(opening);

@@ -77,7 +77,7 @@ export function createBashTool(options: BashToolOptions = {}) {
     command: input.command,
     paths: input.cwd === undefined ? [] : [input.cwd],
   }),
-  summarize: (input) => `bash: ${input.command}`,
+  describe: (input) => input.command,
   execute: async (input, context) => {
     const cwd = resolveInWorkspace(context.cwd, input.cwd ?? ".");
 
@@ -125,6 +125,11 @@ export function createBashTool(options: BashToolOptions = {}) {
       truncated: result.truncated,
       durationMs: result.durationMs,
     };
+  },
+  describeResult: (output) => {
+    const status = output.exitCode === 0 ? "ok" : `exit ${String(output.exitCode)}`;
+    const lines = output.stdout === "" ? 0 : output.stdout.split("\n").length;
+    return `${status}, ${String(lines)} lines${output.truncated ? ", truncated" : ""}`;
   },
   });
 }

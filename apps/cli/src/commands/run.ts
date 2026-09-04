@@ -1,4 +1,4 @@
-import { run } from "@wraith-ai/core";
+import { describeTools, run } from "@wraith-ai/core";
 import { buildAgent, openSession, openWorkspace } from "../assemble";
 import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
@@ -92,6 +92,9 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     // The prompt shows the question and the answer as they happen; rendering
     // the events too would say both a second time.
     approvalsPromptedElsewhere: terminal !== undefined,
+    // What the tools say about themselves, so a call reads as `grep(TODO in
+    // src)` rather than as its arguments (§8.1).
+    tools: describeTools(built.tools.entries),
     progress: io.colour && !options.json,
     // A pipe has no width, and wrapping to a guess would put hard line breaks
     // into a file somebody is going to reflow anyway.

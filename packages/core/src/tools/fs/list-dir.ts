@@ -68,6 +68,8 @@ export const listDirTool = defineTool({
       truncated,
     };
   },
+  describeResult: (output) =>
+    `${String(output.entries.length)} entries${output.truncated ? ", truncated" : ""}`,
 });
 
 interface DirectoryEntry {

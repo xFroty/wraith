@@ -32,7 +32,7 @@ export const globTool = defineTool({
     limit: z.number().int().min(1).max(MAX_LIMIT).optional().describe("Maximum number of results."),
   }),
   resources: (input) => ({ paths: [input.path ?? "."] }),
-  summarize: (input) => `glob ${input.pattern}`,
+  describe: (input) => input.pattern,
   execute: async (input, context) => {
     const base = resolveInWorkspace(context.cwd, input.path ?? ".");
     const limit = input.limit ?? DEFAULT_LIMIT;
@@ -72,4 +72,6 @@ export const globTool = defineTool({
       truncated,
     };
   },
+  describeResult: (output) =>
+    `${String(output.files.length)} files${output.truncated ? ", truncated" : ""}`,
 });

@@ -1,4 +1,11 @@
-import type { ModelMessage, SessionRecord, Usage } from "@wraith-ai/core";
+import {
+  callLine,
+  toolResultValue,
+  type ModelMessage,
+  type SessionRecord,
+  type ToolDescriber,
+  type Usage,
+} from "@wraith-ai/core";
 import { usageLine } from "./format-event";
 import { plainTheme, type Theme } from "./theme";
 
@@ -20,6 +27,11 @@ export interface MessageFormatOptions {
   index?: number;
   limit?: number;
   theme?: Theme;
+  /**
+   * The same seam the live stream uses (§8.1), so a resumed conversation reads
+   * like the turn that produced it rather than like a log file.
+   */
+  tools?: ToolDescriber;
 }
 
 /**
@@ -39,26 +51,36 @@ export function formatMessage(
     ? theme.label(message.role)
     : `${theme.dim(`[${String(options.index)}]`)} ${theme.label(message.role)}`;
 
-  const body = messageBody(message.content);
+  const body = messageBody(message.content, options.tools);
   const trimmed = body.length > limit ? `${body.slice(0, limit)}… (truncated)` : body;
   return [label, ...trimmed.split("\n")];
 }
 
 /** The parts a transcript can show, flattened. Anything else names its type. */
-export function messageBody(content: ModelMessage["content"]): string {
+export function messageBody(
+  content: ModelMessage["content"],
+  tools?: ToolDescriber,
+): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return JSON.stringify(content);
 
   return (content as readonly unknown[])
     .map((part) => {
       const record = part as Record<string, unknown>;
+      const name = String(record.toolName);
       switch (record.type) {
         case "text":
           return String(record.text ?? "");
         case "tool-call":
-          return `→ ${String(record.toolName)}(${JSON.stringify(record.input)})`;
-        case "tool-result":
-          return `← ${String(record.toolName)}: ${JSON.stringify(record.output)}`;
+          return `→ ${callLine(name, tools?.call(name, record.input) ?? JSON.stringify(record.input))}`;
+        case "tool-result": {
+          // Unwrapped first: a stored result is the text a model reads, not the
+          // value the tool returned, and a describer handed the wrapper answers
+          // confidently and wrongly (§8.1).
+          const value = toolResultValue(record.output);
+          const described = value === undefined ? undefined : tools?.result(name, value);
+          return `← ${name}: ${described ?? JSON.stringify(record.output)}`;
+        }
         default:
           return `(${String(record.type)})`;
       }

@@ -252,6 +252,28 @@ describe("wraith run", () => {
     expect(system).toContain("package.json");
   });
 
+  /**
+   * The regression that holds §8.1, and it has to run the whole way.
+   *
+   * Every part of this works in isolation while the screen still shows JSON:
+   * the tools describe themselves, the formatter paints what it is given, and
+   * the only thing that can go missing is the one line in `run.ts` handing the
+   * second to the first. Nothing throws when it does — the output just gets
+   * worse — so the assertion is on what a person actually sees.
+   */
+  test("a call reads as a call, all the way out to the terminal", async () => {
+    active = await harness([
+      { toolCall: { name: "write_file", arguments: { path: "out.txt", content: "x" } } },
+      { text: "written" },
+    ]);
+
+    const { stdout } = await active.run(["run", "write a file", "--yolo"]);
+
+    expect(stdout).toContain("write_file(out.txt)");
+    expect(stdout).toContain("created, 1 bytes");
+    expect(stdout).not.toContain("{");
+  });
+
   test("--yolo lets the same call through", async () => {
     active = await harness([
       { toolCall: { name: "write_file", arguments: { path: "out.txt", content: "x" } } },

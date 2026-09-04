@@ -1,4 +1,4 @@
-import type { AgentEvent, Usage } from "@wraith-ai/core";
+import type { AgentEvent, ToolDescriber, Usage } from "@wraith-ai/core";
 import { formatCost } from "./format-session";
 import type { Theme } from "./theme";
 
@@ -33,6 +33,14 @@ export interface FormatOptions {
    * at the keyboard is still shown: nobody saw that one happen.
    */
   approvalsPromptedElsewhere?: boolean;
+  /**
+   * How to put a tool call into words, from the host's registry (§8.1).
+   *
+   * Absent is not an error — the raw arguments are shown instead — but it is
+   * also not a state worth reaching: every front end has the tools in hand, and
+   * a call site that forgets this quietly falls back to JSON.
+   */
+  tools?: ToolDescriber;
 }
 
 export function formatEvent(
@@ -58,7 +66,15 @@ export function formatEvent(
       return options.reasoning === true ? { inline: theme.reasoning(event.text) } : EMPTY;
 
     case "tool-call":
-      return { lines: [`${theme.label(event.toolName)} ${theme.dim(oneLine(event.input))}`] };
+      return {
+        lines: [
+          formatCall(
+            event.toolName,
+            options.tools?.call(event.toolName, event.input) ?? oneLine(event.input),
+            theme,
+          ),
+        ],
+      };
 
     case "tool-approval-request":
       return options.approvalsPromptedElsewhere === true
@@ -74,7 +90,13 @@ export function formatEvent(
     }
 
     case "tool-result":
-      return { lines: [theme.dim(`  ${summarizeOutput(event.output)}`)] };
+      return {
+        lines: [
+          theme.dim(
+            `  ${options.tools?.result(event.toolName, event.output) ?? summarizeOutput(event.output)}`,
+          ),
+        ],
+      };
 
     case "tool-error":
       return { lines: [theme.danger(`  ${event.error.code}: ${event.error.message}`)] };
@@ -111,6 +133,23 @@ export function formatEvent(
     default:
       return EMPTY;
   }
+}
+
+/**
+ * A call as one painted line: `name(arguments)`.
+ *
+ * The two halves are coloured differently, so the shape is spelled out here as
+ * well as in `callLine()` in the core — a single pre-joined string cannot carry
+ * two paints. Only the arguments are shortened: the name is never the part
+ * worth losing, and a reader scanning a transcript scans names.
+ */
+export function formatCall(
+  toolName: string,
+  args: string | undefined,
+  theme: Theme,
+  limit = 72,
+): string {
+  return `${theme.label(toolName)}${theme.dim(`(${oneLine(args, limit)})`)}`;
 }
 
 /** Tool input on one line, short enough to sit next to the tool's name. */

@@ -26,7 +26,7 @@ export const editFileTool = defineTool({
     replace_all: z.boolean().optional().describe("Replace every occurrence instead of failing."),
   }),
   resources: (input) => ({ paths: [input.path] }),
-  summarize: (input) => `edit ${input.path}`,
+  describe: (input) => input.path,
   execute: async (input, context) => {
     const absolute = resolveInWorkspace(context.cwd, input.path);
 
@@ -72,6 +72,8 @@ export const editFileTool = defineTool({
       replacements: input.replace_all === true ? occurrences : 1,
     };
   },
+  describeResult: (output) =>
+    `${String(output.replacements)} ${output.replacements === 1 ? "replacement" : "replacements"}`,
 });
 
 function replaceFirst(haystack: string, needle: string, replacement: string): string {

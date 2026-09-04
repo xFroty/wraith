@@ -204,7 +204,9 @@ describe("an approval", () => {
       "tool-approval-resolved",
     ]);
     expect(outcome.output).toEqual({ wrote: "src/a.ts" });
-    expect(approval.seen).toEqual(["note src/a.ts"]);
+    // The line the transcript shows, built by the same rule, so the question
+    // and the record of it cannot read differently (§8.1).
+    expect(approval.seen).toEqual(["note(src/a.ts)"]);
   });
 
   test("refused, it becomes a tool result and the run goes on", async () => {

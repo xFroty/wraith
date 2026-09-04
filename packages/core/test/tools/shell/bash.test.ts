@@ -172,7 +172,7 @@ describe("bash", () => {
       command: "git status",
       paths: [],
     });
-    expect(bashTool.summarize({ command: "git status" })).toBe("bash: git status");
+    expect(bashTool.describe({ command: "git status" })).toBe("git status");
   });
 });
 

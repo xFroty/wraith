@@ -1,4 +1,11 @@
-import { APP_NAME, type SessionRecord, loadConfig, project } from "@wraith-ai/core";
+import {
+  APP_NAME,
+  type SessionRecord,
+  builtinTools,
+  describeTools,
+  loadConfig,
+  project,
+} from "@wraith-ai/core";
 import {
   costLine,
   formatApproval,
@@ -22,6 +29,17 @@ import { openSessionStore, sessionDirOf } from "../store";
  * command would have left two implementations of the same output — the exact
  * shape of drift M4.5 spent a milestone on (§8.1).
  */
+
+/**
+ * The built-in tools, purely as words.
+ *
+ * A stored session has no registry behind it, and building one here would mean
+ * resolving ripgrep and bash to print a transcript. The built-ins cover every
+ * call this command is likely to show; anything else — an MCP tool, a renamed
+ * one — falls back to its raw arguments, which is the honest answer for a call
+ * this process cannot identify.
+ */
+const storedCallNames = describeTools(builtinTools.map((tool) => ({ name: tool.name, tool })));
 
 export interface SessionsOptions {
   cwd: string;
@@ -105,7 +123,7 @@ export async function sessionsShow(
         ]),
     "",
     ...session.messages.flatMap((message, index) => [
-      ...formatMessage(message, { index }),
+      ...formatMessage(message, { index, tools: storedCallNames }),
       "",
     ]),
   ].join("\n");

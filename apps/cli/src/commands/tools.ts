@@ -1,7 +1,9 @@
 import {
   builtinToolSource,
+  callLine,
   classifyCall,
   createPermissionPolicy,
+  describeCall,
   createProviderRegistry,
   createToolRegistry,
   loadConfig,
@@ -190,7 +192,7 @@ async function explainCall(
         input: parsedInput,
         danger: entry.tool.danger,
         claim: entry.tool.resources(parsedInput),
-        summary: entry.tool.summarize(parsedInput),
+        summary: callLine(entry.name, describeCall(entry.tool, parsedInput) ?? ""),
       },
       messages,
     },

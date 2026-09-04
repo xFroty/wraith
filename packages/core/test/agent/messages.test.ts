@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { toolResultMessage, userMessage, withUserPrompt } from "../../src/agent/messages";
+import {
+  toolResultMessage,
+  toolResultValue,
+  userMessage,
+  withUserPrompt,
+} from "../../src/agent/messages";
 
 /**
  * L1 for the part of the conversation we assemble ourselves. A mistake here
@@ -56,6 +61,27 @@ describe("toolResultMessage", () => {
     expect(message.content).toMatchObject([
       { output: { type: "text", value: '{"files":["a"]}' } },
     ]);
+  });
+
+  /**
+   * The round trip a transcript depends on: what the loop stored has to come
+   * back as what the tool returned, or anything describing it reads a wrapper
+   * and answers about fields that are not there (§8.1).
+   */
+  test("what was stored comes back as what the tool returned", () => {
+    const stored = toolResultMessage([
+      { toolCallId: "c1", toolName: "write_file", output: { bytes: 5, created: true } },
+    ]);
+    const part = (stored.content as readonly { output: unknown }[])[0];
+
+    expect(toolResultValue(part?.output)).toEqual({ bytes: 5, created: true });
+  });
+
+  test("a plain string comes back as itself, and an error as nothing", () => {
+    expect(toolResultValue({ type: "text", value: "contents" })).toBe("contents");
+    // Errors are drawn on their own line; describing one as a result would say
+    // the call succeeded.
+    expect(toolResultValue({ type: "error-text", value: "boom" })).toBeUndefined();
   });
 
   test("a failed tool becomes an error result, not a missing one", () => {
