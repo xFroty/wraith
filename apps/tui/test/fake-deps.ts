@@ -67,6 +67,10 @@ export interface FakeDepsOptions {
   classifierProblem?: string;
   /** How this build's tools name their own calls (§8.1). */
   toolDescriber?: ToolDescriber;
+  /** What `@` completion finds. Absent means a host that offers no paths. */
+  paths?: readonly string[];
+  /** Stands in for `/tools` and `/doctor` running the CLI commands. */
+  report?: TuiDeps["report"];
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -236,6 +240,13 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     modelProfiles: options.modelProfiles ?? ["default", "fast"],
     notices: [],
     ...(options.titleRecords === undefined ? {} : { titleRecords: options.titleRecords }),
+    ...(options.report === undefined ? {} : { report: options.report }),
+    ...(options.paths === undefined
+      ? {}
+      : {
+          completePath: async (prefix: string) =>
+            options.paths?.filter((path) => path.startsWith(prefix)) ?? [],
+        }),
   };
 
   return { deps, store, builds, closed, executed, approvals };

@@ -27,7 +27,9 @@ const MODES = ["1000", "1006"] as const;
 
 export type MouseEvent =
   | { kind: "wheel"; direction: "up" | "down" }
-  /** A click or a release: recognised so it can be swallowed, not acted on. */
+  /** Left button down, in rows and columns counted from zero. */
+  | { kind: "click"; row: number; column: number }
+  /** A release or a button we do not act on: recognised so it is swallowed. */
   | { kind: "other" };
 
 /**
@@ -38,15 +40,21 @@ export type MouseEvent =
  * composer would type `[<0;12;7M` into somebody's prompt.
  */
 export function parseMouse(input: string): MouseEvent | undefined {
-  const match = /^\[<(\d+);\d+;\d+[Mm]$/.exec(input);
+  const match = /^\[<(\d+);(\d+);(\d+)([Mm])$/.exec(input);
   if (match === null) return undefined;
 
   const button = Number(match[1]);
   // Bit 6 marks the wheel; the low bits then say which way. The bits between
   // are modifiers — shift-scrolling is still scrolling.
-  if ((button & 64) === 0) return { kind: "other" };
+  if ((button & 64) !== 0) {
+    return { kind: "wheel", direction: (button & 1) === 0 ? "up" : "down" };
+  }
 
-  return { kind: "wheel", direction: (button & 1) === 0 ? "up" : "down" };
+  // Only the press, and only the left button: acting on the release too would
+  // answer every question twice.
+  if (match[4] !== "M" || (button & 3) !== 0) return { kind: "other" };
+
+  return { kind: "click", row: Number(match[3]) - 1, column: Number(match[2]) - 1 };
 }
 
 export interface MouseTracking {

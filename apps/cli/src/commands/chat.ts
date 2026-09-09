@@ -2,8 +2,11 @@ import { CORE_VERSION, describeTools, type Session } from "@wraith-ai/core";
 import { approvalModes } from "../approval";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
+import { completePath } from "../complete-path";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
+import { doctor } from "./doctor";
+import { toolsList } from "./tools";
 
 /**
  * `wraith chat` — the interactive front end.
@@ -148,8 +151,22 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       return current;
     },
 
+    // `/resume` changes which session the exit line has to name.
+    onSession: (session) => {
+      current = session;
+    },
+
     titleRecords: (request) => titleRecords(workspace, request),
     modelProfiles: Object.keys(workspace.config.models),
+    completePath: (prefix) => completePath(options.cwd, prefix),
+
+    report: async (name, context) => {
+      const text =
+        name === "tools"
+          ? await toolsList({ cwd: options.cwd, yolo: context.yolo })
+          : (await doctor(options.cwd)).output;
+      return text.split("\n");
+    },
     notices: workspace.notices,
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     ...(options.stdout === undefined ? {} : { stdout: options.stdout }),

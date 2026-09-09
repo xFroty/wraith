@@ -13,15 +13,19 @@ import {
   formatCost,
   formatEvent,
   formatMessage,
+  timestamp,
   type Theme,
 } from "@wraith-ai/ui-kit";
-import { helpLines, parseCommand } from "./commands";
+import { COMMANDS, helpLines, parseCommand } from "./commands";
+import { applyCompletion, completionAt, fuzzyRank } from "./completion";
 import type { TuiBuild, TuiDeps } from "./deps";
 import { contextMeter, contextPercent } from "./meter";
+import { moveSelection, selectedRow, type SelectRow } from "./select";
 import {
   createTuiStore,
   FRAME_MODES,
   nextApprovalMode,
+  type ApprovalMode,
   type FrameMode,
   type TuiStore,
 } from "./state";
@@ -53,6 +57,14 @@ export interface Controller {
   approveAndAuto(): void;
   /** `Shift+Tab`: the next mode this session can reach. Works mid-turn. */
   cycleApprovalMode(): void;
+  /** A composer edit. Goes through here so the menus follow what is typed. */
+  edit(next: { draft: string; cursor: number }): void;
+  moveOverlay(delta: number): void;
+  /** `Tab`: takes the highlighted row. */
+  acceptOverlay(index?: number): void;
+  /** `Enter`: takes the row, or sends the line when it would add nothing. */
+  acceptOrSubmit(): void;
+  closeOverlay(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
 }
@@ -121,6 +133,9 @@ export async function createController(
         // over from the last question would put it wherever somebody left it,
         // which for one of the rows means "and change the mode too".
         approvalChoice: 0,
+        // The card is the more committing question; a menu under it would take
+        // the same arrows.
+        overlay: undefined,
       });
     });
   };
@@ -549,6 +564,301 @@ export async function createController(
     store.update({ frameRequest: wanted, frameFallback: undefined });
   };
 
+  /**
+   * Title first, unlike `wraith sessions list`, which leads with the id: a
+   * panel is narrow and truncates from the right, so the column that identifies
+   * the session to a person has to be the one that survives.
+   */
+  const openSessionPicker = async (): Promise<void> => {
+    if (busy("/resume")) return;
+
+    try {
+      const summaries = await deps.store.list();
+      const rows: SelectRow<string>[] = summaries
+        .filter((summary) => summary.id !== store.get().session.id)
+        .map((summary) => ({
+          value: summary.id,
+          label: summary.title ?? theme.dim("(no title)"),
+          hint: theme.dim(
+            `${timestamp(summary.updatedAt)}  ${String(summary.messageCount)} msg  ${formatCost(summary.costMicros)}`,
+          ),
+        }));
+
+      if (rows.length === 0) {
+        say([theme.dim("no other session in this project yet")]);
+        return;
+      }
+
+      store.update({
+        overlay: {
+          kind: "sessions",
+          title: theme.label(`sessions in ${deps.cwd}`),
+          rows,
+          index: 0,
+          modal: true,
+        },
+      });
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  /** What `↑` walks after a resume: this session's prompts, not the last one's. */
+  const promptsFrom = (session: Session): string[] =>
+    session.messages.flatMap((message) => {
+      if (message.role !== "user") return [];
+      if (typeof message.content === "string") return [message.content];
+      return message.content
+        .filter((part) => part.type === "text")
+        .map((part) => (part as { text: string }).text);
+    });
+
+  const resumeSession = async (id: string): Promise<void> => {
+    if (busy("/resume")) return;
+
+    try {
+      const session = await deps.store.get(id);
+      if (session === null) {
+        say([theme.danger(`no session "${id}" in this project`)]);
+        return;
+      }
+
+      await rebuild({ session });
+      deps.onSession?.(session);
+      store.update({
+        session,
+        queue: [],
+        costMicros: undefined,
+        title: undefined,
+        lastInputTokens: undefined,
+        history: promptsFrom(session),
+        historyIndex: undefined,
+      });
+
+      const tools = build?.tools;
+      say([
+        "",
+        theme.label(`— resumed ${session.id} —`),
+        "",
+        ...session.messages.flatMap((message) => [
+          ...formatMessage(message, { theme, ...(tools === undefined ? {} : { tools }) }),
+          "",
+        ]),
+      ]);
+      await refreshTotals(session.id);
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  /** An id prefix beats the picker: typing it is faster than choosing it. */
+  const resumeByRef = async (ref: string): Promise<void> => {
+    if (ref === "") {
+      await openSessionPicker();
+      return;
+    }
+
+    try {
+      const matches = (await deps.store.list()).filter((summary) => summary.id.startsWith(ref));
+      const only = matches[0];
+      if (only === undefined || matches.length > 1) {
+        say([
+          theme.danger(
+            only === undefined
+              ? `no session starts with "${ref}"`
+              : `"${ref}" matches ${String(matches.length)} sessions`,
+          ),
+        ]);
+        return;
+      }
+      await resumeSession(only.id);
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const renameSession = async (title: string): Promise<void> => {
+    const state = store.get();
+
+    if (title === "") {
+      say([
+        `${theme.label("title")} ${state.title ?? theme.dim("(none yet)")}`,
+        theme.dim("/rename <text> names this session"),
+      ]);
+      return;
+    }
+
+    try {
+      // `source: "user"` outranks anything the model writes later (§5.7).
+      await deps.store.append(state.session.id, [{ type: "title", title, source: "user" }]);
+      store.update({ title });
+      say([theme.success(`renamed to ${title}`)]);
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const sessionInfoLines = (): string[] => {
+    const state = store.get();
+    const model = state.model;
+
+    return [
+      `${theme.label("session")} ${state.session.id}`,
+      `${theme.label("title")}   ${state.title ?? theme.dim("(none yet)")}`,
+      `${theme.label("model")}   ${model.provider}:${model.id}${
+        model.ref === model.id ? "" : theme.dim(` (${model.ref})`)
+      }`,
+      `${theme.label("turns")}   ${String(state.session.messages.length)} messages`,
+      `${theme.label("cost")}    ${formatCost(state.costMicros, true)}`,
+      `${theme.label("started")} ${timestamp(state.session.createdAt)}`,
+    ];
+  };
+
+  /**
+   * `/auto` and `/yolo` — the same switch `Shift+Tab` throws, plus the one
+   * thing a keystroke cannot say: why the mode is not on offer (§8.3.4).
+   */
+  const toggleMode = (wanted: Exclude<ApprovalMode, "ask">): void => {
+    const state = store.get();
+
+    if (state.permission === wanted) {
+      if (!state.modes.includes("ask")) {
+        say([theme.dim(`permission mode is fixed at ${wanted} in this session`)]);
+        return;
+      }
+      store.update({ permission: "ask" });
+      say([theme.success("permissions → ask")]);
+      return;
+    }
+
+    if (!state.modes.includes(wanted)) {
+      say([
+        theme.danger(`${wanted} is not available in this session`),
+        theme.dim(
+          wanted === "yolo"
+            ? "start with --yolo, or set permissions.mode to yolo"
+            : "start with --auto, or set permissions.classifier.enabled",
+        ),
+      ]);
+      return;
+    }
+
+    if (wanted === "auto" && state.classifierProblem !== undefined) {
+      say([
+        theme.danger(`no classifier in this session: ${state.classifierProblem}`),
+        theme.dim("every call would still be asked about, so the mode stays as it is"),
+      ]);
+      return;
+    }
+
+    store.update({ permission: wanted });
+    say([theme.success(`permissions → ${wanted}`)]);
+  };
+
+  /** `/tools` and `/doctor` are the CLI commands, run by the host (§8.3.4). */
+  const report = async (name: "tools" | "doctor"): Promise<void> => {
+    if (deps.report === undefined) {
+      say([theme.dim(`/${name} is not available in this front end`)]);
+      return;
+    }
+    try {
+      // The live mode, not the one the process started in: `/tools` reporting
+      // the policy of a session somebody has since left is a lie in a place
+      // people go to check exactly that.
+      say(await deps.report(name, { yolo: store.get().permission === "yolo" }));
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const commandRows = (query: string): SelectRow<string>[] =>
+    fuzzyRank(COMMANDS, query, (specification) => specification.name).map((specification) => ({
+      value: `/${specification.name}`,
+      label: `/${specification.name}${specification.args === undefined ? "" : ` ${specification.args}`}`,
+      hint: specification.summary,
+    }));
+
+  /** Stale path listings are dropped: typing outruns the disk. */
+  let completionAge = 0;
+
+  const refreshCompletion = (draft: string, cursor: number): void => {
+    const state = store.get();
+    if (state.approval !== undefined || state.overlay?.modal === true) return;
+
+    const age = (completionAge += 1);
+    const span = completionAt(draft, cursor);
+    const close = (): void => {
+      if (store.get().overlay !== undefined) store.update({ overlay: undefined });
+    };
+
+    if (span === undefined) {
+      close();
+      return;
+    }
+
+    if (span.kind === "commands") {
+      const rows = commandRows(span.query);
+      if (rows.length === 0) {
+        close();
+        return;
+      }
+      store.update({ overlay: { kind: "commands", rows, index: 0, modal: false, span } });
+      return;
+    }
+
+    if (deps.completePath === undefined) {
+      close();
+      return;
+    }
+
+    void deps
+      .completePath(span.query)
+      .then((paths) => {
+        if (age !== completionAge) return;
+        const rows: SelectRow<string>[] = paths.map((path) => ({
+          value: `@${path}`,
+          label: path,
+        }));
+        if (rows.length === 0) {
+          close();
+          return;
+        }
+        store.update({ overlay: { kind: "paths", rows, index: 0, modal: false, span } });
+      })
+      .catch(() => {
+        /* a listing that failed is a menu that does not open */
+      });
+  };
+
+  const submitLine = (line: string): void => {
+    const text = line.trim();
+    if (text === "") return;
+
+    store.update((state) => ({
+      history: [...state.history, text],
+      historyIndex: undefined,
+      draft: "",
+      cursor: 0,
+      hint: undefined,
+      overlay: undefined,
+    }));
+
+    if (text.startsWith("/")) {
+      void command(text);
+      return;
+    }
+
+    // A turn takes minutes and a composer that stops accepting characters is
+    // worse than no queue at all (§8.3.1, rule 2).
+    if (store.get().status === "running") {
+      store.update((state) => ({ queue: [...state.queue, text] }));
+      say([theme.dim(`queued: ${text}`)]);
+      return;
+    }
+
+    void drive(text);
+  };
+
   const command = async (line: string): Promise<void> => {
     const parsed = parseCommand(line);
     if (parsed === null) return;
@@ -575,6 +885,25 @@ export async function createController(
         return;
       case "compact":
         await compactNow();
+        return;
+      case "resume":
+        await resumeByRef(parsed.rest);
+        return;
+      case "rename":
+        await renameSession(parsed.rest);
+        return;
+      case "session-info":
+        say(sessionInfoLines());
+        return;
+      case "auto":
+        toggleMode("auto");
+        return;
+      case "yolo":
+        toggleMode("yolo");
+        return;
+      case "tools":
+      case "doctor":
+        await report(parsed.name);
         return;
       default:
         say([
@@ -611,32 +940,59 @@ export async function createController(
   return {
     store,
 
-    submit(line) {
-      const text = line.trim();
-      if (text === "") return;
+    submit: submitLine,
 
-      store.update((state) => ({
-        history: [...state.history, text],
-        historyIndex: undefined,
-        draft: "",
-        cursor: 0,
-        hint: undefined,
-      }));
+    edit(next) {
+      store.update({ draft: next.draft, cursor: next.cursor, historyIndex: undefined });
+      refreshCompletion(next.draft, next.cursor);
+    },
 
-      if (text.startsWith("/")) {
-        void command(text);
+    moveOverlay(delta) {
+      const overlay = store.get().overlay;
+      if (overlay === undefined) return;
+      store.update({
+        overlay: { ...overlay, index: moveSelection(overlay.rows, overlay.index, delta) },
+      });
+    },
+
+    acceptOverlay(index) {
+      const state = store.get();
+      const overlay = state.overlay;
+      if (overlay === undefined) return;
+
+      const row = selectedRow(overlay.rows, index ?? overlay.index);
+      if (row === undefined) return;
+
+      if (overlay.kind === "sessions") {
+        store.update({ overlay: undefined });
+        void resumeSession(row.value);
         return;
       }
 
-      // A turn takes minutes and a composer that stops accepting characters is
-      // worse than no queue at all (§8.3.1, rule 2).
-      if (store.get().status === "running") {
-        store.update((state) => ({ queue: [...state.queue, text] }));
-        say([theme.dim(`queued: ${text}`)]);
-        return;
+      if (overlay.span === undefined) return;
+      const applied = applyCompletion(state.draft, overlay.span, row.value);
+      store.update({ overlay: undefined, ...applied, historyIndex: undefined });
+    },
+
+    acceptOrSubmit() {
+      const state = store.get();
+      const overlay = state.overlay;
+      const row = overlay === undefined ? undefined : selectedRow(overlay.rows, overlay.index);
+
+      if (overlay?.span !== undefined && row !== undefined) {
+        const applied = applyCompletion(state.draft, overlay.span, row.value);
+        // A completion that adds nothing is a line somebody has finished typing.
+        if (applied.draft.trim() !== state.draft.trim()) {
+          store.update({ overlay: undefined, ...applied, historyIndex: undefined });
+          return;
+        }
       }
 
-      void drive(text);
+      submitLine(state.draft);
+    },
+
+    closeOverlay() {
+      store.update({ overlay: undefined });
     },
 
     cancel() {

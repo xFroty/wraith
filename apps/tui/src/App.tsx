@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useApp, useInput, usePaste } from "ink";
-import { approvalRows, chooseRow, moveChoice, type ApprovalRow } from "./approval";
+import { useApp, useInput, usePaste, useWindowSize } from "ink";
+import { approvalRows, type ApprovalRow } from "./approval";
 import {
   backspace,
   deleteForward,
@@ -14,8 +14,10 @@ import {
 } from "./composer";
 import type { Controller } from "./controller";
 import { Classic } from "./frames/Classic";
-import { Fullscreen } from "./frames/Fullscreen";
+import { Fullscreen, FRAME_MARGIN } from "./frames/Fullscreen";
+import { hitTest } from "./hit";
 import { parseMouse } from "./mouse";
+import { moveSelection, selectedRow } from "./select";
 import type { FrameMode } from "./state";
 
 /**
@@ -67,6 +69,7 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
   const store = controller.store;
   const state = useSyncExternalStore(store.subscribe, store.get);
   const { exit } = useApp();
+  const window = useWindowSize();
   const interruptedAt = useRef(0);
 
   // Two reasons to unmount, and only one of them is leaving: a frame switch
@@ -76,8 +79,10 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
     if (state.exitCode !== undefined || state.frameRequest !== undefined) exit();
   }, [state.exitCode, state.frameRequest, exit]);
 
+  // Through the controller, not the store: an edit also decides whether the
+  // slash menu or `@path` should be open, and that needs the disk.
   const edit = (next: { draft: string; cursor: number }): void => {
-    store.update({ draft: next.draft, cursor: next.cursor, historyIndex: undefined });
+    controller.edit(next);
   };
 
   // Bracketed paste arrives whole, so a pasted block of code lands as one edit
@@ -98,7 +103,7 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
   const answer = (row: ApprovalRow | undefined): void => {
     if (row === undefined) return;
 
-    switch (row.choice) {
+    switch (row.value) {
       case "once":
         controller.answerApproval({ decision: "approved" });
         return;
@@ -134,6 +139,39 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
     if (mouse !== undefined) {
       if (mouse.kind === "wheel" && mode === "fullscreen" && current.approval === undefined) {
         scrollBy(mouse.direction === "up" ? scrollSpeed : -scrollSpeed);
+        return;
+      }
+
+      // Only in the fullscreen frame: the classic one is drawn wherever the
+      // scrollback happens to be, so a row number says nothing about it. A card
+      // is answered from the keyboard — its rows are not laid out from the
+      // bottom the way the panel and the composer are.
+      if (mouse.kind === "click" && mode === "fullscreen" && current.approval === undefined) {
+        const overlay = current.overlay;
+        const hit = hitTest(
+          {
+            frameRows: Math.max(1, window.rows - FRAME_MARGIN),
+            columns: window.columns,
+            draft: current.draft,
+            cursor: current.cursor,
+            hint: current.hint !== undefined,
+            ...(overlay === undefined
+              ? {}
+              : {
+                  panel: {
+                    title: overlay.title !== undefined,
+                    rows: overlay.rows.length,
+                    index: overlay.index,
+                    modal: overlay.modal,
+                  },
+                }),
+          },
+          mouse,
+        );
+
+        if (hit === undefined) return;
+        if (hit.target === "panel") controller.acceptOverlay(hit.index);
+        else store.update({ cursor: hit.cursor });
       }
       return;
     }
@@ -188,18 +226,18 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
 
       if (key.upArrow || key.downArrow) {
         store.update({
-          approvalChoice: moveChoice(rows, current.approvalChoice, key.upArrow ? -1 : 1),
+          approvalChoice: moveSelection(rows, current.approvalChoice, key.upArrow ? -1 : 1),
         });
         return;
       }
 
       if (key.return) {
-        answer(chooseRow(rows, current.approvalChoice));
+        answer(selectedRow(rows, current.approvalChoice));
         return;
       }
 
       if (DIGIT.test(input)) {
-        answer(chooseRow(rows, Number(input) - 1));
+        answer(selectedRow(rows, Number(input) - 1));
         return;
       }
 
@@ -210,6 +248,27 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
         });
       }
       return;
+    }
+
+    // A list over the composer. Modal for the picker — it was asked for, and
+    // typing into a composer nobody can see is typing into the dark — and
+    // advisory for the menus, where everything else goes on being typed.
+    const overlay = current.overlay;
+    if (overlay !== undefined) {
+      if (key.escape) return void controller.closeOverlay();
+      if (key.upArrow || key.downArrow) return void controller.moveOverlay(key.upArrow ? -1 : 1);
+      if (key.tab && !key.shift) return void controller.acceptOverlay();
+
+      if (overlay.modal) {
+        if (key.return) return void controller.acceptOverlay();
+        if (DIGIT.test(input)) return void controller.acceptOverlay(Number(input) - 1);
+        return;
+      }
+
+      if (key.return && !current.draft.endsWith("\\")) {
+        controller.acceptOrSubmit();
+        return;
+      }
     }
 
     if (key.escape) {

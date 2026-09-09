@@ -4,6 +4,7 @@ import type { DOMElement } from "ink";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
 import { MessageList } from "../components/MessageList";
+import { OverlayPanel } from "../components/OverlayPanel";
 import { StatusBar } from "../components/StatusBar";
 import type { TuiState, TuiStore } from "../state";
 import { tuiTheme } from "../theme";
@@ -57,7 +58,7 @@ const ROWS_BEFORE_MEASURED = 6;
  * row. The two are worth keeping straight, because each looks like it explains
  * the other's saving.
  */
-const FRAME_MARGIN = 1;
+export const FRAME_MARGIN = 1;
 
 export function Fullscreen({ state, store }: FullscreenProps) {
   const window = useWindowSize();
@@ -123,6 +124,7 @@ export function Fullscreen({ state, store }: FullscreenProps) {
           ▼ {view.below} more · End jumps to the bottom
         </Text>
       )}
+      <OverlayPanel state={state} />
       <ApprovalCard state={state} />
       <Composer state={state} />
       <StatusBar state={state} />

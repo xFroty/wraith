@@ -27,6 +27,13 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "compact", summary: "summarize the history now, if it is long enough to need it" },
   { name: "context", summary: "how full the context window is" },
   { name: "tui", args: "[fullscreen|classic]", summary: "switch frame, or say which one is drawing" },
+  { name: "auto", summary: "let the classifier answer permission questions, or stop it" },
+  { name: "yolo", summary: "approve everything, where the session allows it" },
+  { name: "tools", summary: "what the model sees, and what the policy says" },
+  { name: "doctor", summary: "what works here: ripgrep, bash, keys, catalog" },
+  { name: "resume", args: "[id]", summary: "pick up another session in this project" },
+  { name: "rename", args: "[text]", summary: "name this session, or say what it is called" },
+  { name: "session-info", summary: "id, title, model, cost and age of this session" },
   { name: "quit", summary: "leave" },
 ];
 
@@ -60,7 +67,9 @@ export function helpLines(theme: Theme): string[] {
     `  ${"Enter".padEnd(width)}  ${theme.dim("send; Ctrl+J adds a line instead")}`,
     `  ${"Esc".padEnd(width)}  ${theme.dim("cancel the turn in progress")}`,
     `  ${"Shift+Tab".padEnd(width)}  ${theme.dim("ask → auto → yolo")}`,
-    `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts")}`,
+    `  ${"Tab".padEnd(width)}  ${theme.dim("take the highlighted command or path")}`,
+    `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts, or a menu")}`,
+    `  ${"PgUp PgDn".padEnd(width)}  ${theme.dim("scroll the fullscreen transcript")}`,
     `  ${"Ctrl+C".padEnd(width)}  ${theme.dim("clear the line; twice within two seconds leaves")}`,
     "",
   ];

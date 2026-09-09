@@ -134,6 +134,8 @@ export interface TuiDeps {
   buildAgent(request: BuildRequest): Promise<TuiBuild>;
   /** A fresh session for `/new`. The CLI owns what `meta.source` says (§8.2.2). */
   newSession(): Promise<Session>;
+  /** Called when `/resume` moves us to another session, so the host can follow. */
+  onSession?(session: Session): void;
   /**
    * A name for the session, written by a model after the first turn. Absent
    * means we do not title at all, which is what `session.autoTitle: false`
@@ -142,6 +144,16 @@ export interface TuiDeps {
   titleRecords?(request: TitleRequest): Promise<SessionRecordInput[]>;
   /** Model profiles the config names, for `/model` with no argument. */
   modelProfiles: readonly string[];
+  /**
+   * Paths matching a prefix, for `@` completion. The CLI's job: this side may
+   * not touch the disk (§4). Absent means the menu never opens.
+   */
+  completePath?(prefix: string): Promise<readonly string[]>;
+  /**
+   * Runs a CLI command that only reports and hands back what it printed, so
+   * `/tools` and `/doctor` are the same code as the commands (§8.3.4).
+   */
+  report?(name: "tools" | "doctor", context: { yolo: boolean }): Promise<readonly string[]>;
   /** Anything surprising about where the API key came from (§5.14). */
   notices: readonly string[];
 

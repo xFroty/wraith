@@ -4,6 +4,8 @@ import type {
   CompactionPolicy,
   Session,
 } from "@wraith-ai/core";
+import type { CompletionSpan } from "./completion";
+import type { SelectRow } from "./select";
 
 /**
  * Everything the application knows, kept deliberately outside React.
@@ -61,6 +63,22 @@ export function nextApprovalMode(
   if (modes.length === 0) return mode;
   const index = modes.indexOf(mode);
   return modes[(index + 1) % modes.length] ?? mode;
+}
+
+/**
+ * A list open over the composer. `modal` is the whole difference between the
+ * picker (keys are the list's) and a completion (keys go on typing, rows are
+ * recomputed from the result).
+ */
+export interface Overlay {
+  kind: "sessions" | "commands" | "paths";
+  /** A heading over the rows. Pickers have one; completions do not need it. */
+  title?: string | undefined;
+  rows: readonly SelectRow<string>[];
+  index: number;
+  modal: boolean;
+  /** Completions only: the span of the draft an accepted row replaces. */
+  span?: CompletionSpan | undefined;
 }
 
 /** A question on screen, and the promise the tool registry is waiting on. */
@@ -133,6 +151,8 @@ export interface TuiState {
    * the cursor resting on the most permissive row anybody last used.
    */
   approvalChoice: number;
+  /** The picker or completion menu on screen. Never open alongside a card. */
+  overlay?: Overlay | undefined;
   model: ModelIdentity;
 
   /**

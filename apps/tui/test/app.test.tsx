@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createMemorySessionStore } from "@wraith-ai/core";
 import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
 import { startTui } from "../src/main";
 import { fakeDeps, type FakeWorkspace } from "./fake-deps";
@@ -17,6 +18,7 @@ const ETX = String.fromCharCode(3);
 const ESCAPE = String.fromCharCode(27);
 const SHIFT_TAB = `${ESCAPE}[Z`;
 const UP = `${ESCAPE}[A`;
+const TAB = "\t";
 const BACKSPACE = String.fromCharCode(127);
 
 async function until(predicate: () => boolean, what: string): Promise<void> {
@@ -305,6 +307,54 @@ describe("the classic frame", () => {
       () => plainText(running.terminal.output().slice(before)).includes("remember me"),
       "the recalled prompt",
     );
+
+    expect(await leave(running)).toBe(130);
+  });
+});
+
+describe("the menus over the composer", () => {
+  test("typing a slash offers commands and Tab takes one", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, "/mo");
+    await until(() => running.frame().includes("switch model"), "the command menu");
+
+    await press(running, TAB);
+    await until(() => running.frame().includes("/model "), "the completed word");
+    // Taking a row closes the menu; leaving it open would put its rows between
+    // the composer and everything else for the rest of the session.
+    expect(running.frame()).not.toContain("Tab completes");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("Esc dismisses the menu and leaves the draft alone", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, "/mo");
+    await until(() => running.frame().includes("Tab completes"), "the command menu");
+
+    await press(running, ESCAPE);
+    await until(() => !running.frame().includes("Tab completes"), "the menu to close");
+    expect(running.frame()).toContain("/mo");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("the picker takes the keys, so typing does not land in the composer", async () => {
+    const store = createMemorySessionStore();
+    const older = await store.create({ meta: { source: "chat" } });
+    await store.append(older.id, [{ type: "title", title: "an older thread", source: "user" }]);
+    const running = await open(await fakeDeps({ store }));
+
+    await press(running, "/resume", RETURN);
+    await until(() => running.frame().includes("an older thread"), "the picker");
+
+    await press(running, "x");
+    expect(running.frame()).not.toContain("› x");
+
+    await press(running, ESCAPE);
+    await until(() => !running.frame().includes("an older thread"), "the picker to close");
 
     expect(await leave(running)).toBe(130);
   });

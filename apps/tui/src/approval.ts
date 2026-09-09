@@ -1,26 +1,15 @@
+import type { SelectRow } from "./select";
 import type { ApprovalMode } from "./state";
 
 /**
- * What a permission card offers, as data.
- *
- * Two consumers need the same list and would otherwise write it twice: the card
- * draws it, and `App` decides what `Enter` on row three means. A list computed
- * in one place and a switch statement in the other is how the fourth row ends
- * up doing what the third one says — the same reason the composer's edits are a
- * module of pure functions rather than code inside the component.
- *
- * The order is from least to most committing, and the cursor starts on the
- * first. Refusing is last and always one key away on `Esc`.
+ * What a permission card offers, as data — the card draws this list and `App`
+ * acts on it, so it is computed once. Order runs least to most committing.
+ * Moving between rows is `select.ts`.
  */
 
 export type ApprovalChoice = "once" | "turn" | "auto" | "refuse";
 
-export interface ApprovalRow {
-  choice: ApprovalChoice;
-  label: string;
-  /** Present when the row cannot be chosen, and says why in the same breath. */
-  disabled?: string;
-}
+export type ApprovalRow = SelectRow<ApprovalChoice>;
 
 export interface ApprovalOptions {
   permission: ApprovalMode;
@@ -32,8 +21,8 @@ export interface ApprovalOptions {
 
 export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
   const rows: ApprovalRow[] = [
-    { choice: "once", label: "allow once" },
-    { choice: "turn", label: "allow for the rest of this turn" },
+    { value: "once", label: "allow once" },
+    { value: "turn", label: "allow for the rest of this turn" },
   ];
 
   // Offered only where it means something. In `auto` the classifier is already
@@ -43,7 +32,7 @@ export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
   // to (§8.3.1).
   if (options.permission !== "auto" && options.modes.includes("auto")) {
     rows.push({
-      choice: "auto",
+      value: "auto",
       label: "allow, and let the classifier decide from here",
       ...(options.classifierProblem === undefined
         ? {}
@@ -54,37 +43,6 @@ export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
   // No row enters `yolo`, and that is not an omission: a blanket approval one
   // keystroke away is `--yolo` arrived at by accident, and the flag exists so
   // that decision leaves a trace where it was made (§8.3.1).
-  rows.push({ choice: "refuse", label: "refuse" });
+  rows.push({ value: "refuse", label: "refuse" });
   return rows;
-}
-
-/** Moves the cursor by one, wrapping, and never rests on a disabled row. */
-export function moveChoice(
-  rows: readonly ApprovalRow[],
-  index: number,
-  delta: number,
-): number {
-  if (rows.length === 0) return 0;
-
-  let next = index;
-  for (let step = 0; step < rows.length; step += 1) {
-    next = (next + delta + rows.length) % rows.length;
-    if (rows[next]?.disabled === undefined) return next;
-  }
-  return index;
-}
-
-/**
- * The row a keypress lands on, or nothing.
- *
- * Disabled rows answer `undefined` rather than the row itself: a card that
- * accepted a greyed-out option would be worse than one that never showed it,
- * because the person pressing has already read the reason it is greyed out.
- */
-export function chooseRow(
-  rows: readonly ApprovalRow[],
-  index: number,
-): ApprovalRow | undefined {
-  const row = rows[index];
-  return row === undefined || row.disabled !== undefined ? undefined : row;
 }

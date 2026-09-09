@@ -3,6 +3,7 @@ import { oneLine } from "@wraith-ai/ui-kit";
 import { approvalRows } from "../approval";
 import type { TuiState } from "../state";
 import { tuiTheme } from "../theme";
+import { SelectList } from "./SelectList";
 
 /**
  * The permission question, as a card of rows.
@@ -42,19 +43,7 @@ export function ApprovalCard({ state }: ApprovalCardProps) {
       {input === "" ? null : <Text {...tuiTheme.muted}>{input}</Text>}
 
       <Box flexDirection="column" marginTop={1}>
-        {rows.map((row, index) => {
-          const chosen = index === state.approvalChoice;
-          const style =
-            row.disabled !== undefined ? tuiTheme.muted : chosen ? tuiTheme.selected : {};
-
-          return (
-            <Text key={row.choice} {...style}>
-              {chosen ? "❯ " : "  "}
-              {index + 1}. {row.label}
-              {row.disabled === undefined ? "" : ` — unavailable: ${oneLine(row.disabled, 60)}`}
-            </Text>
-          );
-        })}
+        <SelectList rows={rows} index={state.approvalChoice} numbered />
       </Box>
 
       <Text {...tuiTheme.muted}>↑↓ choose · Enter confirms · 1-9 picks · Esc refuses</Text>

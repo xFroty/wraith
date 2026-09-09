@@ -708,6 +708,14 @@ appears twice: once live, once as the event that says it was asked.
 If you cancel a turn while a card is open, refuse the card as well. Aborting
 alone leaves the tool call waiting on a question nobody is going to answer.
 
+Switching a live process to another session — a picker, a `/resume` — is more
+than swapping `Session`. The model, the classifier and the compactor were
+resolved against `cacheKey: session.id`, so build a new agent and close the old
+one, or the whole new conversation routes to a provider that has never seen its
+prefix. Take the history from `store.get(id)`, and take the prompt history your
+`↑` key walks from the same place: otherwise the composer offers prompts from a
+conversation the user has just left.
+
 ---
 
 ## 7. Antipatterns

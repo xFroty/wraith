@@ -65,6 +65,8 @@ export interface TuiTheme {
   /** The composer's marker: lit when it takes input, dim while a turn runs. */
   readonly prompt: TextStyle;
   readonly promptBusy: TextStyle;
+  /** The border around a picker or a menu. */
+  readonly panel: TextStyle;
 }
 
 export const tuiTheme: TuiTheme = {
@@ -85,4 +87,5 @@ export const tuiTheme: TuiTheme = {
   selected: { color: palette.blue, bold: true },
   prompt: { color: palette.blue },
   promptBusy: { dimColor: true },
+  panel: { color: palette.teal },
 };

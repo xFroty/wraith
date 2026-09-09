@@ -540,6 +540,74 @@ describe("the other commands", () => {
   });
 });
 
+describe("/auto and /yolo", () => {
+  test("say the same word twice to go back to ask", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/auto");
+    await until(() => controller.store.get().permission === "auto", "the mode to change");
+
+    controller.submit("/auto");
+    await until(() => controller.store.get().permission === "ask", "the mode to come back");
+    await controller.close();
+  });
+
+  test("a mode the session cannot reach is refused, with what is missing", async () => {
+    const workspace = await fakeDeps({ modes: ["ask", "auto"] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/yolo");
+    await until(() => transcript(controller).includes("--yolo"), "the refusal");
+    expect(controller.store.get().permission).toBe("ask");
+    await controller.close();
+  });
+
+  test("auto without a classifier says why rather than pretending", async () => {
+    const workspace = await fakeDeps({ classifierProblem: "model/unknown-alias" });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/auto");
+    await until(() => transcript(controller).includes("model/unknown-alias"), "the reason");
+    // Switching would leave the bar saying `auto` while every call still asks.
+    expect(controller.store.get().permission).toBe("ask");
+    await controller.close();
+  });
+});
+
+describe("/tools and /doctor", () => {
+  test("run the host's command and report against the live mode", async () => {
+    const asked: { name: string; yolo: boolean }[] = [];
+    const workspace = await fakeDeps({
+      modes: ["ask", "auto", "yolo"],
+      report: async (name, context) => {
+        asked.push({ name, yolo: context.yolo });
+        return [`${name} says so`];
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/yolo");
+    await until(() => controller.store.get().permission === "yolo", "the mode to change");
+
+    controller.submit("/tools");
+    await until(() => transcript(controller).includes("tools says so"), "the report");
+    // The mode the session is in now, not the one it started in: this is the
+    // screen people check to find out what the policy would allow.
+    expect(asked).toEqual([{ name: "tools", yolo: true }]);
+    await controller.close();
+  });
+
+  test("a host without those commands says so instead of failing", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/doctor");
+    await until(() => transcript(controller).includes("not available"), "the note");
+    await controller.close();
+  });
+});
+
 async function untilTitled(
   workspace: FakeWorkspace,
   id: string,

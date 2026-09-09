@@ -22,9 +22,14 @@ describe("reading a mouse report", () => {
     expect(parseMouse("[<68;12;7M")).toEqual({ kind: "wheel", direction: "up" });
   });
 
-  test("a click is recognised so it can be swallowed", () => {
-    expect(parseMouse("[<0;12;7M")).toEqual({ kind: "other" });
+  test("a left press carries where it landed, counted from zero", () => {
+    expect(parseMouse("[<0;12;7M")).toEqual({ kind: "click", row: 6, column: 11 });
+  });
+
+  test("the release and the other buttons are swallowed, not acted on", () => {
+    // Acting on the release as well would answer every question twice.
     expect(parseMouse("[<0;12;7m")).toEqual({ kind: "other" });
+    expect(parseMouse("[<2;12;7M")).toEqual({ kind: "other" });
   });
 
   test("anything else is not ours", () => {

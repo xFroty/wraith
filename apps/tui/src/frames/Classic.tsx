@@ -2,6 +2,7 @@ import { Box, Static, Text } from "ink";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
 import { MessageList } from "../components/MessageList";
+import { OverlayPanel } from "../components/OverlayPanel";
 import { StatusBar } from "../components/StatusBar";
 import type { TuiState } from "../state";
 
@@ -32,6 +33,7 @@ export function Classic({ state }: ClassicProps) {
 
       <Box flexDirection="column">
         {state.pending.length === 0 ? null : <MessageList lines={state.pending} />}
+        <OverlayPanel state={state} />
         <ApprovalCard state={state} />
         <Composer state={state} />
         <StatusBar state={state} />
