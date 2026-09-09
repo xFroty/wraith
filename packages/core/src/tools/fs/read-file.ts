@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
-import { open } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
+import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
@@ -10,12 +11,19 @@ import { resolveInWorkspace, workspaceRelative } from "../../paths";
  * part of the contract rather than an afterthought: a 40 MB log must not become
  * a 40 MB prompt, and the model has to be *told* when it got a slice, otherwise
  * it will happily reason about a file it only half saw.
+ *
+ * The window follows `offset` rather than sitting at the start of the file. It
+ * used to read the first 512 KB and slice lines out of that, so `offset` past
+ * the byte cap answered with nothing at all — no error, no line count, and the
+ * description promising you could page through a longer file.
  */
 
+/** Cap on what one call returns, not on how far into a file it may look. */
 const MAX_BYTES = 512 * 1024;
 const MAX_LINES = 2_000;
 const MAX_LINE_LENGTH = 2_000;
 const BINARY_PROBE_BYTES = 8_192;
+const CHUNK_BYTES = 64 * 1024;
 
 export const readFileTool = defineTool({
   name: "read_file",
@@ -50,38 +58,33 @@ export const readFileTool = defineTool({
         });
       }
 
-      const wanted = Math.min(stat.size, MAX_BYTES);
-      const buffer = Buffer.alloc(wanted);
-      await handle.read(buffer, 0, wanted, 0);
-
-      if (looksBinary(buffer)) {
+      const probe = Buffer.alloc(Math.min(stat.size, BINARY_PROBE_BYTES));
+      await handle.read(probe, 0, probe.length, 0);
+      if (probe.includes(0)) {
+        // A NUL byte early in the file is the same signal `grep` and `git` use.
         throw new AgentError("tool/binary-file", `"${input.path}" is a binary file.`, {
           details: { path: input.path, bytes: stat.size },
         });
       }
 
-      const bytesTruncated = stat.size > wanted;
-      const lines = buffer.toString("utf8").split("\n");
-      if (bytesTruncated) {
-        // A cut in the middle of a line would look like real content otherwise.
-        lines.pop();
-      } else if (lines.length > 1 && lines.at(-1) === "") {
-        // A trailing newline is a terminator, not an empty last line: counting
-        // it would tell the model a one-line file has two lines.
-        lines.pop();
-      }
-
       const startLine = input.offset ?? 1;
       const limit = input.limit ?? MAX_LINES;
-      const slice = lines.slice(startLine - 1, startLine - 1 + limit);
+      const slice = await readSlice(handle, {
+        startLine,
+        limit,
+        // Counting on to the end costs a scan, so it is worth it only for a
+        // file we would have read whole anyway. Bigger ones answer `null`,
+        // which is what "we did not look that far" has always meant here.
+        countToEnd: stat.size <= MAX_BYTES,
+      });
 
       return {
         path: workspaceRelative(context.cwd, absolute),
-        content: slice.map(clampLine).join("\n"),
+        content: slice.lines.join("\n"),
         startLine,
-        lineCount: slice.length,
-        totalLines: bytesTruncated ? null : lines.length,
-        truncated: bytesTruncated || startLine - 1 + slice.length < lines.length,
+        lineCount: slice.lines.length,
+        totalLines: slice.totalLines,
+        truncated: slice.truncated,
       };
     } finally {
       await handle.close();
@@ -91,13 +94,97 @@ export const readFileTool = defineTool({
     `${String(output.lineCount)} lines${output.truncated ? ", truncated" : ""}`,
 });
 
-function clampLine(line: string): string {
-  return line.length <= MAX_LINE_LENGTH ? line : `${line.slice(0, MAX_LINE_LENGTH)}… [line truncated]`;
+interface SliceRequest {
+  startLine: number;
+  limit: number;
+  /** Keep counting lines after the slice is full, for an exact `totalLines`. */
+  countToEnd: boolean;
 }
 
-/** A NUL byte early in the file is the same signal `grep` and `git` use. */
-function looksBinary(buffer: Buffer): boolean {
-  return buffer.subarray(0, BINARY_PROBE_BYTES).includes(0);
+interface Slice {
+  lines: string[];
+  /** Known only when the scan reached the end of the file. */
+  totalLines: number | null;
+  truncated: boolean;
+}
+
+/**
+ * Walks the file counting newlines, keeps the lines that fall in the window.
+ *
+ * Chunked so a 40 MB file costs 64 KB of memory, and decoded through
+ * `StringDecoder` because a chunk boundary lands in the middle of a multi-byte
+ * character often enough to matter.
+ */
+async function readSlice(handle: FileHandle, request: SliceRequest): Promise<Slice> {
+  const decoder = new StringDecoder("utf8");
+  const chunk = Buffer.alloc(CHUNK_BYTES);
+  const lines: string[] = [];
+
+  let position = 0;
+  let lineNumber = 0;
+  let bytes = 0;
+  let current = "";
+  let cut = false;
+  let full = false;
+
+  // An over-long line is clamped as it arrives rather than after: a minified
+  // bundle is one line, and holding it whole would undo the chunking.
+  const keep = (text: string): void => {
+    if (text === "") return;
+    const room = MAX_LINE_LENGTH - current.length;
+    if (room <= 0) {
+      cut = true;
+      return;
+    }
+    current += text.slice(0, room);
+    if (text.length > room) cut = true;
+  };
+
+  const endLine = (): void => {
+    lineNumber += 1;
+    const line = cut ? `${current}… [line truncated]` : current;
+    current = "";
+    cut = false;
+
+    if (full || lineNumber < request.startLine) return;
+    if (lines.length >= request.limit || bytes + line.length > MAX_BYTES) {
+      full = true;
+      return;
+    }
+    lines.push(line);
+    bytes += line.length + 1;
+  };
+
+  for (;;) {
+    const { bytesRead } = await handle.read(chunk, 0, CHUNK_BYTES, position);
+    if (bytesRead === 0) break;
+    position += bytesRead;
+
+    const text = decoder.write(chunk.subarray(0, bytesRead));
+    let from = 0;
+    for (;;) {
+      const newline = text.indexOf("\n", from);
+      if (newline === -1) {
+        keep(text.slice(from));
+        break;
+      }
+      keep(text.slice(from, newline));
+      endLine();
+      if (full && !request.countToEnd) return { lines, totalLines: null, truncated: true };
+      from = newline + 1;
+    }
+  }
+
+  keep(decoder.end());
+  // A file that does not end in a newline still has a last line; one that does
+  // has a terminator, not an empty line after it.
+  if (current !== "" || cut) endLine();
+
+  return {
+    lines,
+    totalLines: lineNumber,
+    truncated: request.startLine - 1 + lines.length < lineNumber,
+  };
 }
 
 function reason(cause: unknown): string {
