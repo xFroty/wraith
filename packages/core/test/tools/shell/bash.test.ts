@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { makeTempDir, toolContext } from "@wraith-ai/testing";
 import { isAgentError } from "../../../src/errors";
 import { runProcess } from "../../../src/tools/bin";
@@ -165,6 +166,34 @@ describe("bash", () => {
       expect(isAgentError(error) && error.code).toBe("tool/timeout");
     }
   }, 15_000);
+
+  /**
+   * The error code alone was green while the timeout bounded nothing: killing
+   * the shell leaves what it started, and the call waits for `close`, which
+   * waits for the last holder of the inherited pipe. Measured before the fix:
+   * a 500 ms timeout came back after 10 s. So the assertions are the clock and
+   * a file the survivor would have written.
+   */
+  test("the timeout stops what the shell started, and returns on time", async () => {
+    const marker = `${dir.path.replace(/\\/g, "/")}/outlived`;
+    const started = Date.now();
+
+    try {
+      await bash({
+        command: `(sleep 3; echo alive > "${marker}") & wait`,
+        timeout_ms: 300,
+      });
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(isAgentError(error) && error.code).toBe("tool/timeout");
+    }
+
+    expect(Date.now() - started).toBeLessThan(2_000);
+
+    // Long enough for the background job to have written, had it survived.
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(existsSync(marker)).toBe(false);
+  }, 20_000);
 
   test("declares the command so the policy can match on it", () => {
     expect(bashTool.danger).toBe("exec");

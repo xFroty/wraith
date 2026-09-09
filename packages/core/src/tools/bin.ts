@@ -14,6 +14,12 @@ import { AgentError } from "../errors";
  * §7.1 slots in at that same point in M6.
  *
  * `node:child_process`, not `Bun.spawn` — §1.7. Bun runs it natively anyway.
+ *
+ * **Stopping means the whole family, not the process we spawned.** `bash -c`
+ * starts its own children, and killing a parent leaves them running — Node's
+ * own docs carry that as an example. Measured here before the fix: `sleep 10`
+ * with a 500 ms timeout came back after 10 090 ms, because the promise settles
+ * on `close`, and `close` waits for the last holder of the inherited pipe.
  */
 
 export interface RunProcessOptions {
@@ -39,6 +45,14 @@ export interface ProcessResult {
   durationMs: number;
 }
 
+/** How long a process group gets to go quietly before SIGKILL. */
+const GRACE_MS = 2_000;
+
+/** How long output already on its way may take to arrive after `exit`. */
+const FLUSH_MS = 100;
+
+const onWindows = process.platform === "win32";
+
 export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
   const started = Date.now();
 
@@ -48,6 +62,10 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       shell: options.shell ?? false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      // Makes the child a process-group leader, so one signal reaches whatever
+      // it started. Not on Windows, where it would open a console window and
+      // where there are no groups anyway — `taskkill /t` does that job.
+      detached: !onWindows,
     };
     if (options.signal !== undefined) spawnOptions.signal = options.signal;
 
@@ -58,9 +76,47 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
     let timedOut = false;
     let settled = false;
 
+    // One way to stop, reached from both roads: the timeout below and the
+    // caller's signal. Node's own abort handling kills the direct child, which
+    // is what leaves the grandchildren behind.
+    const stop = (): void => {
+      const pid = child.pid;
+      if (pid === undefined) return;
+
+      if (onWindows) {
+        // Present since XP. A failure here leaves the tree alive, which is
+        // where we started, so it is not worth failing the call over.
+        spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
+          stdio: "ignore",
+          windowsHide: true,
+        }).on("error", () => child.kill());
+        return;
+      }
+
+      try {
+        process.kill(-pid, "SIGTERM");
+      } catch {
+        // ESRCH: the group is already gone. Anything else — a runtime without
+        // group signals — still has the single-process kill as a floor.
+        child.kill();
+        return;
+      }
+
+      const hard = setTimeout(() => {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          /* it went quietly */
+        }
+      }, GRACE_MS);
+      hard.unref();
+    };
+
+    options.signal?.addEventListener("abort", stop, { once: true });
+
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      stop();
     }, options.timeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -73,7 +129,7 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       reject(error.code === "ENOENT" ? missingBinary(options.command, options.install) : error);
     });
 
-    child.on("close", (code) => {
+    const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -85,6 +141,20 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
         timedOut,
         durationMs: Date.now() - started,
       });
+    };
+
+    child.on("close", finish);
+
+    /**
+     * `exit` says the process is gone; `close` waits for every inheritor of its
+     * pipes to let go, and those are exactly the processes we may not be able
+     * to reach. Measured: a killed tree reached `exit` at 655 ms and `close`
+     * never. So the process ending settles the call, with a short window for
+     * output already in flight.
+     */
+    child.on("exit", (code) => {
+      const flush = setTimeout(() => finish(code), FLUSH_MS);
+      flush.unref();
     });
   });
 }

@@ -242,9 +242,10 @@ interface RunOptions {
 }
 
 /**
- * The timeout both cancels the tool (through its signal, which is how a child
- * process dies) and rejects the call, so a tool that ignores its signal still
- * cannot hold the run open.
+ * The timeout both cancels the tool (through its signal) and rejects the call,
+ * so a tool that ignores its signal still cannot hold the run open. Killing the
+ * process behind that signal is `bin.ts`'s job, and means the whole process
+ * group — a signal to the shell alone leaves what the shell started.
  */
 async function runTool(
   entry: ToolRegistryEntry,
