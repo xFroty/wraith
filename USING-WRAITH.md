@@ -110,12 +110,22 @@ const countWords = defineTool({
   description: "Count the words in a piece of text.",
   danger: "safe",
   inputSchema: z.object({ text: z.string() }),
+  describe: (input) => `${input.text.length} characters`,
   execute: async (input) => ({ words: input.text.split(/\s+/).length }),
+  describeResult: (output) => `${output.words} words`,
 });
 
 const myTools: ToolSource = { id: "example", list: async () => [countWords] };
 // then: createToolRegistry({ sources: [builtinToolSource(), myTools], ... })
 ```
+
+`describe` and `describeResult` are optional, and the only place that knows
+which argument is worth showing. Without them a screen has nothing but
+`{"text":"…"}` to print, so a call reads as its JSON — write them and
+`describeTools(registry.entries)` turns any `tool-call` event into words.
+`describeResult` must come after `execute`: its parameter type is inferred from
+that return value, and TypeScript resolves the two in the order they are
+written.
 
 A complete, compiled version of both lives in `examples/custom-tool.ts`.
 
@@ -670,7 +680,7 @@ Three more things worth knowing before turning it on:
 
 `run()` is one prompt in and one `RunResult` out. A conversation is many of
 those on one session in one process, and the difference is entirely yours. Five
-rules cover it; `examples/chat-loop.ts` is the first four with no screen
+rules cover it; `examples/chat-loop.ts` is all five with no screen
 attached, and our own TUI is that file with a frame around it.
 
 1. **History from the run** (rule 43), **records to the store** (rule 20).

@@ -2,8 +2,8 @@
  * Many turns on one session, in one process — what a chat is, minus the screen.
  *
  * `run()` is one prompt in and one `RunResult` out. Everything that makes a
- * conversation out of that is the host's, and it is four rules long. They are
- * marked (1) to (4) below, and each one fails silently when it is broken: the
+ * conversation out of that is the host's, and it is five rules long. They are
+ * marked (1) to (5) below, and each one fails silently when it is broken: the
  * history looks right, the bill looks right, and the session behaves
  * differently after a restart.
  *
@@ -42,12 +42,30 @@ interface Build {
 }
 
 /**
+ * Which permission mode is live. A keystroke moves it, including mid-turn — in
+ * a real front end this is state, here it is one variable (rule 5).
+ */
+let mode: "ask" | "yolo" = "ask";
+
+/**
+ * What a `Shift+Tab` does: this line and nothing else. No rebuild, no second
+ * agent, and it lands even while a tool call is waiting for an answer.
+ *
+ * Not called below on purpose — this example approves nothing that writes.
+ */
+export function cycleMode(): void {
+  mode = mode === "ask" ? "yolo" : "ask";
+}
+
+/**
  * Assembling is a function, not a step.
  *
- * A chat needs a *second* agent while it is running — a `/model` command, a
- * permission switch — and the model, the classifier and the compactor are tied
- * to the session through `cacheKey` (§5.12). Code shaped around "assemble once,
- * on the way to a renderer" has no second call to give.
+ * A chat needs a *second* agent while it is running — a `/model` command, a new
+ * session — and the model, the classifier and the compactor are tied to the
+ * session through `cacheKey` (§5.12). Code shaped around "assemble once, on the
+ * way to a renderer" has no second call to give.
+ *
+ * Changing the permission mode is deliberately *not* on that list: see rule (5).
  */
 async function build(
   config: Config,
@@ -61,10 +79,17 @@ async function build(
   // has never seen its prefix.
   const model = await providers.resolve(modelRef, { cacheKey: session.id });
 
+  // (5) Two policies, composed once, and the live one chosen per call. The
+  // registry asks the policy and the handler on *every* call, so a mode read
+  // late never needs another agent — and another agent would close the tool
+  // registry the running turn is using. A captured boolean would.
+  const configured = createPermissionPolicy(config.permissions, { cwd });
+  const unchecked = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
+
   const tools = await createToolRegistry({
     sources: [builtinToolSource()],
     cwd,
-    policy: createPermissionPolicy(config.permissions, { cwd }),
+    policy: { decide: (query) => (mode === "yolo" ? unchecked : configured).decide(query) },
     approval: ask,
   });
 
@@ -84,6 +109,10 @@ async function build(
  * use it as a polite refusal (rule 31 in USING-WRAITH.md).
  */
 async function ask(request: ApprovalRequest): Promise<ApprovalResolution> {
+  // The mode is read here, when the question arrives — not captured when this
+  // handler was composed. That is the whole of rule (5).
+  if (mode === "yolo") return { decision: "approved", reason: "permission mode is yolo" };
+
   process.stdout.write(`\n? ${request.summary} (${request.danger})\n`);
   return request.danger === "read" || request.danger === "safe"
     ? { decision: "approved", reason: "reads only" }

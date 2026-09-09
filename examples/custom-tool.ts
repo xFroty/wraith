@@ -16,17 +16,25 @@ import {
   createSession,
   createToolRegistry,
   defineTool,
+  describeTools,
   loadConfig,
   run,
   type AgentEvent,
   type ApprovalDecision,
   type ApprovalRequest,
+  type ToolDescriber,
   type ToolSource,
 } from "@wraith-ai/core";
 
 /**
- * A tool is a schema, a danger level, a claim about what it touches, and an
- * async function. Nothing here knows about the model or the SDK.
+ * A tool is a schema, a danger level, a claim about what it touches, an async
+ * function, and two lines saying what it is doing. Nothing here knows about the
+ * model or the SDK.
+ *
+ * `describe` and `describeResult` are optional and worth writing anyway: they
+ * are what a screen shows instead of the raw arguments, and the tool is the only
+ * place that knows which argument matters. `describeResult` has to come *after*
+ * `execute` — its parameter type is inferred from that return value.
  */
 const countWords = defineTool({
   name: "count_words",
@@ -35,9 +43,13 @@ const countWords = defineTool({
   inputSchema: z.object({
     text: z.string().describe("The text to count words in."),
   }),
+  /** What the permission policy matches on. Nothing here touches the disk. */
+  resources: () => ({}),
+  describe: (input) => `${String(input.text.length)} characters`,
   execute: async (input) => ({
     words: input.text.split(/\s+/).filter((word) => word !== "").length,
   }),
+  describeResult: (output) => `${String(output.words)} words`,
 });
 
 /** Tools reach the registry through a source; this is the whole interface. */
@@ -71,13 +83,17 @@ export async function main(prompt: string): Promise<void> {
   const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
+  // Built from the registry, because the set of tools decides what can be
+  // described — and it changes when the registry does.
+  const describer = describeTools(tools.entries);
+
   const stream = run(agent, { session, prompt });
 
   // `for await` would throw the generator's return value away, and that value
   // is the run's result. Drive it by hand instead.
   let next = await stream.next();
   while (!next.done) {
-    render(next.value);
+    render(next.value, describer);
     next = await stream.next();
   }
 
@@ -87,15 +103,25 @@ export async function main(prompt: string): Promise<void> {
   await tools.close();
 }
 
-/** A renderer ignores event types it does not know, so new ones are additive. */
-function render(event: AgentEvent): void {
+/**
+ * A renderer ignores event types it does not know, so new ones are additive.
+ *
+ * The describer turns a call into words — `count_words(1204 characters)` rather
+ * than the arguments as JSON. It answers `undefined` for a tool it does not
+ * know or arguments that do not validate, so the raw input stays the fallback.
+ * `formatCall` in `@wraith-ai/ui-kit` is this same joining, with the truncation
+ * a terminal needs.
+ */
+function render(event: AgentEvent, describer: ToolDescriber): void {
   switch (event.type) {
     case "text-delta":
       process.stdout.write(event.text);
       break;
-    case "tool-call":
-      process.stdout.write(`\n→ ${event.toolName} ${JSON.stringify(event.input)}\n`);
+    case "tool-call": {
+      const said = describer.call(event.toolName, event.input);
+      process.stdout.write(`\n→ ${event.toolName}(${said ?? JSON.stringify(event.input)})\n`);
       break;
+    }
     case "tool-error":
       process.stdout.write(`\n✗ ${event.toolName}: ${event.error.message}\n`);
       break;
