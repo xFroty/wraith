@@ -20,14 +20,18 @@ import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
 import type { TuiBuild, TuiDeps } from "./deps";
 import { contextMeter, contextPercent } from "./meter";
+import { findMatches, stepMatch } from "./search";
 import { moveSelection, selectedRow, type SelectRow } from "./select";
+import { transcriptText } from "./transcript";
 import {
   createTuiStore,
   FRAME_MODES,
   nextApprovalMode,
   type ApprovalMode,
   type FrameMode,
+  type TuiState,
   type TuiStore,
+  type Viewer,
 } from "./state";
 
 /**
@@ -44,6 +48,17 @@ export interface ControllerOptions {
   theme: Theme;
 }
 
+/**
+ * How a stored conversation is put back on screen.
+ *
+ * One rule, applied in all three places that replay one: **the transcript shows
+ * what the stream showed.** The stream heads the prompt and nothing else, and
+ * it drops reasoning unless asked — so a replay that also wrote `assistant`,
+ * `tool` and `(reasoning)` made a resumed session read unlike the session that
+ * produced it, which is the whole thing `formatMessage` is here to prevent.
+ */
+const REPLAY = { labels: "user", reasoning: false } as const;
+
 export interface Controller {
   store: TuiStore;
   /** A line from the composer: a prompt, or a command when it opens with `/`. */
@@ -57,6 +72,22 @@ export interface Controller {
   approveAndAuto(): void;
   /** `Shift+Tab`: the next mode this session can reach. Works mid-turn. */
   cycleApprovalMode(): void;
+  /** `Ctrl+L`: throw the screen away and draw it again (§8.3.2, ConPTY). */
+  repaint(): void;
+  /** `Ctrl+O`: the transcript reader, which is the alt screen's only way back. */
+  openReader(): void;
+  closeReader(): void;
+  /** `/` inside the reader, and the keys that edit and settle the box. */
+  openSearch(): void;
+  typeSearch(typing: string): void;
+  closeSearch(): void;
+  runSearch(): void;
+  /** `n` and `N`: the next match, wrapping. */
+  stepSearch(delta: number): void;
+  /** `[`: the conversation into the terminal's own scrollback. */
+  dumpTranscript(): void;
+  /** `e`: the conversation into `$EDITOR`. */
+  editTranscript(): void;
   /** A composer edit. Goes through here so the menus follow what is typed. */
   edit(next: { draft: string; cursor: number }): void;
   moveOverlay(delta: number): void;
@@ -133,9 +164,10 @@ export async function createController(
         // over from the last question would put it wherever somebody left it,
         // which for one of the rows means "and change the mode too".
         approvalChoice: 0,
-        // The card is the more committing question; a menu under it would take
-        // the same arrows.
+        // The card is the more committing question; a menu or the reader under
+        // it would take the same arrows.
         overlay: undefined,
+        viewer: undefined,
       });
     });
   };
@@ -561,7 +593,100 @@ export async function createController(
     // The fallback note is cleared here on purpose: it explained a frame the
     // user has now overruled, and leaving it would make `/tui` keep blaming a
     // failure for a mode they chose.
-    store.update({ frameRequest: wanted, frameFallback: undefined });
+    store.update({ frameRequest: wanted, frameFallback: undefined, viewer: undefined });
+  };
+
+  /**
+   * `Ctrl+O` — the transcript reader.
+   *
+   * Only the fullscreen frame has anything to read with. The classic one *is*
+   * the terminal's scrollback, so there the honest answer is to say so rather
+   * than to draw a second copy of the conversation underneath the first.
+   */
+  const openReader = (): void => {
+    if (store.get().frame !== "fullscreen") {
+      say([
+        theme.dim(
+          "this frame writes into the terminal's own scrollback — scroll it, or /tui fullscreen for the reader",
+        ),
+      ]);
+      return;
+    }
+    store.update({
+      viewer: { query: "", matches: [], match: -1 },
+      overlay: undefined,
+      hint: undefined,
+    });
+  };
+
+  const withViewer = (change: (viewer: Viewer) => Partial<TuiState>): void => {
+    const viewer = store.get().viewer;
+    if (viewer === undefined) return;
+    store.update(change(viewer));
+  };
+
+  /**
+   * Run on `Enter`, not as the query is typed.
+   *
+   * Matching strips the colour out of every line, so an incremental search is
+   * `O(the whole conversation)` per keystroke — the cost the wrap cache exists
+   * to avoid paying twice (§8.3.2). A pager settles on Enter anyway.
+   */
+  const runSearch = (): void => {
+    const state = store.get();
+    const viewer = state.viewer;
+    if (viewer === undefined || viewer.typing === undefined) return;
+
+    const query = viewer.typing;
+    const matches = findMatches(state.transcript, query);
+    const first = matches[0];
+    store.update({
+      viewer: { query, typing: undefined, matches, match: first === undefined ? -1 : 0 },
+      ...(first === undefined ? {} : { reveal: first }),
+    });
+  };
+
+  const stepSearch = (delta: number): void => {
+    withViewer((viewer) => {
+      if (viewer.matches.length === 0) return {};
+      const match = stepMatch(viewer.matches, viewer.match, delta);
+      const line = viewer.matches[match];
+      return {
+        viewer: { ...viewer, match },
+        ...(line === undefined ? {} : { reveal: line }),
+      };
+    });
+  };
+
+  /**
+   * The two escapes from the alternate screen.
+   *
+   * Both close the reader, because both end somewhere other than in it: one
+   * leaves the conversation behind for the terminal to scroll, the other hands
+   * it to another program. `startTui` performs them with the tree down (§8.3.2).
+   */
+  const dumpTranscript = (): void => {
+    store.update({ suspend: "scrollback", viewer: undefined });
+  };
+
+  const editTranscript = (): void => {
+    const editor = deps.editor;
+    if (editor === undefined) {
+      say([theme.dim("no editor available in this front end")]);
+      return;
+    }
+
+    if (editor.needsTerminal) {
+      store.update({ suspend: "editor", viewer: undefined });
+      return;
+    }
+
+    // It opens a window of its own, so there is nothing to stand down for and
+    // the reader stays exactly where it was.
+    void editor.open(transcriptText(store.get())).then(
+      () => say([theme.dim("opened in your editor")]),
+      (error: unknown) => say([theme.danger(`could not open an editor: ${problem(error)}`)]),
+    );
   };
 
   /**
@@ -641,7 +766,11 @@ export async function createController(
         theme.label(`— resumed ${session.id} —`),
         "",
         ...session.messages.flatMap((message) => [
-          ...formatMessage(message, { theme, ...(tools === undefined ? {} : { tools }) }),
+          ...formatMessage(message, {
+            theme,
+            ...REPLAY,
+            ...(tools === undefined ? {} : { tools }),
+          }),
           "",
         ]),
       ]);
@@ -928,6 +1057,7 @@ export async function createController(
       opening.push(
         ...formatMessage(message, {
           theme,
+          ...REPLAY,
           ...(build === undefined ? {} : { tools: build.tools }),
         }),
         "",
@@ -993,6 +1123,34 @@ export async function createController(
 
     closeOverlay() {
       store.update({ overlay: undefined });
+    },
+
+    repaint() {
+      store.update({ suspend: "repaint", viewer: undefined, overlay: undefined });
+    },
+
+    openReader,
+    runSearch,
+    stepSearch,
+    dumpTranscript,
+    editTranscript,
+
+    closeReader() {
+      store.update({ viewer: undefined });
+    },
+
+    openSearch() {
+      withViewer((viewer) => ({ viewer: { ...viewer, typing: "" } }));
+    },
+
+    typeSearch(typing) {
+      withViewer((viewer) => ({ viewer: { ...viewer, typing } }));
+    },
+
+    // The box shuts, the query and its matches stay: `Esc` here means "stop
+    // typing", and the one that means "stop reading" is the next one.
+    closeSearch() {
+      withViewer((viewer) => ({ viewer: { ...viewer, typing: undefined } }));
     },
 
     cancel() {

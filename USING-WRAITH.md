@@ -726,6 +726,16 @@ prefix. Take the history from `store.get(id)`, and take the prompt history your
 `↑` key walks from the same place: otherwise the composer offers prompts from a
 conversation the user has just left.
 
+Finally, if your front end takes the alternate screen, it owes the user a way
+back to the text. There is no `Ctrl+F` in there and no mouse selection, so the
+conversation only exists in the rows you happen to be drawing. Two escapes cover
+it — writing the whole thing where the terminal's own scrollback keeps it, and
+handing it to `$EDITOR` — and both need the screen back first, which means
+unmounting the tree, doing the work, and mounting it again. That is the same
+manoeuvre as switching renderers, so it is worth having one place that does it.
+Take the text from what you have been drawing rather than re-rendering the
+session: a second road to the same words is a second thing to keep in step.
+
 ---
 
 ## 7. Antipatterns

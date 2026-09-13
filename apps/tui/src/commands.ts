@@ -70,6 +70,8 @@ export function helpLines(theme: Theme): string[] {
     `  ${"Tab".padEnd(width)}  ${theme.dim("take the highlighted command or path")}`,
     `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts, or a menu")}`,
     `  ${"PgUp PgDn".padEnd(width)}  ${theme.dim("scroll the fullscreen transcript")}`,
+    `  ${"Ctrl+O".padEnd(width)}  ${theme.dim("read the transcript: search, scrollback, $EDITOR")}`,
+    `  ${"Ctrl+L".padEnd(width)}  ${theme.dim("redraw the screen, if the terminal has left something behind")}`,
     `  ${"Ctrl+C".padEnd(width)}  ${theme.dim("clear the line; twice within two seconds leaves")}`,
     "",
   ];

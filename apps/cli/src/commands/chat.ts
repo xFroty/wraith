@@ -3,6 +3,7 @@ import { approvalModes } from "../approval";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
 import { completePath } from "../complete-path";
+import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
 import { doctor } from "./doctor";
@@ -167,6 +168,9 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
           : (await doctor(options.cwd)).output;
       return text.split("\n");
     },
+    // Resolved once, here: whether `$EDITOR` wants the terminal decides whether
+    // the front end stands down for it, and that is the host's question (§4).
+    editor: editorHandle(workspace.config.tui.suspendOnEdit),
     notices: workspace.notices,
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     ...(options.stdout === undefined ? {} : { stdout: options.stdout }),

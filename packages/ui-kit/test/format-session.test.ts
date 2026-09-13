@@ -10,6 +10,9 @@ import {
   formatSessionRow,
 } from "../src/format-session";
 import { usageLine } from "../src/format-event";
+import { ansiTheme } from "../src/theme";
+
+const ESC = String.fromCharCode(27);
 
 /**
  * L1 — the session formatters, shared by `wraith sessions` and the TUI picker.
@@ -127,10 +130,96 @@ describe("formatMessage", () => {
     expect(back[1]).toBe("← grep: 3 matches");
   });
 
-  test("truncates a body that would drown the transcript", () => {
-    const lines = formatMessage({ role: "user", content: "x".repeat(5_000) }, { limit: 100 });
+  /**
+   * The cap is on data, not on what was said.
+   *
+   * It used to be on the whole message, which cut the model's own answer off
+   * mid-sentence — and the last answer is precisely what somebody resuming a
+   * conversation came back to read.
+   */
+  test("a tool result that would drown the transcript is cut", () => {
+    const lines = formatMessage(
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c1",
+            toolName: "grep",
+            output: { type: "text", value: "x".repeat(5_000) },
+          },
+        ],
+      },
+      { limit: 100 },
+    );
+
     expect(lines.join("\n")).toContain("… (truncated)");
     expect(lines.join("\n").length).toBeLessThan(200);
+  });
+
+  test("prose is not cut, however long the model went on", () => {
+    const lines = formatMessage({ role: "assistant", content: "x".repeat(5_000) }, { limit: 100 });
+    expect(lines.join("\n")).not.toContain("(truncated)");
+    expect(lines.join("\n").length).toBeGreaterThan(5_000);
+  });
+});
+
+/**
+ * The complaint this answers: `chat --continue` replayed the conversation as
+ * its own source — `## heading`, `**bold**`, backticks — while the very same
+ * words had arrived as rendered prose while they were streaming. Two roads to
+ * one look, which is the illness this project keeps naming (§8.1).
+ */
+describe("a replayed answer reads like the one that streamed", () => {
+  const answer = "## Heading\n\nSome **bold** words.";
+
+  test("the model's own words go through markdown when there is a theme", () => {
+    const lines = formatMessage({ role: "assistant", content: answer }, { theme: ansiTheme });
+    const body = lines.slice(1).join("\n");
+
+    // Rendered, not echoed: the asterisks are gone and something painted the
+    // word that was inside them.
+    expect(body).not.toContain("**bold**");
+    expect(body).toContain("bold");
+    expect(body).toContain(ESC);
+  });
+
+  test("a prompt is left as typed, because it is not the model's markdown", () => {
+    const lines = formatMessage({ role: "user", content: answer }, { theme: ansiTheme });
+    expect(lines.slice(1).join("\n")).toContain("**bold**");
+  });
+
+  test("without a theme the source comes back, which is what a log wants", () => {
+    const lines = formatMessage({ role: "assistant", content: answer });
+    expect(lines.slice(1).join("\n")).toContain("**bold**");
+  });
+
+  test("a caller can ask either way regardless of the theme", () => {
+    const off = formatMessage(
+      { role: "assistant", content: answer },
+      { theme: ansiTheme, markdown: false },
+    );
+    expect(off.slice(1).join("\n")).toContain("**bold**");
+
+    const on = formatMessage({ role: "assistant", content: answer }, { markdown: true });
+    expect(on.slice(1).join("\n")).not.toContain("**bold**");
+  });
+
+  test("tool calls beside the prose are still lines of their own", () => {
+    const lines = formatMessage(
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Reading it:" },
+          { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "x" } },
+        ],
+      },
+      { theme: ansiTheme },
+    );
+
+    // The arrow line must not go through the renderer: `**/*.ts` in an argument
+    // is a glob, and markdown would read the stars as emphasis.
+    expect(lines.some((line) => line.includes('→ grep({"pattern":"x"})'))).toBe(true);
   });
 });
 
@@ -191,11 +280,55 @@ describe("formatRecord", () => {
     });
     expect(lines[1]).toContain("← grep:");
 
+    // A part nobody has taught this formatter still says what it was, rather
+    // than vanishing: a blank where content should be is the worse failure.
     const odd = formatMessage({
       role: "assistant",
-      content: [{ type: "reasoning", text: "thinking" }],
-    });
-    expect(odd[1]).toBe("(reasoning)");
+      content: [{ type: "file", data: "…", mediaType: "image/png" }],
+    } as never);
+    expect(odd[1]).toBe("(file)");
+  });
+
+  /**
+   * Reasoning follows `formatEvent`: off unless asked. `(reasoning)` — the
+   * part's *type*, printed where its content belongs — told a reader less than
+   * the blank line it took up, and the live stream shows nothing there at all.
+   */
+  test("reasoning is dropped by default and shown as itself when asked", () => {
+    const message = {
+      role: "assistant" as const,
+      content: [
+        { type: "reasoning", text: "let me think" },
+        { type: "text", text: "the answer" },
+      ],
+    };
+
+    const quiet = formatMessage(message as never);
+    expect(quiet.join("\n")).not.toContain("let me think");
+    expect(quiet.join("\n")).not.toContain("(reasoning)");
+    expect(quiet.join("\n")).toContain("the answer");
+
+    const loud = formatMessage(message as never, { reasoning: true });
+    expect(loud.join("\n")).toContain("let me think");
+  });
+
+  /**
+   * A listing is scanned by role; a transcript is read. The live stream heads
+   * the prompt and nothing else, so a replay must not write `assistant` over
+   * words that are obviously the model's.
+   */
+  test("labels: 'user' heads the prompt and nothing else", () => {
+    const answer = formatMessage(
+      { role: "assistant", content: "the answer" },
+      { labels: "user" },
+    );
+    expect(answer).toEqual(["the answer"]);
+
+    const prompt = formatMessage({ role: "user", content: "the question" }, { labels: "user" });
+    expect(prompt).toEqual(["user", "the question"]);
+
+    // The default is still the listing's, so `sessions show` is untouched.
+    expect(formatMessage({ role: "assistant", content: "x" })[0]).toBe("assistant");
   });
 
   test("a checkpoint shows what a listing would read off it", () => {

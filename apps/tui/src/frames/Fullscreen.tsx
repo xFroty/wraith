@@ -5,6 +5,7 @@ import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
 import { MessageList } from "../components/MessageList";
 import { OverlayPanel } from "../components/OverlayPanel";
+import { ReaderBar } from "../components/ReaderBar";
 import { StatusBar } from "../components/StatusBar";
 import type { TuiState, TuiStore } from "../state";
 import { tuiTheme } from "../theme";
@@ -40,6 +41,9 @@ export interface FullscreenProps {
  * screen, and only one of those is recoverable by looking at it.
  */
 const ROWS_BEFORE_MEASURED = 6;
+
+/** Rows of context kept above a revealed line, so a hit is not the top edge. */
+const REVEAL_CONTEXT = 2;
 
 /**
  * The frame is one row shorter than the terminal, and that row is not a
@@ -113,6 +117,19 @@ export function Fullscreen({ state, store }: FullscreenProps) {
     store,
   ]);
 
+  // A search hit is a transcript line, and only this side can say which row
+  // that is. Cleared once obeyed, which is what lets the same line be asked
+  // for again after somebody has scrolled away from it.
+  useEffect(() => {
+    if (state.reveal === undefined) return;
+    const top = Math.max(0, cache.current.rowOf(state.reveal) - REVEAL_CONTEXT);
+    const hidden = Math.max(0, view.total - height);
+    store.update({
+      scroll: Math.max(0, Math.min(hidden, view.total - height - top)),
+      reveal: undefined,
+    });
+  }, [state.reveal, view.total, height, store]);
+
   return (
     <Box flexDirection="column" height={frameRows}>
       <Box ref={viewRef} flexDirection="column" flexGrow={1} overflow="hidden">
@@ -124,10 +141,17 @@ export function Fullscreen({ state, store }: FullscreenProps) {
           ▼ {view.below} more · End jumps to the bottom
         </Text>
       )}
-      <OverlayPanel state={state} />
-      <ApprovalCard state={state} />
-      <Composer state={state} />
-      <StatusBar state={state} />
+
+      {state.viewer === undefined ? (
+        <>
+          <OverlayPanel state={state} />
+          <ApprovalCard state={state} />
+          <Composer state={state} />
+          <StatusBar state={state} />
+        </>
+      ) : (
+        <ReaderBar state={state} />
+      )}
     </Box>
   );
 }

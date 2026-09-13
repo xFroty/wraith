@@ -7,6 +7,7 @@ import {
   type Usage,
 } from "@wraith-ai/core";
 import { usageLine } from "./format-event";
+import { renderMarkdown, type MarkdownOptions } from "./markdown";
 import { plainTheme, type Theme } from "./theme";
 
 /**
@@ -19,12 +20,20 @@ import { plainTheme, type Theme } from "./theme";
  * goes stale.
  */
 
-/** Long tool output is data, not prose; a transcript is unreadable with it. */
-const BODY_LIMIT = 2_000;
+/**
+ * Cap on one tool call or one tool result — data, not prose.
+ *
+ * It used to be a cap on the whole message, which cut the model's own answer
+ * off mid-sentence: the last reply of a resumed conversation is the thing
+ * somebody came back to read, and a transcript that stops at two thousand
+ * characters is a transcript that has lost it.
+ */
+const PART_LIMIT = 2_000;
 
 export interface MessageFormatOptions {
   /** Shown before the role, so a reader can refer to a turn by number. */
   index?: number;
+  /** Cap on one tool call or result. Prose is never cut. */
   limit?: number;
   theme?: Theme;
   /**
@@ -32,6 +41,31 @@ export interface MessageFormatOptions {
    * like the turn that produced it rather than like a log file.
    */
   tools?: ToolDescriber;
+  /**
+   * Render the model's own words as markdown, the way the stream does (§8.1).
+   *
+   * Defaults to on wherever a theme is given, because a theme means a screen —
+   * and the same answer must not arrive as headings and bold while it streams
+   * and come back as `##` and `**` after a restart. Off without one, so a
+   * caller asking for plain text still gets the source it stored.
+   */
+  markdown?: boolean;
+  /**
+   * Which turns get a role header.
+   *
+   * `all` is for a listing — `wraith sessions show`, where somebody is scanning
+   * a log and the role is the column they scan by. `user` is for a transcript:
+   * the live stream heads the prompt and nothing else, so a replay that also
+   * writes `assistant` and `tool` makes a resumed conversation read differently
+   * from the one that produced it.
+   */
+  labels?: "all" | "user";
+  /**
+   * Whether the model's reasoning appears. Off, like `formatEvent`'s — and for
+   * the same reason the labels are conditional: what the stream drops, the
+   * replay drops.
+   */
+  reasoning?: boolean;
 }
 
 /**
@@ -46,14 +80,31 @@ export function formatMessage(
   options: MessageFormatOptions = {},
 ): string[] {
   const theme = options.theme ?? plainTheme;
-  const limit = options.limit ?? BODY_LIMIT;
   const label = options.index === undefined
     ? theme.label(message.role)
     : `${theme.dim(`[${String(options.index)}]`)} ${theme.label(message.role)}`;
 
-  const body = messageBody(message.content, options.tools);
-  const trimmed = body.length > limit ? `${body.slice(0, limit)}… (truncated)` : body;
-  return [label, ...trimmed.split("\n")];
+  // Only the assistant's. A prompt is what somebody typed and a tool result is
+  // data; rendering either as markdown is a claim about text that never was any.
+  const prose =
+    (options.markdown ?? options.theme !== undefined) && message.role === "assistant";
+
+  const body = bodyLines(message.content, {
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
+    limit: options.limit ?? PART_LIMIT,
+    theme,
+    reasoning: options.reasoning === true,
+    ...(prose ? { prose: { theme } } : {}),
+  });
+
+  // A body with nothing in it produces nothing at all, rather than a header
+  // standing over empty space — which is what a message of pure reasoning
+  // would otherwise leave behind once the reasoning is dropped.
+  if ((options.labels ?? "all") === "user" && message.role !== "user") {
+    return body;
+  }
+
+  return [label, ...body];
 }
 
 /** The parts a transcript can show, flattened. Anything else names its type. */
@@ -61,31 +112,67 @@ export function messageBody(
   content: ModelMessage["content"],
   tools?: ToolDescriber,
 ): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
+  return bodyLines(content, {
+    ...(tools === undefined ? {} : { tools }),
+    limit: Number.POSITIVE_INFINITY,
+    theme: plainTheme,
+    reasoning: true,
+  }).join("\n");
+}
 
-  return (content as readonly unknown[])
-    .map((part) => {
-      const record = part as Record<string, unknown>;
-      const name = String(record.toolName);
-      switch (record.type) {
-        case "text":
-          return String(record.text ?? "");
-        case "tool-call":
-          return `→ ${callLine(name, tools?.call(name, record.input) ?? JSON.stringify(record.input))}`;
-        case "tool-result": {
-          // Unwrapped first: a stored result is the text a model reads, not the
-          // value the tool returned, and a describer handed the wrapper answers
-          // confidently and wrongly (§8.1).
-          const value = toolResultValue(record.output);
-          const described = value === undefined ? undefined : tools?.result(name, value);
-          return `← ${name}: ${described ?? JSON.stringify(record.output)}`;
-        }
-        default:
-          return `(${String(record.type)})`;
+interface BodyOptions {
+  tools?: ToolDescriber;
+  limit: number;
+  theme: Theme;
+  reasoning: boolean;
+  /** Present when text parts are the model's own prose, so markdown applies. */
+  prose?: MarkdownOptions;
+}
+
+function bodyLines(content: ModelMessage["content"], options: BodyOptions): string[] {
+  if (typeof content === "string") return textLines(content, options);
+  if (!Array.isArray(content)) return [JSON.stringify(content)];
+
+  return (content as readonly unknown[]).flatMap((part) => {
+    const record = part as Record<string, unknown>;
+    const name = String(record.toolName);
+    switch (record.type) {
+      case "text":
+        return textLines(String(record.text ?? ""), options);
+      case "tool-call": {
+        const described = options.tools?.call(name, record.input) ?? JSON.stringify(record.input);
+        return [`→ ${callLine(name, cut(described, options.limit))}`];
       }
-    })
-    .join("\n");
+      case "tool-result": {
+        // Unwrapped first: a stored result is the text a model reads, not the
+        // value the tool returned, and a describer handed the wrapper answers
+        // confidently and wrongly (§8.1).
+        const value = toolResultValue(record.output);
+        const described = value === undefined ? undefined : options.tools?.result(name, value);
+        return [`← ${name}: ${cut(described ?? JSON.stringify(record.output), options.limit)}`];
+      }
+      case "reasoning": {
+        // The text, or nothing. `(reasoning)` was the part's *type* printed
+        // where its content belongs — a word that tells a reader less than the
+        // blank line it occupies.
+        if (!options.reasoning) return [];
+        const text = String(record.text ?? "");
+        return text === "" ? [] : text.split("\n").map((line) => options.theme.dim(line));
+      }
+      default:
+        return [`(${String(record.type)})`];
+    }
+  });
+}
+
+// No width: the transcript holds logical lines and the frame wraps them when it
+// paints, which is the only shape that survives a resize (§8.3.2).
+function textLines(text: string, options: BodyOptions): string[] {
+  return options.prose === undefined ? text.split("\n") : renderMarkdown(text, options.prose);
+}
+
+function cut(value: string, limit: number): string {
+  return value.length > limit ? `${value.slice(0, limit)}… (truncated)` : value;
 }
 
 /**

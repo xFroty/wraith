@@ -81,6 +81,38 @@ export interface Overlay {
   span?: CompletionSpan | undefined;
 }
 
+/**
+ * The transcript reader (`Ctrl+O`) and what it is looking for.
+ *
+ * The alternate screen has neither `Ctrl+F` nor a mouse selection, so old lines
+ * are reachable only through something we draw ourselves (§8.3.2).
+ */
+export interface Viewer {
+  /** The query the matches came from. Empty means nothing has been searched. */
+  query: string;
+  /** The search box, with what has been typed so far. Absent means it is shut. */
+  typing?: string | undefined;
+  /** Transcript line indices that matched, in order. */
+  matches: readonly number[];
+  /** Which match the view is on; `-1` when there are none. */
+  match: number;
+}
+
+/**
+ * Work that cannot happen while Ink holds the screen: writing the conversation
+ * where the terminal's own scrollback keeps it, and handing it to `$EDITOR`.
+ * `startTui` performs these between unmounting the tree and drawing it again.
+ */
+/**
+ * `repaint` asks for nothing to be done in the gap at all — the point is the
+ * gap. ConPTY keeps fragments of an old frame when a new one is written by
+ * moving the cursor rather than by clearing, and Ink's own `clear()` cannot
+ * undo that: it deliberately re-syncs so the next render writes nothing. Taking
+ * the tree down and putting it back up leaves the alternate screen and comes
+ * back to a fresh one, which is the same cure a resize is (§8.3.2).
+ */
+export type Suspend = "scrollback" | "editor" | "repaint";
+
 /** A question on screen, and the promise the tool registry is waiting on. */
 export interface OpenApproval {
   request: ApprovalRequest;
@@ -153,6 +185,18 @@ export interface TuiState {
   approvalChoice: number;
   /** The picker or completion menu on screen. Never open alongside a card. */
   overlay?: Overlay | undefined;
+  /** The transcript reader, when it has the frame. Never open beside a card. */
+  viewer?: Viewer | undefined;
+  /**
+   * A transcript line to bring into view, cleared by the frame that obeys it.
+   *
+   * Only the frame can turn a line number into a scroll offset — it is the one
+   * that knows the width and the height — and clearing it is what lets the same
+   * line be asked for twice.
+   */
+  reveal?: number | undefined;
+  /** An escape from the alternate screen, waiting for the tree to come down. */
+  suspend?: Suspend | undefined;
   model: ModelIdentity;
 
   /**

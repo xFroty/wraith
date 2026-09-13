@@ -56,12 +56,18 @@ export interface Slice {
 
 export interface WrapCache {
   rows(lines: readonly string[], width: number): readonly string[];
+  /**
+   * The first screen row of a logical line, as of the last `rows()` call. What
+   * turns a search hit — which is a transcript line — into a scroll offset.
+   */
+  rowOf(line: number): number;
 }
 
 export function createWrapCache(): WrapCache {
   let width = -1;
   let consumed = 0;
   let rows: string[] = [];
+  let starts: number[] = [];
 
   return {
     rows(lines, nextWidth) {
@@ -72,14 +78,21 @@ export function createWrapCache(): WrapCache {
         width = nextWidth;
         consumed = 0;
         rows = [];
+        starts = [];
       }
 
       for (let index = consumed; index < lines.length; index += 1) {
+        starts.push(rows.length);
         rows.push(...wrapLine(lines[index] ?? "", width));
       }
       consumed = lines.length;
 
       return rows;
+    },
+
+    rowOf(line) {
+      if (line <= 0) return 0;
+      return starts[line] ?? rows.length;
     },
   };
 }

@@ -199,7 +199,20 @@ describe("what a keystroke costs", () => {
     expect(await running.exit).toBe(130);
   });
 
-  test("changing one line costs less than changing the screen", async () => {
+  /**
+   * The invariant reversed, and deliberately (§8.3.2).
+   *
+   * This used to assert that one changed line cost far less than a whole
+   * screen, which is what incremental rendering buys. That is precisely what
+   * ConPTY mishandles — it coalesces the positioned writes and leaves the old
+   * rows on screen — so the front end now writes the whole frame every time,
+   * and the property worth guarding is the opposite one: a keystroke's frame
+   * carries the rows that did *not* change.
+   *
+   * Asserted on the status bar, because nothing about it moves when a
+   * character is typed. An incremental frame would not mention it at all.
+   */
+  test("every frame is a whole screen, including what did not change", async () => {
     const running = await open(await fakeDeps({ steps: [{ text: LONG_ANSWER }] }));
 
     await press(running, "say a lot", RETURN);
@@ -212,23 +225,10 @@ describe("what a keystroke costs", () => {
       running.since(typing),
     );
     await settle(running);
-    const oneLine = bytesSince(running, typing);
 
-    // One page: every row of the viewport is replaced, which is the frame this
-    // compares against. Waiting for the "more below" marker rather than for the
-    // top of the answer, because one page does not reach it.
-    const paging = running.mark();
-    await press(running, PAGE_UP);
-    await until(() => running.since(paging).includes("more"), "the paged frame", () =>
-      running.since(paging),
-    );
-    await settle(running);
-    const wholeScreen = bytesSince(running, paging);
-
-    // A ratio, not a budget: without incremental rendering both of these write
-    // the entire frame and come out roughly equal, which is the regression this
-    // is here to catch. Measured at 80×24 the real gap is far wider than three.
-    expect(oneLine * 3).toBeLessThan(wholeScreen);
+    const frame = running.since(typing);
+    expect(frame).toContain("stub:vendor/model");
+    expect(frame).toContain("line-40");
 
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(130);

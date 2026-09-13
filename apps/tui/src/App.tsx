@@ -72,12 +72,18 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
   const window = useWindowSize();
   const interruptedAt = useRef(0);
 
-  // Two reasons to unmount, and only one of them is leaving: a frame switch
-  // takes the tree down so `startTui` can put it up again with the other
-  // alternate-screen setting.
+  // Three reasons to unmount and only one of them is leaving: a frame switch
+  // and an escape from the alternate screen both take the tree down so
+  // `startTui` can put it back up afterwards.
   useEffect(() => {
-    if (state.exitCode !== undefined || state.frameRequest !== undefined) exit();
-  }, [state.exitCode, state.frameRequest, exit]);
+    if (
+      state.exitCode !== undefined ||
+      state.frameRequest !== undefined ||
+      state.suspend !== undefined
+    ) {
+      exit();
+    }
+  }, [state.exitCode, state.frameRequest, state.suspend, exit]);
 
   // Through the controller, not the store: an edit also decides whether the
   // slash menu or `@path` should be open, and that needs the disk.
@@ -146,7 +152,14 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       // scrollback happens to be, so a row number says nothing about it. A card
       // is answered from the keyboard — its rows are not laid out from the
       // bottom the way the panel and the composer are.
-      if (mouse.kind === "click" && mode === "fullscreen" && current.approval === undefined) {
+      // The reader has neither composer nor panel at the rows this arithmetic
+      // assumes, so a click there would land on something that is not drawn.
+      if (
+        mouse.kind === "click" &&
+        mode === "fullscreen" &&
+        current.approval === undefined &&
+        current.viewer === undefined
+      ) {
         const overlay = current.overlay;
         const hit = hitTest(
           {
@@ -201,6 +214,14 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       return;
     }
 
+    // Outranks everything, card included: it changes nothing about the
+    // conversation and it is what somebody reaches for when the screen has
+    // stopped agreeing with itself (§8.3.2).
+    if (key.ctrl && input === "l") {
+      controller.repaint();
+      return;
+    }
+
     // The only way the classifier from M5.5 reaches somebody who does not read
     // command-line flags. It cycles `ask ↔ auto`; `yolo` is reachable only in a
     // session launched with the flag or configured for it, which is also why
@@ -250,6 +271,41 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       return;
     }
 
+    /**
+     * The transcript reader. It has the whole frame, so nothing argues with it
+     * over the arrows, `Home` or `End` — the keys a composer would have owned.
+     */
+    const viewer = current.viewer;
+    if (viewer !== undefined) {
+      if (viewer.typing !== undefined) {
+        if (key.return) return void controller.runSearch();
+        if (key.escape) return void controller.closeSearch();
+        if (key.backspace || key.delete) {
+          return void controller.typeSearch(viewer.typing.slice(0, -1));
+        }
+        if (input === "" || key.ctrl || key.meta || key.tab) return;
+        if (input.charCodeAt(0) < 0x20) return;
+        return void controller.typeSearch(viewer.typing + input);
+      }
+
+      const rows = Math.max(1, (current.viewportRows ?? 1) - 1);
+
+      if (key.escape || (key.ctrl && input === "o")) return void controller.closeReader();
+      if (key.upArrow) return void scrollBy(1);
+      if (key.downArrow) return void scrollBy(-1);
+      if (key.pageUp) return void scrollBy(rows);
+      if (key.pageDown) return void scrollBy(-rows);
+      if (key.home) return void store.update({ scroll: current.maxScroll ?? 0 });
+      if (key.end) return void store.update({ scroll: 0 });
+      if (input === "/") return void controller.openSearch();
+      if (input === "n" || input === "N") {
+        return void controller.stepSearch(input === "n" ? 1 : -1);
+      }
+      if (input === "[") return void controller.dumpTranscript();
+      if (input === "e") return void controller.editTranscript();
+      return;
+    }
+
     // A list over the composer. Modal for the picker — it was asked for, and
     // typing into a composer nobody can see is typing into the dark — and
     // advisory for the menus, where everything else goes on being typed.
@@ -273,6 +329,13 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
 
     if (key.escape) {
       controller.cancel();
+      return;
+    }
+
+    // The way back to old lines. In the alternate screen there is no `Ctrl+F`
+    // and no mouse selection, so this is the only one there is (§8.3.2).
+    if (key.ctrl && input === "o") {
+      controller.openReader();
       return;
     }
 

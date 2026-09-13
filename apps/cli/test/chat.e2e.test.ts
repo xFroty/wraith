@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
@@ -44,6 +52,10 @@ interface HarnessOptions {
   /** Answers for the non-streaming calls — here, the session's name. */
   answers?: readonly string[];
   config?: Record<string, unknown>;
+  /** The reader lives in the frame that takes the screen away (§8.3.2). */
+  fullscreen?: boolean;
+  /** What `$EDITOR` should be while the command runs. */
+  editor?: string;
 }
 
 async function harness(
@@ -74,8 +86,10 @@ async function harness(
 
   const previousHome = process.env.WRAITH_HOME;
   const previousKey = process.env.LOCAL_API_KEY;
+  const previousEditor = process.env.EDITOR;
   process.env.WRAITH_HOME = home;
   process.env.LOCAL_API_KEY = "not-checked";
+  if (options.editor !== undefined) process.env.EDITOR = options.editor;
 
   const terminal = fakeTerminal({ columns: 100, rows: 30 });
   const io = captureIO({ interactive: true, colour: false });
@@ -89,8 +103,8 @@ async function harness(
     start: () =>
       chatCommand(io, {
         cwd: workspace,
-        classic: true,
-        fullscreen: false,
+        classic: options.fullscreen !== true,
+        fullscreen: options.fullscreen === true,
         yolo: false,
         auto: false,
         continueSession: false,
@@ -119,6 +133,8 @@ async function harness(
       else process.env.WRAITH_HOME = previousHome;
       if (previousKey === undefined) delete process.env.LOCAL_API_KEY;
       else process.env.LOCAL_API_KEY = previousKey;
+      if (previousEditor === undefined) delete process.env.EDITOR;
+      else process.env.EDITOR = previousEditor;
       await provider.close();
       rmSync(workspace, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
@@ -282,5 +298,53 @@ describe("wraith chat", () => {
     expect(approvals[1]).toMatchObject({ toolName: "write_file", decision: "approved" });
 
     expect(readFileSync(join(active.workspace, "two.txt"), "utf8")).toBe("2\n");
+  }, 30_000);
+
+  /**
+   * `Ctrl+O` then `e`, through the real assembly.
+   *
+   * The reader itself is covered next door; what only this level can show is
+   * that `chat.ts` hands over an editor at all. `$EDITOR` and a temporary file
+   * are the disk and the environment, which `apps/tui` may not touch (§4), so
+   * the whole capability is one optional field — and an optional field nobody
+   * fills is a key that silently says "not available in this front end".
+   */
+  test("Ctrl+O hands the conversation to $EDITOR", async () => {
+    // Inert on both platforms, and an editor that exits at once is the case
+    // the file is deliberately left behind for.
+    active = await harness([{ text: "hello from the fake" }], {
+      fullscreen: true,
+      editor: process.platform === "win32" ? "rem" : "true",
+    });
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("say hi", RETURN);
+    await until(
+      () => active?.screen().includes("hello from the fake") === true,
+      "the model's answer",
+    );
+
+    const file = join(tmpdir(), `wraith-transcript-${String(process.pid)}.txt`);
+    rmSync(file, { force: true });
+
+    await active.press(String.fromCharCode(15), "e");
+    await until(() => existsSync(file), "the transcript file");
+
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain("hello from the fake");
+    // Stripped: escapes are what make a line legible on a screen and noise in
+    // a file somebody is about to read.
+    expect(text).not.toContain(String.fromCharCode(27));
+    rmSync(file, { force: true });
+
+    // And the front end came back. Waiting for it is not politeness: while the
+    // tree is down nothing reads stdin, so keys sent now arrive together in one
+    // chunk afterwards — and two `Ctrl+C` in one chunk count as one press.
+    await active.press("still here");
+    await until(() => active?.frame().includes("still here") === true, "the composer again");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
   }, 30_000);
 });

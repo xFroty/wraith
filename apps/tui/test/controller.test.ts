@@ -530,6 +530,100 @@ describe("the other commands", () => {
     await controller.close();
   });
 
+  /**
+   * What `--continue`, `--session` and `/resume` all land on.
+   *
+   * The complaint: a conversation came back as its own source — `##`, `**`,
+   * backticks — while the very same words had arrived rendered when they were
+   * streaming. Two roads to one look, and only one of them had a renderer on it
+   * (§8.1). Asserted through the controller rather than the formatter because
+   * the bug was in the wiring, not in the markdown.
+   */
+  test("a resumed conversation reads like the turn that produced it", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({
+      meta: { source: "chat" },
+      messages: [
+        userMessage("what is it"),
+        {
+          role: "assistant",
+          content: `## The answer\n\nIt is **important**.\n\n${"long ".repeat(1_000)}`,
+        },
+      ],
+    });
+
+    const workspace = await fakeDeps({ store, session: seeded });
+    const controller = await createController(workspace.deps, OPTIONS);
+    await until(() => transcript(controller).includes("The answer"), "the replayed history");
+
+    const replayed = transcript(controller);
+    expect(replayed).not.toContain("**important**");
+    expect(replayed).toContain("important");
+
+    // And the end of it survived. The cap used to be on the whole message, so
+    // the last answer — the one somebody came back to read — stopped at two
+    // thousand characters.
+    expect(replayed).not.toContain("(truncated)");
+    expect(replayed.length).toBeGreaterThan(5_000);
+
+    // The prompt is left as typed: it is not the model's markdown.
+    expect(replayed).toContain("what is it");
+    await controller.close();
+  });
+
+  /**
+   * A replay shows what the stream showed, and the stream heads the prompt and
+   * nothing else. `assistant`, `tool` and `(reasoning)` were three ways for a
+   * resumed conversation to read unlike the one that produced it — the last of
+   * them printing a part's *type* where its content belongs.
+   */
+  test("a replay carries no headers the live stream never writes", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({
+      meta: { source: "chat" },
+      messages: [
+        userMessage("look around"),
+        {
+          role: "assistant",
+          content: [
+            { type: "reasoning", text: "let me think about this" },
+            { type: "tool-call", toolCallId: "c1", toolName: "list_dir", input: { path: "." } },
+          ],
+        },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "c1",
+              toolName: "list_dir",
+              output: { type: "text", value: "{}" },
+            },
+          ],
+        },
+        { role: "assistant", content: "Found it." },
+      ],
+    });
+
+    const workspace = await fakeDeps({ store, session: seeded });
+    const controller = await createController(workspace.deps, OPTIONS);
+    await until(() => transcript(controller).includes("Found it."), "the replayed history");
+
+    const lines = controller.store.get().transcript;
+    expect(lines).not.toContain("assistant");
+    expect(lines).not.toContain("tool");
+    expect(lines).not.toContain("(reasoning)");
+    // The model's reasoning is not shown live either, so it is not shown here.
+    expect(lines.join("\n")).not.toContain("let me think");
+
+    // What the stream *does* write stays: the prompt is headed, and the calls
+    // and results keep their arrows.
+    expect(lines).toContain("user");
+    expect(lines.join("\n")).toContain("→ list_dir");
+    expect(lines.join("\n")).toContain("← list_dir");
+    await controller.close();
+  });
+
   test("leaving after an interrupt reports 130 and names the session", async () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);

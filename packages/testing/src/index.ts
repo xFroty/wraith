@@ -25,6 +25,8 @@ export {
   type FakeTerminalOptions,
 } from "./fake-tty";
 
+export { screenOf, type Screen, type ScreenOptions } from "./screen";
+
 export { fixedClock, sequentialIds } from "./determinism";
 
 export { stubToolRunner, type StubToolOptions, type StubToolRunner } from "./stub-tools";

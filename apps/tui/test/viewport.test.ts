@@ -92,6 +92,41 @@ describe("the wrap cache", () => {
 
     expect(cache.rows(["zzz"], 10)).toEqual(["zzz"]);
   });
+
+  /**
+   * What a search hit is worth. `findMatches` answers in transcript lines and
+   * the viewport scrolls in screen rows, so a wrapped line above the hit has to
+   * count for every row it took — the off-by-several that lands the reader
+   * somewhere near the answer rather than on it.
+   */
+  test("a line's row accounts for everything wrapped above it", () => {
+    const cache = createWrapCache();
+
+    // "one two three four" takes three rows at eight columns, "five six" one.
+    cache.rows(lines, 8);
+
+    expect(cache.rowOf(0)).toBe(0);
+    expect(cache.rowOf(1)).toBe(3);
+    expect(cache.rowOf(2)).toBe(4);
+  });
+
+  test("a line past the end is the end, not a crash", () => {
+    const cache = createWrapCache();
+    const rows = cache.rows(lines, 8);
+
+    expect(cache.rowOf(-1)).toBe(0);
+    expect(cache.rowOf(99)).toBe(rows.length);
+  });
+
+  test("the same line moves when the width changes", () => {
+    const cache = createWrapCache();
+
+    cache.rows(lines, 8);
+    const narrow = cache.rowOf(1);
+    cache.rows(lines, 40);
+
+    expect(cache.rowOf(1)).toBeLessThan(narrow);
+  });
 });
 
 describe("the window onto the rows", () => {

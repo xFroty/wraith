@@ -277,6 +277,15 @@ export const configSchema = z.object({
       mouse: z.boolean().default(true),
       /** Lines per wheel notch. No terminal says, and it cannot be detected. */
       scrollSpeed: z.number().int().positive().max(20).default(3),
+      /**
+       * Whether opening the transcript in `$EDITOR` takes the screen away.
+       *
+       * `auto` guesses from the editor's name, because nothing can be asked:
+       * a terminal editor needs the screen and a window editor does not. The
+       * guess is a list, so it is wrong for somebody — hence the override,
+       * from the first day rather than after the first complaint (§8.3.2).
+       */
+      suspendOnEdit: z.enum(["auto", "always", "never"]).default("auto"),
     })
     .prefault({}),
   logLevel: logLevelSchema.default("info"),

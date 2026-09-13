@@ -18,6 +18,7 @@ import { createController } from "./controller";
 
 export type {
   BuildRequest,
+  EditorHandle,
   TitleRequest,
   TuiBuild,
   TuiDeps,
@@ -26,7 +27,8 @@ export type { ApprovalMode, TuiState } from "./state";
 
 import type { TuiDeps } from "./deps";
 import { startMouseTracking } from "./mouse";
-import type { FrameMode, TuiStore } from "./state";
+import type { FrameMode, Suspend, TuiStore } from "./state";
+import { transcriptLines, transcriptText } from "./transcript";
 
 export async function startTui(deps: TuiDeps): Promise<number> {
   const controller = await createController(deps, {
@@ -46,6 +48,16 @@ export async function startTui(deps: TuiDeps): Promise<number> {
 
     await draw(deps, controller, mode);
     watching();
+
+    // The same gap the frame switch uses, for the same reason: neither writing
+    // into the terminal's own scrollback nor running `$EDITOR` can happen while
+    // Ink owns the screen and the keyboard (§8.3.2).
+    const escape = store.get().suspend;
+    if (escape !== undefined) {
+      await leaveScreen(deps, store, escape);
+      store.update({ suspend: undefined });
+      continue;
+    }
 
     const requested = store.get().frameRequest;
     if (requested === undefined) break;
@@ -84,6 +96,33 @@ function watchReady(
   return unsubscribe;
 }
 
+/**
+ * Work that wants the screen back, done with the tree down.
+ *
+ * Only an editor that needs a terminal comes through here; one that opens a
+ * window of its own is launched without any of this (`controller.ts`).
+ */
+async function leaveScreen(deps: TuiDeps, store: TuiStore, what: Suspend): Promise<void> {
+  const state = store.get();
+
+  // Nothing to do in the gap: leaving the screen and coming back to a fresh one
+  // *is* the work (§8.3.2).
+  if (what === "repaint") return;
+
+  if (what === "scrollback") {
+    (deps.stdout ?? process.stdout).write(`${transcriptLines(state).join("\n")}\n`);
+    return;
+  }
+
+  try {
+    await deps.editor?.open(transcriptText(state));
+  } catch (error) {
+    store.append([
+      `could not open an editor: ${error instanceof Error ? error.message : String(error)}`,
+    ]);
+  }
+}
+
 async function draw(
   deps: TuiDeps,
   controller: Awaited<ReturnType<typeof createController>>,
@@ -109,16 +148,29 @@ async function draw(
     // one is supposed to clear the composer (§8.3.1).
     exitOnCtrlC: false,
     /**
-     * Write the lines that changed, not the screen.
+     * Write the whole screen, not the rows that changed — and this is a
+     * reversal of the decision that stood here (§8.3.2).
      *
-     * Ink defaults this off, and off means `log-update` erases every row it
-     * drew last time and writes the frame again — measured at 10.7 KB for one
-     * backspace on a 200×60 terminal, to change one character. With it on the
-     * same keystroke costs 218 bytes. It buys nothing while scrolling, where
-     * every row genuinely does change, and it is not a substitute for drawing
-     * fewer frames: the cost of *building* a frame is unaffected (§8.3.2).
+     * Writing only the changed cells is what ConPTY mishandles: it coalesces
+     * the positioned writes and leaves fragments of the previous frame on
+     * screen until something forces a repaint, which is why resizing the window
+     * "fixed" it. Claude Code ships the same switch as
+     * `CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT`, and their wording for the symptom
+     * is ours word for word. Synchronized output does not help: we already
+     * bracket every frame in DEC 2026 and the fragments survive it.
+     *
+     * The cost that justified the other choice did not survive re-measurement.
+     * It was recorded as 10.7 KB per keystroke at 200×60; measured again at
+     * 120 fps it is **743 B at 214×53** (752 B with colour) against 190 B
+     * incremental — four times the bytes, and **no difference in latency**
+     * (385 ms against 380 ms for ten keys). Twenty-two kilobytes a second while
+     * a key is held, on a terminal we measured taking 628 full repaints a
+     * second.
+     *
+     * It is still not a substitute for drawing fewer frames: the cost of
+     * *building* a frame is unaffected, and that is what `maxFps` is about.
      */
-    incrementalRendering: true,
+    incrementalRendering: false,
     /**
      * Above the rate input arrives at, which is the whole point of the number.
      *

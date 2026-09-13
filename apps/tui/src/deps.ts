@@ -83,6 +83,19 @@ export interface BuildRequest {
   human?: ApprovalHandler;
 }
 
+export interface EditorHandle {
+  /**
+   * Whether opening it needs the terminal to itself.
+   *
+   * The front end has to know *before* it acts: `vim` wants the screen, so the
+   * tree comes down and goes back up around it, while Notepad opens beside us
+   * and taking the frame away for it blanks the conversation for nothing. Who
+   * decides is the host — it is the side that knows what `$EDITOR` says.
+   */
+  needsTerminal: boolean;
+  open(text: string): Promise<void>;
+}
+
 export interface TitleRequest {
   session: Session;
   messages: readonly ModelMessage[];
@@ -154,6 +167,12 @@ export interface TuiDeps {
    * `/tools` and `/doctor` are the same code as the commands (§8.3.4).
    */
   report?(name: "tools" | "doctor", context: { yolo: boolean }): Promise<readonly string[]>;
+  /**
+   * The user's editor. A temporary file and `$EDITOR` are the disk and the
+   * environment, both of which belong to the CLI (§4); absent means the reader
+   * says so rather than offering a key that does nothing.
+   */
+  editor?: EditorHandle;
   /** Anything surprising about where the API key came from (§5.14). */
   notices: readonly string[];
 
