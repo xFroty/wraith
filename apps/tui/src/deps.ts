@@ -5,10 +5,10 @@ import type {
   ModelMessage,
   PermissionRule,
   Session,
+  SessionPermissions,
   SessionRecordInput,
   SessionStore,
   ToolDescriber,
-  WorkspaceWrites,
 } from "@wraith-ai/core";
 import type { ApprovalMode, FrameMode } from "./state";
 
@@ -96,16 +96,15 @@ export interface BuildRequest {
 }
 
 /**
- * Permission settings a session may change without being rebuilt (§8.2.3).
+ * Imported rather than declared, unlike the rest of this file.
  *
- * Declared here rather than imported, like the rest of this file: the host's
- * builder satisfies it structurally (§4).
+ * The shapes here are *capabilities* the host promises, so the TUI states them
+ * and `apps/cli` satisfies them structurally (§4). This one is not a capability
+ * — it is data, and the core owns both the data and the rule for merging it
+ * (`createLayeredPolicy`). A second declaration of it would be a second place
+ * for the rule to drift away from.
  */
-export interface SessionPermissions {
-  workspaceWrites?: WorkspaceWrites;
-  /** Added to the rules in the config file, never a replacement for them. */
-  rules?: readonly PermissionRule[];
-}
+export type { SessionPermissions };
 
 export interface SettingChange {
   /** Dotted settings path, e.g. `permissions.workspaceWrites`. */

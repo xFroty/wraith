@@ -313,6 +313,7 @@ export {
 } from "./paths";
 
 export { createPermissionPolicy, type PolicyOptions } from "./permissions/policy";
+export { createLayeredPolicy, type SessionPermissions } from "./permissions/layered";
 
 export { describeRule, matchPattern, ruleMatches, type RuleTarget } from "./permissions/match";
 

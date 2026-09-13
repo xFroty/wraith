@@ -5,6 +5,7 @@ import {
   chainApproval,
   createClassifierApproval,
   createCompactor,
+  createLayeredPolicy,
   createPermissionPolicy,
   createProviderRegistry,
   createTitler,
@@ -22,14 +23,13 @@ import {
   type ModelMessage,
   type ModelPrices,
   type PermissionPolicy,
-  type PermissionRule,
   type ProviderRegistry,
   type ResolvedModel,
   type Session,
   type SessionRecordInput,
+  type SessionPermissions,
   type SessionStore,
   type ToolRegistry,
-  type WorkspaceWrites,
 } from "@wraith-ai/core";
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
@@ -110,22 +110,8 @@ export async function openWorkspace(options: { cwd: string }): Promise<Workspace
   return workspace;
 }
 
-/**
- * Permission settings a front end may change without restarting (§8.2.3).
- *
- * Only the two the file cannot answer for a live session. `mode` is not here
- * because it has its own late-read question already, and the classifier is not
- * here because composing it needs the network.
- */
-export interface SessionPermissions {
-  workspaceWrites?: WorkspaceWrites;
-  /**
-   * Added to the rules in the config file, never a replacement for them: a
-   * `deny` written down means never, and the policy's strictest-wins merge is
-   * what keeps that true (§5.6).
-   */
-  rules?: readonly PermissionRule[];
-}
+/** Re-exported so a host wiring this up has one import, not two (§8.2.3). */
+export type { SessionPermissions };
 
 export interface BuildOptions {
   /**
@@ -206,53 +192,23 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
   const { config, paths, cwd } = workspace;
 
   /**
-   * Two policies, composed once, and the live one chosen per call.
+   * Two policies, and the live one chosen per call.
+   *
+   * The layering — the file's settings, plus whatever this session has changed,
+   * chosen at the moment a call needs deciding — belongs to the core, because
+   * its merge rule is reversible in silence (§8.2.3). What is left here is the
+   * one decision that is this application's: what `--yolo` means.
    *
    * `decide` stays synchronous and deterministic, which is what §5.13 asks of
-   * it: the mode is an input read late, not a question put to anybody. And
-   * `yolo` is enforced *here*, by the policy — so the handler keeps its one job
-   * of narrowing the space of questions and can never widen the space of
-   * actions, whatever the mode says.
+   * it. And `yolo` is enforced *here*, by the policy — so the handler keeps its
+   * one job of narrowing the space of questions and can never widen the space
+   * of actions, whatever the mode says.
    */
-  const fromFile = createPermissionPolicy(config.permissions, { cwd });
-
-  /**
-   * The configured policy, remade when this session has changed one of its
-   * settings — never mutated.
-   *
-   * What is late here is the *choice between* immutable policies, exactly as it
-   * already is for the mode. That distinction is the whole answer to §8.2.3's
-   * objection: a verdict stays reproducible because the instance that gave it
-   * still describes itself the same way, and the journal records which rule
-   * spoke. Memoised on the overrides object, because `decide` runs on every
-   * call and composing a policy per call is work done to reach the same answer.
-   */
-  let lastOverrides: SessionPermissions | undefined;
-  let lastPolicy = fromFile;
-
-  const configured = (): PermissionPolicy => {
-    const overrides = options.permissions?.();
-    if (overrides === undefined) return fromFile;
-
-    if (overrides !== lastOverrides) {
-      lastOverrides = overrides;
-      lastPolicy = createPermissionPolicy(
-        {
-          ...config.permissions,
-          ...(overrides.workspaceWrites === undefined
-            ? {}
-            : { workspaceWrites: overrides.workspaceWrites }),
-          // Appended, not substituted. A session may widen what it is asked
-          // about; it may not quietly drop a `deny` somebody wrote down, and
-          // the policy's strictest-wins merge is what enforces that (§5.6).
-          rules: [...config.permissions.rules, ...(overrides.rules ?? [])],
-        },
-        { cwd },
-      );
-    }
-
-    return lastPolicy;
-  };
+  const configured = createLayeredPolicy(
+    config.permissions,
+    () => options.permissions?.(),
+    { cwd },
+  );
 
   // `--yolo` drops the rules along with the mode, as it always has: it means
   // "skip the check", not "check against a friendlier table". A config file
@@ -260,10 +216,10 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
   // `deny` written down means never — so that spelling keeps them.
   const bare = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
   const unchecked = (): PermissionPolicy =>
-    config.permissions.mode === "yolo" ? configured() : bare;
+    config.permissions.mode === "yolo" ? configured : bare;
 
   const policy: PermissionPolicy = {
-    decide: (query) => (options.mode() === "yolo" ? unchecked() : configured()).decide(query),
+    decide: (query) => (options.mode() === "yolo" ? unchecked() : configured).decide(query),
   };
 
   const resolved = await workspace.registry.resolve(options.model, {
