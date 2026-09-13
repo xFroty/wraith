@@ -76,6 +76,7 @@ export {
 } from "./config/load";
 
 export {
+  readConfigLayer,
   setConfigValue,
   targetFor,
   withValueAt,

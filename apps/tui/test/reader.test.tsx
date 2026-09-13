@@ -122,15 +122,21 @@ describe("the transcript reader", () => {
     await until(() => running.screen().includes("search /"), "the search box", running.screen);
 
     await press(running, ..."line-01".split(""), RETURN);
+    // Waiting on the counter rather than on the term, and the difference is the
+    // whole of why this test used to fail under load: the search box echoes
+    // what is typed, so `search /line-01` puts the term on screen *before*
+    // `Enter` has done anything. A predicate the query satisfies by itself is a
+    // predicate that returns while the reader is still where it was, and the
+    // assertion under it then runs too early.
     await until(
-      () => running.screen().includes("line-01"),
-      "the first line of the answer after searching for it",
+      () => running.screen().includes(`1/1 for "line-01"`),
+      "the search to report its one match",
       running.screen,
     );
-    // The counter is the proof it was a search and not a scroll that happened
-    // to land there: a reader that ignored the query would still be at the
-    // bottom, and one that found nothing would say so here.
-    expect(running.screen()).toContain(`1/1 for "line-01"`);
+    // The counter is also the proof it was a search and not a scroll that
+    // happened to land there: a reader that ignored the query would still be at
+    // the bottom, and one that found nothing would say so here.
+    expect(running.screen()).toContain("line-01");
 
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(130);

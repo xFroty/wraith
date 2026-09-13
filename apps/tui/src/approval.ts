@@ -1,3 +1,5 @@
+import type { ApprovalRequest } from "@wraith-ai/core";
+import { standingGrant } from "./grant";
 import type { SelectRow } from "./select";
 import type { ApprovalMode } from "./state";
 
@@ -7,7 +9,7 @@ import type { ApprovalMode } from "./state";
  * Moving between rows is `select.ts`.
  */
 
-export type ApprovalChoice = "once" | "turn" | "auto" | "refuse";
+export type ApprovalChoice = "once" | "turn" | "always" | "auto" | "refuse";
 
 export type ApprovalRow = SelectRow<ApprovalChoice>;
 
@@ -17,6 +19,14 @@ export interface ApprovalOptions {
   modes: readonly ApprovalMode[];
   /** Why there is no classifier, when auto is reachable and there is none. */
   classifierProblem?: string | undefined;
+  /**
+   * The open card's request, from which the standing-grant row is derived.
+   *
+   * Derived here rather than handed in, because both the card and the keyboard
+   * build this list and a row computed on one side would be a row missing from
+   * the other — which is the mistake the second call site makes eventually.
+   */
+  approval?: { request: ApprovalRequest } | undefined;
 }
 
 export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
@@ -24,6 +34,16 @@ export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
     { value: "once", label: "allow once" },
     { value: "turn", label: "allow for the rest of this turn" },
   ];
+
+  // Narrow but permanent, so it sits between the turn-shaped answers and the
+  // one that hands the whole session over. It is also the only row that writes
+  // to a file, which is why it names what it writes rather than saying "always"
+  // and leaving the reader to guess the shape of it. Absent when no honest
+  // standing answer exists (`grant.ts`): an offer to stop asking that would not
+  // stop the asking is worse than no offer.
+  const grant =
+    options.approval === undefined ? undefined : standingGrant(options.approval.request);
+  if (grant !== undefined) rows.push({ value: "always", label: grant.label });
 
   // Offered only where it means something. In `auto` the classifier is already
   // in the chain and this question is here *because* it did not settle it, so a

@@ -24,6 +24,7 @@ function state(patch: Partial<TuiState> = {}): TuiState {
     status: "idle",
     permission: "ask",
     modes: ["ask", "auto"],
+    permissions: {},
     approvalChoice: 0,
     model: { ref: "default", id: "some/model", provider: "vendor" },
     draft: "",

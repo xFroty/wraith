@@ -151,6 +151,72 @@ describe("the classic frame", () => {
   });
 
   /**
+   * The standing grant, both halves of it (§8.2.3).
+   *
+   * The half that matters is the one that lands *now*: the build was handed a
+   * question about permissions, so the rule reaches the policy through that
+   * question rather than through a rebuild — which is why this asks the build's
+   * own thunk rather than reading the state. A test that only checked the file
+   * would pass against a front end whose grant takes effect next launch.
+   */
+  test("the always row grants for this session and writes it down", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "all done" },
+        ],
+        claim: { command: "git status --short" },
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+    await until(
+      () => running.frame().includes("git status*"),
+      "the row to name the rule it would write",
+    );
+
+    await press(running, "3");
+    await until(() => running.screen().includes("all done"), "the turn to finish");
+
+    const asked = running.workspace.builds[0]?.permissions();
+    expect(asked?.rules).toEqual([{ tool: "probe", command: "git status*", decision: "allow" }]);
+    expect(running.workspace.addedRules).toEqual([
+      { tool: "probe", command: "git status*", decision: "allow" },
+    ]);
+    expect(running.workspace.executed).toEqual(["probe"]);
+    expect(running.workspace.approvals[0]?.decision).toBe("approved");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /** Nowhere to write it down is not a reason to refuse what it can do. */
+  test("without a settings file the grant still holds for the session, and says so", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "all done" },
+        ],
+        claim: { command: "ls" },
+        settings: false,
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    await press(running, "3");
+    await until(() => running.screen().includes("all done"), "the turn to finish");
+
+    expect(running.workspace.builds[0]?.permissions().rules).toHaveLength(1);
+    expect(running.screen()).toContain("this session only");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
    * `Ctrl+C` used to be swallowed by the card, which is to say it stopped
    * working at exactly the moment somebody reaches for it: the application is
    * waiting and will not go on until they answer (§8.3.1).

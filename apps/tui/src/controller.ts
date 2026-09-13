@@ -18,10 +18,17 @@ import {
 } from "@wraith-ai/ui-kit";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
-import type { TuiBuild, TuiDeps } from "./deps";
+import type { SettingChange, TuiBuild, TuiDeps } from "./deps";
+import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
 import { findMatches, stepMatch } from "./search";
 import { moveSelection, selectedRow, type SelectRow } from "./select";
+import {
+  labelFor,
+  settingAt,
+  settingsIn,
+  type SettingSection,
+} from "./settings-catalog";
 import { transcriptText } from "./transcript";
 import {
   createTuiStore,
@@ -68,6 +75,8 @@ export interface Controller {
   answerApproval(resolution: ApprovalResolution): void;
   /** Answers the open card and stops asking for the rest of this turn. */
   approveRest(): void;
+  /** Answers the open card and stops asking about this kind of call at all. */
+  approveAlways(): void;
   /** Answers the open card and hands the next question to the classifier. */
   approveAndAuto(): void;
   /** `Shift+Tab`: the next mode this session can reach. Works mid-turn. */
@@ -90,6 +99,10 @@ export interface Controller {
   editTranscript(): void;
   /** A composer edit. Goes through here so the menus follow what is typed. */
   edit(next: { draft: string; cursor: number }): void;
+  /** The field outside the composer: one value, typed, then acted on. */
+  typeEntry(value: string): void;
+  acceptEntry(): void;
+  cancelEntry(): void;
   moveOverlay(delta: number): void;
   /** `Tab`: takes the highlighted row. */
   acceptOverlay(index?: number): void;
@@ -114,6 +127,7 @@ export async function createController(
     status: "idle",
     permission: deps.permission,
     modes: deps.modes,
+    permissions: {},
     approvalChoice: 0,
     model: { ref: "", id: "", provider: "" },
     draft: "",
@@ -134,6 +148,8 @@ export async function createController(
    * for would be `--yolo` arrived at by accident.
    */
   let approveEverything = false;
+  /** Which slice of the settings a value list should return to on `Esc`. */
+  let settingsSection: SettingSection | undefined;
 
   /**
    * The person at the keyboard, as an `ApprovalHandler`.
@@ -189,6 +205,9 @@ export async function createController(
       // using (§8.3.1, rule 6).
       mode: () => store.get().permission,
       modes: deps.modes,
+      // Asked the same way and for the same reason: a rule granted on the card
+      // has to hold for the next call of this turn, not the next build.
+      permissions: () => store.get().permissions,
       human,
       ...(modelOverride === undefined ? {} : { model: modelOverride }),
     });
@@ -213,6 +232,37 @@ export async function createController(
       : error instanceof Error
         ? error.message
         : String(error);
+
+  /**
+   * The half of a standing grant that outlives the process.
+   *
+   * Runs after the card has been answered, so a slow disk never holds up the
+   * turn, and reports both ways: the file it wrote, or why it could not. A
+   * grant that silently failed to save would keep its promise for exactly as
+   * long as anybody was watching — the session holds either way, so the only
+   * thing at stake here is the next session, and that is worth one line.
+   */
+  const persistGrant = async (grant: StandingGrant): Promise<void> => {
+    const settings = deps.settings;
+    if (settings === undefined) {
+      say([theme.dim("this session only — there is nowhere to write it down")]);
+      return;
+    }
+
+    try {
+      // The project's personal file, like Claude Code's `settings.local.json`:
+      // a rule about `git push` is a fact about this repository, not about this
+      // person everywhere. Outside a project the host falls back to the user's
+      // own file and tells us which one it wrote.
+      const file =
+        grant.rule !== undefined
+          ? await settings.addRule(grant.rule, "project")
+          : await settings.save({ ...(grant.setting as SettingChange), layer: "project" });
+      say([theme.dim(`written to ${file}`)]);
+    } catch (error) {
+      say([theme.warning(`kept for this session only — ${problem(error)}`)]);
+    }
+  };
 
   const busy = (what: string): boolean => {
     if (store.get().status !== "running") return false;
@@ -728,6 +778,290 @@ export async function createController(
     }
   };
 
+  /**
+   * The settings screen: what each knob is worth, and what it can be.
+   *
+   * Values come from the host on every open rather than from a snapshot taken
+   * at startup, so a file edited elsewhere — or by the card's standing grant a
+   * minute ago — shows what it says now.
+   */
+  const openSettings = async (section?: SettingSection): Promise<void> => {
+    const settings = deps.settings;
+    if (settings === undefined) {
+      say([theme.dim("no config file is reachable from here")]);
+      return;
+    }
+
+    settingsSection = section;
+    const wanted = settingsIn(section);
+    try {
+      const values = await settings.values(wanted.map((setting) => setting.path));
+      store.update({
+        overlay: {
+          kind: "settings",
+          title: theme.label(section === undefined ? "settings" : `${section} settings`),
+          rows: wanted.map((setting) => ({
+            value: setting.path,
+            label: setting.label,
+            hint: theme.dim(`${labelFor(setting, values[setting.path])}  ·  ${setting.help}`),
+          })),
+          index: 0,
+          modal: true,
+          ...(section === undefined ? {} : { subject: section }),
+        },
+      });
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  /** The second list: what one setting can be. Its rows are the schema's words. */
+  const openSettingValues = (path: string): void => {
+    const setting = settingAt(path);
+    if (setting === undefined) return;
+
+    store.update({
+      overlay: {
+        kind: "values",
+        title: theme.label(setting.label),
+        rows: setting.choices.map((choice) => ({
+          // Rows carry strings, so the value travels encoded and comes back
+          // parsed — `false` and `"false"` are different settings.
+          value: JSON.stringify(choice.value),
+          label: choice.label,
+        })),
+        index: 0,
+        modal: true,
+        subject: path,
+      },
+    });
+  };
+
+  /**
+   * Writing one setting, and saying what that did to *this* session.
+   *
+   * The last line is the point. A screen that writes a file and says nothing
+   * leaves the reader to guess whether the thing they just changed is in force,
+   * and for most of these it is not until something is rebuilt — so the row's
+   * promise (`applies`) is repeated here as an outcome rather than assumed.
+   */
+  const applySetting = async (path: string, encoded: string): Promise<void> => {
+    const setting = settingAt(path);
+    const settings = deps.settings;
+    if (setting === undefined || settings === undefined) return;
+
+    const value: unknown = JSON.parse(encoded);
+    store.update({ overlay: undefined });
+
+    try {
+      const file = await settings.save({ path, value, layer: setting.layer });
+
+      // The session's own copy, for the one setting the policy reads late. The
+      // file is where it lives; this is what makes it true before the next
+      // build (§8.2.3).
+      if (path === "permissions.workspaceWrites") {
+        store.update({
+          permissions: { ...store.get().permissions, workspaceWrites: value as "ask" | "allow" },
+        });
+      }
+
+      say([
+        theme.success(`${setting.label} → ${labelFor(setting, value)}`),
+        theme.dim(`written to ${file}`),
+      ]);
+
+      if (setting.applies === "rebuild") {
+        if (store.get().status === "running") {
+          say([theme.dim("takes effect at the next build — this turn keeps the old setting")]);
+          return;
+        }
+        await rebuild();
+        say([theme.dim("rebuilt, so it is in force now")]);
+      } else if (setting.applies === "restart") {
+        say([theme.dim("takes effect the next time wraith starts")]);
+      }
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  /**
+   * Asking for a few values in a row, then doing something with them.
+   *
+   * A queue rather than a screen per question: every flow that needs typing
+   * needs the same three keys, and the difference between them is what happens
+   * at the end. Nothing here is remembered once `done` has run — a flow that
+   * kept its answers would be keeping an API key alive for the session.
+   */
+  interface EntryStep {
+    field: string;
+    title: string;
+    label: string;
+    secret?: boolean;
+    optional?: boolean;
+  }
+
+  let flow:
+    | { steps: readonly EntryStep[]; at: number; answers: Record<string, string>; done: (answers: Record<string, string>) => Promise<void> }
+    | undefined;
+
+  const showStep = (): void => {
+    const step = flow?.steps[flow.at];
+    if (flow === undefined || step === undefined) return;
+    store.update({
+      entry: {
+        title: step.title,
+        label: step.label,
+        value: "",
+        cursor: 0,
+        secret: step.secret === true,
+        optional: step.optional === true,
+      },
+      overlay: undefined,
+    });
+  };
+
+  const askAll = (
+    steps: readonly EntryStep[],
+    done: (answers: Record<string, string>) => Promise<void>,
+  ): void => {
+    flow = { steps, at: 0, answers: {}, done };
+    showStep();
+  };
+
+  const endFlow = (): void => {
+    flow = undefined;
+    store.update({ entry: undefined });
+  };
+
+  /** The provider screen: the ones that exist, and the way to add another. */
+  const openProviders = async (): Promise<void> => {
+    const settings = deps.settings;
+    if (settings === undefined) {
+      say([theme.dim("no config file is reachable from here")]);
+      return;
+    }
+
+    try {
+      const values = await settings.values(["providers"]);
+      const providers = (values["providers"] ?? {}) as Record<string, { type?: string }>;
+      const rows: SelectRow<string>[] = Object.entries(providers).map(([name, entry]) => ({
+        value: name,
+        label: name,
+        hint: theme.dim(`${entry.type ?? "?"}  ·  set its API key`),
+      }));
+
+      store.update({
+        overlay: {
+          kind: "providers",
+          title: theme.label("providers"),
+          rows: [...rows, { value: "", label: "add a provider…" }],
+          index: 0,
+          modal: true,
+        },
+      });
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
+  const openProviderTypes = (): void => {
+    store.update({
+      overlay: {
+        kind: "provider-types",
+        title: theme.label("what does it speak"),
+        rows: [
+          { value: "openrouter", label: "openrouter", hint: theme.dim("one key, many models") },
+          {
+            value: "openai-compatible",
+            label: "openai-compatible",
+            hint: theme.dim("Ollama, LM Studio, vLLM, a gateway"),
+          },
+        ],
+        index: 0,
+        modal: true,
+      },
+    });
+  };
+
+  /** Only the key, for a provider the config already names. */
+  const askProviderKey = (name: string): void => {
+    askAll(
+      [{ field: "key", title: `key for ${name}`, label: "paste it:", secret: true }],
+      async (answers) => {
+        await writeProvider(name, {}, answers["key"] ?? "");
+      },
+    );
+  };
+
+  const askNewProvider = (type: string): void => {
+    const steps: EntryStep[] = [
+      { field: "name", title: `add a ${type} provider`, label: "call it:" },
+    ];
+    if (type !== "openrouter") {
+      steps.push({ field: "baseURL", title: `add a ${type} provider`, label: "base URL:" });
+    }
+    steps.push({
+      field: "key",
+      title: `add a ${type} provider`,
+      label: "API key:",
+      secret: true,
+      optional: true,
+    });
+
+    askAll(steps, async (answers) => {
+      const name = (answers["name"] ?? "").trim();
+      if (name === "") {
+        say([theme.warning("no name, so nothing was written")]);
+        return;
+      }
+      await writeProvider(
+        name,
+        { type, ...(answers["baseURL"] ? { baseURL: answers["baseURL"].trim() } : {}) },
+        answers["key"] ?? "",
+      );
+    });
+  };
+
+  /**
+   * The config entry and the key, which go to two different files on purpose.
+   *
+   * The entry is a setting and belongs beside the others; the key is not, and
+   * `setConfigValue` refuses it outright — the config files are the shareable
+   * ones, and this one lives where the agent cannot read it (§5.14).
+   */
+  const writeProvider = async (
+    name: string,
+    fields: Record<string, unknown>,
+    key: string,
+  ): Promise<void> => {
+    const settings = deps.settings;
+    if (settings === undefined) return;
+
+    try {
+      for (const [field, value] of Object.entries(fields)) {
+        const file = await settings.save({
+          path: `providers.${name}.${field}`,
+          value,
+          layer: "user",
+        });
+        if (field === "type") say([theme.success(`provider ${name} → ${String(value)}`), theme.dim(`written to ${file}`)]);
+      }
+
+      if (key.trim() !== "") {
+        const file = await settings.saveKey(name, key.trim());
+        say([theme.success(`key for ${name} stored`), theme.dim(`written to ${file}`)]);
+      }
+
+      // The registry was composed from the config at startup, so nothing short
+      // of a restart routes through a provider that did not exist then. Saying
+      // so beats a provider that is in the file and unreachable by `/model`.
+      say([theme.dim("takes effect the next time wraith starts")]);
+    } catch (error) {
+      say([theme.danger(problem(error))]);
+    }
+  };
+
   /** What `↑` walks after a resume: this session's prompts, not the last one's. */
   const promptsFrom = (session: Session): string[] =>
     session.messages.flatMap((message) => {
@@ -1034,6 +1368,15 @@ export async function createController(
       case "doctor":
         await report(parsed.name);
         return;
+      case "config":
+        await openSettings();
+        return;
+      case "classifier":
+        await openSettings("classifier");
+        return;
+      case "provider":
+        await openProviders();
+        return;
       default:
         say([
           theme.danger(`unknown command: /${parsed.name}`),
@@ -1099,6 +1442,28 @@ export async function createController(
         return;
       }
 
+      if (overlay.kind === "settings") {
+        openSettingValues(row.value);
+        return;
+      }
+
+      if (overlay.kind === "providers") {
+        // The empty value is the "add one" row; a provider never has that name.
+        if (row.value === "") openProviderTypes();
+        else askProviderKey(row.value);
+        return;
+      }
+
+      if (overlay.kind === "provider-types") {
+        askNewProvider(row.value);
+        return;
+      }
+
+      if (overlay.kind === "values") {
+        void applySetting(overlay.subject ?? "", row.value);
+        return;
+      }
+
       if (overlay.span === undefined) return;
       const applied = applyCompletion(state.draft, overlay.span, row.value);
       store.update({ overlay: undefined, ...applied, historyIndex: undefined });
@@ -1121,7 +1486,50 @@ export async function createController(
       submitLine(state.draft);
     },
 
+    typeEntry(value) {
+      const entry = store.get().entry;
+      if (entry === undefined) return;
+      store.update({ entry: { ...entry, value, cursor: value.length } });
+    },
+
+    acceptEntry() {
+      const entry = store.get().entry;
+      if (flow === undefined || entry === undefined) return;
+
+      const step = flow.steps[flow.at];
+      if (step === undefined) return;
+      if (entry.value.trim() === "" && step.optional !== true) return;
+
+      flow.answers[step.field] = entry.value;
+      flow.at += 1;
+
+      if (flow.at < flow.steps.length) {
+        showStep();
+        return;
+      }
+
+      // Taken before the flow is cleared, and cleared before `done` runs: the
+      // field holding a key must not still be in the state while a promise is
+      // in flight, because that is when the frame can be torn down and drawn
+      // again (§8.3).
+      const { answers, done } = flow;
+      endFlow();
+      void done(answers);
+    },
+
+    cancelEntry() {
+      endFlow();
+      say([theme.dim("cancelled — nothing was written")]);
+    },
+
     closeOverlay() {
+      // One step back rather than all the way out: a value list was opened from
+      // the settings list, and leaving it should land where it came from —
+      // otherwise changing two settings means typing the command twice.
+      if (store.get().overlay?.kind === "values") {
+        void openSettings(settingsSection);
+        return;
+      }
       store.update({ overlay: undefined });
     },
 
@@ -1177,6 +1585,41 @@ export async function createController(
         decision: "approved",
         reason: "approved for the rest of this turn",
       });
+    },
+
+    approveAlways() {
+      const open = store.get().approval;
+      if (open === undefined) return;
+
+      const grant = standingGrant(open.request);
+      if (grant === undefined) return;
+
+      /*
+       * The session first, the answer second, the file last.
+       *
+       * The order is the feature. Answering releases the loop, so the next call
+       * can be judged before the line after it would have run — which is why
+       * the override goes in first, and why the file, which is a disk write and
+       * therefore slow, goes in after the model is already moving again. A grant
+       * that only reached the file would not hold until the next build, and the
+       * very next call of the command just permitted would ask again (§8.2.3).
+       */
+      store.update({
+        permissions: {
+          ...store.get().permissions,
+          ...(grant.setting === undefined
+            ? {}
+            : { workspaceWrites: grant.setting.value as "allow" }),
+          ...(grant.rule === undefined
+            ? {}
+            : { rules: [...(store.get().permissions.rules ?? []), grant.rule] }),
+        },
+      });
+
+      open.resolve({ decision: "approved", reason: grant.description });
+      say([theme.success(grant.description)]);
+
+      void persistGrant(grant);
     },
 
     approveAndAuto() {

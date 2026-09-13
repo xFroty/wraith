@@ -65,7 +65,15 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
   }
 }
 
-async function readLayer(path: string): Promise<Record<string, unknown>> {
+/**
+ * One layer's file, as it was written — never the merge.
+ *
+ * Exported because settings that hold a list cannot be set without it. "Add
+ * this rule" means reading what this file already says and writing it back
+ * longer, and a caller reading the merged config instead would copy the team's
+ * rules into the personal layer on its way past (§5.10.2, rule 1).
+ */
+export async function readConfigLayer(path: string): Promise<Record<string, unknown>> {
   let contents: string;
   try {
     contents = await readFile(path, "utf8");
@@ -174,7 +182,7 @@ export async function setConfigValue(
   assertNotASecret(change.path);
 
   const target = targetFor(paths, change.layer);
-  const layer = await readLayer(target);
+  const layer = await readConfigLayer(target);
   const next = withValueAt(layer, change.path, change.value);
 
   const parsed = configSchema.safeParse(next);

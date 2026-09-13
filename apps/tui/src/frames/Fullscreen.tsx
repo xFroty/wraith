@@ -3,6 +3,7 @@ import { Box, Text, useBoxMetrics, useWindowSize } from "ink";
 import type { DOMElement } from "ink";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
+import { EntryField } from "../components/EntryField";
 import { MessageList } from "../components/MessageList";
 import { OverlayPanel } from "../components/OverlayPanel";
 import { ReaderBar } from "../components/ReaderBar";
@@ -145,6 +146,7 @@ export function Fullscreen({ state, store }: FullscreenProps) {
       {state.viewer === undefined ? (
         <>
           <OverlayPanel state={state} />
+          <EntryField state={state} />
           <ApprovalCard state={state} />
           <Composer state={state} />
           <StatusBar state={state} />

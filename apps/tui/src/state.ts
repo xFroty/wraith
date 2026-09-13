@@ -5,6 +5,7 @@ import type {
   Session,
 } from "@wraith-ai/core";
 import type { CompletionSpan } from "./completion";
+import type { SessionPermissions } from "./deps";
 import type { SelectRow } from "./select";
 
 /**
@@ -71,7 +72,7 @@ export function nextApprovalMode(
  * recomputed from the result).
  */
 export interface Overlay {
-  kind: "sessions" | "commands" | "paths";
+  kind: "sessions" | "commands" | "paths" | "settings" | "values" | "providers" | "provider-types";
   /** A heading over the rows. Pickers have one; completions do not need it. */
   title?: string | undefined;
   rows: readonly SelectRow<string>[];
@@ -79,6 +80,33 @@ export interface Overlay {
   modal: boolean;
   /** Completions only: the span of the draft an accepted row replaces. */
   span?: CompletionSpan | undefined;
+  /**
+   * What the rows are about, when the list alone does not say — the settings
+   * path a value list belongs to, and the section a settings list was filtered
+   * by, so `Esc` from the values goes back to the list it came from.
+   */
+  subject?: string | undefined;
+}
+
+/**
+ * A single value being typed, outside the composer.
+ *
+ * Outside on purpose, and for one reason that is not tidiness: an API key typed
+ * into the composer would land in `draft`, in the prompt history `↑` walks, and
+ * in the transcript that `[` writes to the terminal's scrollback and `e` hands
+ * to `$EDITOR` (§5.14). None of those can hold a secret, and none of them would
+ * have been written with one in mind.
+ */
+export interface Entry {
+  /** What is being filled in, over the field. */
+  title: string;
+  label: string;
+  value: string;
+  cursor: number;
+  /** Drawn as dots, and never echoed anywhere else. */
+  secret: boolean;
+  /** Whether `Enter` on an empty field means "skip" rather than nothing. */
+  optional: boolean;
 }
 
 /**
@@ -146,6 +174,15 @@ export interface TuiState {
    */
   modes: readonly ApprovalMode[];
   /**
+   * Permission settings this session has changed, over what the file says
+   * (§8.2.3).
+   *
+   * Replaced wholesale rather than edited in place, and that is load-bearing:
+   * the builder memoises the composed policy on this object's identity, so a
+   * mutated one would keep handing out yesterday's verdicts.
+   */
+  permissions: SessionPermissions;
+  /**
    * Why this session has no classifier, when it could have had one. Kept so the
    * card row that would hand the decision over can say why it cannot, the way
    * `frameFallback` keeps the reason a frame is not the one that was asked for.
@@ -185,6 +222,8 @@ export interface TuiState {
   approvalChoice: number;
   /** The picker or completion menu on screen. Never open alongside a card. */
   overlay?: Overlay | undefined;
+  /** A value being typed outside the composer — a name, a URL, a key. Modal. */
+  entry?: Entry | undefined;
   /** The transcript reader, when it has the frame. Never open beside a card. */
   viewer?: Viewer | undefined;
   /**

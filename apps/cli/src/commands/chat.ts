@@ -6,6 +6,7 @@ import { completePath } from "../complete-path";
 import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
+import { settingsWriter } from "../settings";
 import { doctor } from "./doctor";
 import { toolsList } from "./tools";
 
@@ -125,6 +126,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         // mode back into the build (§8.3.1, rule 6).
         mode: request.mode,
         modes: request.modes,
+        permissions: request.permissions,
         ...(request.model === undefined ? {} : { model: request.model }),
         ...(request.human === undefined ? {} : { human: request.human }),
       });
@@ -171,6 +173,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     // Resolved once, here: whether `$EDITOR` wants the terminal decides whether
     // the front end stands down for it, and that is the host's question (§4).
     editor: editorHandle(workspace.config.tui.suspendOnEdit),
+    settings: settingsWriter(workspace.paths, () => workspace.reload()),
     notices: workspace.notices,
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     ...(options.stdout === undefined ? {} : { stdout: options.stdout }),

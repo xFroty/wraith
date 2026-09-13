@@ -9,6 +9,8 @@ import {
   type ApprovalHandler,
   type ApprovalRequest,
   type CompactionPolicy,
+  type PermissionRule,
+  type ResourceClaim,
   type Session,
   type SessionRecordInput,
   type SessionStore,
@@ -71,6 +73,16 @@ export interface FakeDepsOptions {
   paths?: readonly string[];
   /** Stands in for `/tools` and `/doctor` running the CLI commands. */
   report?: TuiDeps["report"];
+  /**
+   * What the call being approved claims it touches. Empty by default, which is
+   * what a tool declaring nothing looks like; a command here is what makes the
+   * card offer a standing grant (`grant.ts`).
+   */
+  claim?: ResourceClaim;
+  /** Absent means a host with nowhere to write settings, like `--no-config`. */
+  settings?: false;
+  /** What the config files say before anything is written from the screen. */
+  settingValues?: Record<string, unknown>;
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -92,6 +104,12 @@ export interface FakeWorkspace {
   executed: string[];
   /** Every settled permission question, and who settled it. */
   approvals: FakeApproval[];
+  /** Settings written to the "file", in order. */
+  saved: { path: string; value: unknown; layer: string }[];
+  /** Rules appended to the "file", in order. */
+  addedRules: PermissionRule[];
+  /** Provider keys stored, in order. Asserted on to prove where they went. */
+  keys: { provider: string; key: string }[];
 }
 
 export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorkspace> {
@@ -104,6 +122,9 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
   const closed: number[] = [];
   const executed: string[] = [];
   const approvals: FakeApproval[] = [];
+  const saved: { path: string; value: unknown; layer: string }[] = [];
+  const addedRules: PermissionRule[] = [];
+  const keys: { provider: string; key: string }[] = [];
 
   const classifier: ApprovalHandler =
     options.classifier ??
@@ -124,7 +145,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
           toolName: call.toolName,
           input: call.input,
           danger: "exec",
-          claim: {},
+          claim: options.claim ?? {},
           summary: `${call.toolName} would run`,
         };
         const where = { sessionId: context.sessionId, runId: context.runId, messages: [] };
@@ -247,9 +268,36 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
           completePath: async (prefix: string) =>
             options.paths?.filter((path) => path.startsWith(prefix)) ?? [],
         }),
+    ...(options.settings === false
+      ? {}
+      : {
+          settings: {
+            values: async (wanted) =>
+              Object.fromEntries(
+                wanted.map((path) => [
+                  path,
+                  // Last write wins, exactly as re-reading the files would.
+                  saved.findLast((entry) => entry.path === path)?.value ??
+                    options.settingValues?.[path],
+                ]),
+              ),
+            save: async (change) => {
+              saved.push({ path: change.path, value: change.value, layer: change.layer });
+              return `/fake/${change.layer}.json`;
+            },
+            addRule: async (rule, layer) => {
+              addedRules.push(rule);
+              return `/fake/${layer}.json`;
+            },
+            saveKey: async (provider, key) => {
+              keys.push({ provider, key });
+              return "/fake/credentials.json";
+            },
+          },
+        }),
   };
 
-  return { deps, store, builds, closed, executed, approvals };
+  return { deps, store, builds, closed, executed, approvals, saved, addedRules, keys };
 }
 
 /** Records a titler would return, without a model to write them. */

@@ -200,6 +200,52 @@ describe("wraith chat", () => {
   }, 30_000);
 
   /**
+   * `/config` against real files, which is the half a fake cannot check: which
+   * one it picks.
+   *
+   * Writing to the wrong layer is silent and reads exactly like "the setting did
+   * not save" — the shape of the M5 bug where `config init` wrote to the home
+   * directory. So the assertion is the *file*, and that the team's own
+   * `config.json` is still the file the team wrote (§5.10.2, rule 2).
+   */
+  test("/config writes a permission to the project's personal file, not the team's", async () => {
+    active = await harness([{ text: "unused" }]);
+    const chat = active.start();
+    const team = join(active.workspace, ".wraith", "config.json");
+    const before = readFileSync(team, "utf8");
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+
+    await active.press("/config", RETURN);
+    await until(
+      () => active?.frame().includes("writes inside the workspace") === true,
+      "the settings list",
+    );
+
+    // The first row, then the value: both lists answer to Enter.
+    await active.press(RETURN);
+    await until(() => active?.frame().includes("allow") === true, "the value list");
+    await active.press("2");
+
+    await until(
+      () => active?.screen().includes("written to") === true,
+      "the screen to name the file it wrote",
+    );
+
+    const personal = join(active.workspace, ".wraith", "config.local.json");
+    expect(existsSync(personal)).toBe(true);
+    expect(JSON.parse(readFileSync(personal, "utf8"))).toMatchObject({
+      permissions: { workspaceWrites: "allow" },
+    });
+    // Untouched, byte for byte: a screen that edits the shared file would send
+    // one person's preference to everybody's checkout.
+    expect(readFileSync(team, "utf8")).toBe(before);
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+  }, 30_000);
+
+  /**
    * The regression the whole of §M7 step 1 exists for. Switching the model has
    * to keep the conversation *and* go through a real second assembly, because
    * the model, the classifier and the compactor are bound to the session

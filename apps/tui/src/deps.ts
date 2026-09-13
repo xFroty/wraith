@@ -3,10 +3,12 @@ import type {
   ApprovalHandler,
   CompactionPolicy,
   ModelMessage,
+  PermissionRule,
   Session,
   SessionRecordInput,
   SessionStore,
   ToolDescriber,
+  WorkspaceWrites,
 } from "@wraith-ai/core";
 import type { ApprovalMode, FrameMode } from "./state";
 
@@ -79,8 +81,84 @@ export interface BuildRequest {
   mode: () => ApprovalMode;
   /** Every mode this process can reach, decided at launch (§8.3.1). */
   modes: readonly ApprovalMode[];
+  /**
+   * Permission settings this session has changed, asked per call like the mode
+   * (§8.2.3).
+   *
+   * Late for the same reason, and then for a sharper one: the card's "allow
+   * this command from now on" is answered while a turn runs, and a rule that
+   * needed a rebuild to take effect would let the next identical call ask
+   * again — the one promise this row exists to keep.
+   */
+  permissions: () => SessionPermissions;
   /** The last link of the approval chain — here, the card on screen (§5.13). */
   human?: ApprovalHandler;
+}
+
+/**
+ * Permission settings a session may change without being rebuilt (§8.2.3).
+ *
+ * Declared here rather than imported, like the rest of this file: the host's
+ * builder satisfies it structurally (§4).
+ */
+export interface SessionPermissions {
+  workspaceWrites?: WorkspaceWrites;
+  /** Added to the rules in the config file, never a replacement for them. */
+  rules?: readonly PermissionRule[];
+}
+
+export interface SettingChange {
+  /** Dotted settings path, e.g. `permissions.workspaceWrites`. */
+  path: string;
+  /** `undefined` removes the key, which is not the same as setting it null. */
+  value: unknown;
+  /**
+   * Which file, as an intent rather than a path. The answer differs per
+   * setting: a permission rule is about this repository, a preference is about
+   * this person (§5.10.2, rule 2).
+   *
+   * `project` outside a project means the user's file — resolved by the host,
+   * which is the side that knows whether there is one, and reported back as the
+   * path it actually wrote.
+   */
+  layer: SettingLayer;
+}
+
+export type SettingLayer = "user" | "project";
+
+/**
+ * Writing settings, which is the disk and therefore the host's (§4).
+ *
+ * Absent means nothing here can persist anything — and the rows that would
+ * have written say so rather than silently doing half of what they offer.
+ */
+export interface SettingsHandle {
+  /**
+   * What these settings are worth right now, merged across the layers.
+   *
+   * Asked each time the screen opens rather than handed over once: a value
+   * written a moment ago — here or in an editor — has to come back changed, or
+   * the screen shows the answer to a question nobody asked any more.
+   */
+  values(paths: readonly string[]): Promise<Record<string, unknown>>;
+  /** Answers with the file it changed, which is what gets shown. */
+  save(change: SettingChange): Promise<string>;
+  /**
+   * Appends a permission rule to the file's own list.
+   *
+   * Its own call rather than `save` with an array, because building that array
+   * means reading the layer — and a caller that reached for the merged config
+   * instead would copy the team's rules into the personal file.
+   */
+  addRule(rule: PermissionRule, layer: SettingLayer): Promise<string>;
+  /**
+   * A provider's API key, which is not a setting and never goes near one.
+   *
+   * Its own call because its own file: `setConfigValue` refuses a key outright,
+   * since the config files are the shareable ones and the workspace is what the
+   * agent can read (§5.14). Answers with the file, like the others.
+   */
+  saveKey(provider: string, key: string): Promise<string>;
 }
 
 export interface EditorHandle {
@@ -173,6 +251,8 @@ export interface TuiDeps {
    * says so rather than offering a key that does nothing.
    */
   editor?: EditorHandle;
+  /** Reading and writing the config files, for `/config` and the card (§8.2.3). */
+  settings?: SettingsHandle;
   /** Anything surprising about where the API key came from (§5.14). */
   notices: readonly string[];
 

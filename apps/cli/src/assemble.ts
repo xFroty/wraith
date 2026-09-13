@@ -22,12 +22,14 @@ import {
   type ModelMessage,
   type ModelPrices,
   type PermissionPolicy,
+  type PermissionRule,
   type ProviderRegistry,
   type ResolvedModel,
   type Session,
   type SessionRecordInput,
   type SessionStore,
   type ToolRegistry,
+  type WorkspaceWrites,
 } from "@wraith-ai/core";
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
@@ -73,6 +75,16 @@ export interface Workspace {
    * puts them somewhere quite different from the CLI.
    */
   notices: string[];
+  /**
+   * Reads the config files again and answers with what they say now (§8.2.3).
+   *
+   * The workspace read them once, and `buildAgent` takes its settings from that
+   * copy — so a setting changed from a front end would still be the old one at
+   * the next build without this. Only `config` is refreshed: the registry, the
+   * catalog and the store were composed from it too, and pretending otherwise
+   * would move the same staleness one floor down where it is harder to see.
+   */
+  reload(): Config;
 }
 
 export async function openWorkspace(options: { cwd: string }): Promise<Workspace> {
@@ -80,7 +92,7 @@ export async function openWorkspace(options: { cwd: string }): Promise<Workspace
   const { config, paths } = loaded;
   const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
 
-  return {
+  const workspace: Workspace = {
     cwd: options.cwd,
     config,
     paths,
@@ -89,7 +101,30 @@ export async function openWorkspace(options: { cwd: string }): Promise<Workspace
     registry: createProviderRegistry(config, (variable) => process.env[variable], { capabilities }),
     store: openSessionStore(config, paths),
     notices: surprisingKeySources(loaded),
+    reload: () => {
+      workspace.config = loadConfig({ cwd: options.cwd }).config;
+      return workspace.config;
+    },
   };
+
+  return workspace;
+}
+
+/**
+ * Permission settings a front end may change without restarting (§8.2.3).
+ *
+ * Only the two the file cannot answer for a live session. `mode` is not here
+ * because it has its own late-read question already, and the classifier is not
+ * here because composing it needs the network.
+ */
+export interface SessionPermissions {
+  workspaceWrites?: WorkspaceWrites;
+  /**
+   * Added to the rules in the config file, never a replacement for them: a
+   * `deny` written down means never, and the policy's strictest-wins merge is
+   * what keeps that true (§5.6).
+   */
+  rules?: readonly PermissionRule[];
 }
 
 export interface BuildOptions {
@@ -119,6 +154,18 @@ export interface BuildOptions {
    * thing only: whether a classifier is worth composing at all.
    */
   modes: readonly ApprovalMode[];
+  /**
+   * Permission settings this session has changed, asked per call like the mode
+   * (§8.2.3).
+   *
+   * A thunk for the reason the mode is one, and then for a second one that
+   * decided it: "allow this command from now on" is answered *on the card, in
+   * the middle of a turn*, and a rule that arrived by rebuilding could not take
+   * effect until the turn ended — so the next call of the very command just
+   * permitted would ask again. A promise a front end cannot keep is worse than
+   * one it never made.
+   */
+  permissions?: () => SessionPermissions;
   /**
    * The last link of the approval chain. The CLI passes a terminal prompt, the
    * TUI a card, a server an unresolved promise — the chain is composed here so
@@ -167,18 +214,56 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
    * of narrowing the space of questions and can never widen the space of
    * actions, whatever the mode says.
    */
-  const configured = createPermissionPolicy(config.permissions, { cwd });
+  const fromFile = createPermissionPolicy(config.permissions, { cwd });
+
+  /**
+   * The configured policy, remade when this session has changed one of its
+   * settings — never mutated.
+   *
+   * What is late here is the *choice between* immutable policies, exactly as it
+   * already is for the mode. That distinction is the whole answer to §8.2.3's
+   * objection: a verdict stays reproducible because the instance that gave it
+   * still describes itself the same way, and the journal records which rule
+   * spoke. Memoised on the overrides object, because `decide` runs on every
+   * call and composing a policy per call is work done to reach the same answer.
+   */
+  let lastOverrides: SessionPermissions | undefined;
+  let lastPolicy = fromFile;
+
+  const configured = (): PermissionPolicy => {
+    const overrides = options.permissions?.();
+    if (overrides === undefined) return fromFile;
+
+    if (overrides !== lastOverrides) {
+      lastOverrides = overrides;
+      lastPolicy = createPermissionPolicy(
+        {
+          ...config.permissions,
+          ...(overrides.workspaceWrites === undefined
+            ? {}
+            : { workspaceWrites: overrides.workspaceWrites }),
+          // Appended, not substituted. A session may widen what it is asked
+          // about; it may not quietly drop a `deny` somebody wrote down, and
+          // the policy's strictest-wins merge is what enforces that (§5.6).
+          rules: [...config.permissions.rules, ...(overrides.rules ?? [])],
+        },
+        { cwd },
+      );
+    }
+
+    return lastPolicy;
+  };
+
   // `--yolo` drops the rules along with the mode, as it always has: it means
   // "skip the check", not "check against a friendlier table". A config file
   // saying the same thing is not a flag — its rules are written down, and a
   // `deny` written down means never — so that spelling keeps them.
-  const unchecked =
-    config.permissions.mode === "yolo"
-      ? configured
-      : createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
+  const bare = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
+  const unchecked = (): PermissionPolicy =>
+    config.permissions.mode === "yolo" ? configured() : bare;
 
   const policy: PermissionPolicy = {
-    decide: (query) => (options.mode() === "yolo" ? unchecked : configured).decide(query),
+    decide: (query) => (options.mode() === "yolo" ? unchecked() : configured()).decide(query),
   };
 
   const resolved = await workspace.registry.resolve(options.model, {

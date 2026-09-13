@@ -1,13 +1,10 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import {
   APP_NAME,
   createProviderRegistry,
-  credentialsSchema,
   loadConfig,
-  type Credentials,
   type ProviderKeyOrigin,
 } from "@wraith-ai/core";
+import { readCredentials, storeKey, writeCredentials } from "../credentials";
 import type { CliIO } from "../io";
 
 /**
@@ -21,33 +18,6 @@ import type { CliIO } from "../io";
  * The key is asked for rather than taken as an argument, so it stays out of the
  * shell history and out of the process list.
  */
-
-const FILE_MODE = 0o600;
-
-async function readCredentials(path: string): Promise<Credentials> {
-  let contents: string;
-  try {
-    contents = await readFile(path, "utf8");
-  } catch {
-    return {};
-  }
-  // A damaged file is not a reason to refuse to fix it, but it is a reason not
-  // to overwrite silently — loadConfig has already reported it by this point.
-  const parsed = credentialsSchema.safeParse(JSON.parse(contents.replace(/^﻿/, "")));
-  return parsed.success ? parsed.data : {};
-}
-
-async function writeCredentials(path: string, credentials: Credentials): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(credentials, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: FILE_MODE,
-  });
-  // `mode` on writeFile applies to a file being created; an existing one keeps
-  // whatever it had. On Windows this is close to a no-op, and the defence there
-  // is the profile directory's own access control.
-  await chmod(path, FILE_MODE).catch(() => undefined);
-}
 
 function describeOrigin(origin: ProviderKeyOrigin, fromCredentials: boolean): string {
   switch (origin.source) {
@@ -80,9 +50,7 @@ export async function keySet(provider: string | undefined, io: CliIO): Promise<s
   const trimmed = key.trim();
   if (trimmed === "") return "No key entered. Nothing was written.";
 
-  const credentials = await readCredentials(paths.userCredentials);
-  credentials[provider] = { apiKey: trimmed };
-  await writeCredentials(paths.userCredentials, credentials);
+  await storeKey(paths.userCredentials, provider, trimmed);
 
   const lines = [`Stored the key for ${provider} in ${paths.userCredentials}.`];
 

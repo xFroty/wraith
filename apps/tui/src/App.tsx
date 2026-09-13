@@ -116,6 +116,9 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       case "turn":
         controller.approveRest();
         return;
+      case "always":
+        controller.approveAlways();
+        return;
       case "auto":
         controller.approveAndAuto();
         return;
@@ -269,6 +272,22 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
         });
       }
       return;
+    }
+
+    /**
+     * A value being typed outside the composer. Modal for the same reason the
+     * card is: the answer is one field, and a keystroke that also reached the
+     * composer would be typing a provider's API key into the prompt history.
+     */
+    const entry = current.entry;
+    if (entry !== undefined) {
+      if (key.return) return void controller.acceptEntry();
+      if (key.escape) return void controller.cancelEntry();
+      if (key.backspace || key.delete) return void controller.typeEntry(entry.value.slice(0, -1));
+      if (input === "" || key.ctrl || key.meta || key.tab) return;
+      // Pastes arrive as one chunk, which is how a key usually gets here.
+      if (input.charCodeAt(0) < 0x20) return;
+      return void controller.typeEntry(entry.value + input);
     }
 
     /**
