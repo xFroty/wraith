@@ -45,6 +45,27 @@ describe("list_dir", () => {
     expect(paths.some((path) => path.startsWith("node_modules/"))).toBe(false);
   });
 
+  /**
+   * Models send `""` as often as they omit the field, and `??` lets it through.
+   * Both halves of the damage are asserted, because the visible one — a call
+   * that reads as raw JSON — is the lesser: an empty claim is what the
+   * permission policy would have matched its rules against.
+   */
+  describe("an empty path means the workspace root", () => {
+    test("it lists the root rather than failing", async () => {
+      const paths = (await list({ path: "", depth: 1 })).entries.map((entry) => entry.path);
+      expect(paths).toContain("README.md");
+    });
+
+    test("it claims the root, not an empty path", () => {
+      expect(listDirTool.resources({ path: "" })).toEqual({ paths: ["."] });
+    });
+
+    test("it still has something to say, so the line is not raw arguments", () => {
+      expect(listDirTool.describe({ path: "", depth: 2 })).toBe(".");
+    });
+  });
+
   test("a file is not a directory", async () => {
     try {
       await list({ path: "README.md" });

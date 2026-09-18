@@ -1,33 +1,84 @@
 import { memo } from "react";
 import { Box, Text } from "ink";
+import stringWidth from "string-width";
+import { withBackground } from "@wraith-ai/ui-kit";
+import type { Glyphs } from "../glyphs";
+import type { TranscriptLine } from "../state";
+import { tuiTheme } from "../theme";
+import { BLOCK_PAD, fitWidth, padTo } from "../viewport";
 
 /**
- * Ready-made lines, drawn.
+ * Ready-made lines, drawn. Every line arrived coloured and wrapped, so this
+ * component formats nothing (§8.1).
  *
- * Every line here came out of `ui-kit` already coloured and already wrapped, so
- * this component formats nothing. That is the whole arrangement (§8.1): the CLI
- * writes those lines to stdout, the TUI puts each in a `<Text>`, and neither
- * can drift from the other because neither decides what a line looks like.
- *
- * Memoised because this is the widest part of the tree — a screenful of rows —
- * and the two things that redraw most often, a keystroke and a wheel notch,
- * leave it alone. It only pays off if the caller hands over the same array
- * twice, which is why the fullscreen viewport computes its slice under
- * `useMemo`; a fresh array of identical strings defeats this entirely.
+ * Memoised because it is the widest part of the tree and a keystroke leaves it
+ * alone — which only pays off if the caller hands over the same array twice.
  */
 
 export interface MessageListProps {
-  readonly lines: readonly string[];
+  readonly rows: readonly TranscriptLine[];
+  /**
+   * Columns the block may use, accent column included. Absent means no chrome:
+   * the classic frame draws on the terminal's own ground.
+   */
+  readonly width?: number | undefined;
+  readonly glyphs?: Glyphs | undefined;
 }
 
-export const MessageList = memo(function MessageList({ lines }: MessageListProps) {
+const PAD = " ".repeat(BLOCK_PAD);
+
+/**
+ * The row as it is drawn: padded only where something is painted behind it,
+ * and with anything pinned right sitting at the far end.
+ */
+function rowText(
+  text: string,
+  right: string | undefined,
+  width: number,
+  fill: boolean,
+): string {
+  // Measured, not counted: the pinned text is painted, and its escapes would
+  // otherwise book columns they never occupy — a hole in the band's right end.
+  const room = right === undefined ? 0 : width - stringWidth(right) - BLOCK_PAD;
+  if (right === undefined || room <= 0) return fill ? padTo(text, width) : text;
+  return `${padTo(fitWidth(text, room), room)}${right}${PAD}`;
+}
+
+export const MessageList = memo(function MessageList({
+  rows,
+  width,
+  glyphs,
+}: MessageListProps) {
   return (
     <Box flexDirection="column">
-      {lines.map((line, index) => (
+      {rows.map((row, index) => {
         // A blank line has to carry a space: an empty `<Text>` collapses, and
-        // the paragraph breaks the markdown renderer puts in would vanish.
-        <Text key={index}>{line === "" ? " " : line}</Text>
-      ))}
+        // the paragraph breaks the markdown renderer put there would vanish.
+        if (width === undefined || glyphs === undefined) {
+          return <Text key={index}>{row.text === "" ? " " : row.text}</Text>;
+        }
+
+        // The band covers the accent column too, so a prompt reads as one
+        // block rather than as text with a stripe of ground beside it.
+        if (row.role === "user") {
+          return (
+            <Text key={index}>
+              {withBackground(rowText(` ${PAD}${row.text}`, row.right, width, true), tuiTheme.bandOpen)}
+            </Text>
+          );
+        }
+
+        const accent = row.text === "" ? undefined : tuiTheme.accent[row.role];
+
+        return (
+          <Box key={index}>
+            <Text {...(accent ?? {})}>{accent === undefined ? " " : glyphs.accent}</Text>
+            <Text>
+              {rowText(`${PAD}${row.text === "" ? " " : row.text}`, row.right, width - 1, false)}
+            </Text>
+          </Box>
+        );
+      })}
     </Box>
   );
 });

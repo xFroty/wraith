@@ -8,7 +8,7 @@ import type { TuiState } from "./state";
  * second road to the same words is a second thing to keep in step (§8.1).
  */
 export function transcriptLines(state: TuiState): string[] {
-  return [...state.transcript, ...state.pending];
+  return [...state.transcript.map((line) => line.text), ...state.pending];
 }
 
 /** The same without colour — escapes are legibility on a screen, noise in a file. */

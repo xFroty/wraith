@@ -7,6 +7,7 @@ import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
 import { settingsWriter } from "../settings";
+import { displayPath, legacyConsole } from "../terminal";
 import { doctor } from "./doctor";
 import { toolsList } from "./tools";
 
@@ -99,6 +100,10 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
 
   const code = await startTui({
     cwd: options.cwd,
+    location: displayPath(options.cwd),
+    // Legacy conhost substitutes no glyphs, and `TERM_PROGRAM`/`WT_SESSION`
+    // are the only hint we get that something better is drawing.
+    glyphs: legacyConsole() ? "ascii" : "unicode",
     version: CORE_VERSION,
     mode: frame.mode,
     ...(frame.fallback === undefined ? {} : { frameFallback: frame.fallback }),

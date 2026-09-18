@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
-import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { pathOrRoot, resolveInWorkspace, workspaceRelative } from "../../paths";
 
 const MAX_ENTRIES = 500;
 
@@ -21,20 +21,21 @@ export const listDirTool = defineTool({
     path: z.string().optional().describe("Directory to list. Defaults to the workspace root."),
     depth: z.number().int().min(1).max(5).optional().describe("How many levels to descend."),
   }),
-  resources: (input) => ({ paths: [input.path ?? "."] }),
+  resources: (input) => ({ paths: [pathOrRoot(input.path)] }),
   execute: async (input, context) => {
-    const base = resolveInWorkspace(context.cwd, input.path ?? ".");
+    const path = pathOrRoot(input.path);
+    const base = resolveInWorkspace(context.cwd, path);
     const depth = input.depth ?? 1;
 
     const info = await stat(base).catch((cause: unknown) => {
-      throw new AgentError("tool/failed", `Cannot list "${input.path ?? "."}": ${reason(cause)}`, {
+      throw new AgentError("tool/failed", `Cannot list "${path}": ${reason(cause)}`, {
         cause,
-        details: { path: input.path ?? "." },
+        details: { path },
       });
     });
     if (!info.isDirectory()) {
-      throw new AgentError("tool/failed", `"${input.path ?? "."}" is not a directory.`, {
-        details: { path: input.path ?? "." },
+      throw new AgentError("tool/failed", `"${path}" is not a directory.`, {
+        details: { path },
       });
     }
 

@@ -84,6 +84,15 @@ describe("parseRipgrepJson", () => {
   });
 });
 
+describe("what the call says it touches", () => {
+  /** `?? "."` lets an empty string through; the policy would match on it. */
+  test("an empty path is the root, in the claim and on the line", () => {
+    expect(grepTool.resources({ pattern: "TODO", path: "" })).toEqual({ paths: ["."] });
+    expect(grepTool.describe({ pattern: "TODO", path: "" })).toBe("TODO");
+    expect(grepTool.describe({ pattern: "TODO", path: "src" })).toBe("TODO in src");
+  });
+});
+
 describe("which ripgrep the tool actually runs", () => {
   /**
    * Point 1 of §7.1.1, from the tool's side: a bundled copy that cannot be

@@ -2,7 +2,6 @@ import {
   applyCompaction,
   isAgentError,
   run,
-  userMessage,
   type ApprovalHandler,
   type ApprovalResolution,
   type ModelMessage,
@@ -13,12 +12,14 @@ import {
   formatCost,
   formatEvent,
   formatMessage,
+  messageBody,
   timestamp,
   type Theme,
 } from "@wraith-ai/ui-kit";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
 import type { SettingChange, TuiBuild, TuiDeps } from "./deps";
+import { glyphsFor } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
 import { findMatches, stepMatch } from "./search";
@@ -34,8 +35,11 @@ import {
   createTuiStore,
   FRAME_MODES,
   nextApprovalMode,
+  tag,
   type ApprovalMode,
   type FrameMode,
+  type TranscriptLine,
+  type TranscriptRole,
   type TuiState,
   type TuiStore,
   type Viewer,
@@ -65,6 +69,12 @@ export interface ControllerOptions {
  * produced it, which is the whole thing `formatMessage` is here to prevent.
  */
 const REPLAY = { labels: "user", reasoning: false } as const;
+
+/** Wall-clock, as a prompt wears it: short enough to sit in a margin. */
+function clock(at: number): string {
+  const time = new Date(at);
+  return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+}
 
 export interface Controller {
   store: TuiStore;
@@ -123,6 +133,8 @@ export async function createController(
     session: deps.session,
     transcript: [],
     pending: [],
+    glyphs: deps.glyphs,
+    cwd: deps.location,
     queue: [],
     status: "idle",
     permission: deps.permission,
@@ -224,7 +236,52 @@ export async function createController(
     });
   };
 
-  const say = (lines: readonly string[]): void => store.append(lines);
+  // Most of what the front end says is its own: a notice, a command's answer,
+  // a refusal. A turn's own lines pass their role instead.
+  const say = (lines: readonly string[], role: TranscriptRole = "system"): void =>
+    store.append(lines, role);
+
+  const fail = (text: string): void => say([theme.danger(text)], "error");
+
+  /**
+   * A prompt as the frame shows it: a marker, the words in bold, and a blank
+   * row either side that the band paints with them.
+   */
+  const promptBlock = (text: string, at?: number | undefined): TranscriptLine[] => {
+    const marker = glyphsFor(deps.glyphs).prompt;
+    const rows = text
+      .split("\n")
+      .map((row, index) => theme.bold(`${index === 0 ? `${marker} ` : "  "}${row}`));
+
+    return ["", ...rows, ""].map((line, index) => ({
+      text: line,
+      role: "user" as const,
+      ...(index === 1 && at !== undefined ? { right: theme.dim(clock(at)) } : {}),
+    }));
+  };
+
+  /** A stored conversation as transcript lines, each block keeping its role. */
+  const replay = (
+    messages: readonly ModelMessage[],
+    tools?: TuiBuild["tools"] | undefined,
+  ): TranscriptLine[] =>
+    messages.flatMap((message) =>
+      // A resumed prompt gets the same band as a fresh one; anything else is
+      // shown by the formatter `sessions show` uses (§8.1).
+      message.role === "user"
+        ? [...promptBlock(messageBody(message.content, tools)), ...tag([""], "system")]
+        : [
+            ...tag(
+              formatMessage(message, {
+                theme,
+                ...REPLAY,
+                ...(tools === undefined ? {} : { tools }),
+              }),
+              message.role === "assistant" ? "assistant" : "tool",
+            ),
+            ...tag([""], "system"),
+          ],
+    );
 
   const problem = (error: unknown): string =>
     isAgentError(error)
@@ -319,7 +376,11 @@ export async function createController(
     store.update((state) => ({
       status: "running",
       hint: undefined,
-      transcript: [...state.transcript, ...formatMessage(userMessage(prompt), { theme }), ""],
+      transcript: [
+        ...state.transcript,
+        ...promptBlock(prompt, Date.now()),
+        ...tag([""], "system"),
+      ],
     }));
 
     const controller = new AbortController();
@@ -342,7 +403,7 @@ export async function createController(
 
     const flushInline = (): void => {
       if (inline === "") return;
-      say(inline.split("\n"));
+      say(inline.split("\n"), "tool");
       inline = "";
     };
 
@@ -351,7 +412,7 @@ export async function createController(
       const rest = prose.flush();
       proseOpen = false;
       store.update((state) => ({
-        transcript: [...state.transcript, ...rest],
+        transcript: [...state.transcript, ...tag(rest, "assistant")],
         pending: [],
       }));
     };
@@ -368,7 +429,10 @@ export async function createController(
           const settled = prose.push(event.text);
           const tail = prose.pending();
           store.update((state) => ({
-            transcript: settled.length === 0 ? state.transcript : [...state.transcript, ...settled],
+            transcript:
+              settled.length === 0
+                ? state.transcript
+                : [...state.transcript, ...tag(settled, "assistant")],
             pending: tail,
           }));
           step = await stream.next();
@@ -394,7 +458,7 @@ export async function createController(
         if (rendered.inline !== undefined) inline += rendered.inline;
         if (rendered.lines !== undefined && rendered.lines.length > 0) {
           flushInline();
-          say(rendered.lines);
+          say(rendered.lines, "tool");
         }
 
         step = await stream.next();
@@ -429,7 +493,7 @@ export async function createController(
     } catch (error) {
       flushInline();
       flushProse();
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     } finally {
       abort = undefined;
       // A card left open would hold a promise nobody is going to answer, and
@@ -487,7 +551,7 @@ export async function createController(
       say([theme.dim("this session only — wraith config set models.default to keep it")]);
     } catch (error) {
       modelOverride = previous;
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -509,7 +573,7 @@ export async function createController(
       // back. A rule, not an omission (§8.3.2).
       say(["", theme.label(`— new session ${session.id} —`), ""]);
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -597,7 +661,7 @@ export async function createController(
       ]);
       await refreshTotals(session.id);
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -735,7 +799,7 @@ export async function createController(
     // the reader stays exactly where it was.
     void editor.open(transcriptText(store.get())).then(
       () => say([theme.dim("opened in your editor")]),
-      (error: unknown) => say([theme.danger(`could not open an editor: ${problem(error)}`)]),
+      (error: unknown) => fail(`could not open an editor: ${problem(error)}`),
     );
   };
 
@@ -774,7 +838,7 @@ export async function createController(
         },
       });
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -811,7 +875,7 @@ export async function createController(
         },
       });
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -881,7 +945,7 @@ export async function createController(
         say([theme.dim("takes effect the next time wraith starts")]);
       }
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -961,7 +1025,7 @@ export async function createController(
         },
       });
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -1058,7 +1122,7 @@ export async function createController(
       // so beats a provider that is in the file and unreachable by `/model`.
       say([theme.dim("takes effect the next time wraith starts")]);
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -1078,7 +1142,7 @@ export async function createController(
     try {
       const session = await deps.store.get(id);
       if (session === null) {
-        say([theme.danger(`no session "${id}" in this project`)]);
+        fail(`no session "${id}" in this project`);
         return;
       }
 
@@ -1094,23 +1158,16 @@ export async function createController(
         historyIndex: undefined,
       });
 
-      const tools = build?.tools;
-      say([
-        "",
-        theme.label(`— resumed ${session.id} —`),
-        "",
-        ...session.messages.flatMap((message) => [
-          ...formatMessage(message, {
-            theme,
-            ...REPLAY,
-            ...(tools === undefined ? {} : { tools }),
-          }),
-          "",
-        ]),
-      ]);
+      store.update((state) => ({
+        transcript: [
+          ...state.transcript,
+          ...tag(["", theme.label(`— resumed ${session.id} —`), ""], "system"),
+          ...replay(session.messages, build?.tools),
+        ],
+      }));
       await refreshTotals(session.id);
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -1136,7 +1193,7 @@ export async function createController(
       }
       await resumeSession(only.id);
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -1157,7 +1214,7 @@ export async function createController(
       store.update({ title });
       say([theme.success(`renamed to ${title}`)]);
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -1230,7 +1287,7 @@ export async function createController(
       // people go to check exactly that.
       say(await deps.report(name, { yolo: store.get().permission === "yolo" }));
     } catch (error) {
-      say([theme.danger(problem(error))]);
+      fail(problem(error));
     }
   };
 
@@ -1387,27 +1444,19 @@ export async function createController(
 
   await rebuild();
 
-  const opening = [
+  say([
     theme.dim(`${deps.version}  ${deps.cwd}`),
     theme.dim(`session ${deps.session.id}  ·  ${store.get().model.ref}  ·  /help for commands`),
     ...deps.notices.map((notice) => theme.warning(notice)),
     "",
-  ];
+  ]);
+  // A resumed conversation is shown with the same formatter `sessions show`
+  // uses, so the history reads the same wherever it is printed (§8.1).
   if (deps.session.messages.length > 0) {
-    // A resumed conversation is shown with the same formatter `sessions show`
-    // uses, so the history reads the same wherever it is printed (§8.1).
-    for (const message of deps.session.messages) {
-      opening.push(
-        ...formatMessage(message, {
-          theme,
-          ...REPLAY,
-          ...(build === undefined ? {} : { tools: build.tools }),
-        }),
-        "",
-      );
-    }
+    store.update((state) => ({
+      transcript: [...state.transcript, ...replay(deps.session.messages, build?.tools)],
+    }));
   }
-  say(opening);
   if (store.get().costMicros === undefined) void refreshTotals(deps.session.id);
 
   return {
@@ -1647,9 +1696,10 @@ export async function createController(
 
       // No rebuild, and that is the point: `buildAgent` was handed a question
       // rather than an answer, so this is the whole of the change and it lands
-      // mid-turn (§8.3.1, rule 6).
+      // mid-turn (§8.3.1, rule 6). Nothing is written to the transcript: the
+      // mode is in the composer's edge, and a key people tap repeatedly would
+      // otherwise fill the conversation with its own echo.
       store.update({ permission: mode });
-      say([theme.success(`permissions → ${mode}`)]);
     },
 
     requestExit(code) {

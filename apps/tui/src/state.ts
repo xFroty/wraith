@@ -26,6 +26,28 @@ import type { SelectRow } from "./select";
 
 export type TurnStatus = "idle" | "running";
 
+// Lines arrive painted and anonymous, so the writer tags them on the way in —
+// nothing downstream could recover this (§M7, step 9).
+export type TranscriptRole = "user" | "assistant" | "tool" | "system" | "error";
+
+export const TRANSCRIPT_ROLES: readonly TranscriptRole[] = [
+  "user",
+  "assistant",
+  "tool",
+  "system",
+  "error",
+];
+
+export interface TranscriptLine {
+  readonly text: string;
+  readonly role: TranscriptRole;
+  /** Pinned to the right edge of the row it opens: a time, a count. */
+  readonly right?: string | undefined;
+}
+
+/** Which glyphs the terminal can be trusted with — settled by the host (§4). */
+export type GlyphSet = "unicode" | "ascii";
+
 /**
  * Who answers a permission question: a person, the classifier first, or nobody
  * because everything is approved (§8.3.1). Its own type rather than the core's
@@ -161,9 +183,13 @@ export interface TuiState {
    * settled markdown block that re-renders is the flicker the block split in
    * `ui-kit` exists to remove (§8.1).
    */
-  transcript: string[];
+  transcript: TranscriptLine[];
   /** The live tail — the block still being written, from `ProseStream.pending()`. */
   pending: string[];
+  /** What the host says this terminal can draw. Fixed for the process. */
+  glyphs: GlyphSet;
+  /** The directory the agent works in, for the top bar. */
+  cwd: string;
   /** Prompts typed during a turn. They start the next one (§8.3.1, rule 2). */
   queue: string[];
   status: TurnStatus;
@@ -303,7 +329,7 @@ export interface TuiStore {
   /** Writes and notifies — unless the patch changes nothing, which is silent. */
   update(patch: Partial<TuiState> | ((state: TuiState) => Partial<TuiState>)): void;
   /** Adds finished lines to the transcript, which only ever grows. */
-  append(lines: readonly string[]): void;
+  append(lines: readonly string[], role: TranscriptRole): void;
 }
 
 /**
@@ -330,6 +356,15 @@ function unchanged(state: TuiState, patch: Partial<TuiState>): boolean {
   return true;
 }
 
+// Exported for the writers that add lines and set something else in one patch;
+// two calls there would be two React passes per block.
+export function tag(
+  lines: readonly string[],
+  role: TranscriptRole,
+): TranscriptLine[] {
+  return lines.map((text) => ({ text, role }));
+}
+
 export function createTuiStore(initial: TuiState): TuiStore {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -350,9 +385,9 @@ export function createTuiStore(initial: TuiState): TuiStore {
       state = { ...state, ...next };
       notify();
     },
-    append: (lines) => {
+    append: (lines, role) => {
       if (lines.length === 0) return;
-      state = { ...state, transcript: [...state.transcript, ...lines] };
+      state = { ...state, transcript: [...state.transcript, ...tag(lines, role)] };
       notify();
     },
   };

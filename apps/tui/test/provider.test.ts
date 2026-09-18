@@ -28,7 +28,10 @@ function overlay(controller: Controller) {
 }
 
 function transcript(controller: Controller): string {
-  return controller.store.get().transcript.join("\n");
+  return controller.store
+    .get()
+    .transcript.map((line) => line.text)
+    .join("\n");
 }
 
 function take(controller: Controller, label: string): void {

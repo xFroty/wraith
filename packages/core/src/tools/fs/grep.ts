@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AgentError, isAgentError } from "../../errors";
 import { runProcess, type ProcessResult } from "../bin";
 import { defineTool } from "../define";
-import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { pathOrRoot, resolveInWorkspace, workspaceRelative } from "../../paths";
 import {
   RIPGREP_COMMAND,
   resolveRipgrep,
@@ -85,10 +85,14 @@ export function createGrepTool(options: GrepToolOptions = {}) {
       no_ignore: z.boolean().optional().describe("Ignore .gitignore rules."),
       limit: z.number().int().min(1).max(MAX_LIMIT).optional().describe("Maximum number of matches."),
     }),
-    resources: (input) => ({ paths: [input.path ?? "."] }),
-    describe: (input) => `${input.pattern}${input.path === undefined ? "" : ` in ${input.path}`}`,
+    resources: (input) => ({ paths: [pathOrRoot(input.path)] }),
+    // An empty path is the root, so it says as little as no path at all.
+    describe: (input) => {
+      const where = pathOrRoot(input.path);
+      return `${input.pattern}${where === "." ? "" : ` in ${where}`}`;
+    },
     execute: async (input, context) => {
-      const searchPath = input.path ?? ".";
+      const searchPath = pathOrRoot(input.path);
       resolveInWorkspace(context.cwd, searchPath);
       const limit = input.limit ?? DEFAULT_LIMIT;
 

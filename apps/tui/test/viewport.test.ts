@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { createWrapCache, slice, textWidth, wrapLine } from "../src/viewport";
+import type { TranscriptLine, TranscriptRole } from "../src/state";
+import {
+  CHROME_COLUMNS,
+  createWrapCache,
+  fitWidth,
+  padTo,
+  proseWidth,
+  slice,
+  thumb,
+  wrapLine,
+  wrapRows,
+} from "../src/viewport";
 
 /**
  * The arithmetic behind the fullscreen frame.
@@ -12,6 +23,14 @@ import { createWrapCache, slice, textWidth, wrapLine } from "../src/viewport";
 const ESC = String.fromCharCode(27);
 const RED = `${ESC}[31m`;
 const CLOSE = `${ESC}[39m`;
+
+function line(text: string, role: TranscriptRole = "assistant"): TranscriptLine {
+  return { text, role };
+}
+
+function lines(texts: readonly string[], role: TranscriptRole = "assistant"): TranscriptLine[] {
+  return texts.map((text) => line(text, role));
+}
 
 describe("wrapping one logical line", () => {
   test("an empty line still takes a row", () => {
@@ -43,29 +62,83 @@ describe("wrapping one logical line", () => {
   test("no width means no wrapping, which is how the transcript is stored", () => {
     expect(wrapLine("one two three", 0)).toEqual(["one two three"]);
   });
+
+  test("the role rides along on every row a line takes", () => {
+    expect(wrapRows("one two three", "tool", 7)).toEqual([
+      { text: "one two", role: "tool" },
+      // `trim: false`, so the space the break fell on stays where it was.
+      { text: " three", role: "tool" },
+    ]);
+  });
 });
 
 describe("the reading width", () => {
-  test("a wide terminal is capped, a narrow one has a floor", () => {
-    expect(textWidth(200)).toBe(100);
-    expect(textWidth(10)).toBe(40);
+  test("prose fills the terminal, and a narrow one has a floor", () => {
+    expect(proseWidth(200)).toBe(200 - CHROME_COLUMNS);
+    expect(proseWidth(10)).toBe(20);
   });
 
   test("a terminal that does not say falls back rather than wrapping to zero", () => {
-    expect(textWidth(0)).toBe(80);
-    expect(textWidth(Number.NaN)).toBe(80);
+    expect(proseWidth(0)).toBe(80);
+    expect(proseWidth(Number.NaN)).toBe(80);
+  });
+
+  /**
+   * The regression for a width nobody applied: until step 9 the frame wrapped
+   * at the raw terminal width, so both the cap and the chrome were missing from
+   * the only place they matter.
+   */
+  test("prose leaves room for the chrome around it", () => {
+    expect(proseWidth(90)).toBe(90 - CHROME_COLUMNS);
+  });
+});
+
+describe("cutting and padding a painted line", () => {
+  test("a line that fits is left exactly as it was", () => {
+    expect(fitWidth(`${RED}hello${CLOSE}`, 10)).toBe(`${RED}hello${CLOSE}`);
+  });
+
+  test("a cut keeps the escapes and marks what was lost", () => {
+    const cut = fitWidth(`${RED}hello world${CLOSE}`, 6);
+
+    expect(cut).toContain(RED);
+    expect(cut.endsWith("…")).toBe(true);
+  });
+
+  test("padding measures the text, not the escapes", () => {
+    expect(padTo(`${RED}ab${CLOSE}`, 5)).toBe(`${RED}ab${CLOSE}   `);
+    expect(padTo("abcdef", 3)).toBe("abcdef");
+  });
+});
+
+describe("the scrollbar's thumb", () => {
+  test("everything visible fills the track", () => {
+    expect(thumb(5, 10, 0)).toEqual({ start: 0, size: 10 });
+  });
+
+  test("at the bottom it rests against the bottom", () => {
+    const { start, size } = thumb(100, 10, 90);
+    expect(start + size).toBe(10);
+  });
+
+  test("at the top it starts at the top", () => {
+    expect(thumb(100, 10, 0).start).toBe(0);
+  });
+
+  test("it never disappears, however long the conversation", () => {
+    expect(thumb(100_000, 10, 500).size).toBe(1);
   });
 });
 
 describe("the wrap cache", () => {
-  const lines = ["one two three four", "five six", ""];
+  const rows = lines(["one two three four", "five six", ""]);
 
   test("appending wraps only what arrived, and agrees with wrapping the lot", () => {
     const cache = createWrapCache();
 
-    cache.rows(lines.slice(0, 1), 8);
-    const incremental = cache.rows(lines, 8);
-    const fromScratch = createWrapCache().rows(lines, 8);
+    cache.rows(rows.slice(0, 1), 8);
+    const incremental = cache.rows(rows, 8);
+    const fromScratch = createWrapCache().rows(rows, 8);
 
     expect(incremental).toEqual(fromScratch);
   });
@@ -73,11 +146,11 @@ describe("the wrap cache", () => {
   test("a width change throws the wrap away instead of reusing it", () => {
     const cache = createWrapCache();
 
-    const narrow = [...cache.rows(lines, 8)];
-    const wide = cache.rows(lines, 40);
+    const narrow = [...cache.rows(rows, 8)];
+    const wide = cache.rows(rows, 40);
 
     expect(wide).not.toEqual(narrow);
-    expect(wide).toEqual(createWrapCache().rows(lines, 40));
+    expect(wide).toEqual(createWrapCache().rows(rows, 40));
   });
 
   /**
@@ -88,9 +161,9 @@ describe("the wrap cache", () => {
   test("a shorter list is rebuilt rather than sliced from the old one", () => {
     const cache = createWrapCache();
 
-    cache.rows(["aaa", "bbb", "ccc"], 10);
+    cache.rows(lines(["aaa", "bbb", "ccc"]), 10);
 
-    expect(cache.rows(["zzz"], 10)).toEqual(["zzz"]);
+    expect(cache.rows([line("zzz")], 10)).toEqual([line("zzz")]);
   });
 
   /**
@@ -103,7 +176,7 @@ describe("the wrap cache", () => {
     const cache = createWrapCache();
 
     // "one two three four" takes three rows at eight columns, "five six" one.
-    cache.rows(lines, 8);
+    cache.rows(rows, 8);
 
     expect(cache.rowOf(0)).toBe(0);
     expect(cache.rowOf(1)).toBe(3);
@@ -112,42 +185,57 @@ describe("the wrap cache", () => {
 
   test("a line past the end is the end, not a crash", () => {
     const cache = createWrapCache();
-    const rows = cache.rows(lines, 8);
+    const wrapped = cache.rows(rows, 8);
 
     expect(cache.rowOf(-1)).toBe(0);
-    expect(cache.rowOf(99)).toBe(rows.length);
+    expect(cache.rowOf(99)).toBe(wrapped.length);
   });
 
   test("the same line moves when the width changes", () => {
     const cache = createWrapCache();
 
-    cache.rows(lines, 8);
+    cache.rows(rows, 8);
     const narrow = cache.rowOf(1);
-    cache.rows(lines, 40);
+    cache.rows(rows, 40);
 
     expect(cache.rowOf(1)).toBeLessThan(narrow);
   });
 });
 
 describe("the window onto the rows", () => {
-  const rows = ["a", "b", "c", "d", "e"];
+  const rows = lines(["a", "b", "c", "d", "e"]);
 
   test("an offset of zero shows the newest rows, which is what following means", () => {
-    expect(slice(rows, 2, 0)).toEqual({ rows: ["d", "e"], total: 5, above: 3, below: 0 });
+    expect(slice(rows, 2, 0)).toEqual({
+      rows: lines(["d", "e"]),
+      total: 5,
+      above: 3,
+      below: 0,
+    });
   });
 
   test("the offset counts rows from the bottom", () => {
-    expect(slice(rows, 2, 2)).toEqual({ rows: ["b", "c"], total: 5, above: 1, below: 2 });
+    expect(slice(rows, 2, 2)).toEqual({
+      rows: lines(["b", "c"]),
+      total: 5,
+      above: 1,
+      below: 2,
+    });
   });
 
   test("scrolling past the top stops at the top", () => {
-    expect(slice(rows, 2, 99)).toEqual({ rows: ["a", "b"], total: 5, above: 0, below: 3 });
+    expect(slice(rows, 2, 99)).toEqual({
+      rows: lines(["a", "b"]),
+      total: 5,
+      above: 0,
+      below: 3,
+    });
   });
 
   test("a transcript shorter than the window is shown whole", () => {
-    const short = slice(["a"], 10, 0);
+    const short = slice([line("a")], 10, 0);
 
-    expect(short.rows).toEqual(["a"]);
+    expect(short.rows).toEqual([line("a")]);
     expect(short.above).toBe(0);
     expect(short.below).toBe(0);
   });

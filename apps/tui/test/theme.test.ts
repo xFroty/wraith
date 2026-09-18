@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { DANGER_LEVELS } from "@wraith-ai/core";
 import { APPROVAL_MODES } from "../src/state";
-import { tuiTheme } from "../src/theme";
+import { contextStyle, tuiTheme } from "../src/theme";
 
 /**
  * Colour has to be guarded rather than asserted.
@@ -99,6 +99,21 @@ describe("every role a component can ask for exists", () => {
     for (const level of DANGER_LEVELS) {
       expect(tuiTheme.danger[level]?.color).toBeString();
     }
+  });
+
+  /**
+   * The record is exhaustive at compile time; what a test can add is that the
+   * two roles which interrupt a conversation are told apart at a glance.
+   */
+  test("a tool and a failure do not share an accent, and prose has none", () => {
+    expect(tuiTheme.accent.tool?.color).not.toBe(tuiTheme.accent.error?.color);
+    expect(tuiTheme.accent.assistant).toBeUndefined();
+    expect(tuiTheme.accent.user).toBeUndefined();
+  });
+
+  test("the context meter escalates rather than staying one colour", () => {
+    expect(contextStyle(10)).not.toEqual(contextStyle(75));
+    expect(contextStyle(75)).not.toEqual(contextStyle(95));
   });
 
   test("the levels that mean 'this changes something' do not read as safe", () => {

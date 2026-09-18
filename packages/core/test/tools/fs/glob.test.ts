@@ -28,6 +28,11 @@ describe("glob", () => {
     expect((await glob({ pattern: "src/**/*.ts" })).files).toEqual(["src/a.ts", "src/deep/c.ts"]);
   });
 
+  /** `?? "."` lets an empty string through; the policy would match on it. */
+  test("an empty path claims the root", () => {
+    expect(globTool.resources({ pattern: "**/*.ts", path: "" })).toEqual({ paths: ["."] });
+  });
+
   test("understands brace alternatives", async () => {
     expect((await glob({ pattern: "src/*.{ts,tsx}" })).files).toEqual(["src/a.ts", "src/b.tsx"]);
   });

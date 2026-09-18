@@ -31,7 +31,10 @@ async function idle(controller: Controller): Promise<void> {
 }
 
 function transcript(controller: Controller): string {
-  return controller.store.get().transcript.join("\n");
+  return controller.store
+    .get()
+    .transcript.map((line) => line.text)
+    .join("\n");
 }
 
 describe("a turn", () => {
@@ -609,16 +612,17 @@ describe("the other commands", () => {
     const controller = await createController(workspace.deps, OPTIONS);
     await until(() => transcript(controller).includes("Found it."), "the replayed history");
 
-    const lines = controller.store.get().transcript;
+    const lines = controller.store.get().transcript.map((line) => line.text);
     expect(lines).not.toContain("assistant");
     expect(lines).not.toContain("tool");
     expect(lines).not.toContain("(reasoning)");
     // The model's reasoning is not shown live either, so it is not shown here.
     expect(lines.join("\n")).not.toContain("let me think");
 
-    // What the stream *does* write stays: the prompt is headed, and the calls
-    // and results keep their arrows.
-    expect(lines).toContain("user");
+    // What the stream *does* write stays: a resumed prompt wears the same
+    // marker a fresh one does (step 9), and calls keep their arrows.
+    expect(lines.join("\n")).toContain("❯ look around");
+    expect(lines).not.toContain("user");
     expect(lines.join("\n")).toContain("→ list_dir");
     expect(lines.join("\n")).toContain("← list_dir");
     await controller.close();

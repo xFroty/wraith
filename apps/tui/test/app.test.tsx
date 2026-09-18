@@ -252,7 +252,9 @@ describe("the classic frame", () => {
     await until(() => running.screen().includes("wants to run"), "the approval card");
 
     await press(running, SHIFT_TAB);
-    await until(() => running.screen().includes("permissions → auto"), "the mode change");
+    // What the mode key is for is what the next call will be judged by, and
+    // that is the build's own question — the transcript says nothing (step 9).
+    await until(() => running.workspace.builds[0]?.mode() === "auto", "the mode change");
     expect(running.frame()).toContain("wants to run");
     expect(running.workspace.approvals).toEqual([]);
 
@@ -263,8 +265,10 @@ describe("the classic frame", () => {
     const running = await open(await fakeDeps());
 
     await press(running, SHIFT_TAB);
-    await until(() => running.screen().includes("permissions"), "the mode change");
-    expect(running.workspace.builds[0]?.mode()).toBe("auto");
+    await until(() => running.workspace.builds[0]?.mode() === "auto", "the mode change");
+    // The bar is where it shows; the conversation is not.
+    expect(running.frame()).toContain("auto");
+    expect(running.screen()).not.toContain("permissions →");
     // Not a rebuild any more, and the count is the assertion that says so.
     expect(running.workspace.builds.length).toBe(1);
 

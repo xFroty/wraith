@@ -307,6 +307,7 @@ export { runProcess, type ProcessResult, type RunProcessOptions } from "./tools/
 
 export {
   isInsideWorkspace,
+  pathOrRoot,
   resolveInWorkspace,
   toPosix,
   workspaceRelative,

@@ -123,7 +123,11 @@ describe("the fullscreen frame", () => {
     expect(running.screen()).not.toContain("line-01");
 
     const scrolled = running.mark();
-    await press(running, PAGE_UP, PAGE_UP, PAGE_UP, PAGE_UP, PAGE_UP);
+    // Paged rather than jumped, and counted rather than guessed: how many pages
+    // the answer takes depends on how much of the frame the chrome is using.
+    for (let page = 0; page < 20 && !running.screen().includes("line-01"); page += 1) {
+      await press(running, PAGE_UP);
+    }
     await until(() => running.screen().includes("line-01"), "the top after paging up", running.screen);
     // Scrolled up, so the frame has to say how much is below — otherwise there
     // is no sign that the newest words are still arriving off-screen.

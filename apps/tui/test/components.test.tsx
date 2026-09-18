@@ -20,6 +20,8 @@ function state(patch: Partial<TuiState> = {}): TuiState {
     session: createSession("s1"),
     transcript: [],
     pending: [],
+    glyphs: "unicode",
+    cwd: "~/project",
     queue: [],
     status: "idle",
     permission: "ask",

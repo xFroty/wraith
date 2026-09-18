@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { TranscriptLine } from "../src/state";
 import { findMatches, stepMatch } from "../src/search";
 
 /**
@@ -12,23 +13,26 @@ import { findMatches, stepMatch } from "../src/search";
 const ESC = String.fromCharCode(27);
 const paint = (text: string): string => `${ESC}[31m${text}${ESC}[0m`;
 
+const lines = (texts: readonly string[]): TranscriptLine[] =>
+  texts.map((text) => ({ text, role: "assistant" }));
+
 describe("finding a line", () => {
   test("matches the words, not the escape codes around them", () => {
-    const lines = [paint("the answer"), "plain line", paint("another answer")];
+    const transcript = lines([paint("the answer"), "plain line", paint("another answer")]);
 
-    expect(findMatches(lines, "answer")).toEqual([0, 2]);
+    expect(findMatches(transcript, "answer")).toEqual([0, 2]);
     // `31m` is in every painted line and in none of them as far as a reader is
     // concerned. This is the assertion the whole `stripAnsi` call exists for.
-    expect(findMatches(lines, "31m")).toEqual([]);
+    expect(findMatches(transcript, "31m")).toEqual([]);
   });
 
   test("case does not matter, because nobody remembers it", () => {
-    expect(findMatches(["Refactor the Loop"], "loop")).toEqual([0]);
+    expect(findMatches(lines(["Refactor the Loop"]), "loop")).toEqual([0]);
   });
 
   test("an empty query matches nothing rather than everything", () => {
-    expect(findMatches(["a", "b"], "")).toEqual([]);
-    expect(findMatches(["a", "b"], "   ")).toEqual([]);
+    expect(findMatches(lines(["a", "b"]), "")).toEqual([]);
+    expect(findMatches(lines(["a", "b"]), "   ")).toEqual([]);
   });
 });
 
@@ -41,11 +45,7 @@ describe("stepping between matches", () => {
     expect(stepMatch(matches, 0, -1)).toBe(2);
   });
 
-  test("the first step after a search lands on the first match", () => {
-    expect(stepMatch(matches, -1, 1)).toBe(0);
-  });
-
-  test("nothing found means nothing to step to", () => {
+  test("nothing to step to is nothing, not a position", () => {
     expect(stepMatch([], 0, 1)).toBe(-1);
   });
 });

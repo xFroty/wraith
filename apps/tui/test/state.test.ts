@@ -15,6 +15,8 @@ function baseState(patch: Partial<TuiState> = {}): TuiState {
     session: createSession("s1"),
     transcript: [],
     pending: [],
+    glyphs: "unicode",
+    cwd: "~/project",
     queue: [],
     status: "idle",
     permission: "ask",
@@ -48,7 +50,7 @@ describe("the store", () => {
     const stop = store.subscribe(() => (notified += 1));
 
     store.update({ status: "running" });
-    store.append(["a line"]);
+    store.append(["a line"], "system");
     expect(notified).toBe(2);
 
     stop();
@@ -59,7 +61,7 @@ describe("the store", () => {
   test("appending nothing is not a change", () => {
     const store = createTuiStore(baseState());
     const before = store.get();
-    store.append([]);
+    store.append([], "system");
     expect(store.get()).toBe(before);
   });
 

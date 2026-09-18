@@ -117,9 +117,10 @@ async function leaveScreen(deps: TuiDeps, store: TuiStore, what: Suspend): Promi
   try {
     await deps.editor?.open(transcriptText(state));
   } catch (error) {
-    store.append([
-      `could not open an editor: ${error instanceof Error ? error.message : String(error)}`,
-    ]);
+    store.append(
+      [`could not open an editor: ${error instanceof Error ? error.message : String(error)}`],
+      "error",
+    );
   }
 }
 

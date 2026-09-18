@@ -23,6 +23,17 @@ export function toPosix(path: string): string {
   return path.split(sep).join("/").replace(/\\/g, "/");
 }
 
+/**
+ * An optional path argument, as the workspace root when there is none.
+ *
+ * `?? "."` is not enough: models send `""` as often as they omit the field, and
+ * an empty string passes `??` — which claimed an empty path to the permission
+ * policy and left `describe` with nothing to say (§5.4).
+ */
+export function pathOrRoot(path: string | undefined): string {
+  return path === undefined || path.trim() === "" ? "." : path;
+}
+
 /** Workspace-relative posix spelling, used for rules, claims and display. */
 export function workspaceRelative(cwd: string, path: string): string {
   const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path);

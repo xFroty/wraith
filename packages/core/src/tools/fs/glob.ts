@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { couldMatchInside, matchGlob } from "../../glob";
 import { defineTool } from "../define";
-import { resolveInWorkspace, toPosix, workspaceRelative } from "../../paths";
+import { pathOrRoot, resolveInWorkspace, toPosix, workspaceRelative } from "../../paths";
 import { NOISY_DIRECTORIES } from "./list-dir";
 
 /**
@@ -31,10 +31,10 @@ export const globTool = defineTool({
     path: z.string().optional().describe("Directory to search in. Defaults to the workspace root."),
     limit: z.number().int().min(1).max(MAX_LIMIT).optional().describe("Maximum number of results."),
   }),
-  resources: (input) => ({ paths: [input.path ?? "."] }),
+  resources: (input) => ({ paths: [pathOrRoot(input.path)] }),
   describe: (input) => input.pattern,
   execute: async (input, context) => {
-    const base = resolveInWorkspace(context.cwd, input.path ?? ".");
+    const base = resolveInWorkspace(context.cwd, pathOrRoot(input.path));
     const limit = input.limit ?? DEFAULT_LIMIT;
     const found: string[] = [];
     let truncated = false;

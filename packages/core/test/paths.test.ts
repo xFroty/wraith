@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { isAgentError } from "../src/errors";
-import { isInsideWorkspace, resolveInWorkspace, workspaceRelative } from "../src/paths";
+import {
+  isInsideWorkspace,
+  pathOrRoot,
+  resolveInWorkspace,
+  workspaceRelative,
+} from "../src/paths";
 
 /**
  * L1 — every path a tool touches goes through here, so this is where the
@@ -20,6 +25,19 @@ describe("workspaceRelative", () => {
 
   test("names the root as ." , () => {
     expect(workspaceRelative(cwd, ".")).toBe(".");
+  });
+});
+
+describe("an optional path argument", () => {
+  test("absent, empty or blank all mean the root", () => {
+    expect(pathOrRoot(undefined)).toBe(".");
+    expect(pathOrRoot("")).toBe(".");
+    expect(pathOrRoot("   ")).toBe(".");
+  });
+
+  test("anything else is left exactly as it came", () => {
+    expect(pathOrRoot("src")).toBe("src");
+    expect(pathOrRoot("./src/a.ts")).toBe("./src/a.ts");
   });
 });
 

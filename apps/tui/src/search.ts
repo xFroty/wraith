@@ -1,4 +1,5 @@
 import { stripAnsi } from "@wraith-ai/ui-kit";
+import type { TranscriptLine } from "./state";
 
 /**
  * Finding a line again in a conversation the terminal cannot scroll.
@@ -8,13 +9,13 @@ import { stripAnsi } from "@wraith-ai/ui-kit";
  */
 
 /** Transcript line indices containing `query`, case-insensitively, in order. */
-export function findMatches(lines: readonly string[], query: string): number[] {
+export function findMatches(lines: readonly TranscriptLine[], query: string): number[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [];
 
   const found: number[] = [];
   for (const [index, line] of lines.entries()) {
-    if (stripAnsi(line).toLowerCase().includes(needle)) found.push(index);
+    if (stripAnsi(line.text).toLowerCase().includes(needle)) found.push(index);
   }
   return found;
 }

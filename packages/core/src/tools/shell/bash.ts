@@ -3,7 +3,7 @@ import { AgentError } from "../../errors";
 import { runProcess } from "../bin";
 import { defineTool } from "../define";
 import { findBash } from "./find-bash";
-import { resolveInWorkspace } from "../../paths";
+import { pathOrRoot, resolveInWorkspace } from "../../paths";
 
 /**
  * A bash command, with the interactive parts removed.
@@ -75,11 +75,13 @@ export function createBashTool(options: BashToolOptions = {}) {
   }),
   resources: (input) => ({
     command: input.command,
-    paths: input.cwd === undefined ? [] : [input.cwd],
+    // An empty `cwd` is the workspace root, which is what claiming nothing
+    // already means — so it claims nothing rather than the empty string.
+    paths: input.cwd === undefined || input.cwd.trim() === "" ? [] : [input.cwd],
   }),
   describe: (input) => input.command,
   execute: async (input, context) => {
-    const cwd = resolveInWorkspace(context.cwd, input.cwd ?? ".");
+    const cwd = resolveInWorkspace(context.cwd, pathOrRoot(input.cwd));
 
     const run = (command: string) =>
       runProcess({

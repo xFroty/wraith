@@ -322,7 +322,9 @@ describe("wraith chat", () => {
     // The mode moves while the turn is running and a card is on screen. Before
     // this step the key answered "later" and the card kept waiting.
     await active.press(SHIFT_TAB);
-    await until(() => active?.screen().includes("permissions → auto") === true, "the mode change");
+    // The mode shows in the chrome, not in the conversation (step 9), so the
+    // current frame is what has to carry it.
+    await until(() => active?.frame().includes("auto") === true, "the mode change");
     expect(active.frame()).toContain("wants to run");
 
     // The open card was asked under the old mode, so a person still answers it.

@@ -43,6 +43,6 @@ export { highlight, noHighlight, type HighlightFn } from "./highlight";
 
 export { diffStat, formatDiff, type DiffOptions, type DiffStat } from "./diff";
 
-export { stripAnsi } from "./plain";
+export { stripAnsi, withBackground } from "./plain";
 
 export { ansiTheme, plainTheme, themeFor, type Paint, type Theme } from "./theme";

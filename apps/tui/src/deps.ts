@@ -10,7 +10,7 @@ import type {
   SessionStore,
   ToolDescriber,
 } from "@wraith-ai/core";
-import type { ApprovalMode, FrameMode } from "./state";
+import type { ApprovalMode, FrameMode, GlyphSet } from "./state";
 
 /**
  * What the front end needs from whoever starts it — declared here, not imported
@@ -183,6 +183,10 @@ export interface TitleRequest {
 export interface TuiDeps {
   /** Workspace root the agent acts in. */
   cwd: string;
+  /** The same, as the top bar should show it — `~` collapsed by the host (§4). */
+  location: string;
+  /** Which glyphs this terminal can be trusted with. The host decides (§4). */
+  glyphs: GlyphSet;
   /** Reported by the CLI, which is the only side that knows it. */
   version: string;
   /** Which frame to draw at startup; `/tui` changes it later (§8.3.2). */

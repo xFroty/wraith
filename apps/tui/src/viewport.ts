@@ -1,4 +1,7 @@
+import sliceAnsi from "slice-ansi";
+import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
+import type { TranscriptLine, TranscriptRole } from "./state";
 
 /**
  * Turning a growing list of logical lines into the rows a screen shows.
@@ -25,27 +28,32 @@ import wrapAnsi from "wrap-ansi";
  */
 
 /**
- * Prose is wrapped to this at most.
- *
- * Wide terminals make wide paragraphs, and a paragraph the eye has to track
- * across two hundred columns is harder to read than the same words in eighty.
- * The floor exists because wrapping below it produces one word per line.
- *
- * This used to be decided once, when the front end started, and baked into the
- * lines themselves. It is applied at paint time now: the cap has to survive a
- * resize, and a line that was wrapped at startup cannot be unwrapped.
+ * Prose fills the terminal, less the chrome. There used to be a cap at a
+ * hundred columns for readability; on a wide window it left the conversation
+ * sitting in the left half of the screen, which reads worse than a long line.
+ * The floor exists because wrapping below it produces one word per row.
  */
-const MAX_WIDTH = 100;
-const MIN_WIDTH = 40;
+const MIN_WIDTH = 20;
 
-export function textWidth(columns: number): number {
+// `┃│pad│content│pad│ │bar` — the accent column stays reserved even when a
+// block paints nothing in it, or content shifts as the roles change.
+export const ACCENT_COLUMNS = 1;
+export const BLOCK_PAD = 2;
+export const SCROLLBAR_COLUMNS = 2;
+export const CHROME_COLUMNS = ACCENT_COLUMNS + BLOCK_PAD * 2 + SCROLLBAR_COLUMNS;
+
+/** Prose width inside the fullscreen frame: the terminal, less the chrome. */
+export function proseWidth(columns: number): number {
   if (!Number.isFinite(columns) || columns <= 0) return 80;
-  return Math.max(MIN_WIDTH, Math.min(columns - 1, MAX_WIDTH));
+  return Math.max(MIN_WIDTH, columns - CHROME_COLUMNS);
 }
+
+/** A wrapped screen row: the same shape as a line, with the role carried over. */
+export type Row = TranscriptLine;
 
 export interface Slice {
   /** Exactly the rows to draw, top to bottom. Never longer than `height`. */
-  readonly rows: readonly string[];
+  readonly rows: readonly Row[];
   /** How many rows the whole transcript takes at this width. */
   readonly total: number;
   /** Rows hidden above the slice. Zero means the top is on screen. */
@@ -55,7 +63,7 @@ export interface Slice {
 }
 
 export interface WrapCache {
-  rows(lines: readonly string[], width: number): readonly string[];
+  rows(lines: readonly TranscriptLine[], width: number): readonly Row[];
   /**
    * The first screen row of a logical line, as of the last `rows()` call. What
    * turns a search hit — which is a transcript line — into a scroll offset.
@@ -66,7 +74,7 @@ export interface WrapCache {
 export function createWrapCache(): WrapCache {
   let width = -1;
   let consumed = 0;
-  let rows: string[] = [];
+  let rows: Row[] = [];
   let starts: number[] = [];
 
   return {
@@ -82,8 +90,10 @@ export function createWrapCache(): WrapCache {
       }
 
       for (let index = consumed; index < lines.length; index += 1) {
+        const line = lines[index];
         starts.push(rows.length);
-        rows.push(...wrapLine(lines[index] ?? "", width));
+        if (line === undefined) continue;
+        rows.push(...wrapRows(line.text, line.role, width, line.right));
       }
       consumed = lines.length;
 
@@ -112,6 +122,58 @@ export function wrapLine(line: string, width: number): string[] {
 }
 
 /**
+ * The same, with the block a row belongs to carried onto every row it takes.
+ * Anything pinned right stays on the row that opened the line.
+ */
+export function wrapRows(
+  text: string,
+  role: TranscriptRole,
+  width: number,
+  right?: string | undefined,
+): Row[] {
+  return wrapLine(text, width).map((line, index) => ({
+    text: line,
+    role,
+    ...(index === 0 && right !== undefined ? { right } : {}),
+  }));
+}
+
+// `slice` would cut inside an escape sequence; `slice-ansi` is what Ink clips
+// its own frames with, so this is the same code rather than a second opinion.
+export function fitWidth(line: string, columns: number): string {
+  if (columns <= 0) return "";
+  if (stringWidth(line) <= columns) return line;
+  if (columns === 1) return "…";
+  return `${sliceAnsi(line, 0, columns - 1)}…`;
+}
+
+// The band is painted onto the line itself: a coloured `<Box>` would cost a box
+// per block and a pass to find where the blocks are.
+export function padTo(line: string, columns: number): string {
+  const width = stringWidth(line);
+  return width >= columns ? line : line + " ".repeat(columns - width);
+}
+
+/** Where the scrollbar's thumb sits, in rows. */
+export interface Thumb {
+  readonly start: number;
+  readonly size: number;
+}
+
+// Integer rows, not sub-cell: a thumb that never quite reaches the bottom says
+// "there is more" when there is not, and that matters more than smoothness.
+export function thumb(total: number, height: number, above: number): Thumb {
+  if (height <= 0 || total <= height) return { start: 0, size: height };
+
+  const size = Math.max(1, Math.round((height * height) / total));
+  const travel = height - size;
+  const hidden = total - height;
+  const start = hidden <= 0 ? 0 : Math.round((above / hidden) * travel);
+
+  return { start: Math.max(0, Math.min(travel, start)), size };
+}
+
+/**
  * The window onto the wrapped rows.
  *
  * `offset` counts rows *from the bottom*, not from the top, and that is the
@@ -122,7 +184,7 @@ export function wrapLine(line: string, width: number): string[] {
  * next to the same decision.
  */
 export function slice(
-  rows: readonly string[],
+  rows: readonly Row[],
   height: number,
   offset: number,
 ): Slice {

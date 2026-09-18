@@ -1,0 +1,61 @@
+import { Box, Text } from "ink";
+import type { TuiState } from "../state";
+import { tuiTheme } from "../theme";
+
+/** The keys that apply right now, along the bottom. */
+
+export interface Hint {
+  readonly key: string;
+  readonly label: string;
+}
+
+export function footerHints(state: TuiState): Hint[] {
+  // Scrolled up: the newest words are arriving off-screen, and the way back is
+  // the one key nobody guesses.
+  const scrolled: Hint[] = state.scroll > 0 ? [{ key: "End", label: "more below" }] : [];
+
+  if (state.status === "running") {
+    return [
+      ...scrolled,
+      { key: "Esc", label: "cancel" },
+      { key: "Shift+Tab", label: "mode" },
+      { key: "Ctrl+O", label: "transcript" },
+    ];
+  }
+
+  return [
+    ...scrolled,
+    { key: "/", label: "commands" },
+    { key: "Shift+Tab", label: "mode" },
+    { key: "Ctrl+O", label: "transcript" },
+    { key: "Ctrl+C", label: "quit" },
+  ];
+}
+
+export interface FooterProps {
+  readonly state: TuiState;
+}
+
+/**
+ * Nothing while a card, a list or a field is open: each prints its own keys,
+ * and a second row saying the same thing costs a row the card needs.
+ */
+export function Footer({ state }: FooterProps) {
+  if (state.approval !== undefined || state.overlay !== undefined || state.entry !== undefined) {
+    return null;
+  }
+
+  const hints = footerHints(state);
+
+  return (
+    <Box>
+      {hints.map((hint, index) => (
+        <Box key={hint.key}>
+          {index === 0 ? null : <Text {...tuiTheme.keyLabel}>{"   "}</Text>}
+          <Text {...tuiTheme.key}>{hint.key}</Text>
+          <Text {...tuiTheme.keyLabel}>{`:${hint.label}`}</Text>
+        </Box>
+      ))}
+    </Box>
+  );
+}

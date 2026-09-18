@@ -203,6 +203,14 @@ describe("bash", () => {
     });
     expect(bashTool.describe({ command: "git status" })).toBe("git status");
   });
+
+  /** An empty `cwd` is the root, which is what claiming nothing already means. */
+  test("an empty working directory claims nothing rather than an empty path", () => {
+    expect(bashTool.resources({ command: "ls", cwd: "" })).toEqual({
+      command: "ls",
+      paths: [],
+    });
+  });
 });
 
 describe("output limits", () => {

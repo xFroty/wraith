@@ -27,7 +27,10 @@ function overlay(controller: Controller) {
 }
 
 function transcript(controller: Controller): string {
-  return controller.store.get().transcript.join("\n");
+  return controller.store
+    .get()
+    .transcript.map((line) => line.text)
+    .join("\n");
 }
 
 /** Walks to the row with this label and takes it. */
