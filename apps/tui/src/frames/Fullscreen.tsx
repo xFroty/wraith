@@ -101,7 +101,7 @@ export function Fullscreen({ state, store }: FullscreenProps) {
   // subtree instead of a screenful of new nodes.
   const view = useMemo(() => {
     const settled = cache.current.rows(state.transcript, text);
-    const tail = state.pending.flatMap((line) => wrapRows(line, "assistant", text));
+    const tail = state.pending.flatMap((line) => wrapRows(line.text, line.role, text));
     // Copied only when there is a tail to append: while somebody is typing,
     // this is every keystroke, and the transcript is the whole conversation.
     return slice(tail.length === 0 ? settled : [...settled, ...tail], height, state.scroll);

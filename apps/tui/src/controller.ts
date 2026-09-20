@@ -9,10 +9,13 @@ import {
 } from "@wraith-ai/core";
 import {
   createProseStream,
+  createToolStream,
   formatCost,
   formatEvent,
   formatMessage,
+  type FormatOptions,
   messageBody,
+  pairToolResults,
   timestamp,
   type Theme,
 } from "@wraith-ai/ui-kit";
@@ -265,7 +268,10 @@ export async function createController(
     messages: readonly ModelMessage[],
     tools?: TuiBuild["tools"] | undefined,
   ): TranscriptLine[] =>
-    messages.flatMap((message) =>
+    // Each answer under the call it answers, the way the live turn showed it —
+    // the log keeps them in two messages because the model's API requires that
+    // (§8.1).
+    pairToolResults(messages).flatMap((message) =>
       // A resumed prompt gets the same band as a fresh one; anything else is
       // shown by the formatter `sessions show` uses (§8.1).
       message.role === "user"
@@ -401,6 +407,13 @@ export async function createController(
     let proseOpen = false;
     let inline = "";
 
+    // The card asks and shows the answer, so rendering the approval events as
+    // well would say all of it twice — the lesson from M5.
+    const format: FormatOptions = { approvalsPromptedElsewhere: true, tools: active.tools };
+    const toolStream = createToolStream({ ...format, theme });
+    /** The queue as it was last drawn, so an unchanged one buys no frame. */
+    let queued: readonly string[] = [];
+
     const flushInline = (): void => {
       if (inline === "") return;
       say(inline.split("\n"), "tool");
@@ -411,10 +424,25 @@ export async function createController(
       if (!proseOpen) return;
       const rest = prose.flush();
       proseOpen = false;
+      queued = [];
       store.update((state) => ({
         transcript: [...state.transcript, ...tag(rest, "assistant")],
         pending: [],
       }));
+    };
+
+    /** Calls still waiting their turn, in the live tail rather than the transcript. */
+    const showQueue = (open: readonly string[]): void => {
+      if (open.length === queued.length && open.every((line, at) => line === queued[at])) return;
+      queued = [...open];
+      store.update({ pending: tag(queued, "tool") });
+    };
+
+    /** Whatever the queue is still holding when a turn ends some other way. */
+    const flushTools = (): void => {
+      const abandoned = toolStream.flush();
+      queued = [];
+      if (abandoned.length > 0) say(abandoned, "tool");
     };
 
     try {
@@ -433,7 +461,7 @@ export async function createController(
               settled.length === 0
                 ? state.transcript
                 : [...state.transcript, ...tag(settled, "assistant")],
-            pending: tail,
+            pending: tag(tail, "assistant"),
           }));
           step = await stream.next();
           continue;
@@ -449,12 +477,25 @@ export async function createController(
           store.update({ lastInputTokens: event.stepUsage.inputTokens });
         }
 
-        // The card asks and shows the answer, so rendering the approval events
-        // as well would say all of it twice — the lesson from M5.
-        const rendered = formatEvent(event, theme, {
-          approvalsPromptedElsewhere: true,
-          tools: active.tools,
-        });
+        /**
+         * A call and its result are two events with a whole step between them,
+         * and the loop announces every call of a step before running any of
+         * them. What is settled goes to the transcript and freezes; what is
+         * still queued goes to the live tail, where it is redrawn until its
+         * turn comes (§8.1).
+         */
+        const tools = toolStream.push(event);
+        if (tools.committed.length > 0) {
+          flushInline();
+          say(tools.committed, "tool");
+        }
+        showQueue(tools.open);
+        if (!tools.passthrough) {
+          step = await stream.next();
+          continue;
+        }
+
+        const rendered = formatEvent(event, theme, format);
         if (rendered.inline !== undefined) inline += rendered.inline;
         if (rendered.lines !== undefined && rendered.lines.length > 0) {
           flushInline();
@@ -464,6 +505,7 @@ export async function createController(
         step = await stream.next();
       }
 
+      flushTools();
       flushInline();
       flushProse();
 
@@ -491,6 +533,9 @@ export async function createController(
       }
       await refreshTotals(session.id);
     } catch (error) {
+      // Before the failure line, so a call that never answered is accounted for
+      // above the reason it never answered.
+      flushTools();
       flushInline();
       flushProse();
       fail(problem(error));

@@ -274,6 +274,42 @@ describe("wraith run", () => {
     expect(stdout).not.toContain("{");
   });
 
+  /**
+   * The order a person reads, when the model asks for several things at once.
+   *
+   * Nothing below `run.ts` is wrong here: the loop announces a step's calls
+   * while the model is still streaming and runs them afterwards, one at a time,
+   * and every event carries the id that pairs it. What used to reach the screen
+   * was every question followed by every answer, and no existing test could
+   * catch it — with one call per step the order is right whatever the code does.
+   */
+  test("each result is printed under its own call, not after all of them", async () => {
+    active = await harness([
+      {
+        toolCalls: [
+          { name: "write_file", arguments: { path: "one.txt", content: "x" } },
+          { name: "write_file", arguments: { path: "two.txt", content: "yy" } },
+        ],
+      },
+      { text: "written" },
+    ]);
+
+    const { stdout } = await active.run(["run", "write two files", "--yolo"]);
+
+    const first = stdout.indexOf("write_file(one.txt)");
+    const firstResult = stdout.indexOf("created, 1 bytes");
+    const second = stdout.indexOf("write_file(two.txt)");
+    const secondResult = stdout.indexOf("created, 2 bytes");
+
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(secondResult).toBeGreaterThanOrEqual(0);
+    expect(firstResult).toBeGreaterThan(first);
+    // The one that used to fail: the second call was announced before the first
+    // had answered, so its result landed two lines below somebody else's call.
+    expect(second).toBeGreaterThan(firstResult);
+    expect(secondResult).toBeGreaterThan(second);
+  });
+
   test("--yolo lets the same call through", async () => {
     active = await harness([
       { toolCall: { name: "write_file", arguments: { path: "out.txt", content: "x" } } },

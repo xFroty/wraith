@@ -1,5 +1,11 @@
 import type { AgentEvent } from "@wraith-ai/core";
-import { createProseStream, formatEvent, themeFor, type FormatOptions } from "@wraith-ai/ui-kit";
+import {
+  createProseStream,
+  createToolStream,
+  formatEvent,
+  type FormatOptions,
+  themeFor,
+} from "@wraith-ai/ui-kit";
 import { type CliIO, type Writer, writeLine } from "./io";
 import { createSpinner, silentSpinner, type Spinner } from "./spinner";
 
@@ -61,6 +67,11 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
   });
   let proseOpen = false;
 
+  // A call and its result are two events with a step's worth of other events
+  // between them; pairing them is the stream's job, in one place for every
+  // front end rather than once per host (§8.1).
+  const toolStream = createToolStream({ ...options, theme });
+
   return {
     handle(event: AgentEvent): void {
       // Anything about to reach the screen erases the animation first, or the
@@ -86,6 +97,21 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
         proseOpen = false;
       }
 
+      /**
+       * Tools first, and everything they produce goes out through here.
+       *
+       * `committed` is the only thing stdout can take: a stream nobody can
+       * rewind has to be handed lines whose place is already settled, which is
+       * exactly what the stream holds back for. `open` — the calls still
+       * queued — has nowhere to go in a one-shot command and is dropped.
+       */
+      const tools = toolStream.push(event);
+      if (tools.committed.length > 0) {
+        closeLine();
+        for (const line of tools.committed) writeLine(io.out, line);
+      }
+      if (!tools.passthrough) return;
+
       const rendered = formatEvent(event, theme, options);
 
       if (rendered.inline !== undefined && rendered.inline !== "") {
@@ -105,6 +131,9 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
     finish(): void {
       spinner.stop();
       closeLine();
+      // A run that ended some other way than by finishing leaves calls in the
+      // queue; they are said out loud rather than swallowed.
+      for (const line of toolStream.flush()) writeLine(io.out, line);
       if (!proseOpen) return;
       for (const line of prose.flush()) writeLine(io.out, line);
       proseOpen = false;

@@ -84,6 +84,48 @@ describe("a turn", () => {
     await controller.close();
   });
 
+  /**
+   * The order a person reads when the model asks for several things at once.
+   *
+   * The loop announces every call of a step while the model is still streaming
+   * and runs them one at a time afterwards, so drawing each event as it arrives
+   * put every answer below every question. The transcript only ever grows, so
+   * the fix cannot be to go back and move a line: what is not settled yet waits
+   * in the live tail instead (§8.1).
+   */
+  test("each result lands under its own call, and the rest wait in the tail", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        {
+          toolCalls: [
+            { toolCallId: "c1", toolName: "probe", input: { n: 1 } },
+            { toolCallId: "c2", toolName: "probe", input: { n: 2 } },
+          ],
+        },
+        { text: "done" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("twice");
+    // The card holds the turn while the first call is on air, which is exactly
+    // the moment worth asserting: the second call is in the live tail and
+    // nowhere in the transcript, and that is what keeps the transcript in order.
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    expect(controller.store.get().pending.some((line) => line.text.includes("(queued)"))).toBe(true);
+    expect(transcript(controller)).not.toContain("(queued)");
+
+    controller.approveRest();
+    await idle(controller);
+
+    const rows = transcript(controller)
+      .split("\n")
+      .filter((line) => line.includes("probe") || line.trim() === "ok");
+    expect(rows).toEqual(['probe({"n":1})', "  ok", 'probe({"n":2})', "  ok"]);
+    expect(controller.store.get().pending).toEqual([]);
+    await controller.close();
+  });
+
   test("a cancelled turn ends without leaving a card waiting on nobody", async () => {
     const workspace = await fakeDeps({
       steps: [{ toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] }],

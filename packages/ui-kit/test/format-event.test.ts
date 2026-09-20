@@ -31,144 +31,44 @@ describe("streamed text", () => {
   });
 });
 
+/**
+ * Everything about a tool belongs to `createToolStream` (see
+ * `tool-stream.test.ts`), and this formatter has to stay silent about them.
+ *
+ * Not a detail of where the code lives: getting a call and its result into the
+ * right order needs memory of what is still in flight, which nothing stateless
+ * can have. A second road here would render the old, wrong order for any host
+ * that forgot to use the stream, and nothing would say so.
+ */
 describe("tool activity", () => {
-  /**
-   * What the tools say about themselves, as a host supplies it. A real one
-   * comes from the registry (§8.1); this is the same shape by hand, so the test
-   * says what the formatter does with it rather than what the tools contain.
-   */
-  const describer = {
-    call: (name: string, input: unknown) =>
-      name === "grep" ? String((input as { pattern: string }).pattern) : undefined,
-    result: (name: string) => (name === "grep" ? "12 matches" : undefined),
-  };
-
-  test("a call reads as a call, not as its arguments", () => {
-    const rendered = format(
-      { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "TODO" } },
-      { tools: describer },
-    );
-    expect(rendered.lines).toEqual(["grep(TODO)"]);
-  });
-
-  test("a tool nobody can describe still shows its arguments", () => {
-    const rendered = format(
-      {
-        type: "tool-call",
-        toolCallId: "c1",
-        toolName: "mcp__x__thing",
-        input: { path: "src/a.ts" },
-      },
-      { tools: describer },
-    );
-    // Raw JSON is the honest answer for a call this process cannot identify —
-    // and the fallback is deliberate, not a gap left over from before.
-    expect(rendered.lines).toEqual(['mcp__x__thing({"path":"src/a.ts"})']);
-  });
-
-  test("without a describer nothing breaks, it just reads worse", () => {
-    const rendered = format({
-      type: "tool-call",
+  const events = [
+    { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "TODO" } },
+    {
+      type: "tool-approval-request",
+      approvalId: "a1",
+      toolCallId: "c1",
+      toolName: "bash",
+      input: {},
+      danger: "exec",
+      summary: "bash rm -rf build",
+    },
+    { type: "tool-approval-resolved", approvalId: "a1", decision: "approved", decidedBy: "user" },
+    { type: "tool-result", toolCallId: "c1", toolName: "grep", output: [1, 2, 3] },
+    {
+      type: "tool-error",
       toolCallId: "c1",
       toolName: "read_file",
-      input: { path: "src/a.ts" },
-    });
-    expect(rendered.lines).toEqual(['read_file({"path":"src/a.ts"})']);
-  });
+      error: { code: "tool/not-found", message: "no such tool", details: {} },
+    },
+  ];
 
-  test("only the arguments are shortened — the name is what a reader scans", () => {
-    const long = "x".repeat(200);
-    const rendered = format(
-      { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: long } },
-      { tools: describer },
-    );
-    const line = rendered.lines?.[0] ?? "";
-    expect(line.startsWith("grep(")).toBe(true);
-    expect(line.endsWith("…)")).toBe(true);
-    expect(line.length).toBeLessThan(90);
-  });
-
-  test("a described result replaces the raw output", () => {
-    const rendered = format(
-      {
-        type: "tool-result",
-        toolCallId: "c1",
-        toolName: "grep",
-        output: { matches: [1, 2], matchCount: 12 },
-      },
-      { tools: describer },
-    );
-    expect(rendered.lines).toEqual(["  12 matches"]);
-  });
-
-  test("an approval records who decided and why", () => {
-    const rendered = format({
-      type: "tool-approval-resolved",
-      approvalId: "a1",
-      decision: "denied",
-      decidedBy: "unattended",
-      reason: "no approval handler was installed",
-    });
-    expect(rendered.lines?.[0]).toContain("denied");
-    expect(rendered.lines?.[0]).toContain("unattended");
-    expect(rendered.lines?.[0]).toContain("no approval handler");
-  });
-
-  /**
-   * A live prompt already showed the question and took the answer; rendering
-   * the events too printed both a second time, which is what made a real
-   * session read as if the agent were asking twice.
-   */
-  describe("when a prompt is showing approvals already", () => {
-    const prompted = { approvalsPromptedElsewhere: true };
-
-    test("the request and the user's own answer are not repeated", () => {
-      expect(
-        format(
-          {
-            type: "tool-approval-request",
-            approvalId: "a1",
-            toolCallId: "c1",
-            toolName: "bash",
-            input: {},
-            danger: "exec",
-            summary: "bash ls",
-          },
-          prompted,
-        ),
-      ).toEqual({});
-
-      expect(
-        format(
-          { type: "tool-approval-resolved", approvalId: "a1", decision: "approved", decidedBy: "user" },
-          prompted,
-        ),
-      ).toEqual({});
-    });
-
-    test("but a decision nobody watched happen is still shown", () => {
-      const rendered = format(
-        {
-          type: "tool-approval-resolved",
-          approvalId: "a1",
-          decision: "denied",
-          decidedBy: "unattended",
-          reason: "no approval handler was installed",
-        },
-        prompted,
+  test("renders nothing here, whatever the options", () => {
+    for (const payload of events) {
+      expect(format(payload)).toEqual({});
+      expect(format(payload, { verbose: true, tools: { call: () => "x", result: () => "y" } })).toEqual(
+        {},
       );
-      expect(rendered.lines?.[0]).toContain("denied");
-    });
-  });
-
-  test("a plain user approval does not spell out who it was", () => {
-    const rendered = format({
-      type: "tool-approval-resolved",
-      approvalId: "a1",
-      decision: "approved",
-      decidedBy: "user",
-    });
-    expect(rendered.lines).toEqual(["  approved"]);
+    }
   });
 });
 
@@ -195,55 +95,6 @@ describe("what is shown regardless of verbosity", () => {
 });
 
 describe("results and endings", () => {
-  test("an approval request leads with the summary and the danger level", () => {
-    const rendered = format({
-      type: "tool-approval-request",
-      approvalId: "a1",
-      toolCallId: "c1",
-      toolName: "bash",
-      input: { command: "rm -rf build" },
-      danger: "exec",
-      summary: "bash rm -rf build",
-    });
-    expect(rendered.lines?.[0]).toContain("bash rm -rf build");
-    expect(rendered.lines?.[0]).toContain("exec");
-  });
-
-  /** Tool output is data; printing all of it buries the run it belongs to. */
-  test("tool output is summarized, not dumped", () => {
-    const list = format({
-      type: "tool-result",
-      toolCallId: "c1",
-      toolName: "glob",
-      output: [1, 2, 3],
-    });
-    expect(list.lines).toEqual(["  3 items"]);
-
-    const nothing = format({
-      type: "tool-result",
-      toolCallId: "c1",
-      toolName: "write_file",
-      output: null,
-    });
-    expect(nothing.lines).toEqual(["  (no output)"]);
-
-    const scalar = format({ type: "tool-result", toolCallId: "c1", toolName: "x", output: 42 });
-    expect(scalar.lines).toEqual(["  42"]);
-
-    const empty = format({ type: "tool-result", toolCallId: "c1", toolName: "x", output: {} });
-    expect(empty.lines).toEqual(["  {}"]);
-  });
-
-  test("a failing tool shows its code, because the code is what a UI branches on", () => {
-    const rendered = format({
-      type: "tool-error",
-      toolCallId: "c1",
-      toolName: "read_file",
-      error: { code: "tool/not-found", message: "no such tool", details: {} },
-    });
-    expect(rendered.lines?.[0]).toContain("tool/not-found");
-  });
-
   test("the run ends with a blank line and the reason", () => {
     const rendered = format({
       type: "run-finish",

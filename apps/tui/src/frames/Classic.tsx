@@ -5,7 +5,7 @@ import { EntryField } from "../components/EntryField";
 import { MessageList } from "../components/MessageList";
 import { OverlayPanel } from "../components/OverlayPanel";
 import { StatusBar } from "../components/StatusBar";
-import { type TuiState, tag } from "../state";
+import type { TuiState } from "../state";
 
 /**
  * The frame that writes into the terminal's own scrollback.
@@ -33,7 +33,7 @@ export function Classic({ state }: ClassicProps) {
       </Static>
 
       <Box flexDirection="column">
-        {state.pending.length === 0 ? null : <MessageList rows={tag(state.pending, "assistant")} />}
+        {state.pending.length === 0 ? null : <MessageList rows={state.pending} />}
         <OverlayPanel state={state} />
         <EntryField state={state} />
         <ApprovalCard state={state} />

@@ -9,11 +9,25 @@ import { createServer, type Server } from "node:http";
  * this kind of code goes wrong.
  */
 
+export interface ScriptedToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
 export interface ScriptedTurn {
   /** Text the assistant streams back. */
   text?: string;
   /** A tool call the assistant asks for instead of finishing. */
-  toolCall?: { name: string; arguments: Record<string, unknown> };
+  toolCall?: ScriptedToolCall;
+  /**
+   * Several calls in one step, the way a model asks for them in practice.
+   *
+   * Worth having its own field rather than a longer script: a model that wants
+   * three things announces all three before any of them runs, and a front end
+   * that pairs answers to questions cannot be tested with one call per step —
+   * with one call the order is right whatever the code does.
+   */
+  toolCalls?: readonly ScriptedToolCall[];
 }
 
 export interface FakeProviderOptions {
@@ -90,7 +104,9 @@ function streamFor(turn: ScriptedTurn, options: FakeProviderOptions): string {
   const base = { id: "chat-1", object: "chat.completion.chunk", created: 0, model: "fake" };
   const parts: string[] = [];
 
-  if (turn.toolCall !== undefined) {
+  const calls = turn.toolCalls ?? (turn.toolCall === undefined ? [] : [turn.toolCall]);
+
+  if (calls.length > 0) {
     parts.push(
       chunk({
         ...base,
@@ -98,17 +114,12 @@ function streamFor(turn: ScriptedTurn, options: FakeProviderOptions): string {
           {
             index: 0,
             delta: {
-              tool_calls: [
-                {
-                  index: 0,
-                  id: "call-1",
-                  type: "function",
-                  function: {
-                    name: turn.toolCall.name,
-                    arguments: JSON.stringify(turn.toolCall.arguments),
-                  },
-                },
-              ],
+              tool_calls: calls.map((call, index) => ({
+                index,
+                id: `call-${String(index + 1)}`,
+                type: "function",
+                function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+              })),
             },
           },
         ],

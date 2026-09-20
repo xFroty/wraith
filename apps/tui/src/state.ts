@@ -184,8 +184,16 @@ export interface TuiState {
    * `ui-kit` exists to remove (§8.1).
    */
   transcript: TranscriptLine[];
-  /** The live tail — the block still being written, from `ProseStream.pending()`. */
-  pending: string[];
+  /**
+   * The live tail: everything on screen whose place is not settled yet.
+   *
+   * Either the markdown block still being written or the tool calls still
+   * waiting their turn — never both, because a step announces its calls after
+   * the model has stopped talking and runs them once the stream is closed.
+   * Lines, not prose, because the two arrive painted differently and nothing
+   * downstream could tell them apart afterwards.
+   */
+  pending: TranscriptLine[];
   /** What the host says this terminal can draw. Fixed for the process. */
   glyphs: GlyphSet;
   /** The directory the agent works in, for the top bar. */

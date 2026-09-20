@@ -65,41 +65,22 @@ export function formatEvent(
     case "reasoning-delta":
       return options.reasoning === true ? { inline: theme.reasoning(event.text) } : EMPTY;
 
+    /**
+     * Everything about a tool belongs to `createToolStream`, not here.
+     *
+     * Not a copy left behind for convenience: the loop announces a step's calls
+     * before it runs any of them, so rendering these events one by one as they
+     * arrive puts every answer after every question. Getting that right needs
+     * memory of the calls still in flight, which a stateless formatter cannot
+     * have. Leaving a second, order-blind road here would mean a host that
+     * forgot to use the stream drew the old, wrong order and nothing said so.
+     */
     case "tool-call":
-      return {
-        lines: [
-          formatCall(
-            event.toolName,
-            options.tools?.call(event.toolName, event.input) ?? oneLine(event.input),
-            theme,
-          ),
-        ],
-      };
-
     case "tool-approval-request":
-      return options.approvalsPromptedElsewhere === true
-        ? EMPTY
-        : { lines: [theme.warning(`? ${event.summary}  (${event.danger})`)] };
-
-    case "tool-approval-resolved": {
-      if (options.approvalsPromptedElsewhere === true && event.decidedBy === "user") return EMPTY;
-      const mark = event.decision === "approved" ? theme.success("approved") : theme.danger("denied");
-      const by = event.decidedBy === "user" ? "" : theme.dim(` by ${event.decidedBy}`);
-      const why = event.reason === undefined ? "" : theme.dim(` — ${event.reason}`);
-      return { lines: [`  ${mark}${by}${why}`] };
-    }
-
+    case "tool-approval-resolved":
     case "tool-result":
-      return {
-        lines: [
-          theme.dim(
-            `  ${options.tools?.result(event.toolName, event.output) ?? summarizeOutput(event.output)}`,
-          ),
-        ],
-      };
-
     case "tool-error":
-      return { lines: [theme.danger(`  ${event.error.code}: ${event.error.message}`)] };
+      return EMPTY;
 
     /**
      * Always shown, whatever the verbosity: half the conversation just went
@@ -159,21 +140,6 @@ export function oneLine(input: unknown, limit = 72): string {
   if (text === undefined) return "";
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`;
-}
-
-/**
- * Tool output is data, not prose, and printing all of it drowns the run. What
- * a reader wants is confirmation that something came back and roughly how much.
- */
-function summarizeOutput(output: unknown): string {
-  if (output === null || output === undefined) return "(no output)";
-  if (typeof output === "string") return oneLine(output);
-  if (Array.isArray(output)) return `${String(output.length)} items`;
-  if (typeof output === "object") {
-    const keys = Object.keys(output as object);
-    return keys.length === 0 ? "{}" : oneLine(output);
-  }
-  return String(output);
 }
 
 /**

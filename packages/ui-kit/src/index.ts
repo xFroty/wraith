@@ -31,6 +31,15 @@ export {
 } from "./format-session";
 
 export {
+  createToolStream,
+  pairToolResults,
+  type ToolGroup,
+  type ToolStream,
+  type ToolStreamOptions,
+  type ToolStreamUpdate,
+} from "./tool-stream";
+
+export {
   createProseStream,
   markdownStream,
   renderMarkdown,
