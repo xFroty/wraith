@@ -9,7 +9,6 @@ import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../fram
 import { type CliIO, writeLine } from "../io";
 import { settingsWriter } from "../settings";
 import {
-  ctrlBackspace,
   displayPath,
   legacyConsole,
   nativeSelectKey,
@@ -132,7 +131,6 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     scrollSpeed: workspace.config.tui.scrollSpeed,
     copyOnSelect: workspace.config.tui.copyOnSelect,
     nativeSelectKey: nativeSelectKey(),
-    ctrlBackspace: ctrlBackspace(),
     session: opened.session,
     store: workspace.store,
     permission: modes.initial,

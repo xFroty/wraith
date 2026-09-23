@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hitTest, type FrameLayout } from "../src/hit";
+import { composerOffset, hitTest, type FrameLayout } from "../src/hit";
 
 /**
  * Click positions, as arithmetic. The frame is laid out from the bottom: the
@@ -52,6 +52,18 @@ describe("the composer", () => {
 
   test("the transcript above answers nothing", () => {
     expect(hitTest(BASE, { row: 3, column: 4 })).toBeUndefined();
+  });
+});
+
+describe("a drag that started in the composer", () => {
+  test("follows the pointer inside the text", () => {
+    expect(composerOffset(BASE, { row: 21, column: 7 })).toBe(3);
+  });
+
+  /** Dragged off the text, it runs to the draft's end rather than stopping short. */
+  test("above the text is its start, below it its end", () => {
+    expect(composerOffset(BASE, { row: 5, column: 40 })).toBe(0);
+    expect(composerOffset(BASE, { row: 23, column: 0 })).toBe(5);
   });
 });
 

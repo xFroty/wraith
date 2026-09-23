@@ -16,7 +16,7 @@ import {
 import type { Controller } from "./controller";
 import { Classic } from "./frames/Classic";
 import { Fullscreen, FRAME_MARGIN } from "./frames/Fullscreen";
-import { hitTest } from "./hit";
+import { composerOffset, hitTest, type FrameLayout } from "./hit";
 import { parseMouse, type MouseEvent } from "./mouse";
 import { moveSelection, selectedRow } from "./select";
 import {
@@ -28,7 +28,16 @@ import {
   type SelectionUnit,
   type ViewportProbe,
 } from "./selection";
-import type { FrameMode } from "./state";
+import type { FrameMode, TuiState } from "./state";
+
+/** What the composer's selection covers, in either direction. */
+function composerText(state: TuiState): string {
+  const selection = state.composerSelection;
+  if (selection === undefined) return "";
+  const start = Math.min(selection.anchor, selection.focus);
+  const end = Math.max(selection.anchor, selection.focus);
+  return state.draft.slice(start, end);
+}
 
 /**
  * Keys in, one frame out.
@@ -85,17 +94,19 @@ export interface AppProps {
   readonly scrollSpeed: number;
   /** Whether releasing a drag copies it, from `tui.copyOnSelect` (§8.3.5). */
   readonly copyOnSelect?: boolean;
-  /** The byte `Ctrl+Backspace` arrives as here — the host knows (`TuiDeps`). */
-  readonly ctrlBackspace?: string;
 }
 
-export function App({
-  controller,
-  mode,
-  scrollSpeed,
-  copyOnSelect = true,
-  ctrlBackspace = "\b",
-}: AppProps) {
+/**
+ * `Ctrl+Backspace` without the kitty protocol: ^H, while Backspace is DEL.
+ *
+ * Measured rather than assumed, because the assumption was wrong once: Bun on
+ * Windows reads the console in VT mode, and the console encodes the two keys
+ * the way an xterm does — `7f` and `08`, not the reverse the Win32 key events
+ * suggest. The first version guessed from those and swapped them.
+ */
+const CTRL_BACKSPACE = "\b";
+
+export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppProps) {
   const store = controller.store;
   const state = useSyncExternalStore(store.subscribe, store.get);
   const { exit } = useApp();
@@ -162,7 +173,9 @@ export function App({
   usePaste((text) => {
     const current = store.get();
     if (current.approval !== undefined) return;
-    if (current.selection !== undefined) store.update({ selection: undefined });
+    if (current.selection !== undefined || current.composerSelection !== undefined) {
+      store.update({ selection: undefined, composerSelection: undefined });
+    }
     edit(insert({ draft: current.draft, cursor: current.cursor }, text));
   });
 
@@ -243,12 +256,67 @@ export function App({
     autoscroll.current = { timer, direction };
   };
 
+  /** The bottom of the frame as `hit.ts` computes it — the composer, the panel. */
+  const frameLayout = (current: TuiState): FrameLayout => {
+    const overlay = current.overlay;
+    return {
+      frameRows: Math.max(1, window.rows - FRAME_MARGIN),
+      columns: window.columns,
+      draft: current.draft,
+      cursor: current.cursor,
+      hint: current.hint !== undefined,
+      ...(overlay === undefined
+        ? {}
+        : {
+            panel: {
+              title: overlay.title !== undefined,
+              rows: overlay.rows.length,
+              index: overlay.index,
+              modal: overlay.modal,
+            },
+          }),
+    };
+  };
+
+  /**
+   * A drag that started on the composer's text: the caret follows the pointer
+   * and the text between is selected, and copied on release like the
+   * transcript's (§8.3.5). A press that never moved was only a click.
+   */
+  const dragComposer = (mouse: MouseEvent & { row: number; column: number }): void => {
+    const current = store.get();
+    const selection = current.composerSelection;
+    if (selection === undefined) return;
+
+    const focus = composerOffset(frameLayout(current), mouse);
+    if (mouse.kind === "drag") {
+      store.update({ composerSelection: { ...selection, focus }, cursor: focus });
+      return;
+    }
+
+    if (focus === selection.anchor) {
+      store.update({ composerSelection: undefined });
+      return;
+    }
+    store.update({ composerSelection: { ...selection, focus, dragging: false }, cursor: focus });
+    if (copyOnSelect) controller.copyText(composerText(store.get()));
+  };
+
   /**
    * One gesture of the left button over the transcript (§8.3.5). Returns
    * whether it was one, so everything else a click can do comes after.
    */
   const selectWithMouse = (mouse: MouseEvent): boolean => {
     const current = store.get();
+
+    if (
+      (mouse.kind === "drag" || mouse.kind === "release") &&
+      current.composerSelection?.dragging === true &&
+      current.selection?.dragging !== true
+    ) {
+      dragComposer(mouse);
+      return true;
+    }
 
     if (mouse.kind === "drag") {
       if (current.selection?.dragging !== true) return true;
@@ -309,7 +377,10 @@ export function App({
 
     const unit: SelectionUnit = count === 2 ? "word" : count === 3 ? "line" : "character";
     const span = spanFor(unit, lines, cell);
-    store.update({ selection: { anchor: span, focus: span, unit, moved: false, dragging: true } });
+    store.update({
+      selection: { anchor: span, focus: span, unit, moved: false, dragging: true },
+      composerSelection: undefined,
+    });
     return true;
   };
 
@@ -333,8 +404,11 @@ export function App({
       if (selectWithMouse(mouse)) return;
 
       // A press anywhere else lets go of what was selected.
-      if (mouse.kind === "press" && current.selection !== undefined) {
-        store.update({ selection: undefined });
+      if (
+        mouse.kind === "press" &&
+        (current.selection !== undefined || current.composerSelection !== undefined)
+      ) {
+        store.update({ selection: undefined, composerSelection: undefined });
       }
 
       // A card is answered from the keyboard — its rows are not laid out from
@@ -347,31 +421,17 @@ export function App({
         current.entry === undefined &&
         current.viewer === undefined
       ) {
-        const overlay = current.overlay;
-        const hit = hitTest(
-          {
-            frameRows: Math.max(1, window.rows - FRAME_MARGIN),
-            columns: window.columns,
-            draft: current.draft,
-            cursor: current.cursor,
-            hint: current.hint !== undefined,
-            ...(overlay === undefined
-              ? {}
-              : {
-                  panel: {
-                    title: overlay.title !== undefined,
-                    rows: overlay.rows.length,
-                    index: overlay.index,
-                    modal: overlay.modal,
-                  },
-                }),
-          },
-          mouse,
-        );
+        const hit = hitTest(frameLayout(current), mouse);
 
         if (hit === undefined) return;
         if (hit.target === "panel") controller.acceptOverlay(hit.index);
-        else store.update({ cursor: hit.cursor });
+        // The caret goes where the press landed, and a drag from there selects.
+        else {
+          store.update({
+            cursor: hit.cursor,
+            composerSelection: { anchor: hit.cursor, focus: hit.cursor, dragging: true },
+          });
+        }
       }
       return;
     }
@@ -385,6 +445,17 @@ export function App({
      * of it gets seen — and anything else lets go of it and then does its own
      * job, `Esc` cancelling a turn included (§8.3.5).
      */
+    // The composer's selection is simpler: the next key edits the draft it
+    // points into, so every key ends it — `Ctrl+C` after copying it.
+    const composed = current.composerSelection;
+    if (composed !== undefined) {
+      store.update({ composerSelection: undefined });
+      if (interrupt && composed.anchor !== composed.focus) {
+        controller.copyText(composerText(current));
+        return;
+      }
+    }
+
     if (current.selection !== undefined) {
       if (interrupt && controller.copySelection()) {
         store.update({ selection: undefined });
@@ -617,10 +688,11 @@ export function App({
     if (key.rightArrow) return void edit(moveRight(caret));
     if (key.home) return void edit(moveLineStart(caret));
     if (key.end) return void edit(moveLineEnd(caret));
-    // `Ctrl+W` and `Alt+Backspace` mean the same everywhere; `Ctrl+Backspace`
-    // is a byte that differs by host.
+    // With the kitty protocol the chord says `ctrl` outright; without it, only
+    // the byte tells it from Backspace. `Ctrl+W` and `Alt+Backspace` are the
+    // same everywhere.
     const wordBack =
-      (key.backspace && (key.meta || lastKey.current === ctrlBackspace)) ||
+      (key.backspace && (key.ctrl || key.meta || lastKey.current === CTRL_BACKSPACE)) ||
       (key.ctrl && input === "w");
     if (wordBack) return void edit(deleteWordBackward(caret));
     if (key.backspace) return void edit(backspace(caret));

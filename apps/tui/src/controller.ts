@@ -103,6 +103,8 @@ export interface Controller {
    * `Ctrl+C` can go on meaning what it meant (§8.3.5).
    */
   copySelection(): boolean;
+  /** Any text to the clipboard — the composer's selection goes this way. */
+  copyText(text: string): void;
   /** `Ctrl+O`: the transcript reader, which is the alt screen's only way back. */
   openReader(): void;
   closeReader(): void;
@@ -1714,6 +1716,10 @@ export async function createController(
     },
 
     copySelection,
+
+    copyText(text) {
+      if (text !== "") void copyToClipboard(text);
+    },
 
     openReader,
     runSearch,

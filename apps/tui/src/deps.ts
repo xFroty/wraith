@@ -243,14 +243,6 @@ export interface TuiDeps {
    * Claude Code keeps receiving. The host knows the terminal; this side does not.
    */
   nativeSelectKey: string;
-  /**
-   * The byte `Ctrl+Backspace` arrives as. Backspace and `Ctrl+Backspace` send
-   * the two bytes `\b` and DEL, and which is which depends on the host: a
-   * Windows console hands a plain Backspace over as `\b` and the chord as DEL,
-   * an xterm does the reverse. Ink parses both as the same key, so the byte is
-   * the only thing that tells them apart — and the host is the side that knows.
-   */
-  ctrlBackspace: string;
   session: Session;
   store: SessionStore;
   /** Which handler answers permission questions when the run starts (§8.3.1). */

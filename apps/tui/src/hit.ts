@@ -52,14 +52,29 @@ function screenRows(text: string, columns: number): number {
   return Math.max(1, Math.ceil(text.length / textWidth(columns)) || 1);
 }
 
-export function hitTest(layout: FrameLayout, click: { row: number; column: number }): Hit | undefined {
+function composerGeometry(layout: FrameLayout) {
   const rows = composerRows({ draft: layout.draft, cursor: layout.cursor });
   const heights = rows.map((row) => screenRows(row.text, layout.columns));
-  const composerHeight = heights.reduce((total, height) => total + height, 0);
+  const height = heights.reduce((total, rowHeight) => total + rowHeight, 0);
+  const footer = layout.panel === undefined ? FOOTER_ROWS : 0;
+  const top = layout.frameRows - footer - RULE_ROWS - height;
+  return { rows, heights, height, top };
+}
 
+/**
+ * Where in the draft a point falls, for a drag that may have left the text:
+ * above the composer is its start, below it its end (§8.3.5).
+ */
+export function composerOffset(layout: FrameLayout, point: { row: number; column: number }): number {
+  const { rows, heights, height, top } = composerGeometry(layout);
+  if (point.row < top) return 0;
+  if (point.row >= top + height) return layout.draft.length;
+  return cursorAt(layout, rows, heights, point, top);
+}
+
+export function hitTest(layout: FrameLayout, click: { row: number; column: number }): Hit | undefined {
+  const { rows, heights, height: composerHeight, top: composerTop } = composerGeometry(layout);
   const panel = layout.panel;
-  const footer = panel === undefined ? FOOTER_ROWS : 0;
-  const composerTop = layout.frameRows - footer - RULE_ROWS - composerHeight;
 
   if (click.row >= composerTop && click.row < composerTop + composerHeight) {
     return { target: "composer", cursor: cursorAt(layout, rows, heights, click, composerTop) };

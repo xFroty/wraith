@@ -340,6 +340,36 @@ describe("clicking the composer", () => {
   });
 });
 
+describe("selecting in the composer", () => {
+  test("a drag over typed text copies it", async () => {
+    const workspace = await fakeDeps();
+    const running = await open(workspace, { mouse: true });
+
+    await press(running, "hello world");
+    await until(() => running.screen().includes("hello world"), "the typed text", running.screen);
+    await settle(running);
+
+    const at = locate(running, "hello world");
+    await press(
+      running,
+      pressAt(at.row, at.column + 6),
+      dragTo(at.row, at.column + 9),
+      dragTo(at.row, at.column + 11),
+      releaseAt(at.row, at.column + 11),
+    );
+    await until(() => workspace.copied.length > 0, "the copy", running.screen);
+
+    expect(workspace.copied).toEqual(["world"]);
+
+    // Any key lets go of it; the draft itself is untouched.
+    await press(running, "!");
+    await until(() => running.screen().includes("hello world!"), "the next key typed", running.screen);
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
 describe("selecting with the mouse", () => {
   test("a drag copies the words it covered, and says how", async () => {
     const workspace = await fakeDeps({ steps: [{ text: "alpha beta gamma" }] });

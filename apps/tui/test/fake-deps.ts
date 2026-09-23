@@ -268,8 +268,6 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     scrollSpeed: 3,
     copyOnSelect: true,
     nativeSelectKey: "Shift",
-    // The xterm convention, so the DEL the other tests send stays a Backspace.
-    ctrlBackspace: "\b",
     session,
     store,
     permission: options.permission ?? "ask",

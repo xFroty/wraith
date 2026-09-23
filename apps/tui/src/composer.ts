@@ -110,25 +110,38 @@ export interface ComposerRow {
   text: string;
   /** Column the caret sits at, when it is on this row. May equal `text.length`. */
   cursor?: number;
+  /** The part of this row a mouse selection covers, in the row's own offsets. */
+  selected?: { from: number; to: number };
 }
 
 /**
  * The draft as rows, with the caret placed on exactly one of them.
  *
  * Returned as data rather than drawn here so a test can assert where the caret
- * is without reading escape codes out of a rendered frame.
+ * is without reading escape codes out of a rendered frame. A selection, when
+ * given as draft offsets in either order, is cut into the rows it spans.
  */
-export function composerRows(edit: Edit): ComposerRow[] {
+export function composerRows(
+  edit: Edit,
+  selection?: { anchor: number; focus: number } | undefined,
+): ComposerRow[] {
   const cursor = at(edit.draft, edit.cursor);
+  const start = selection === undefined ? 0 : Math.min(selection.anchor, selection.focus);
+  const end = selection === undefined ? 0 : Math.max(selection.anchor, selection.focus);
   const rows: ComposerRow[] = [];
   let offset = 0;
 
   for (const text of edit.draft.split("\n")) {
-    const end = offset + text.length;
+    const rowEnd = offset + text.length;
     // `<=` on the end, `>=` on the start: the caret after the last character of
     // a line belongs to that line, not to the start of the next one.
-    rows.push(cursor >= offset && cursor <= end ? { text, cursor: cursor - offset } : { text });
-    offset = end + 1;
+    const row: ComposerRow =
+      cursor >= offset && cursor <= rowEnd ? { text, cursor: cursor - offset } : { text };
+    const from = Math.max(start, offset);
+    const to = Math.min(end, rowEnd);
+    if (from < to) row.selected = { from: from - offset, to: to - offset };
+    rows.push(row);
+    offset = rowEnd + 1;
   }
 
   return rows;

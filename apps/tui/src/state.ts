@@ -169,6 +169,13 @@ export interface Viewer {
  */
 export type Suspend = "scrollback" | "editor" | "repaint";
 
+export interface ComposerSelection {
+  readonly anchor: number;
+  readonly focus: number;
+  /** Whether the button is still down. */
+  readonly dragging: boolean;
+}
+
 /** A question on screen, and the promise the tool registry is waiting on. */
 export interface OpenApproval {
   request: ApprovalRequest;
@@ -336,6 +343,12 @@ export interface TuiState {
    * on growing underneath it (§8.3.5).
    */
   selection?: Selection | undefined;
+  /**
+   * Text chosen with the mouse in the composer, as offsets into `draft`. Its
+   * own field rather than a kind of `selection`: the draft is not a transcript
+   * line, and it changes under the next key anyway, which clears this.
+   */
+  composerSelection?: ComposerSelection | undefined;
 
   /** One line under the composer: a warning, a hint, an armed `Ctrl+C`. */
   hint?: string | undefined;

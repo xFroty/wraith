@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ctrlBackspace,
   displayPath,
   legacyConsole,
   nativeSelectKey,
@@ -41,15 +40,6 @@ describe("whether the console can draw the glyphs", () => {
   test("elsewhere the question does not arise", () => {
     // Everything but the legacy Windows console substitutes missing glyphs.
     if (process.platform !== "win32") expect(legacyConsole({})).toBe(false);
-  });
-});
-
-describe("the byte Ctrl+Backspace arrives as", () => {
-  // Backwards, and plain Backspace would delete whole words.
-  test("DEL on a Windows console, ^H everywhere else", () => {
-    expect(ctrlBackspace("win32")).toBe(String.fromCharCode(127));
-    expect(ctrlBackspace("linux")).toBe("\b");
-    expect(ctrlBackspace("darwin")).toBe("\b");
   });
 });
 

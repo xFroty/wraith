@@ -100,6 +100,20 @@ describe("deleting a word back", () => {
   });
 });
 
+describe("a selection in the draft", () => {
+  test("is cut into the rows it spans, in either direction", () => {
+    const rows = composerRows({ draft: "one\ntwo", cursor: 1 }, { anchor: 5, focus: 1 });
+
+    expect(rows[0]?.selected).toEqual({ from: 1, to: 3 });
+    expect(rows[1]?.selected).toEqual({ from: 0, to: 1 });
+  });
+
+  test("an empty one marks nothing", () => {
+    const rows = composerRows({ draft: "hello", cursor: 2 }, { anchor: 2, focus: 2 });
+    expect(rows[0]?.selected).toBeUndefined();
+  });
+});
+
 describe("laying the draft out", () => {
   test("the caret sits on exactly one row", () => {
     const rows = composerRows({ draft: "one\ntwo", cursor: 5 });

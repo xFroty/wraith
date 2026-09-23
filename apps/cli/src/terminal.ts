@@ -39,16 +39,6 @@ export function nativeSelectKey(env: NodeJS.ProcessEnv = process.env): string {
   return "Shift";
 }
 
-/**
- * The byte `Ctrl+Backspace` arrives as. A Windows console turns Backspace into
- * `\b` and the chord into DEL — Windows Terminal included, since it hands the
- * console whole key events — while an xterm sends DEL for Backspace and `\b`
- * for the chord. Get it backwards and plain Backspace deletes whole words.
- */
-export function ctrlBackspace(platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? String.fromCharCode(127) : "\b";
-}
-
 /** Linux under WSL, whose clipboard is the Windows one. */
 export function underWsl(env: NodeJS.ProcessEnv = process.env): boolean {
   if (process.platform !== "linux") return false;

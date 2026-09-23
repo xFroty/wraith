@@ -20,7 +20,7 @@ export interface ComposerProps {
 }
 
 export function Composer({ state, width, glyphs }: ComposerProps) {
-  const rows = composerRows({ draft: state.draft, cursor: state.cursor });
+  const rows = composerRows({ draft: state.draft, cursor: state.cursor }, state.composerSelection);
   const busy = state.status === "running";
   const marker = glyphs === undefined ? "›" : glyphs.prompt;
 
@@ -31,7 +31,14 @@ export function Composer({ state, width, glyphs }: ComposerProps) {
           <Text {...(busy ? tuiTheme.promptBusy : tuiTheme.prompt)}>
             {index === 0 ? `${marker} ` : "  "}
           </Text>
-          {row.cursor === undefined ? (
+          {row.selected !== undefined ? (
+            // A selection stands in for the caret: it sits at one of its ends.
+            <Text>
+              {row.text.slice(0, row.selected.from)}
+              <Text inverse>{row.text.slice(row.selected.from, row.selected.to)}</Text>
+              {row.text.slice(row.selected.to)}
+            </Text>
+          ) : row.cursor === undefined ? (
             <Text>{row.text === "" ? " " : row.text}</Text>
           ) : (
             <Text>

@@ -16,8 +16,10 @@ export function footerHints(state: TuiState): Hint[] {
   const scrolled: Hint[] = state.scroll > 0 ? [{ key: "End", label: "more below" }] : [];
   // With text selected `Ctrl+C` copies instead, so the footer must not go on
   // promising that it quits (§8.3.5).
+  const composed = state.composerSelection;
   const selecting =
-    state.selection !== undefined && selectionRange(state.selection) !== undefined;
+    (state.selection !== undefined && selectionRange(state.selection) !== undefined) ||
+    (composed !== undefined && composed.anchor !== composed.focus);
 
   if (state.status === "running") {
     return [

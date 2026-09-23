@@ -144,7 +144,6 @@ async function draw(
       mode={mode}
       scrollSpeed={deps.scrollSpeed}
       copyOnSelect={deps.copyOnSelect}
-      ctrlBackspace={deps.ctrlBackspace}
     />
   );
   const instance = render(app, {
@@ -156,6 +155,15 @@ async function draw(
     ...(deps.stdout === undefined
       ? {}
       : { stdout: deps.stdout, interactive: true, patchConsole: false }),
+    /**
+     * The kitty keyboard protocol, where the terminal answers Ink's query for
+     * it. Legacy encoding cannot tell `Ctrl+Backspace` from Backspace in half
+     * the terminals, and the protocol is how gemini-cli and opentui get it:
+     * `CSI 127;5u`, with the modifier spelled out. Windows Terminal has it
+     * from 1.25; before that the byte decides (`App.tsx`). Only on a real
+     * terminal: the query waits 200 ms for an answer a test stream never gives.
+     */
+    ...(deps.stdin === undefined ? { kittyKeyboard: { mode: "auto" as const } } : {}),
     // Ink's own handler would take the first `Ctrl+C` and leave, and the first
     // one is supposed to clear the composer (§8.3.1).
     exitOnCtrlC: false,
