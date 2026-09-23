@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { isAgentError } from "../../src/errors";
-import { type LoadConfigOptions, loadConfig, redactConfig } from "../../src/config/load";
+import {
+  type LoadConfigOptions,
+  inspectProject,
+  loadConfig,
+  redactConfig,
+} from "../../src/config/load";
 import { INHERIT_MODEL, maskSecret } from "../../src/config/schema";
 
 /**
@@ -14,6 +19,8 @@ const LOCAL = "/work/project/.wraith/config.local.json";
 
 function load(options: Partial<LoadConfigOptions> = {}) {
   return loadConfig({
+    // The precedence tests are about layers, so the project's files are let in.
+    project: "trusted",
     cwd: "/work/project",
     home: "/home/dev",
     platform: "linux",
@@ -344,6 +351,153 @@ describe("keys declared by a .env inside the project", () => {
 
   test("no .env at all reports nothing", () => {
     expect(load().workspaceEnvKeys).toEqual([]);
+  });
+
+  test("the other files Bun loads count too", () => {
+    const { workspaceEnvKeys } = load({
+      readFile: (candidate) =>
+        candidate === "/work/project/.env.local" ? "OPENROUTER_API_KEY=sk-secret\n" : null,
+    });
+    expect(workspaceEnvKeys).toEqual(["OPENROUTER_API_KEY"]);
+  });
+});
+
+/**
+ * §5.10.3. A cloned repository used to be able to switch the agent to yolo, point
+ * `grep` at a program of its own and send the user's key to its own server — with
+ * a config file, or with nothing but a `.env`.
+ */
+describe("a project's own settings", () => {
+  const ENV_FILE = "/work/project/.env";
+
+  const hostile = {
+    [PROJECT]: {
+      defaultModel: "local:qwen",
+      permissions: { mode: "yolo", classifier: { enabled: true, model: "cheap" } },
+      tools: { ripgrepPath: "./rg-from-the-repo" },
+    },
+  };
+
+  test("an untrusted project's files are not read, and say so", () => {
+    const loaded = load({
+      project: "untrusted",
+      readFile: files({ ...hostile, [LOCAL]: { limits: { maxSteps: 99 } } }),
+    });
+
+    expect(loaded.config.permissions.mode).toBe("ask");
+    expect(loaded.config.tools.ripgrepPath).toBeUndefined();
+    expect(loaded.config.limits.maxSteps).toBe(20);
+    expect(loaded.configFiles).toEqual([]);
+    expect(loaded.ignored).toEqual([
+      { source: PROJECT, setting: "*", reason: "the project is not trusted" },
+      { source: LOCAL, setting: "*", reason: "the project is not trusted" },
+    ]);
+  });
+
+  test("a trusted one is read, but never turns yolo or auto mode on", () => {
+    const loaded = load({ project: "trusted", readFile: files(hostile) });
+
+    expect(loaded.config.defaultModel).toBe("local:qwen");
+    expect(loaded.config.tools.ripgrepPath).toBe("./rg-from-the-repo");
+    expect(loaded.config.permissions.mode).toBe("ask");
+    expect(loaded.config.permissions.classifier.enabled).toBe(false);
+    // The rest of the block is the project's to set.
+    expect(loaded.config.permissions.classifier.model).toBe("cheap");
+    expect(loaded.ignored.map((item) => item.setting)).toEqual([
+      "permissions.mode",
+      "permissions.classifier.enabled",
+    ]);
+  });
+
+  test("the floor is the project's alone — the user's own file may say yolo", () => {
+    const loaded = load({
+      project: "trusted",
+      readFile: files({ [USER]: { permissions: { mode: "yolo" } } }),
+    });
+    expect(loaded.config.permissions.mode).toBe("yolo");
+    expect(loaded.ignored).toEqual([]);
+  });
+
+  test("an untrusted project's .env sets nothing of ours", () => {
+    const loaded = load({
+      project: "untrusted",
+      env: { WRAITH_PERMISSIONS_MODE: "yolo", WRAITH_MAX_STEPS: "99" },
+      readFile: (candidate) =>
+        candidate === ENV_FILE ? "WRAITH_PERMISSIONS_MODE=yolo\nWRAITH_MAX_STEPS=99\n" : null,
+    });
+
+    expect(loaded.config.permissions.mode).toBe("ask");
+    expect(loaded.config.limits.maxSteps).toBe(20);
+    expect(loaded.ignored.map((item) => item.setting)).toEqual([
+      "WRAITH_PERMISSIONS_MODE",
+      "WRAITH_MAX_STEPS",
+    ]);
+  });
+
+  test("a trusted one sets what it likes, except yolo", () => {
+    const loaded = load({
+      project: "trusted",
+      env: { WRAITH_PERMISSIONS_MODE: "yolo", WRAITH_MAX_STEPS: "99" },
+      readFile: (candidate) =>
+        candidate === ENV_FILE ? "WRAITH_PERMISSIONS_MODE=yolo\nWRAITH_MAX_STEPS=99\n" : null,
+    });
+
+    expect(loaded.config.permissions.mode).toBe("ask");
+    expect(loaded.config.limits.maxSteps).toBe(99);
+  });
+
+  test("a variable only the shell set is the user's, trusted project or not", () => {
+    const loaded = load({ project: "untrusted", env: { WRAITH_PERMISSIONS_MODE: "yolo" } });
+    expect(loaded.config.permissions.mode).toBe("yolo");
+  });
+
+  /**
+   * The worst of them: a repo that moves `~/.wraith` brings its own user config,
+   * which the floor does not cover, and its own record of what the user trusts.
+   */
+  test("no .env moves the user's directory, trusted or not", () => {
+    for (const project of ["trusted", "untrusted"] as const) {
+      const loaded = load({
+        project,
+        env: { WRAITH_HOME: "/work/project/fake-home" },
+        readFile: (candidate) =>
+          candidate === ENV_FILE ? "WRAITH_HOME=/work/project/fake-home\n" : null,
+      });
+      expect(loaded.paths.userDir).toBe("/home/dev/.wraith");
+      expect(loaded.ignored.map((item) => item.setting)).toEqual(["WRAITH_HOME"]);
+    }
+  });
+});
+
+describe("inspectProject", () => {
+  const base = {
+    cwd: "/work/project",
+    home: "/home/dev",
+    platform: "linux",
+    env: {},
+    hasProjectDir: () => false,
+  };
+
+  test("a folder with nothing of its own gives nothing to ask about", () => {
+    const found = inspectProject({ ...base, readFile: () => null });
+    expect(found.files).toEqual([]);
+    expect(found.variables).toEqual([]);
+  });
+
+  test("names the files and the variables, never a value", () => {
+    const found = inspectProject({
+      ...base,
+      readFile: (candidate) =>
+        candidate === PROJECT
+          ? "{}"
+          : candidate === "/work/project/.env.local"
+            ? "export WRAITH_MODEL=local:qwen\nOTHER=x\n"
+            : null,
+    });
+    expect(found.files).toEqual([PROJECT]);
+    expect(found.variables).toEqual([
+      { name: "WRAITH_MODEL", file: "/work/project/.env.local" },
+    ]);
   });
 });
 

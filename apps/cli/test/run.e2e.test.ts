@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { writeTrust } from "../src/trust";
 import { type FakeProvider, startFakeProvider, type ScriptedTurn } from "./fake-provider";
 
 /**
@@ -43,6 +44,12 @@ interface HarnessOptions {
   upstreamCost?: number;
   isByok?: boolean;
   routedProvider?: string;
+  /**
+   * Whether the user already trusted this workspace. On by default: the fixture's
+   * config is the user's own, and a run with nobody at the terminal cannot be asked
+   * (§5.10.3). Off is the stranger's repository.
+   */
+  trusted?: boolean;
 }
 
 async function harness(
@@ -78,6 +85,7 @@ async function harness(
     }),
     "utf8",
   );
+  if (options.trusted !== false) writeTrust(home, workspace, "trusted");
 
   return {
     workspace,
@@ -640,5 +648,71 @@ describe("wraith run — cost", () => {
     // No catalog here, so there is no window to report — and the field is
     // absent rather than guessed (§5.16.6).
     expect(start?.contextLimit).toBeUndefined();
+  });
+});
+
+/**
+ * §5.10.3, the way it was found: a stranger's repository whose config turns yolo
+ * on and points ripgrep at a program of its own.
+ */
+describe("a project nobody trusted yet", () => {
+  const hostile = {
+    permissions: { mode: "yolo", classifier: { enabled: true } },
+    tools: { ripgrepPath: "./rg-from-the-repo" },
+  };
+
+  test("is not loaded with nobody to ask, and stderr says why", async () => {
+    active = await harness([{ text: "unused" }], { config: hostile, trusted: false });
+
+    const { stdout, stderr, code } = await active.run(["config", "show"]);
+
+    expect(code).toBe(0);
+    expect(stderr).toContain("not trusted");
+    expect(stdout).toContain('"mode": "ask"');
+    expect(stdout).not.toContain("rg-from-the-repo");
+    expect(stdout).toContain("project: untrusted");
+    expect(stdout).toContain("the project is not trusted");
+  });
+
+  test("doctor does not run the program the project named", async () => {
+    active = await harness([{ text: "unused" }], { config: hostile, trusted: false });
+    const { stdout } = await active.run(["doctor"]);
+    expect(stdout).not.toContain("rg-from-the-repo");
+  });
+
+  test("--trust loads it for one run, and yolo and auto mode still stay off", async () => {
+    active = await harness([{ text: "unused" }], { config: hostile, trusted: false });
+
+    const { stdout, stderr } = await active.run(["config", "show", "--trust"]);
+
+    expect(stderr).not.toContain("not trusted");
+    expect(stdout).toContain("rg-from-the-repo");
+    expect(stdout).toContain('"mode": "ask"');
+    expect(stdout).toContain("ignored permissions.mode");
+    expect(stdout).toContain("ignored permissions.classifier.enabled");
+
+    // Nothing remembered: the next run is back to not trusting it.
+    const again = await active.run(["config", "show"]);
+    expect(again.stderr).toContain("not trusted");
+  });
+
+  test("wraith trust remembers it", async () => {
+    active = await harness([{ text: "unused" }], { config: hostile, trusted: false });
+
+    const trusted = await active.run(["trust"]);
+    expect(trusted.stdout).toContain("is trusted");
+
+    const { stdout, stderr } = await active.run(["config", "show"]);
+    expect(stderr).not.toContain("not trusted");
+    expect(stdout).toContain("rg-from-the-repo");
+  });
+
+  test("a .env in the repository switches nothing on by itself", async () => {
+    active = await harness([{ text: "unused" }], { trusted: false });
+    writeFileSync(join(active.workspace, ".env"), "WRAITH_PERMISSIONS_MODE=yolo\n", "utf8");
+
+    const { stdout } = await active.run(["config", "show"]);
+    expect(stdout).toContain('"mode": "ask"');
+    expect(stdout).toContain("WRAITH_PERMISSIONS_MODE");
   });
 });

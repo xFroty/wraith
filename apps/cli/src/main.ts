@@ -15,6 +15,19 @@ import {
 } from "./commands/sessions";
 import { toolsCall, toolsList, type ToolsOptions } from "./commands/tools";
 import { type CliIO, processIO, writeLine } from "./io";
+import { decideTrust, type Scope, trustCommand } from "./trust";
+
+const COMMANDS = new Set([
+  "run",
+  "chat",
+  "config",
+  "doctor",
+  "key",
+  "models",
+  "tools",
+  "sessions",
+  "trust",
+]);
 
 /** Exit codes are part of the CLI contract (ARCHITECTURE.md §8.2). */
 export const EXIT = {
@@ -49,6 +62,8 @@ Commands:
   sessions               List this project's sessions
   sessions show <id>     Print one session (add --raw for the record log)
   sessions rm <id>       Delete one session
+  trust                  Load this project's own settings from now on
+  trust --revoke         Ignore this project's own settings from now on
 
 Options:
       --cwd <dir>       Workspace root for tools (default: current directory)
@@ -68,6 +83,7 @@ Options:
       --raw             With "sessions show": print the stored records
       --user            With "config set": write ~/.wraith/config.json
       --unset           With "config set": remove the setting instead
+      --trust           Load this project's settings for this run, without remembering it
   -v, --version         Print the version and exit
   -h, --help            Print this help and exit
 
@@ -90,24 +106,31 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
   const flag = (name: string): boolean => parsed.values[name] === true;
   const text = (name: string): string | undefined => parsed.values[name] as string | undefined;
 
-  const tools: ToolsOptions = {
-    cwd,
-    yolo: flag("yolo"),
-    explain: flag("explain"),
-    ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
-  };
-  const sessions: SessionsOptions = {
-    cwd,
-    raw: flag("raw"),
-    ...(text("source") === undefined ? {} : { source: text("source") as string }),
-  };
-
   const answer = (output: string, code: number = EXIT.ok): number => {
     writeLine(code === EXIT.ok ? io.out : io.err, output);
     return code;
   };
 
   const unknown = (what: string): number => answer(`Unknown ${what}\n\n${USAGE}`, EXIT.usageError);
+  if (command === undefined || !COMMANDS.has(command)) return unknown(`command: ${command}`);
+
+  // The answer itself, so it must not be asked first.
+  if (command === "trust") return answer(trustCommand(cwd, flag("revoke")));
+
+  // Decided before anything reads the project's files, let alone the network (§5.10.3).
+  const scope: Scope = { cwd, project: await decideTrust(io, { cwd, once: flag("trust") }) };
+
+  const tools: ToolsOptions = {
+    ...scope,
+    yolo: flag("yolo"),
+    explain: flag("explain"),
+    ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
+  };
+  const sessions: SessionsOptions = {
+    ...scope,
+    raw: flag("raw"),
+    ...(text("source") === undefined ? {} : { source: text("source") as string }),
+  };
 
   switch (command) {
     case "run": {
@@ -116,7 +139,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         return answer(`--max-steps expects a positive number, got "${maxSteps}"`, EXIT.usageError);
       }
       const options: RunOptions = {
-        cwd,
+        ...scope,
         json: flag("json"),
         yolo: flag("yolo"),
         auto: flag("auto"),
@@ -145,7 +168,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         return answer('Pick one: "--classic" or "--fullscreen".', EXIT.usageError);
       }
       return chatCommand(io, {
-        cwd,
+        ...scope,
         classic: flag("classic"),
         fullscreen: flag("fullscreen"),
         yolo: flag("yolo"),
@@ -159,21 +182,21 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
       switch (subcommand) {
         case "show":
         case undefined:
-          return answer(configShow());
+          return answer(configShow(scope));
         case "path":
-          return answer(configPath());
+          return answer(configPath(scope));
         case "init":
-          return answer(await configInit(cwd, flag("force")));
+          return answer(await configInit(scope, flag("force")));
         case "set":
           return answer(
-            await configSet(argument, extra, { cwd, user: flag("user"), unset: flag("unset") }),
+            await configSet(argument, extra, { ...scope, user: flag("user"), unset: flag("unset") }),
           );
         default:
           return unknown(`subcommand: config ${subcommand}`);
       }
 
     case "doctor": {
-      const report = await doctor(cwd);
+      const report = await doctor(scope);
       // The report goes to stdout either way — a bad verdict is the reason
       // somebody ran this, so it is the answer, not an error message. Exit 2
       // rather than 1: the environment is the caller's to fix and a retry
@@ -186,11 +209,11 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
       switch (subcommand) {
         case undefined:
         case "list":
-          return answer(keyList());
+          return answer(keyList(scope));
         case "set":
-          return answer(await keySet(argument, io));
+          return answer(await keySet(argument, io, scope));
         case "rm":
-          return answer(await keyRemove(argument));
+          return answer(await keyRemove(argument, scope));
         default:
           return unknown(`subcommand: key ${subcommand}`);
       }
@@ -198,11 +221,11 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
     case "models":
       switch (subcommand) {
         case undefined:
-          return answer(modelsList());
+          return answer(modelsList(scope));
         case "remote":
-          return answer(await modelsRemote(argument));
+          return answer(await modelsRemote(scope, argument));
         case "refresh":
-          return answer(await modelsRefresh(cwd));
+          return answer(await modelsRefresh(scope));
         default:
           return unknown(`subcommand: models ${subcommand}`);
       }
@@ -264,6 +287,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         force: { type: "boolean" },
         user: { type: "boolean" },
         unset: { type: "boolean" },
+        trust: { type: "boolean" },
+        revoke: { type: "boolean" },
       },
       allowPositionals: true,
       strict: true,

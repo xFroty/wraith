@@ -22,6 +22,7 @@ import {
 
 function config(mode?: "fullscreen" | "classic") {
   return loadConfig({
+    project: "untrusted",
     cwd: process.cwd(),
     env: {},
     readFile: () => null,
@@ -41,6 +42,7 @@ function isolated(): AppPaths {
   const dir = makeTempDir("wraith-frame-");
   made.push(dir);
   return loadConfig({
+    project: "untrusted",
     cwd: dir.path,
     env: { WRAITH_HOME: dir.file("home") },
     readFile: () => null,

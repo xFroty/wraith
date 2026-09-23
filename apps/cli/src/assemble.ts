@@ -37,6 +37,7 @@ import { surprisingKeySources } from "./key-notice";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
 import { openSessionStore } from "./store";
 import { builtinToolOptions } from "./tool-options";
+import { providerEnv, type Scope } from "./trust";
 
 /**
  * Putting an agent together, in two halves.
@@ -87,22 +88,22 @@ export interface Workspace {
   reload(): Config;
 }
 
-export async function openWorkspace(options: { cwd: string }): Promise<Workspace> {
-  const loaded = loadConfig({ cwd: options.cwd });
+export async function openWorkspace(scope: Scope): Promise<Workspace> {
+  const loaded = loadConfig(scope);
   const { config, paths } = loaded;
   const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
 
   const workspace: Workspace = {
-    cwd: options.cwd,
+    cwd: scope.cwd,
     config,
     paths,
     capabilities,
     catalog,
-    registry: createProviderRegistry(config, (variable) => process.env[variable], { capabilities }),
+    registry: createProviderRegistry(config, providerEnv(loaded), { capabilities }),
     store: openSessionStore(config, paths),
     notices: surprisingKeySources(loaded),
     reload: () => {
-      workspace.config = loadConfig({ cwd: options.cwd }).config;
+      workspace.config = loadConfig(scope).config;
       return workspace.config;
     },
   };

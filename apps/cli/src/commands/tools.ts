@@ -10,6 +10,7 @@ import {
   resolveAuxiliaryModel,
   type AppPaths,
   type Config,
+  type LoadedConfig,
   type ModelMessage,
   type PermissionPolicy,
   type PermissionPolicyInput,
@@ -19,6 +20,7 @@ import { loadCapabilities } from "../capabilities";
 import { trustBoundary } from "../prompt";
 import { openSessionStore } from "../store";
 import { builtinToolOptions } from "../tool-options";
+import { providerEnv, type Scope } from "../trust";
 
 /**
  * Two questions this answers that nothing else can: which tools does the model
@@ -29,8 +31,7 @@ import { builtinToolOptions } from "../tool-options";
  * here, and says so.
  */
 
-export interface ToolsOptions {
-  cwd: string;
+export interface ToolsOptions extends Scope {
   yolo: boolean;
   /** Ask the classifier what it would say, and run nothing. */
   explain?: boolean;
@@ -44,10 +45,12 @@ interface Assembled {
   permissions: PermissionPolicyInput;
   config: Config;
   paths: AppPaths;
+  loaded: LoadedConfig;
 }
 
 async function assemble(options: ToolsOptions): Promise<Assembled> {
-  const { config, paths } = loadConfig();
+  const loaded = loadConfig({ cwd: options.cwd, project: options.project });
+  const { config, paths } = loaded;
   const permissions: PermissionPolicyInput = options.yolo
     ? { mode: "yolo", rules: [] }
     : config.permissions;
@@ -62,7 +65,7 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
     timeoutMs: config.limits.toolTimeoutMs,
   });
 
-  return { registry, policy, permissions, config, paths };
+  return { registry, policy, permissions, config, paths, loaded };
 }
 
 export async function toolsList(options: ToolsOptions): Promise<string> {
@@ -171,11 +174,9 @@ async function explainCall(
   const { messages, source } = await transcriptFor(options, assembled);
   const classifier = assembled.config.permissions.classifier;
   const { capabilities } = await loadCapabilities(assembled.config, assembled.paths.cacheDir);
-  const providers = createProviderRegistry(
-    assembled.config,
-    (variable) => process.env[variable],
-    { capabilities },
-  );
+  const providers = createProviderRegistry(assembled.config, providerEnv(assembled.loaded), {
+    capabilities,
+  });
 
   const model = await resolveAuxiliaryModel(providers, {
     ref: classifier.model,

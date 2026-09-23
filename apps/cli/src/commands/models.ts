@@ -1,14 +1,16 @@
 import { APP_NAME, PROJECT_DIR_NAME, createProviderRegistry, loadConfig } from "@wraith-ai/core";
 import { capabilityCachePath, loadCapabilities } from "../capabilities";
+import { providerEnv, type Scope } from "../trust";
 
 /**
  * Two views, because they answer different questions: what did I configure,
  * and what does the provider actually offer today.
  */
 
-export function modelsList(): string {
-  const { config } = loadConfig();
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+export function modelsList(scope: Scope): string {
+  const loaded = loadConfig(scope);
+  const { config } = loaded;
+  const registry = createProviderRegistry(config, providerEnv(loaded));
 
   const lines: string[] = ["providers:"];
   for (const name of registry.providerNames()) {
@@ -38,8 +40,8 @@ export function modelsList(): string {
  * The only command that goes to models.dev on purpose. Everything else reads
  * the cache, because a cold start must not wait on a network (§5.9).
  */
-export async function modelsRefresh(cwd: string): Promise<string> {
-  const { config, paths } = loadConfig({ cwd });
+export async function modelsRefresh(scope: Scope): Promise<string> {
+  const { config, paths } = loadConfig(scope);
   if (config.capabilities.source === "off") {
     return 'Capability catalog is switched off (capabilities.source = "off").';
   }
@@ -66,9 +68,10 @@ export async function modelsRefresh(cwd: string): Promise<string> {
   ].join("\n");
 }
 
-export async function modelsRemote(providerName?: string): Promise<string> {
-  const { config } = loadConfig();
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+export async function modelsRemote(scope: Scope, providerName?: string): Promise<string> {
+  const loaded = loadConfig(scope);
+  const { config } = loaded;
+  const registry = createProviderRegistry(config, providerEnv(loaded));
 
   const name = providerName ?? registry.providerNames()[0];
   if (name === undefined) return "No providers configured.";

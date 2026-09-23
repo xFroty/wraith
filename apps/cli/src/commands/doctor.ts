@@ -12,6 +12,7 @@ import {
 import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
 import { bundledRipgrep } from "../ripgrep";
+import { providerEnv, type Scope, trustReport } from "../trust";
 
 /**
  * `wraith doctor` — what works here, before the model finds out (§8.2.5).
@@ -65,11 +66,11 @@ function age(fetchedAt: number | undefined): string {
   return days <= 0 ? `fetched today (${on})` : `fetched ${on}, ${String(days)}d ago`;
 }
 
-export async function doctor(cwd: string): Promise<{ output: string; ok: boolean }> {
-  const loaded = loadConfig({ cwd });
+export async function doctor(scope: Scope): Promise<{ output: string; ok: boolean }> {
+  const loaded = loadConfig(scope);
   const { config, paths, configFiles, workspaceEnvKeys } = loaded;
 
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+  const registry = createProviderRegistry(config, providerEnv(loaded));
 
   const frameFailures = await readFailures(paths, CORE_VERSION);
 
@@ -133,7 +134,10 @@ export async function doctor(cwd: string): Promise<{ output: string; ok: boolean
     },
     {
       label: "project",
-      value: `${paths.projectRoot} (${configFiles.length === 0 ? "no config file" : `${String(configFiles.length)} config file(s)`})`,
+      value:
+        loaded.project === "untrusted"
+          ? `${paths.projectRoot} (untrusted — its own settings are not loaded)`
+          : `${paths.projectRoot} (${configFiles.length === 0 ? "no config file" : `${String(configFiles.length)} config file(s)`})`,
       ok: true,
     },
     {
@@ -151,6 +155,10 @@ export async function doctor(cwd: string): Promise<{ output: string; ok: boolean
 
   const lines = [`${APP_NAME} doctor`, "", ...rows.map(render)];
 
+  // Said, not counted: an ignored project setting is the protection working (§5.10.3).
+  const ignored = trustReport(loaded).slice(1);
+  if (ignored.length > 0) lines.push("", "project settings not applied:", ...ignored);
+
   if (workspaceEnvKeys.length > 0) {
     // A warning rather than a failure: it works, which is the problem. The
     // compiled binary loads this file automatically (§11) and it sits inside
@@ -158,7 +166,7 @@ export async function doctor(cwd: string): Promise<{ output: string; ok: boolean
     // read_file from the model's transcript.
     lines.push(
       "",
-      `warning: ${paths.projectEnvFile} declares ${workspaceEnvKeys.join(", ")}.`,
+      `warning: a .env file in ${paths.projectRoot} declares ${workspaceEnvKeys.join(", ")}.`,
       "  That file is inside the workspace, where the agent reads without asking.",
       `  Run "${APP_NAME} key set <provider>" to store the key outside it instead.`,
     );

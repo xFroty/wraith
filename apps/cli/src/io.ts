@@ -1,3 +1,5 @@
+import { createInterface } from "node:readline/promises";
+
 /**
  * Everything the CLI knows about its own terminal, in one object.
  *
@@ -31,6 +33,20 @@ export interface CliIO {
    * argument.
    */
   readSecret(prompt: string): Promise<string | undefined>;
+  /** Asks on stderr and reads one echoed line. Undefined when stdin closed first. */
+  readLine(prompt: string): Promise<string | undefined>;
+}
+
+// Opened and closed per question, so nothing holds stdin when Ink takes it next.
+async function readLineFromTerminal(prompt: string): Promise<string | undefined> {
+  const readline = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return await readline.question(prompt);
+  } catch {
+    return undefined;
+  } finally {
+    readline.close();
+  }
 }
 
 const CTRL_C = "";
@@ -93,6 +109,7 @@ export function processIO(): CliIO {
       return Buffer.concat(chunks).toString("utf8");
     },
     readSecret: readSecretFromTerminal,
+    readLine: readLineFromTerminal,
   };
 }
 
@@ -113,6 +130,7 @@ export function captureIO(options: Partial<Omit<CliIO, "out" | "err">> = {}): Ca
     colour: options.colour ?? false,
     readStdin: options.readStdin ?? (async () => ""),
     readSecret: options.readSecret ?? (async () => undefined),
+    readLine: options.readLine ?? (async () => undefined),
     stdout: () => out.join(""),
     stderr: () => err.join(""),
   };

@@ -6,6 +6,7 @@ import {
 } from "@wraith-ai/core";
 import { readCredentials, storeKey, writeCredentials } from "../credentials";
 import type { CliIO } from "../io";
+import { providerEnv, type Scope } from "../trust";
 
 /**
  * Provider API keys, stored outside the workspace (§5.14).
@@ -30,8 +31,8 @@ function describeOrigin(origin: ProviderKeyOrigin, fromCredentials: boolean): st
   }
 }
 
-export async function keySet(provider: string | undefined, io: CliIO): Promise<string> {
-  const { config, paths } = loadConfig();
+export async function keySet(provider: string | undefined, io: CliIO, scope: Scope): Promise<string> {
+  const { config, paths } = loadConfig(scope);
 
   if (provider === undefined || provider === "") {
     const names = Object.keys(config.providers).join(", ");
@@ -76,9 +77,10 @@ export async function keySet(provider: string | undefined, io: CliIO): Promise<s
   return lines.join("\n");
 }
 
-export function keyList(): string {
-  const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loadConfig();
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+export function keyList(scope: Scope): string {
+  const loaded = loadConfig(scope);
+  const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loaded;
+  const registry = createProviderRegistry(config, providerEnv(loaded));
   const stored = new Set(credentialProviders);
   // An environment variable looks the same whether it came from the shell or
   // from a file inside the workspace. Only one of those is a problem, and it is
@@ -124,8 +126,8 @@ export function keyList(): string {
   return lines.join("\n");
 }
 
-export async function keyRemove(provider: string | undefined): Promise<string> {
-  const { paths } = loadConfig();
+export async function keyRemove(provider: string | undefined, scope: Scope): Promise<string> {
+  const { paths } = loadConfig(scope);
 
   if (provider === undefined || provider === "") {
     return `Usage: ${APP_NAME} key rm <provider>`;

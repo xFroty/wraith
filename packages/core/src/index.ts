@@ -68,11 +68,16 @@ export {
 } from "./config/schema";
 
 export {
+  inspectProject,
   loadConfig,
   redactConfig,
   type ConfigOrigin,
+  type IgnoredSetting,
+  type InspectProjectOptions,
   type LoadConfigOptions,
   type LoadedConfig,
+  type ProjectInspection,
+  type ProjectTrust,
 } from "./config/load";
 
 export {

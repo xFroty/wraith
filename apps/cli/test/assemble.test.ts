@@ -57,7 +57,7 @@ async function harness(permissions: Record<string, unknown> = {}): Promise<Harne
   let overrides: SessionPermissions = {};
   let asked = false;
 
-  const workspace = await openWorkspace({ cwd: dir });
+  const workspace = await openWorkspace({ cwd: dir, project: "trusted" });
   const build = await buildAgent(workspace, {
     session: createSession("s1"),
     mode: () => "ask",

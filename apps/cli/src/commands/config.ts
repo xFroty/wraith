@@ -9,6 +9,7 @@ import {
   redactConfig,
   setConfigValue,
 } from "@wraith-ai/core";
+import { providerEnv, type Scope, trustReport, writeTrust } from "../trust";
 
 /**
  * `wraith config show` answers "which settings is the agent actually running
@@ -16,13 +17,14 @@ import {
  * can find its key. Never the key itself.
  */
 
-export function configShow(): string {
-  const { config, origins, configFiles, credentialProviders } = loadConfig();
+export function configShow(scope: Scope): string {
+  const loaded = loadConfig(scope);
+  const { config, origins, configFiles, credentialProviders } = loaded;
 
   // The winning source comes from the registry rather than being worked out
   // again here. Until M6 this line carried its own copy of the order, and it
   // was the wrong one the moment the registry's order was reversed (§5.14).
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+  const registry = createProviderRegistry(config, providerEnv(loaded));
   const stored = new Set(credentialProviders);
 
   const keyStatus = Object.entries(config.providers).map(([name, provider]) => {
@@ -45,6 +47,7 @@ export function configShow(): string {
     `sources: ${origins.join(" < ")}`,
     "config files:",
     ...(configFiles.length === 0 ? ["  (none — using defaults)"] : configFiles.map((f) => `  ${f}`)),
+    ...trustReport(loaded),
     "",
     "provider keys — which source wins, never the key itself:",
     ...keyStatus,
@@ -59,8 +62,8 @@ export function configShow(): string {
  * most are exactly the ones `optional()` leaves out of any dump of the defaults
  * — so those are described instead, in a key the loader ignores (§5.10.1).
  */
-export async function configInit(cwd: string, force: boolean): Promise<string> {
-  const { paths } = loadConfig({ cwd });
+export async function configInit(scope: Scope, force: boolean): Promise<string> {
+  const { paths } = loadConfig(scope);
   const target = paths.projectConfig;
 
   const contents = {
@@ -93,11 +96,13 @@ export async function configInit(cwd: string, force: boolean): Promise<string> {
     throw error;
   }
 
+  // The user just wrote this file, so there is nobody to protect them from.
+  writeTrust(paths.userDir, paths.projectRoot, "trusted");
+
   return [`Wrote ${target}.`, `Run "${APP_NAME} config show" to see the merged result.`].join("\n");
 }
 
-export interface ConfigSetOptions {
-  cwd: string;
+export interface ConfigSetOptions extends Scope {
   /** Write to `~/.wraith/config.json` instead of this project's personal layer. */
   user?: boolean;
   /** Remove the key rather than setting it. */
@@ -134,7 +139,7 @@ export async function configSet(
     return `Nothing to set. Pass a value, or --unset to remove "${path}".`;
   }
 
-  const { paths } = loadConfig({ cwd: options.cwd });
+  const { paths } = loadConfig({ cwd: options.cwd, project: options.project });
   const written = await setConfigValue(paths, {
     path,
     value: unset ? undefined : parseValue(raw ?? ""),
@@ -163,8 +168,8 @@ export function parseValue(raw: string): unknown {
   }
 }
 
-export function configPath(): string {
-  const { paths, configFiles } = loadConfig();
+export function configPath(scope: Scope): string {
+  const { paths, configFiles } = loadConfig(scope);
 
   return [
     "project:",

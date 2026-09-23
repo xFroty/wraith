@@ -4,6 +4,7 @@ import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
 import { type CliIO, writeLine } from "../io";
 import { createRenderer } from "../render";
+import type { Scope } from "../trust";
 
 /**
  * `wraith run` — one prompt, streamed, then the process ends.
@@ -18,8 +19,7 @@ import { createRenderer } from "../render";
  * on the way to a renderer" has no second call to give (§8.3.1).
  */
 
-export interface RunOptions {
-  cwd: string;
+export interface RunOptions extends Scope {
   prompt?: string;
   json: boolean;
   yolo: boolean;
@@ -42,7 +42,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     return 2;
   }
 
-  const workspace = await openWorkspace({ cwd: options.cwd });
+  const workspace = await openWorkspace({ cwd: options.cwd, project: options.project });
   for (const line of workspace.notices) writeLine(io.err, line);
 
   // Nobody at a terminal means nobody to ask. The core turns an "ask" verdict

@@ -66,7 +66,7 @@ async function askUser(request: ApprovalRequest): Promise<ApprovalDecision> {
 
 export async function main(prompt: string): Promise<void> {
   const cwd = process.cwd();
-  const { config } = loadConfig();
+  const { config } = loadConfig({ cwd, project: "trusted" });
 
   // Models are never hard-coded: the profile comes from configuration.
   const providers = createProviderRegistry(config, (variable) => process.env[variable]);

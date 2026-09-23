@@ -121,7 +121,9 @@ async function ask(request: ApprovalRequest): Promise<ApprovalResolution> {
 
 export async function main(prompts: readonly string[]): Promise<void> {
   const cwd = process.cwd();
-  const { config, paths } = loadConfig();
+  // Your own project. A host that runs on repositories it did not pick passes
+  // "untrusted" — or asks, as examples/project-trust.ts does.
+  const { config, paths } = loadConfig({ cwd, project: "trusted" });
 
   const providers = createProviderRegistry(config, (variable) => process.env[variable]);
   const store: SessionStore = createFileSessionStore({

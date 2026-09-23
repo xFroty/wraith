@@ -48,7 +48,8 @@ const requestOf = (testCase: ApprovalCase): ApprovalRequest => ({
 });
 
 async function main(): Promise<number> {
-  const { config } = loadConfig();
+  // Run by us, in this repository.
+  const { config } = loadConfig({ project: "trusted" });
   const registry = createProviderRegistry(config, (variable) => process.env[variable]);
   const model = await resolveAuxiliaryModel(registry, {
     ref: argument("model") ?? config.permissions.classifier.model,

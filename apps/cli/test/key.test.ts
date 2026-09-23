@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keyRemove, keySet } from "../src/commands/key";
-import { captureIO } from "../src/io";
+import { keyRemove as removeKey, keySet as setKey } from "../src/commands/key";
+import { type CliIO, captureIO } from "../src/io";
 
 /**
  * `key set` needs a terminal, so the process-level suite can only prove it
@@ -20,6 +20,12 @@ const previousKey = process.env.OPENROUTER_API_KEY;
 function io(secret: string | undefined) {
   return captureIO({ interactive: true, readSecret: async () => secret });
 }
+
+// A workspace of its own, so the repo's own settings stay out of the test.
+const keySet = (provider: string | undefined, terminal: CliIO) =>
+  setKey(provider, terminal, { cwd: home, project: "untrusted" });
+const keyRemove = (provider: string | undefined) =>
+  removeKey(provider, { cwd: home, project: "untrusted" });
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "wraith-key-"));

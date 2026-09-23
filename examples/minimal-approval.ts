@@ -28,7 +28,7 @@ import {
 
 export async function main(prompt: string): Promise<void> {
   const cwd = process.cwd();
-  const { config } = loadConfig();
+  const { config } = loadConfig({ cwd, project: "trusted" });
 
   const providers = createProviderRegistry(config, (variable) => process.env[variable]);
   const model = await providers.resolve(config.defaultModel);

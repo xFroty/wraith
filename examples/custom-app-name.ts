@@ -49,7 +49,7 @@ export async function main(prompt: string): Promise<void> {
   // The identity goes in here, and that is the whole integration. `paths` comes
   // back pointing at .forge and ~/.forge, so sessions, the capability cache and
   // stored API keys all land under your name rather than ours.
-  const { config, paths } = loadConfig({ app: FORGE, cwd });
+  const { config, paths } = loadConfig({ app: FORGE, cwd, project: "trusted" });
 
   const providers = createProviderRegistry(config, (variable) => process.env[variable], {
     // Only branding, but the kind that wastes somebody's afternoon: without it
@@ -114,6 +114,8 @@ function render(event: AgentEvent): void {
 export function homeIsNotTheProjectRoot(home: string, repository: string): boolean {
   const { paths } = loadConfig({
     app: FORGE,
+    // Only the paths are wanted, so none of the project's settings need loading.
+    project: "untrusted",
     cwd: repository,
     // The real one stats the disk. Injected here so the example proves the rule
     // instead of proving what happens to be on the machine running it.

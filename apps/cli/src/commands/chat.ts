@@ -8,6 +8,7 @@ import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
 import { settingsWriter } from "../settings";
+import type { Scope } from "../trust";
 import {
   displayPath,
   legacyConsole,
@@ -32,8 +33,7 @@ import { toolsList } from "./tools";
  * and that a model may be named by a profile (§8.3).
  */
 
-export interface ChatOptions {
-  cwd: string;
+export interface ChatOptions extends Scope {
   /**
    * Session-scoped overrides of `tui.mode`. `--classic` exists because the
    * frame is the one thing that can fail before there is any way to type
@@ -68,7 +68,7 @@ export interface ChatOptions {
 export async function chatCommand(io: CliIO, options: ChatOptions): Promise<number> {
   const { startTui } = await import("@wraith-ai/tui");
 
-  const workspace = await openWorkspace({ cwd: options.cwd });
+  const workspace = await openWorkspace({ cwd: options.cwd, project: options.project });
 
   // A missing session leaves as `session/not-found`; main maps the code to an
   // exit status, so this command never decides one for itself.
@@ -184,8 +184,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     report: async (name, context) => {
       const text =
         name === "tools"
-          ? await toolsList({ cwd: options.cwd, yolo: context.yolo })
-          : (await doctor(options.cwd)).output;
+          ? await toolsList({ cwd: options.cwd, project: options.project, yolo: context.yolo })
+          : (await doctor({ cwd: options.cwd, project: options.project })).output;
       return text.split("\n");
     },
     // Resolved once, here: whether `$EDITOR` wants the terminal decides whether

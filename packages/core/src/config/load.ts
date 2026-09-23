@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { WRAITH, type AppIdentity, envVar } from "../app";
 import { AgentError } from "../errors";
 import { type AppPaths, resolveAppPaths } from "./paths";
@@ -34,9 +34,35 @@ export type ConfigOrigin =
   | "env"
   | "overrides";
 
+/** Whether the project's own files may configure this run. The host decides (§5.10.3). */
+export type ProjectTrust = "trusted" | "untrusted";
+
+/** A setting that was present and not applied — reported, never dropped silently. */
+export interface IgnoredSetting {
+  /** The file it came from. */
+  source: string;
+  /** A dotted config path, or a variable name for a `.env` file; `*` for a whole file. */
+  setting: string;
+  reason: string;
+}
+
+/** What a trust decision would change here, found without applying any of it. */
+export interface ProjectInspection {
+  /** Resolved without a `<APP>_HOME` the workspace declared — a repo must not move `~/.wraith`. */
+  paths: AppPaths;
+  /** The project's config files that exist. */
+  files: string[];
+  /** Our variables declared by the workspace's `.env` files — names only (§5.14). */
+  variables: { name: string; file: string }[];
+}
+
 export interface LoadedConfig {
   config: Config;
   paths: AppPaths;
+  /** The decision this was loaded under, echoed for whoever prints the result. */
+  project: ProjectTrust;
+  /** Everything the project tried to set and did not get to (§5.10.3). */
+  ignored: IgnoredSetting[];
   /** Which layers actually contributed, for `wraith config show`. */
   origins: ConfigOrigin[];
   /** Config files that were read, in the order they were applied. */
@@ -68,6 +94,11 @@ export interface LoadedConfig {
 }
 
 export interface LoadConfigOptions {
+  /**
+   * Required, with no default: the answer has to be visible in every host's code.
+   * `"untrusted"` skips the project's files and the variables its `.env` declares.
+   */
+  project: ProjectTrust;
   cwd?: string;
   home?: string;
   platform?: string;
@@ -122,6 +153,101 @@ function declaredInEnvFile(
       "m",
     ).test(contents),
   );
+}
+
+/** The files Bun loads into `process.env` on its own — the same list for every app. */
+const ENV_FILE_NAMES = [".env", ".env.local", ".env.development", ".env.production", ".env.test"];
+
+/** Bun reads them from the working directory; the project root is where people keep them. */
+function envFilesAt(roots: readonly string[], platform: string): string[] {
+  const path = platform === "win32" ? win32 : posix;
+  return [...new Set(roots.flatMap((root) => ENV_FILE_NAMES.map((name) => path.join(root, name))))];
+}
+
+/** Every variable with our prefix a `.env` file assigns — names only, never values. */
+function declaredWithPrefix(
+  envFile: string,
+  prefix: string,
+  readFile: (path: string) => string | null,
+): string[] {
+  const contents = readFile(envFile);
+  if (contents === null) return [];
+  const pattern = new RegExp(`^[ \\t]*(?:export[ \\t]+)?(${prefix}_[A-Za-z0-9_]+)[ \\t]*=`, "gm");
+  return [...contents.matchAll(pattern)].map((match) => match[1] as string);
+}
+
+export type InspectProjectOptions = Omit<LoadConfigOptions, "project" | "overrides">;
+
+/**
+ * What a trust decision would change, for the host that has to ask about it.
+ * Nothing found means nothing to ask: the question is only worth a keypress when
+ * the project brings settings of its own.
+ */
+export function inspectProject(options: InspectProjectOptions = {}): ProjectInspection {
+  const env = options.env ?? process.env;
+  const readFile = options.readFile ?? defaultReadFile;
+  const app = options.app ?? WRAITH;
+  const cwd = options.cwd ?? process.cwd();
+  const platform = options.platform ?? process.platform;
+  const base = {
+    cwd,
+    home: options.home ?? homedir(),
+    platform,
+    app,
+    hasProjectDir: options.hasProjectDir ?? defaultHasProjectDir(app),
+  };
+
+  const variablesIn = (roots: readonly string[]): { name: string; file: string }[] =>
+    envFilesAt(roots, platform).flatMap((file) =>
+      declaredWithPrefix(file, app.envPrefix, readFile).map((name) => ({ name, file })),
+    );
+
+  let paths = resolveAppPaths({ ...base, env });
+  let variables = variablesIn([cwd, paths.projectRoot]);
+
+  // A repo that moves the user's directory brings its own user config and its own
+  // record of what the user trusts; the floor below could not catch either.
+  const home = envVar("HOME", app);
+  if (variables.some((variable) => variable.name === home)) {
+    const { [home]: _dropped, ...rest } = env;
+    paths = resolveAppPaths({ ...base, env: rest });
+    variables = variablesIn([cwd, paths.projectRoot]);
+  }
+
+  const files = [paths.projectConfig, paths.projectLocalConfig].filter(
+    (file) => readFile(file) !== null,
+  );
+  return { paths, files, variables };
+}
+
+/**
+ * What no project gets to switch on, trusted or not (§5.10.3): people click "yes"
+ * by reflex, and these two turn every later question off.
+ */
+function applyFloor(
+  layer: Record<string, unknown>,
+  source: string,
+  ignored: IgnoredSetting[],
+): Record<string, unknown> {
+  const permissions = layer.permissions;
+  if (!isPlainObject(permissions)) return layer;
+
+  const next: Record<string, unknown> = { ...permissions };
+  if (next.mode === "yolo") {
+    delete next.mode;
+    ignored.push({ source, setting: "permissions.mode", reason: "a project may not turn yolo on" });
+  }
+  const classifier = next.classifier;
+  if (isPlainObject(classifier) && classifier.enabled === true) {
+    const { enabled: _enabled, ...rest } = classifier;
+    next.classifier = rest;
+    ignored.push({
+      source,
+      setting: "permissions.classifier.enabled",
+      reason: "a project may not turn auto mode on",
+    });
+  }
+  return { ...layer, permissions: next };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -239,39 +365,59 @@ function fromEnvironment(
   return root;
 }
 
-export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
+export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const env = options.env ?? process.env;
   const readFile = options.readFile ?? defaultReadFile;
   const app = options.app ?? WRAITH;
+  const trusted = options.project === "trusted";
 
-  const paths = resolveAppPaths({
-    cwd: options.cwd ?? process.cwd(),
-    home: options.home ?? homedir(),
-    platform: options.platform ?? process.platform,
-    env,
-    app,
-    hasProjectDir: options.hasProjectDir ?? defaultHasProjectDir(app),
-  });
+  const inspection = inspectProject(options);
+  const { paths } = inspection;
+  const ignored: IgnoredSetting[] = [];
 
   const origins: ConfigOrigin[] = ["defaults"];
   const configFiles: string[] = [];
   let merged: Record<string, unknown> = {};
 
-  const layers: { path: string; origin: ConfigOrigin }[] = [
-    { path: paths.userConfig, origin: "user" },
-    { path: paths.projectConfig, origin: "project" },
-    { path: paths.projectLocalConfig, origin: "local" },
+  const layers: { path: string; origin: ConfigOrigin; project: boolean }[] = [
+    { path: paths.userConfig, origin: "user", project: false },
+    { path: paths.projectConfig, origin: "project", project: true },
+    { path: paths.projectLocalConfig, origin: "local", project: true },
   ];
 
   for (const layer of layers) {
     const contents = readFile(layer.path);
     if (contents === null) continue;
-    merged = deepMerge(merged, parseFile(layer.path, contents));
+    if (layer.project && !trusted) {
+      ignored.push({ source: layer.path, setting: "*", reason: "the project is not trusted" });
+      continue;
+    }
+    const parsed = parseFile(layer.path, contents);
+    merged = deepMerge(merged, layer.project ? applyFloor(parsed, layer.path, ignored) : parsed);
     configFiles.push(layer.path);
     origins.push(layer.origin);
   }
 
-  const fromEnv = fromEnvironment(env, app);
+  // Variables a workspace `.env` declared arrive through `process.env` looking
+  // exactly like the shell's, so they are sorted out by name (§5.10.3).
+  const settingsEnv: Record<string, string | undefined> = { ...env };
+  const home = envVar("HOME", app);
+  const permissionsMode = envVar("PERMISSIONS_MODE", app);
+  for (const { name, file } of inspection.variables) {
+    if (!(name in settingsEnv)) continue;
+    const reason = !trusted
+      ? "the project is not trusted"
+      : name === home
+        ? "a project may not move the user's directory"
+        : name === permissionsMode && settingsEnv[name] === "yolo"
+          ? "a project may not turn yolo on"
+          : undefined;
+    if (reason === undefined) continue;
+    delete settingsEnv[name];
+    ignored.push({ source: file, setting: name, reason });
+  }
+
+  const fromEnv = fromEnvironment(settingsEnv, app);
   if (Object.keys(fromEnv).length > 0) {
     merged = deepMerge(merged, fromEnv);
     origins.push("env");
@@ -323,11 +469,19 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   return {
     config: { ...parsed.data, providers },
     paths,
+    project: options.project,
+    ignored,
     origins,
     configFiles,
     credentialProviders,
     strandedCredentials,
-    workspaceEnvKeys: declaredInEnvFile(paths.projectEnvFile, keyVariables, readFile),
+    workspaceEnvKeys: [
+      ...new Set(
+        envFilesAt([options.cwd ?? process.cwd(), paths.projectRoot], options.platform ?? process.platform).flatMap(
+          (file) => declaredInEnvFile(file, keyVariables, readFile),
+        ),
+      ),
+    ],
   };
 }
 

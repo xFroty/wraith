@@ -103,6 +103,7 @@ async function harness(
     start: () =>
       chatCommand(io, {
         cwd: workspace,
+        project: "trusted",
         classic: options.fullscreen !== true,
         fullscreen: options.fullscreen === true,
         yolo: false,

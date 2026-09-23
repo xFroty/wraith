@@ -14,6 +14,8 @@ function loaded(overrides: Partial<LoadedConfig> = {}): LoadedConfig {
   return {
     config: configSchema.parse({}),
     paths: { projectEnvFile: "/work/project/.env" } as LoadedConfig["paths"],
+    project: "trusted",
+    ignored: [],
     origins: ["defaults"],
     configFiles: [],
     credentialProviders: [],

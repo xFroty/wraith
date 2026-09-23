@@ -65,7 +65,7 @@ async function openSession(store: SessionStore, id: string | undefined): Promise
 
 export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const cwd = process.cwd();
-  const { config, paths } = loadConfig({ cwd });
+  const { config, paths } = loadConfig({ cwd, project: "trusted" });
 
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
   const session = await openSession(store, sessionId);

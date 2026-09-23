@@ -17,6 +17,7 @@ import {
   usageLine,
 } from "@wraith-ai/ui-kit";
 import { openSessionStore, sessionDirOf } from "../store";
+import type { Scope } from "../trust";
 
 /**
  * Sessions, seen from the outside.
@@ -41,8 +42,7 @@ import { openSessionStore, sessionDirOf } from "../store";
  */
 const storedCallNames = describeTools(builtinTools.map((tool) => ({ name: tool.name, tool })));
 
-export interface SessionsOptions {
-  cwd: string;
+export interface SessionsOptions extends Scope {
   /** Print the record log instead of the conversation. */
   raw?: boolean;
   /** Show only sessions started this way — "run" or "chat" (§8.2.2). */
@@ -50,7 +50,7 @@ export interface SessionsOptions {
 }
 
 function open(options: SessionsOptions) {
-  const { config, paths } = loadConfig({ cwd: options.cwd });
+  const { config, paths } = loadConfig({ cwd: options.cwd, project: options.project });
   return {
     store: openSessionStore(config, paths),
     dir: config.session.store === "memory" ? "(memory)" : sessionDirOf(config, paths),

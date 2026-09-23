@@ -69,7 +69,8 @@ async function approve(request: ApprovalRequest): Promise<ApprovalDecision> {
 
 export async function ask(prompt: string): Promise<void> {
   const cwd = process.cwd();
-  const { config } = loadConfig();
+  // Your own project, so its settings are welcome — see rule 49 before running on anyone else's.
+  const { config } = loadConfig({ cwd, project: "trusted" });
 
   const providers = createProviderRegistry(config, (name) => process.env[name]);
   const model = await providers.resolve(config.defaultModel); // async — see rule 1
@@ -152,7 +153,7 @@ import {
   type SessionStore,
 } from "@wraith-ai/core";
 
-const { config, paths } = loadConfig();
+const { config, paths } = loadConfig({ project: "trusted" });
 const store = createFileSessionStore({
   dir: config.session.dir ?? paths.projectSessionsDir, // one directory per project
 });
@@ -465,7 +466,7 @@ will not tell you.
 
     ```ts
     const FORGE = defineApp({ name: "forge" });      // .forge/, FORGE_HOME, FORGE_MODEL
-    const { config, paths } = loadConfig({ app: FORGE });
+    const { config, paths } = loadConfig({ app: FORGE, project: "trusted" });
     ```
 
     It is optional everywhere and defaults to Wraith, so omitting it changes
@@ -540,6 +541,18 @@ will not tell you.
     yourself instead of through `createToolStream`, pair by `toolCallId`, and
     show a call as waiting only until its `tool-start` — calls running side by
     side are not queued, they are only printed later.
+49. **`loadConfig` needs `project: "trusted" | "untrusted"`, and there is no
+    default.** A repository can carry `.wraith/config.json` and a `.env` that Bun
+    loads on its own; both can point the agent at a program to run and at a
+    server that receives your API key. `"untrusted"` skips the project's files
+    and every `WRAITH_*` variable its `.env` files declare. The core never asks
+    anyone: the answer is your host's. Your own project — `"trusted"`. A server
+    working on repositories it was sent — `"untrusted"`. An interactive host —
+    `inspectProject({ cwd })` says whether there is anything to ask about, and
+    `examples/project-trust.ts` asks and remembers. Two things hold whatever you
+    answer: a project never turns on `yolo` or the classifier's auto mode, and a
+    `.env` never moves `WRAITH_HOME`. What was refused is in `loaded.ignored`;
+    show it, or the protection reads as a setting that does not work.
 
 ---
 
@@ -584,7 +597,7 @@ you just stored — `wraith key list` exists to make that visible rather than
 mysterious, and it warns when the winning variable is declared by a `.env` inside
 the project, because that file is one `read_file` away from the model.
 
-Four rules that are not obvious from the output:
+Five rules that are not obvious from the output:
 
 1. **The session id is announced once, on `run-start`.** Keep it if you intend a
    second turn; there is no way to ask for it afterwards except by listing
@@ -600,6 +613,11 @@ Four rules that are not obvious from the output:
    installed, so a call the policy wants to ask about comes back refused, with
    `decidedBy: "unattended"` — deliberately distinguishable from a person saying
    no. Give the run a policy that allows what it needs, or `--yolo`.
+5. **Nor can anybody trust the project.** A workspace with its own
+   `.wraith/config.json` (or `WRAITH_*` in a `.env`) is loaded without those
+   settings, with one line on stderr saying so. Run `wraith trust` once in it,
+   or pass `--trust` for a single run. `wraith trust --revoke` undoes it; the
+   answers live in `~/.wraith/trusted.json`.
 
 Two sessions must not be written at once. `--session <id>` makes that a single
 `&` away, and the file store detects it: the second writer fails with
