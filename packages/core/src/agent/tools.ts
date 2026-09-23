@@ -63,10 +63,18 @@ export interface ToolOutcome {
   events?: readonly AgentEventPayload[];
 }
 
+/** Whether a call may run beside others in its step (§5.4.2). */
+export type Preflight = "parallel" | "serial";
+
 export interface ToolRunner {
   /** Tool definitions handed to the model, never carrying an execute function. */
   readonly modelTools: Record<string, unknown>;
   execute(call: ToolCall, context: ToolRunContext): Promise<ToolOutcome>;
+  /**
+   * A scheduling hint, never a permission — `execute` still asks the policy itself.
+   * Must not ask, run or emit; absent means every call runs alone (§5.4.2).
+   */
+  preflight?(call: ToolCall): Preflight;
 }
 
 /** A model with no tools available. */

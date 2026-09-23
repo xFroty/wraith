@@ -12,6 +12,7 @@ import type { Compactor } from "../../src/agent/compact";
 import { run } from "../../src/agent/loop";
 import { userMessage } from "../../src/agent/messages";
 import { isStepCount } from "../../src/agent/stop";
+import type { ToolRunner } from "../../src/agent/tools";
 import { applyRecords } from "../../src/session/format";
 import { createSession } from "../../src/session/session";
 
@@ -111,6 +112,7 @@ describe("one tool call", () => {
       "text-delta",
       "tool-call",
       "step-finish",
+      "tool-start",
       "tool-result",
       "step-start",
       "text-delta",
@@ -188,6 +190,153 @@ describe("parallel tool calls", () => {
     // calling tools in parallel.
     const sent = scripted.calls[1] as { role: string }[];
     expect(sent.filter((message) => message.role === "tool")).toHaveLength(1);
+  });
+
+  // A deadlock (§5.4.2): each read finishes only once the other has started, so one-at-a-time hangs.
+  test("reads the runner lets through run side by side", async () => {
+    const started = new Set<string>();
+    let openBoth = (): void => undefined;
+    const both = new Promise<void>((resolve) => {
+      openBoth = resolve;
+    });
+
+    const tools: ToolRunner = {
+      ...recordingTools(),
+      preflight: () => "parallel",
+      execute: async (target) => {
+        started.add(target.toolCallId);
+        if (started.size === 2) openBoth();
+        await both;
+        return { toolCallId: target.toolCallId, toolName: target.toolName, output: "ok" };
+      },
+    };
+    const { agent } = agentWith(
+      [
+        {
+          toolCalls: [
+            { toolCallId: "c1", toolName: "read_file", input: { path: "a" } },
+            { toolCallId: "c2", toolName: "read_file", input: { path: "b" } },
+          ],
+        },
+        { text: "both read" },
+      ],
+      { tools },
+    );
+
+    const { types } = await collect(run(agent, { session: session(), prompt: "read both" }));
+    expect(types.filter((type) => type === "tool-result")).toHaveLength(2);
+  });
+
+  test("a call that runs alone is a barrier: what is before it finishes, what is after waits", async () => {
+    const log: string[] = [];
+    const tools: ToolRunner = {
+      ...stubToolRunner({ names: ["read_file", "write_file"] }),
+      preflight: (target) => (target.toolName === "read_file" ? "parallel" : "serial"),
+      execute: async (target) => {
+        log.push(`start ${target.toolCallId}`);
+        await Promise.resolve();
+        log.push(`end ${target.toolCallId}`);
+        return { toolCallId: target.toolCallId, toolName: target.toolName, output: "ok" };
+      },
+    };
+    const { agent } = agentWith(
+      [
+        {
+          toolCalls: [
+            { toolCallId: "r1", toolName: "read_file", input: {} },
+            { toolCallId: "r2", toolName: "read_file", input: {} },
+            { toolCallId: "w", toolName: "write_file", input: {} },
+            { toolCallId: "r3", toolName: "read_file", input: {} },
+            { toolCallId: "r4", toolName: "read_file", input: {} },
+          ],
+        },
+        { text: "done" },
+      ],
+      { tools },
+    );
+
+    await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(log).toEqual([
+      "start r1",
+      "start r2",
+      "end r1",
+      "end r2",
+      "start w",
+      "end w",
+      "start r3",
+      "start r4",
+      "end r3",
+      "end r4",
+    ]);
+  });
+
+  test("the model and the log get results in the order it asked, not the order they finished", async () => {
+    let fastDone = (): void => undefined;
+    const fastFinished = new Promise<void>((resolve) => {
+      fastDone = resolve;
+    });
+
+    const tools: ToolRunner = {
+      ...recordingTools(),
+      preflight: () => "parallel",
+      execute: async (target) => {
+        if (target.toolCallId === "slow") await fastFinished;
+        else fastDone();
+        return {
+          toolCallId: target.toolCallId,
+          toolName: target.toolName,
+          output: `${target.toolCallId} output`,
+        };
+      },
+    };
+    const { agent, scripted } = agentWith(
+      [
+        {
+          toolCalls: [
+            { toolCallId: "slow", toolName: "read_file", input: {} },
+            { toolCallId: "fast", toolName: "read_file", input: {} },
+          ],
+        },
+        { text: "done" },
+      ],
+      { tools },
+    );
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    // The stream reports completions as they happen …
+    expect(eventsOfType(events, "tool-result").map((event) => event.toolCallId)).toEqual([
+      "fast",
+      "slow",
+    ]);
+
+    // … but the answer the model reads, and the log that replays it, follow the call order.
+    type ToolMessage = { role: string; content: { toolCallId: string }[] };
+    const idsIn = (messages: readonly ToolMessage[]): string[] =>
+      messages.find((message) => message.role === "tool")?.content.map((part) => part.toolCallId) ??
+      [];
+
+    expect(idsIn(scripted.calls[1] as ToolMessage[])).toEqual(["slow", "fast"]);
+    const logged = result.records.flatMap((record) =>
+      record.type === "message" ? [record.message as unknown as ToolMessage] : [],
+    );
+    expect(idsIn(logged)).toEqual(["slow", "fast"]);
+  });
+
+  test("every call is announced as started, the single ones too", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { events } = await collect(run(agent, { session: session(), prompt: "go" }));
+    expect(eventsOfType(events, "tool-start")).toMatchObject([
+      { toolCallId: "c1", toolName: "read_file" },
+    ]);
   });
 });
 

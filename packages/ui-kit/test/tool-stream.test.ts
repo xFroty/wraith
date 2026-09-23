@@ -22,6 +22,9 @@ const call = (toolCallId: string, toolName: string, input: unknown = {}): AgentE
 const result = (toolCallId: string, toolName: string, output: unknown): AgentEvent =>
   event({ type: "tool-result", toolCallId, toolName, output });
 
+const started = (toolCallId: string, toolName: string): AgentEvent =>
+  event({ type: "tool-start", toolCallId, toolName });
+
 /**
  * What the tools say about themselves, as a host supplies it. A real one comes
  * from the registry (§8.1); this is the same shape by hand.
@@ -82,8 +85,8 @@ describe("a single call", () => {
 describe("several calls in one step", () => {
   /**
    * The bug this module exists for: the loop announces every call of a step
-   * while the model is still streaming, then runs them one at a time. Drawn as
-   * they arrive, that is three questions followed by three answers.
+   * while the model is still streaming, then runs them. Drawn as they arrive,
+   * that is three questions followed by three answers.
    */
   const announced = [call("c1", "grep", { pattern: "TODO" }), call("c2", "read_file"), call("c3", "bash")];
 
@@ -132,9 +135,8 @@ describe("several calls in one step", () => {
   });
 
   /**
-   * Nothing in the loop produces this today — it runs tools one after another —
-   * but a parallel runner would, and the answer must be an order that is late
-   * rather than an order that is wrong.
+   * Reads running side by side produce exactly this (§5.4.2), and the answer
+   * must be an order that is late rather than an order that is wrong.
    */
   test("a result that overtakes the one in front waits for it", () => {
     const tools = stream();
@@ -148,6 +150,18 @@ describe("several calls in one step", () => {
       "read_file({})",
       "  62 lines",
     ]);
+  });
+
+  test("a call running beside the head is held back, but not called queued", () => {
+    const tools = stream({ tools: describer });
+    for (const next of announced) tools.push(next);
+
+    tools.push(started("c1", "grep"));
+    tools.push(started("c2", "read_file"));
+
+    // Running, only printed later — unlike the one still waiting to start.
+    expect(tools.open()).toEqual(["read_file({})", "bash({}) (queued)"]);
+    expect(tools.groups().map((group) => group.started)).toEqual([true, true, false]);
   });
 });
 
@@ -177,6 +191,23 @@ describe("what has no pair", () => {
     expect(abandoned[1]).toContain("read_file");
     expect(abandoned[1]).toContain("(not run)");
     expect(tools.open()).toEqual([]);
+  });
+
+  test("a call that was running while held back was interrupted, not skipped", () => {
+    const tools = stream();
+    tools.push(call("c1", "grep"));
+    tools.push(call("c2", "read_file"));
+    tools.push(call("c3", "bash"));
+    tools.push(started("c1", "grep"));
+    tools.push(started("c2", "read_file"));
+
+    const abandoned = tools.flush();
+    expect(abandoned).toEqual([
+      "  (interrupted)",
+      "read_file({})",
+      "  (interrupted)",
+      "bash({}) (not run)",
+    ]);
   });
 
   test("a call that answered while waiting needs no note", () => {

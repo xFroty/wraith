@@ -86,6 +86,8 @@ export type AgentEvent = EventBase &
     | { type: "text-delta"; text: string }
     | { type: "reasoning-delta"; text: string }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
+    /** Running now, not just asked for — what tells a call in a group from one still queued (§5.4.2). */
+    | { type: "tool-start"; toolCallId: string; toolName: string }
     | {
         type: "tool-approval-request";
         approvalId: string;

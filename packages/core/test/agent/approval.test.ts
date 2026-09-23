@@ -129,6 +129,7 @@ describe("a write the user approves", () => {
       "text-delta",
       "tool-call",
       "step-finish",
+      "tool-start",
       "tool-approval-request",
       "tool-approval-resolved",
       "tool-result",
@@ -170,6 +171,7 @@ describe("a write the user refuses", () => {
       "text-delta",
       "tool-call",
       "step-finish",
+      "tool-start",
       "tool-approval-request",
       "tool-approval-resolved",
       "tool-error",
@@ -468,6 +470,70 @@ describe("an approval in flight", () => {
     expect(types).toContain("tool-approval-resolved");
     // Once, not twice: both routes out of the runner write the same record.
     expect(result.records.filter((record) => record.type === "approval")).toHaveLength(1);
+  });
+});
+
+// §5.4.2 through the real registry and file tools: a read behind the write sees what it wrote.
+describe("several calls in one step", () => {
+  test("reads run as a group, the write alone, and a read after it sees the write", async () => {
+    const dir = makeTempDir("wraith-groups-");
+    workspaces.push(dir);
+    dir.write({ "a.txt": "alpha\n", "b.txt": "beta\n" });
+
+    const registry = await createToolRegistry({
+      sources: [builtinToolSource()],
+      cwd: dir.path,
+      policy: createPermissionPolicy({ mode: "ask", rules: [] }, { cwd: dir.path }),
+      approval: async () => "approved",
+      newId: sequentialIds(),
+    });
+
+    const scripted = scriptedModel([
+      {
+        toolCalls: [
+          { toolCallId: "r1", toolName: "read_file", input: { path: "a.txt" } },
+          { toolCallId: "r2", toolName: "read_file", input: { path: "b.txt" } },
+          { toolCallId: "w", toolName: "write_file", input: { path: "c.txt", content: "gamma\n" } },
+          { toolCallId: "r3", toolName: "read_file", input: { path: "c.txt" } },
+        ],
+      },
+      { text: "Done." },
+    ]);
+
+    const agent = createAgent({
+      model: scripted.model as never,
+      modelId: "vendor/model",
+      providerName: "stub",
+      tools: registry,
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const { events } = await collect(
+      run(agent, { session: createSession("session-1", {}, 0), prompt: "read and write" }),
+    );
+
+    const tooling = events
+      .filter((event) => event.type === "tool-start" || event.type === "tool-result")
+      .map((event) => `${event.type} ${"toolCallId" in event ? event.toolCallId : ""}`);
+
+    // Both reads are started before either answers; the write waits for both,
+    // and the last read for the write.
+    expect(tooling.slice(0, 2)).toEqual(["tool-start r1", "tool-start r2"]);
+    expect(tooling.slice(4)).toEqual([
+      "tool-start w",
+      "tool-result w",
+      "tool-start r3",
+      "tool-result r3",
+    ]);
+    expect(eventsOfType(events, "tool-approval-request").map((event) => event.toolCallId)).toEqual([
+      "w",
+    ]);
+
+    const secondPrompt = JSON.stringify(scripted.calls[1]);
+    expect(secondPrompt).toContain("alpha");
+    expect(secondPrompt).toContain("beta");
+    expect(secondPrompt).toContain("gamma");
   });
 });
 

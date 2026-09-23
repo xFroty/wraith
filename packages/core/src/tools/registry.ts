@@ -1,4 +1,10 @@
-import type { ToolCall, ToolOutcome, ToolRunContext, ToolRunner } from "../agent/tools";
+import type {
+  Preflight,
+  ToolCall,
+  ToolOutcome,
+  ToolRunContext,
+  ToolRunner,
+} from "../agent/tools";
 import { AgentError, serializeError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
 import { noopLogger, type Logger } from "../logger";
@@ -8,8 +14,9 @@ import {
   type ApprovalHandler,
   type ApprovalOutcome,
   type PermissionPolicy,
+  type PermissionVerdict,
 } from "../permissions/types";
-import type { AgentTool, ToolContext } from "./define";
+import type { AgentTool, ResourceClaim, ToolContext } from "./define";
 import { callLine, describeCall } from "./describe";
 import { exposedName, type ToolSource } from "./source";
 import { toModelTools } from "./to-model";
@@ -48,10 +55,28 @@ export interface ToolRegistryOptions {
 
 export interface ToolRegistry extends ToolRunner {
   readonly entries: readonly ToolRegistryEntry[];
+  /** Always present here, unlike on the port it fills in. */
+  preflight(call: ToolCall): Preflight;
   close(): Promise<void>;
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+
+/** What a call is, before anybody is asked or anything runs. */
+type Assessment =
+  | { kind: "not-found" }
+  | { kind: "invalid"; entry: ToolRegistryEntry; error: unknown }
+  | {
+      kind: "ready";
+      entry: ToolRegistryEntry;
+      claim: ResourceClaim;
+      verdict: PermissionVerdict;
+    };
+
+/** Only what reads: a write never joins a group, even when the policy would allow it (§5.4.2). */
+function concurrencySafe(tool: AgentTool): boolean {
+  return tool.danger === "safe" || tool.danger === "read";
+}
 
 export async function createToolRegistry(options: ToolRegistryOptions): Promise<ToolRegistry> {
   const logger = options.logger ?? noopLogger;
@@ -82,12 +107,129 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     new Map([...tools].map(([name, entry]) => [name, entry.tool] as const)),
   );
 
+  // Shared by `preflight` and `execute`: two copies of this sequence would drift apart (§5.4.2).
+  const assess = (call: ToolCall): Assessment => {
+    const entry = tools.get(call.toolName);
+    if (entry === undefined) return { kind: "not-found" };
+    try {
+      entry.tool.parseInput(call.input);
+      const claim = entry.tool.resources(call.input);
+      const verdict = options.policy.decide({
+        toolName: entry.name,
+        danger: entry.tool.danger,
+        claim,
+      });
+      return { kind: "ready", entry, claim, verdict };
+    } catch (error) {
+      return { kind: "invalid", entry, error };
+    }
+  };
+
+  // One question at a time: the policy can change between preflight and execute,
+  // and the TUI's single card would lose the first of two questions (§5.4.2).
+  let approvals: Promise<void> = Promise.resolve();
+  const oneAtATime = <T>(question: () => Promise<T>): Promise<T> => {
+    const turn = approvals.then(question);
+    approvals = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    return turn;
+  };
+
+  const askFor = async (
+    entry: ToolRegistryEntry,
+    call: ToolCall,
+    claim: ResourceClaim,
+    context: ToolRunContext,
+    publish: (payload: AgentEventPayload) => void,
+  ): Promise<ApprovalOutcome> => {
+    // A turn that comes after Esc asks nobody.
+    if (context.signal.aborted) {
+      throw new AgentError("run/aborted", `${entry.name} was cancelled.`, {
+        details: { toolName: entry.name },
+      });
+    }
+
+    const approvalId = newId("approval");
+    // The same line the transcript shows, built the same way, so the question
+    // and the record of it cannot read differently (§8.1). Full arguments still
+    // travel beside it in `input`: shortening belongs to whoever draws, and an
+    // approval prompt never shortens.
+    const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
+
+    publish({
+      type: "tool-approval-request",
+      approvalId,
+      toolCallId: call.toolCallId,
+      toolName: entry.name,
+      input: call.input,
+      danger: entry.tool.danger,
+      summary,
+    });
+
+    // No handler means nobody can be asked; a handler that answers with nothing
+    // means nobody *was* asked (§5.13). Both refuse, and neither message may
+    // claim a user said no — the registry sees one handler and knows nothing
+    // about the chain a host may have built from it.
+    const answer =
+      options.approval === undefined
+        ? undefined
+        : await options.approval(
+            {
+              approvalId,
+              toolCallId: call.toolCallId,
+              toolName: entry.name,
+              input: call.input,
+              danger: entry.tool.danger,
+              claim,
+              summary,
+            },
+            {
+              sessionId: context.sessionId,
+              runId: context.runId,
+              messages: context.messages ?? [],
+            },
+          );
+
+    const outcome: ApprovalOutcome =
+      answer === undefined
+        ? {
+            decision: "denied",
+            decidedBy: "unattended",
+            reason:
+              options.approval === undefined
+                ? "no approval handler was installed"
+                : "the approval handler did not answer",
+          }
+        : resolveApproval(answer);
+
+    publish({
+      type: "tool-approval-resolved",
+      approvalId,
+      decision: outcome.decision,
+      decidedBy: outcome.decidedBy,
+      ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+      ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
+    });
+
+    return outcome;
+  };
+
   return {
     entries: [...tools.values()],
     modelTools,
 
     async close(): Promise<void> {
       for (const source of options.sources) await source.close?.();
+    },
+
+    preflight(call: ToolCall): Preflight {
+      const assessment = assess(call);
+      if (assessment.kind !== "ready") return "serial";
+      return concurrencySafe(assessment.entry.tool) && assessment.verdict.decision === "allow"
+        ? "parallel"
+        : "serial";
     },
 
     async execute(call: ToolCall, context: ToolRunContext): Promise<ToolOutcome> {
@@ -99,9 +241,11 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         if (context.emit === undefined) events.push(payload);
         else context.emit(payload);
       };
-      const entry = tools.get(call.toolName);
 
-      if (entry === undefined) {
+      // Asked again, not taken from `preflight`: that answer only scheduled the call.
+      const assessment = assess(call);
+
+      if (assessment.kind === "not-found") {
         return failure(
           call,
           new AgentError(
@@ -113,16 +257,17 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         );
       }
 
-      try {
-        entry.tool.parseInput(call.input);
-        const claim = entry.tool.resources(call.input);
-
-        const verdict = options.policy.decide({
-          toolName: entry.name,
-          danger: entry.tool.danger,
-          claim,
+      if (assessment.kind === "invalid") {
+        logger.debug("tool call failed", {
+          tool: assessment.entry.name,
+          error: String(assessment.error),
         });
+        return failure(call, assessment.error, events);
+      }
 
+      const { entry, claim, verdict } = assessment;
+
+      try {
         if (verdict.decision === "deny") {
           logger.info("tool call denied by policy", { tool: entry.name, reason: verdict.reason });
           return failure(
@@ -137,67 +282,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         }
 
         if (verdict.decision === "ask") {
-          const approvalId = newId("approval");
-          // The same line the transcript shows, built the same way, so the
-          // question and the record of it cannot read differently (§8.1). Full
-          // arguments still travel beside it in `input`: shortening belongs to
-          // whoever draws, and an approval prompt never shortens.
-          const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
-
-          publish({
-            type: "tool-approval-request",
-            approvalId,
-            toolCallId: call.toolCallId,
-            toolName: entry.name,
-            input: call.input,
-            danger: entry.tool.danger,
-            summary,
-          });
-
-          // No handler means nobody can be asked; a handler that answers with
-          // nothing means nobody *was* asked (§5.13). Both refuse, and neither
-          // message may claim a user said no — the registry sees one handler
-          // and knows nothing about the chain a host may have built from it.
-          const answer =
-            options.approval === undefined
-              ? undefined
-              : await options.approval(
-                  {
-                    approvalId,
-                    toolCallId: call.toolCallId,
-                    toolName: entry.name,
-                    input: call.input,
-                    danger: entry.tool.danger,
-                    claim,
-                    summary,
-                  },
-                  {
-                    sessionId: context.sessionId,
-                    runId: context.runId,
-                    messages: context.messages ?? [],
-                  },
-                );
-
-          const outcome: ApprovalOutcome =
-            answer === undefined
-              ? {
-                  decision: "denied",
-                  decidedBy: "unattended",
-                  reason:
-                    options.approval === undefined
-                      ? "no approval handler was installed"
-                      : "the approval handler did not answer",
-                }
-              : resolveApproval(answer);
-
-          publish({
-            type: "tool-approval-resolved",
-            approvalId,
-            decision: outcome.decision,
-            decidedBy: outcome.decidedBy,
-            ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
-            ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
-          });
+          const outcome = await oneAtATime(() => askFor(entry, call, claim, context, publish));
 
           if (outcome.decision === "denied") {
             return failure(

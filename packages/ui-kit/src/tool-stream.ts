@@ -7,7 +7,7 @@ import type { Theme } from "./theme";
  * order held back until their turn.
  *
  * The loop announces every call of a step while the model is still streaming,
- * and only then executes them one after another (§5.3). A front end that drew
+ * and only then executes them, in groups (§5.4.2). A front end that drew
  * each event as it arrived therefore drew three questions followed by three
  * answers, with nothing saying which answer belonged to which. The information
  * was never missing — both events carry `toolCallId` — but nobody was pairing
@@ -23,7 +23,7 @@ import type { Theme } from "./theme";
  * redrawable tail. `committed` is append-only and in order, `open` is a picture
  * of what is still in flight for whoever has somewhere to draw it.
  *
- * Results arriving out of order (a parallel loop, one day) need no special
+ * Results arriving out of order — reads running side by side — need no special
  * case: the longest settled prefix goes out, the rest keeps waiting. Order on
  * screen stays right; only the moment of appearing moves.
  */
@@ -39,8 +39,10 @@ export interface ToolGroup {
   readonly input: unknown;
   /** True once a result or an error has arrived. */
   readonly settled: boolean;
-  /** False while the call is still waiting behind another one. */
+  /** False while the call's lines are held back behind an earlier call. */
   readonly announced: boolean;
+  /** True once the loop has started it — held back or not (§5.4.2). */
+  readonly started: boolean;
 }
 
 export interface ToolStreamUpdate {
@@ -82,6 +84,8 @@ interface Entry {
   settled: boolean;
   /** Whether `callLine` has already gone out. */
   announced: boolean;
+  /** Started by the loop — in a group, possibly while still held back. */
+  started: boolean;
 }
 
 const NOTHING: readonly string[] = [];
@@ -122,9 +126,9 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
     return committed;
   };
 
-  /** A line for an entry that is not on air yet, so it reads as waiting. */
+  /** Only a call that has not started reads as queued; one running beside the head is just printed later. */
   const queuedLine = (entry: Entry): string =>
-    `${entry.callLine}${theme.dim(" (queued)")}`;
+    entry.started ? entry.callLine : `${entry.callLine}${theme.dim(" (queued)")}`;
 
   const openLines = (): string[] =>
     queue.filter((entry) => !entry.announced).flatMap((entry) => [queuedLine(entry), ...entry.extra]);
@@ -157,10 +161,17 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
             extra: [],
             settled: false,
             announced: false,
+            started: false,
           };
           queue.push(entry);
           // Only the head is on air; a call that arrives behind one waits.
           return update(queue.length === 1 ? drain() : NOTHING);
+        }
+
+        case "tool-start": {
+          const entry = find(event.toolCallId);
+          if (entry !== undefined) entry.started = true;
+          return update(NOTHING);
         }
 
         case "tool-approval-request": {
@@ -217,12 +228,13 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
     open: openLines,
 
     groups: () =>
-      queue.map(({ toolCallId, toolName, input, settled, announced }) => ({
+      queue.map(({ toolCallId, toolName, input, settled, announced, started }) => ({
         toolCallId,
         toolName,
         input,
         settled,
         announced,
+        started,
       })),
 
     flush: () => abandon(),
@@ -236,11 +248,12 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
   function abandon(): string[] {
     const committed: string[] = [];
     for (const entry of queue) {
-      // A call that was on air was interrupted; one still waiting never ran at
-      // all. A call that answered while waiting its turn needs no note.
-      const running = entry.announced;
-      if (!running) {
-        committed.push(entry.settled ? entry.callLine : `${entry.callLine}${theme.dim(" (not run)")}`);
+      // On air or started means interrupted; never started means not run; answered needs no note.
+      const running = entry.announced || entry.started;
+      if (!entry.announced) {
+        committed.push(
+          entry.settled || running ? entry.callLine : `${entry.callLine}${theme.dim(" (not run)")}`,
+        );
         entry.announced = true;
       }
       committed.push(...entry.extra);

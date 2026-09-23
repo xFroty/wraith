@@ -525,6 +525,21 @@ will not tell you.
     the flicker the block split exists to remove, and in Ink it is also the
     reason `<Static>` exists — which in turn means shrinking that list does not
     un-print anything.
+47. **A custom `ToolRunner` runs its calls one at a time until it answers
+    `preflight`.** The loop runs consecutive calls the runner marks `"parallel"`
+    side by side and everything else alone, so a write or a command also holds
+    back what comes after it. No method means the old one-by-one loop. The
+    answer is a scheduling hint: `preflight` must not ask anyone, run anything or
+    emit, and `execute` must still apply the policy itself — a runner that skips
+    the check because preflight already said yes has made its scheduler its
+    permission system. Mark only calls that just read: two edits of one file in
+    one message are two read-modify-writes the model meant in order.
+48. **Tool results can arrive out of order; the history never is.** Inside a
+    group a fast read's `tool-result` overtakes a slow one's. The tool message
+    and `result.records` keep the order the model asked in. If you draw tools
+    yourself instead of through `createToolStream`, pair by `toolCallId`, and
+    show a call as waiting only until its `tool-start` — calls running side by
+    side are not queued, they are only printed later.
 
 ---
 
@@ -707,8 +722,10 @@ attached, and our own TUI is that file with a frame around it.
    one thunk instead of one boolean.
 
 Two things about approvals specifically. The handler is where a screen plugs in:
-park a promise, resolve it from a card, and keep that card modal — every key
-belongs to the question while it is open, and a letter that both answers and
+park a promise, resolve it from a card, and keep that card modal. One card is
+enough: a registry never has two questions open at once, so calls running side
+by side wait for the handler in turn. While the card is open, every key
+belongs to the question, and a letter that both answers and
 types into the composer has no predictable meaning. (We answer ours from a
 cursor and `Enter` for that reason: a keypress that lands nowhere then moves a
 cursor at worst.) And if you are also rendering `AgentEvent`s,

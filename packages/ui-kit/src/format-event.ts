@@ -76,6 +76,7 @@ export function formatEvent(
      * forgot to use the stream drew the old, wrong order and nothing said so.
      */
     case "tool-call":
+    case "tool-start":
     case "tool-approval-request":
     case "tool-approval-resolved":
     case "tool-result":

@@ -229,6 +229,7 @@ export {
 
 export {
   emptyToolRunner,
+  type Preflight,
   type ToolCall,
   type ToolOutcome,
   type ToolRunContext,

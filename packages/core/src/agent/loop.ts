@@ -15,6 +15,7 @@ import type { Agent } from "./agent";
 import { applyCompaction } from "./compact";
 import { priceCall, routedProvider } from "./cost";
 import { toolResultMessage, userMessage } from "./messages";
+import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
 
 /**
@@ -274,39 +275,36 @@ export async function* run(
       return finish(reason);
     }
 
-    const outcomes: ToolOutcome[] = [];
-    for (const call of calls) {
-      /**
-       * A verdict that only ever reaches the stream dies with the process, and
-       * the session then shows the call without the decision that allowed it.
-       * Both routes out of the runner pass through here, so the record is
-       * written once whichever one a runner uses.
-       */
-      const noteApproval = (payload: AgentEventPayload): void => {
-        if (payload.type !== "tool-approval-resolved") return;
-        const record: SessionRecordInput = {
-          type: "approval",
-          toolCallId: call.toolCallId,
-          toolName: call.toolName,
-          decision: payload.decision,
-          decidedBy: payload.decidedBy,
-        };
-        if (payload.reason !== undefined) record.reason = payload.reason;
-        if (payload.usage !== undefined) record.usage = payload.usage;
-        records.push(record);
-
-        // A classifier answers on a model of its own, outside this loop, so
-        // this is the only door its tokens have into the session's bill —
-        // the same one compaction's spending comes through.
-        if (payload.usage !== undefined) addUsageRecord(payload.usage);
+    /**
+     * A verdict that only ever reaches the stream dies with the process, and
+     * the session then shows the call without the decision that allowed it.
+     * Both routes out of the runner pass through here, so the record is written
+     * once whichever one a runner uses.
+     */
+    const noteApproval = (call: ToolCall, payload: AgentEventPayload): void => {
+      if (payload.type !== "tool-approval-resolved") return;
+      const record: SessionRecordInput = {
+        type: "approval",
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        decision: payload.decision,
+        decidedBy: payload.decidedBy,
       };
+      if (payload.reason !== undefined) record.reason = payload.reason;
+      if (payload.usage !== undefined) record.usage = payload.usage;
+      records.push(record);
 
-      // Approvals happen inside the runner, out of band. Draining as the call
-      // runs is what lets a question reach an observer before its answer does
-      // (§5.4.1); `outcome.events` is the fallback for a runner that predates
-      // `emit` and hands its record over at the end.
-      const outcome = yield* drain(
-        (emit) =>
+      // A classifier answers on a model of its own, outside this loop, so this
+      // is the only door its tokens have into the session's bill — the same
+      // one compaction's spending comes through.
+      if (payload.usage !== undefined) addUsageRecord(payload.usage);
+    };
+
+    // Allowed reads run side by side; anything else runs alone as a barrier (§5.4.2).
+    const outcomes: ToolOutcome[] = [];
+    for (const group of planGroups(calls, agent.tools)) {
+      const settled = yield* drainAll(group, {
+        start: (call, emit) =>
           // `messages` already carries this step's assistant message, so an
           // approval handler that judges intent sees the call it is judging.
           agent.tools.execute(call, {
@@ -317,31 +315,10 @@ export async function* run(
             messages,
           }),
         event,
-        noteApproval,
-      );
-      outcomes.push(outcome);
-
-      for (const payload of outcome.events ?? []) {
-        noteApproval(payload);
-        yield event(payload);
-      }
-
-      if (outcome.error === undefined) {
-        yield event({
-          type: "tool-result",
-          toolCallId: outcome.toolCallId,
-          toolName: outcome.toolName,
-          output: outcome.output,
-        });
-      } else {
-        // A failing tool is a result the model can react to, not a crash.
-        yield event({
-          type: "tool-error",
-          toolCallId: outcome.toolCallId,
-          toolName: outcome.toolName,
-          error: outcome.error,
-        });
-      }
+        note: noteApproval,
+        signal,
+      });
+      outcomes.push(...settled);
     }
 
     const resultMessage = toolResultMessage(outcomes);
@@ -361,64 +338,6 @@ export async function* run(
 
   yield event({ type: "run-finish", reason: "max-steps", usage, text });
   return finish("max-steps");
-}
-
-/**
- * Runs a tool call, yielding whatever it publishes while it is still running.
- *
- * A generator cannot yield from inside an `await`, so the work and the queue are
- * raced: every time something is published, the race resolves, the queue drains,
- * and the wait resumes. Without this an approval request would only reach the
- * stream once the tool it was guarding had already finished.
- */
-async function* drain(
-  start: (emit: (payload: AgentEventPayload) => void) => Promise<ToolOutcome>,
-  event: (payload: AgentEventPayload) => AgentEvent,
-  note: (payload: AgentEventPayload) => void,
-): AsyncGenerator<AgentEvent, ToolOutcome> {
-  const queue: AgentEventPayload[] = [];
-  let wake: (() => void) | undefined;
-
-  const work = start((payload) => {
-    queue.push(payload);
-    wake?.();
-    wake = undefined;
-  });
-
-  // Settled separately from `await work`, so the loop below can tell "the tool
-  // finished" from "something was published" without swallowing a rejection.
-  let running = true;
-  const finished = work.then(
-    (outcome) => {
-      running = false;
-      return outcome;
-    },
-    (error: unknown) => {
-      running = false;
-      throw error;
-    },
-  );
-  // The rejection is handled by the `await finished` below; this keeps the race
-  // from reporting an unhandled one in the meantime.
-  finished.catch(() => undefined);
-
-  while (running || queue.length > 0) {
-    while (queue.length > 0) {
-      const payload = queue.shift();
-      if (payload === undefined) continue;
-      note(payload);
-      yield event(payload);
-    }
-    if (!running) break;
-    await Promise.race([
-      finished.catch(() => undefined),
-      new Promise<void>((resolve) => {
-        wake = resolve;
-      }),
-    ]);
-  }
-
-  return finished;
 }
 
 /**

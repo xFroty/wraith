@@ -4,7 +4,11 @@ import { z } from "zod";
 import { AgentError, isAgentError } from "../../src/errors";
 import type { ToolRunContext } from "../../src/agent/tools";
 import { createPermissionPolicy } from "../../src/permissions/policy";
-import type { ApprovalDecision, PermissionPolicyConfig } from "../../src/permissions/types";
+import type {
+  ApprovalDecision,
+  PermissionPolicy,
+  PermissionPolicyConfig,
+} from "../../src/permissions/types";
 import { defineTool, type AgentTool } from "../../src/tools/define";
 import { createToolRegistry, type ToolRegistryOptions } from "../../src/tools/registry";
 import type { ToolSource } from "../../src/tools/source";
@@ -432,6 +436,153 @@ describe("running the tool", () => {
     });
 
     expect(outcome.error?.code).toBe("run/aborted");
+  });
+});
+
+describe("preflight", () => {
+  test("a read the policy allows may run beside others", async () => {
+    const registry = await registryWith();
+    expect(registry.preflight(call("look", {}))).toBe("parallel");
+  });
+
+  test("a write runs alone even when nobody would be asked about it", async () => {
+    // Two edits of one file in one message are two read-modify-writes the model
+    // meant in order (§5.4.2).
+    const registry = await registryWith({}, { mode: "yolo" });
+    expect(registry.preflight(call("note"))).toBe("serial");
+  });
+
+  test("a read somebody has to be asked about runs alone", async () => {
+    const registry = await registryWith({}, { rules: [{ tool: "look", decision: "ask" }] });
+    expect(registry.preflight(call("look", {}))).toBe("serial");
+  });
+
+  test("anything it cannot vouch for runs alone", async () => {
+    const registry = await registryWith();
+    const denying = await registryWith({}, { mode: "deny" });
+
+    expect(registry.preflight(call("nope", {}))).toBe("serial");
+    expect(registry.preflight(call("note", { path: 42 }))).toBe("serial");
+    expect(denying.preflight(call("look", {}))).toBe("serial");
+  });
+
+  test("asks nobody and runs nothing", async () => {
+    let ran = 0;
+    const counted = defineTool({
+      name: "count",
+      description: "Count.",
+      danger: "read",
+      inputSchema: z.object({}),
+      execute: async () => {
+        ran += 1;
+        return ran;
+      },
+    });
+    const approval = approvalHandler("approved");
+    const registry = await registryWith({
+      sources: [source("builtin", [counted, noteTool])],
+      approval: approval.handler,
+    });
+
+    registry.preflight(call("count", {}));
+    registry.preflight(call("note"));
+
+    expect(ran).toBe(0);
+    expect(approval.seen).toEqual([]);
+  });
+
+  // The policy changes its mind between the two questions, as a Shift+Tab mid-turn does.
+  test("is only a hint: execute asks the policy again", async () => {
+    let asked = 0;
+    const policy: PermissionPolicy = {
+      decide: () => {
+        asked += 1;
+        return asked === 1
+          ? { decision: "allow", reason: "first look" }
+          : { decision: "ask", reason: "second look" };
+      },
+    };
+    const approval = approvalHandler("denied");
+    const registry = await registryWith({ policy, approval: approval.handler });
+
+    expect(registry.preflight(call("look", {}))).toBe("parallel");
+    const outcome = await registry.execute(call("look", {}), runContext);
+
+    expect(approval.seen).toHaveLength(1);
+    expect(outcome.error?.code).toBe("tool/denied");
+  });
+});
+
+describe("approvals asked by calls running at once", () => {
+  /** Lets every pending promise callback run, so the next assertion sees the result. */
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  test("come one at a time, each question after the previous answer", async () => {
+    let open = 0;
+    let most = 0;
+    const answers: (() => void)[] = [];
+    const registry = await registryWith({
+      approval: async () => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise<void>((resolve) => answers.push(resolve));
+        open -= 1;
+        return "approved";
+      },
+    });
+
+    const published: string[] = [];
+    const context = (id: string): ToolRunContext => ({
+      ...runContext,
+      emit: (payload) => published.push(`${id} ${payload.type}`),
+    });
+
+    const first = registry.execute({ ...call("note", { path: "a" }), toolCallId: "c1" }, context("c1"));
+    const second = registry.execute({ ...call("note", { path: "b" }), toolCallId: "c2" }, context("c2"));
+
+    await settle();
+    // The TUI keeps one card: a second question now would overwrite the first.
+    expect(published).toEqual(["c1 tool-approval-request"]);
+
+    answers[0]?.();
+    await settle();
+    answers[1]?.();
+    await Promise.all([first, second]);
+
+    expect(most).toBe(1);
+    expect(published).toEqual([
+      "c1 tool-approval-request",
+      "c1 tool-approval-resolved",
+      "c2 tool-approval-request",
+      "c2 tool-approval-resolved",
+    ]);
+  });
+
+  test("a call whose turn comes after the run was cancelled asks nobody", async () => {
+    const controller = new AbortController();
+    const asked: string[] = [];
+    let answer = (): void => undefined;
+    const registry = await registryWith({
+      approval: async (request) => {
+        asked.push(request.summary);
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return "approved";
+      },
+    });
+    const context: ToolRunContext = { ...runContext, signal: controller.signal };
+
+    const first = registry.execute({ ...call("note", { path: "a" }), toolCallId: "c1" }, context);
+    const second = registry.execute({ ...call("note", { path: "b" }), toolCallId: "c2" }, context);
+    await settle();
+
+    controller.abort();
+    answer();
+    const outcomes = await Promise.all([first, second]);
+
+    expect(asked).toEqual(["note(a)"]);
+    expect(outcomes.map((outcome) => outcome.error?.code)).toEqual(["run/aborted", "run/aborted"]);
   });
 });
 
