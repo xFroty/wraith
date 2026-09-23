@@ -125,6 +125,15 @@ export const SETTINGS: readonly SettingDef[] = [
     help: "the wheel scrolls the transcript; off gives it back to the terminal",
   },
   {
+    path: "tui.copyOnSelect",
+    label: "copy when a drag ends",
+    section: "interface",
+    layer: "user",
+    choices: ON_OFF("on", "off"),
+    applies: "restart",
+    help: "off leaves the selection for Ctrl+C — useful inside tmux or Zellij",
+  },
+  {
     path: "tui.suspendOnEdit",
     label: "stand aside for $EDITOR",
     section: "interface",

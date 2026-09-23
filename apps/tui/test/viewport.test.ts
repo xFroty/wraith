@@ -63,12 +63,37 @@ describe("wrapping one logical line", () => {
     expect(wrapLine("one two three", 0)).toEqual(["one two three"]);
   });
 
-  test("the role rides along on every row a line takes", () => {
-    expect(wrapRows("one two three", "tool", 7)).toEqual([
-      { text: "one two", role: "tool" },
+  test("the role rides along on every row a line takes, and so does where it came from", () => {
+    expect(wrapRows("one two three", "tool", 7, undefined, 4)).toEqual([
+      { text: "one two", role: "tool", line: 4, start: 0, last: false },
       // `trim: false`, so the space the break fell on stays where it was.
-      { text: " three", role: "tool" },
+      { text: " three", role: "tool", line: 4, start: 7, last: true },
     ]);
+  });
+
+  /**
+   * What a selection stands on (§8.3.5): the rows of a line, joined, are the
+   * line. A wrap that dropped the space it broke on would shift every offset
+   * after it by one, and a copied paragraph would lose a character per row.
+   */
+  test("the rows of a line put back together are the line, escapes and all aside", () => {
+    const cases = [
+      "foo bar baz qux",
+      "a  b   c    dddddddddddd e",
+      "zażółć gęślą jaźń i tak dalej",
+      `${RED}bold text${CLOSE} and more words here`,
+    ];
+
+    for (const text of cases) {
+      const rows = wrapRows(text, "assistant", 7);
+      const plain = (value: string): string => value.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
+      expect(rows.map((row) => plain(row.text)).join("")).toBe(plain(text));
+      // Each row starts where the previous one's text ended.
+      for (const [index, row] of rows.entries()) {
+        const before = rows.slice(0, index).map((earlier) => plain(earlier.text)).join("");
+        expect(row.start).toBe(before.length);
+      }
+    }
   });
 });
 
@@ -163,7 +188,22 @@ describe("the wrap cache", () => {
 
     cache.rows(lines(["aaa", "bbb", "ccc"]), 10);
 
-    expect(cache.rows([line("zzz")], 10)).toEqual([line("zzz")]);
+    expect(cache.rows([line("zzz")], 10)).toEqual([
+      { ...line("zzz"), line: 0, start: 0, last: true },
+    ]);
+  });
+
+  test("every row knows which line it came from, counted across the transcript", () => {
+    const cache = createWrapCache();
+
+    // "one two three four" takes three rows at eight columns, "five six" one.
+    expect(cache.rows(rows, 8).map((row) => [row.line, row.start, row.last])).toEqual([
+      [0, 0, false],
+      [0, 8, false],
+      [0, 14, true],
+      [1, 0, true],
+      [2, 0, true],
+    ]);
   });
 
   /**

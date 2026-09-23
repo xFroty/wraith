@@ -23,13 +23,28 @@ describe("reading a mouse report", () => {
   });
 
   test("a left press carries where it landed, counted from zero", () => {
-    expect(parseMouse("[<0;12;7M")).toEqual({ kind: "click", row: 6, column: 11 });
+    expect(parseMouse("[<0;12;7M")).toEqual({ kind: "press", row: 6, column: 11, shift: false });
   });
 
-  test("the release and the other buttons are swallowed, not acted on", () => {
-    // Acting on the release as well would answer every question twice.
-    expect(parseMouse("[<0;12;7m")).toEqual({ kind: "other" });
+  test("a press with Shift says so, on the terminals that send it at all", () => {
+    expect(parseMouse("[<4;12;7M")).toEqual({ kind: "press", row: 6, column: 11, shift: true });
+  });
+
+  /**
+   * A drag is what 1002 adds: motion with the button held, flagged by 32. It
+   * is the whole of the selection, so it cannot be confused with a press.
+   */
+  test("motion with the left button held is a drag, and the release ends it", () => {
+    expect(parseMouse("[<32;15;7M")).toEqual({ kind: "drag", row: 6, column: 14 });
+    expect(parseMouse("[<0;15;7m")).toEqual({ kind: "release", row: 6, column: 14 });
+  });
+
+  test("the other buttons, and motion with none held, are swallowed", () => {
     expect(parseMouse("[<2;12;7M")).toEqual({ kind: "other" });
+    expect(parseMouse("[<2;12;7m")).toEqual({ kind: "other" });
+    // 35 is motion with no button, which only 1003 reports — and a terminal
+    // that sends it anyway must not start a selection.
+    expect(parseMouse("[<35;12;7M")).toEqual({ kind: "other" });
   });
 
   test("anything else is not ours", () => {
@@ -56,10 +71,17 @@ describe("holding the mouse modes", () => {
     const { written, stream } = recorder();
 
     const tracking = startMouseTracking(stream);
-    expect(written).toEqual([ESC + "[?1000h", ESC + "[?1006h"]);
+    expect(written).toEqual([ESC + "[?1000h", ESC + "[?1002h", ESC + "[?1006h"]);
 
     tracking.stop();
-    expect(written.slice(2)).toEqual([ESC + "[?1006l", ESC + "[?1000l"]);
+    expect(written.slice(3)).toEqual([ESC + "[?1006l", ESC + "[?1002l", ESC + "[?1000l"]);
+  });
+
+  test("hover is never asked for: 1003 floods stdin on every movement", () => {
+    const { written, stream } = recorder();
+
+    startMouseTracking(stream).stop();
+    expect(written.join("")).not.toContain("1003");
   });
 
   /**
@@ -75,6 +97,6 @@ describe("holding the mouse modes", () => {
     tracking.stop();
     tracking.stop();
 
-    expect(written).toHaveLength(4);
+    expect(written).toHaveLength(6);
   });
 });

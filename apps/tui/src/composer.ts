@@ -17,11 +17,29 @@ function at(draft: string, cursor: number): number {
   return Math.max(0, Math.min(cursor, draft.length));
 }
 
+// Every C0 control but the newline, plus DEL: none of them draws as a character.
+const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/g;
+
+/**
+ * Text as the composer may hold it: `\n` for a line break and nothing else
+ * that moves the cursor.
+ *
+ * Windows Terminal pastes line breaks as `\r`, and a `\r` left in the draft is
+ * drawn as a carriage return — the rest of the line is written over the frame
+ * from column zero and leaves the old row showing through. Tabs are expanded
+ * for the same reason: a terminal jumps to its next tab stop, and the layout
+ * measured something else.
+ */
+export function cleanInput(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(CONTROL, "");
+}
+
 export function insert(edit: Edit, text: string): Edit {
   const cursor = at(edit.draft, edit.cursor);
+  const clean = cleanInput(text);
   return {
-    draft: `${edit.draft.slice(0, cursor)}${text}${edit.draft.slice(cursor)}`,
-    cursor: cursor + text.length,
+    draft: `${edit.draft.slice(0, cursor)}${clean}${edit.draft.slice(cursor)}`,
+    cursor: cursor + clean.length,
   };
 }
 
@@ -32,6 +50,35 @@ export function backspace(edit: Edit): Edit {
     draft: `${edit.draft.slice(0, cursor - 1)}${edit.draft.slice(cursor)}`,
     cursor: cursor - 1,
   };
+}
+
+/**
+ * `Ctrl+Backspace`, `Ctrl+W`, `Alt+Backspace`: back over the spaces, then over
+ * one run of word characters or one run of punctuation — so `src/app.ts` goes
+ * in three presses, as in the editors people bring the habit from. A line
+ * break is a word of its own, so the key never swallows two lines at once.
+ */
+export function deleteWordBackward(edit: Edit): Edit {
+  const cursor = at(edit.draft, edit.cursor);
+  const draft = edit.draft;
+  const word = /[\p{L}\p{N}_]/u;
+  const space = /[ ]/;
+
+  let start = cursor;
+  while (start > 0 && space.test(draft[start - 1] ?? "")) start -= 1;
+
+  const previous = draft[start - 1] ?? "";
+  if (previous === "\n" && start === cursor) {
+    start -= 1;
+  } else if (word.test(previous)) {
+    while (start > 0 && word.test(draft[start - 1] ?? "")) start -= 1;
+  } else {
+    const punctuation = (character: string): boolean =>
+      character !== "" && character !== "\n" && !space.test(character) && !word.test(character);
+    while (start > 0 && punctuation(draft[start - 1] ?? "")) start -= 1;
+  }
+
+  return { draft: `${draft.slice(0, start)}${draft.slice(cursor)}`, cursor: start };
 }
 
 export function deleteForward(edit: Edit): Edit {

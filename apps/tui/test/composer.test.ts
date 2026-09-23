@@ -3,6 +3,7 @@ import {
   backspace,
   composerRows,
   deleteForward,
+  deleteWordBackward,
   insert,
   moveLeft,
   moveLineEnd,
@@ -47,6 +48,55 @@ describe("editing the draft", () => {
 
   test("End on the last line stops at the end of the text", () => {
     expect(moveLineEnd({ draft: "one\ntwo", cursor: 5 }).cursor).toBe(7);
+  });
+});
+
+describe("what a paste may put in the draft", () => {
+  /**
+   * Windows Terminal pastes line breaks as `\r`. Left in the draft, each one
+   * is drawn as a carriage return: the rest of the line overwrites the frame
+   * from column zero and the old row shows through the gaps.
+   */
+  test("a carriage return becomes a line break, alone or before a newline", () => {
+    expect(insert({ draft: "", cursor: 0 }, "one\rtwo\r\nthree").draft).toBe("one\ntwo\nthree");
+  });
+
+  test("the caret lands after what was actually inserted", () => {
+    expect(insert({ draft: "", cursor: 0 }, "a\r\nb")).toEqual({ draft: "a\nb", cursor: 3 });
+  });
+
+  test("tabs become spaces and other controls are dropped", () => {
+    const ESC = String.fromCharCode(27);
+    expect(insert({ draft: "", cursor: 0 }, `\tx${ESC}[31my`).draft).toBe("    x[31my");
+  });
+});
+
+describe("deleting a word back", () => {
+  const at = (draft: string) => deleteWordBackward({ draft, cursor: draft.length });
+
+  test("takes the word and the spaces before the caret", () => {
+    expect(at("hello world  ")).toEqual({ draft: "hello ", cursor: 6 });
+  });
+
+  test("punctuation is a word of its own, so a path goes piece by piece", () => {
+    expect(at("open src/app.ts").draft).toBe("open src/app.");
+    expect(at("open src/app.").draft).toBe("open src/app");
+  });
+
+  test("a line break goes on its own, never two lines at once", () => {
+    expect(at("first\n").draft).toBe("first");
+  });
+
+  test("works in the middle of the draft, and does nothing at its start", () => {
+    expect(deleteWordBackward({ draft: "one two three", cursor: 7 })).toEqual({
+      draft: "one  three",
+      cursor: 4,
+    });
+    expect(deleteWordBackward({ draft: "x", cursor: 0 })).toEqual({ draft: "x", cursor: 0 });
+  });
+
+  test("letters beyond ASCII are letters", () => {
+    expect(at("zażółć gęślą").draft).toBe("zażółć ");
   });
 });
 

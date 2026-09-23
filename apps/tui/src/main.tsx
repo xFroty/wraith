@@ -18,6 +18,8 @@ import { createController } from "./controller";
 
 export type {
   BuildRequest,
+  ClipboardHandle,
+  CopyReceipt,
   EditorHandle,
   TitleRequest,
   TuiBuild,
@@ -136,7 +138,16 @@ async function draw(
   const tracking =
     mode === "fullscreen" && deps.mouse ? startMouseTracking(stdout) : undefined;
 
-  const instance = render(<App controller={controller} mode={mode} scrollSpeed={deps.scrollSpeed} />, {
+  const app = (
+    <App
+      controller={controller}
+      mode={mode}
+      scrollSpeed={deps.scrollSpeed}
+      copyOnSelect={deps.copyOnSelect}
+      ctrlBackspace={deps.ctrlBackspace}
+    />
+  );
+  const instance = render(app, {
     ...(deps.stdin === undefined ? {} : { stdin: deps.stdin }),
     // An injected stdout means a test is driving this, and a test has to see
     // every frame: Ink drops to "write the final frame at unmount" when it

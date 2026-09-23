@@ -9,8 +9,8 @@
  *
  * The fix is to ask for mouse reports, which means taking the terminal's own
  * selection away — there is no protocol for "wheel only", and nobody has
- * avoided that trade (§8.3.3). Hence `tui.mouse` and `WRAITH_DISABLE_MOUSE`,
- * from the first day rather than after the first person over ssh cannot copy.
+ * avoided that trade (§8.3.3). So the selection is ours too (§8.3.5), and
+ * `tui.mouse` and `WRAITH_DISABLE_MOUSE` give the terminal all of it back.
  *
  * Ink has nothing for any of this, so the modes and the parser are ours.
  */
@@ -18,19 +18,31 @@
 const ESC = String.fromCharCode(27);
 
 /**
- * 1000 reports button presses, 1006 asks for them in SGR encoding — which is
- * the one that survives a terminal wider than 223 columns. No 1002 and no 1003:
- * drag means our own selection, which means our own clipboard on five
- * platforms, and hover floods stdin on every movement (§8.3.3).
+ * 1000 reports presses, 1002 adds motion while a button is held — which is a
+ * drag and nothing else — and 1006 asks for SGR encoding, the one that survives
+ * a terminal wider than 223 columns. No 1003: hover floods stdin on every
+ * movement of the mouse (§8.3.3).
  */
-const MODES = ["1000", "1006"] as const;
+const MODES = ["1000", "1002", "1006"] as const;
 
 export type MouseEvent =
   | { kind: "wheel"; direction: "up" | "down" }
-  /** Left button down, in rows and columns counted from zero. */
-  | { kind: "click"; row: number; column: number }
-  /** A release or a button we do not act on: recognised so it is swallowed. */
+  /**
+   * Left button down, in rows and columns counted from zero. `shift` is rare:
+   * most terminals keep Shift for their own selection and never send it.
+   */
+  | { kind: "press"; row: number; column: number; shift: boolean }
+  /** The pointer moved with the left button held (1002). */
+  | { kind: "drag"; row: number; column: number }
+  | { kind: "release"; row: number; column: number }
+  /** A button we do not act on: recognised so it is swallowed. */
   | { kind: "other" };
+
+// Bit fields of the SGR button number.
+const LOW_BITS = 3;
+const SHIFT = 4;
+const MOTION = 32;
+const WHEEL = 64;
 
 /**
  * `CSI < button ; column ; row M|m`, with the escape already stripped by Ink.
@@ -44,17 +56,22 @@ export function parseMouse(input: string): MouseEvent | undefined {
   if (match === null) return undefined;
 
   const button = Number(match[1]);
-  // Bit 6 marks the wheel; the low bits then say which way. The bits between
-  // are modifiers — shift-scrolling is still scrolling.
-  if ((button & 64) !== 0) {
+  // The modifier bits sit between the wheel bit and the button — shift-scrolling
+  // is still scrolling.
+  if ((button & WHEEL) !== 0) {
     return { kind: "wheel", direction: (button & 1) === 0 ? "up" : "down" };
   }
 
-  // Only the press, and only the left button: acting on the release too would
-  // answer every question twice.
-  if (match[4] !== "M" || (button & 3) !== 0) return { kind: "other" };
+  // Only the left button means anything here. The others are swallowed, which
+  // on a terminal that forwards the right button costs its paste (§8.3.5).
+  if ((button & LOW_BITS) !== 0) return { kind: "other" };
 
-  return { kind: "click", row: Number(match[3]) - 1, column: Number(match[2]) - 1 };
+  const row = Number(match[3]) - 1;
+  const column = Number(match[2]) - 1;
+
+  if (match[4] === "m") return { kind: "release", row, column };
+  if ((button & MOTION) !== 0) return { kind: "drag", row, column };
+  return { kind: "press", row, column, shift: (button & SHIFT) !== 0 };
 }
 
 export interface MouseTracking {

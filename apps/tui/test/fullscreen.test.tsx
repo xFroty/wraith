@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
+import { fakeTerminal, plainText, screenOf, type FakeTerminal } from "@wraith-ai/testing";
 import { startTui } from "../src/main";
 import { fakeDeps, type FakeWorkspace } from "./fake-deps";
 
@@ -292,6 +292,199 @@ describe("the wheel", () => {
     // anywhere else on screen.
     expect(running.screen()).not.toContain("[<0;10;5M");
     expect(running.screen()).not.toContain("0;10;5");
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
+/** SGR reports for the left button, from rows and columns counted from zero. */
+const pressAt = (row: number, column: number): string => `${ESC}[<0;${column + 1};${row + 1}M`;
+const dragTo = (row: number, column: number): string => `${ESC}[<32;${column + 1};${row + 1}M`;
+const releaseAt = (row: number, column: number): string => `${ESC}[<0;${column + 1};${row + 1}m`;
+
+/** Where some text is on the screen right now — not where it was ever written. */
+function locate(running: Running, text: string): { row: number; column: number } {
+  const rows = screenOf(running.terminal.output(), { columns: 80, rows: 24 }).rows;
+  for (const [row, content] of rows.entries()) {
+    const column = content.indexOf(text);
+    if (column !== -1) return { row, column };
+  }
+  throw new Error(`"${text}" is not on screen\n${rows.join("\n")}`);
+}
+
+describe("clicking the composer", () => {
+  /**
+   * The regression for step 9: the frame gained a rule above and below the
+   * composer's text, `hit.ts` kept the old arithmetic, and a click on the text
+   * landed on the bottom rule and did nothing. Found while adding selection,
+   * by a probe run against the unchanged code (§8.3.5).
+   */
+  test("puts the caret under the pointer", async () => {
+    const running = await open(await fakeDeps(), { mouse: true });
+
+    await press(running, "hello");
+    await until(() => running.screen().includes("hello"), "the typed text", running.screen);
+
+    const at = locate(running, "hello");
+    const typed = running.mark();
+    await press(running, pressAt(at.row, at.column + 1), releaseAt(at.row, at.column + 1), "X");
+    await until(
+      () => running.since(typed).includes("hXello"),
+      "the letter typed where the click put the caret",
+      () => running.since(typed),
+    );
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
+describe("selecting with the mouse", () => {
+  test("a drag copies the words it covered, and says how", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "alpha beta gamma" }] });
+    const running = await open(workspace, { mouse: true });
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("alpha beta gamma"), "the answer", running.screen);
+    await settle(running);
+
+    const at = locate(running, "alpha beta gamma");
+    await press(
+      running,
+      pressAt(at.row, at.column + 6),
+      dragTo(at.row, at.column + 8),
+      dragTo(at.row, at.column + 9),
+      releaseAt(at.row, at.column + 9),
+    );
+    await until(() => workspace.copied.length > 0, "the copy", running.screen);
+
+    expect(workspace.copied).toEqual(["beta"]);
+    await until(() => running.screen().includes("copied 4 characters"), "the hint", running.screen);
+    // The way to the terminal's own selection is named where it is needed.
+    expect(running.screen()).toContain("Shift+drag");
+
+    // The selection stays on screen after the copy, and while it does the
+    // first `Ctrl+C` copies it rather than arming the way out — so leaving
+    // takes three, and the first of them is a second copy.
+    await press(running, ETX, ETX, ETX);
+    expect(await running.exit).toBe(130);
+    expect(workspace.copied).toEqual(["beta", "beta"]);
+  });
+
+  /**
+   * The point of selecting text rather than cells: the terminal's own
+   * selection copies a wrapped paragraph as one line per row, with the
+   * accent bar and the pad in front of each.
+   */
+  test("a paragraph wrapped over two rows comes back as one line", async () => {
+    const paragraph = `START ${"word ".repeat(22)}END`;
+    const workspace = await fakeDeps({ steps: [{ text: paragraph }] });
+    const running = await open(workspace, { mouse: true });
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("END"), "the answer", running.screen);
+    await settle(running);
+
+    const start = locate(running, "START");
+    const end = locate(running, "END");
+    expect(end.row).toBeGreaterThan(start.row);
+
+    await press(
+      running,
+      pressAt(start.row, start.column),
+      dragTo(end.row, end.column + 1),
+      dragTo(end.row, end.column + 2),
+      releaseAt(end.row, end.column + 2),
+    );
+    await until(() => workspace.copied.length > 0, "the copy", running.screen);
+
+    expect(workspace.copied).toEqual([paragraph]);
+
+    // Any other key lets go of the selection, and then `Ctrl+C` means leave.
+    await press(running, "x", ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
+  test("with copying on release off, Ctrl+C copies instead of arming the way out", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "alpha beta gamma" }] });
+    const running = await open(workspace, { mouse: true, copyOnSelect: false });
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("alpha beta gamma"), "the answer", running.screen);
+    await settle(running);
+
+    const at = locate(running, "alpha beta gamma");
+    await press(
+      running,
+      pressAt(at.row, at.column),
+      dragTo(at.row, at.column + 4),
+      releaseAt(at.row, at.column + 4),
+    );
+    await until(() => running.screen().includes("Ctrl+C:copy"), "the footer offering a copy", running.screen);
+    expect(workspace.copied).toEqual([]);
+
+    await press(running, ETX);
+    await until(() => workspace.copied.length > 0, "the copy", running.screen);
+    expect(workspace.copied).toEqual(["alpha"]);
+    expect(running.screen()).not.toContain("press Ctrl+C again");
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
+  test("a plain click selects nothing and copies nothing", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "alpha beta gamma" }] });
+    const running = await open(workspace, { mouse: true });
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("alpha beta gamma"), "the answer", running.screen);
+
+    const at = locate(running, "alpha beta gamma");
+    await press(running, pressAt(at.row, at.column + 2), releaseAt(at.row, at.column + 2), "hi");
+    await until(() => running.screen().includes("hi"), "the typed text", running.screen);
+    await settle(running);
+
+    expect(workspace.copied).toEqual([]);
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
+describe("/copy", () => {
+  /** The source, not the drawing: a pasted code block needs its backticks. */
+  test("copies the last answer as the model wrote it", async () => {
+    const answer = "**bold** and `code`";
+    const workspace = await fakeDeps({ steps: [{ text: answer }] });
+    const running = await open(workspace);
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("code"), "the answer", running.screen);
+    // The answer on screen is not the turn finished: the session only holds
+    // the message once the turn has closed, and `/copy` reads the session. The
+    // footer on the screen *now* says which it is.
+    await until(
+      () => screenOf(running.terminal.output(), { columns: 80, rows: 24 }).text.includes("Ctrl+C:quit"),
+      "the turn to close",
+      running.screen,
+    );
+    await press(running, "/copy", RETURN);
+    await until(() => workspace.copied.length > 0, "the copy", running.screen);
+
+    expect(workspace.copied).toEqual([answer]);
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
+  test("says so when there is nothing to copy", async () => {
+    const workspace = await fakeDeps();
+    const running = await open(workspace);
+
+    await press(running, "/copy", RETURN);
+    await until(() => running.screen().includes("nothing to copy"), "the refusal", running.screen);
+    expect(workspace.copied).toEqual([]);
 
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(130);

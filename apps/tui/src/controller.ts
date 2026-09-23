@@ -1,4 +1,5 @@
 import {
+  APP_NAME,
   applyCompaction,
   isAgentError,
   run,
@@ -27,6 +28,7 @@ import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
 import { findMatches, stepMatch } from "./search";
 import { moveSelection, selectedRow, type SelectRow } from "./select";
+import { selectedText, selectionRange } from "./selection";
 import {
   labelFor,
   settingAt,
@@ -96,6 +98,11 @@ export interface Controller {
   cycleApprovalMode(): void;
   /** `Ctrl+L`: throw the screen away and draw it again (§8.3.2, ConPTY). */
   repaint(): void;
+  /**
+   * The mouse selection, to the clipboard. `false` when it covers nothing, so
+   * `Ctrl+C` can go on meaning what it meant (§8.3.5).
+   */
+  copySelection(): boolean;
   /** `Ctrl+O`: the transcript reader, which is the alt screen's only way back. */
   openReader(): void;
   closeReader(): void;
@@ -251,16 +258,86 @@ export async function createController(
    * row either side that the band paints with them.
    */
   const promptBlock = (text: string, at?: number | undefined): TranscriptLine[] => {
-    const marker = glyphsFor(deps.glyphs).prompt;
-    const rows = text
-      .split("\n")
-      .map((row, index) => theme.bold(`${index === 0 ? `${marker} ` : "  "}${row}`));
+    const marker = `${glyphsFor(deps.glyphs).prompt} `;
+    const rows = text.split("\n").map((row, index) => {
+      const lead = index === 0 ? marker : "  ";
+      // The marker and the indent are how the block looks, not what was asked,
+      // so a selection starts after them (§8.3.5).
+      return { text: theme.bold(`${lead}${row}`), lead: lead.length };
+    });
 
-    return ["", ...rows, ""].map((line, index) => ({
-      text: line,
+    return [{ text: "" }, ...rows, { text: "" }].map((line, index) => ({
+      ...line,
       role: "user" as const,
       ...(index === 1 && at !== undefined ? { right: theme.dim(clock(at)) } : {}),
     }));
+  };
+
+  /**
+   * One write to the clipboard, and the hint that says how it went.
+   *
+   * The hint also names the key that gives the drag back to the terminal: the
+   * in-app selection is the default, and the other one has to be findable
+   * without reading a manual (§8.3.5).
+   */
+  const copyToClipboard = async (text: string): Promise<void> => {
+    const clipboard = deps.clipboard;
+    if (clipboard === undefined) {
+      store.update({ hint: "there is no clipboard in this front end" });
+      return;
+    }
+
+    const count = `${[...text].length} ${[...text].length === 1 ? "character" : "characters"}`;
+    try {
+      const receipt = await clipboard.copy(text);
+      const said = receipt.confirmed
+        ? `copied ${count} (${receipt.via})`
+        : `sent ${count} (${receipt.via}, unconfirmed)`;
+      store.update({ hint: `${said} · ${deps.nativeSelectKey}+drag: terminal selection` });
+    } catch (error) {
+      store.update({ hint: `could not copy: ${problem(error)}` });
+    }
+  };
+
+  /** What the selection covers, copied; `false` when it covers nothing. */
+  const copySelection = (): boolean => {
+    const state = store.get();
+    const range = state.selection === undefined ? undefined : selectionRange(state.selection);
+    if (range === undefined) return false;
+
+    const text = selectedText([...state.transcript, ...state.pending], range);
+    if (text.trim() === "") return false;
+
+    void copyToClipboard(text);
+    return true;
+  };
+
+  /**
+   * `/copy` — the last answer as the model wrote it, not as it is drawn.
+   *
+   * The source rather than the screen: a code block pasted into an editor
+   * should come with its fences and its indentation, and the rendered form has
+   * neither (§8.3.4).
+   */
+  const copyLastAnswer = (): void => {
+    const messages = store.get().session.messages;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.role !== "assistant") continue;
+
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : message.content
+              .filter((part) => part.type === "text")
+              .map((part) => (part as { text: string }).text)
+              .join("");
+      if (text.trim() === "") continue;
+
+      void copyToClipboard(text);
+      return;
+    }
+    say([theme.dim("nothing to copy yet — the model has not answered in this session")]);
   };
 
   /** A stored conversation as transcript lines, each block keeping its role. */
@@ -593,7 +670,9 @@ export async function createController(
       // The history and the transcript stay; only the model changed. Writing
       // this to the config file would turn one experiment into the project's
       // default, which is somebody else's decision (§8.3.1, rule 5).
-      say([theme.dim("this session only — wraith config set models.default to keep it")]);
+      // `defaultModel`, not `models.default`: the second is a profile that
+      // happens to be called "default", and setting it changes nothing.
+      say([theme.dim(`this session only — ${APP_NAME} config set defaultModel ${ref} keeps it`)]);
     } catch (error) {
       modelOverride = previous;
       fail(problem(error));
@@ -1479,6 +1558,9 @@ export async function createController(
       case "provider":
         await openProviders();
         return;
+      case "copy":
+        copyLastAnswer();
+        return;
       default:
         say([
           theme.danger(`unknown command: /${parsed.name}`),
@@ -1630,6 +1712,8 @@ export async function createController(
     repaint() {
       store.update({ suspend: "repaint", viewer: undefined, overlay: undefined });
     },
+
+    copySelection,
 
     openReader,
     runSearch,

@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import stringWidth from "string-width";
 import { withBackground } from "@wraith-ai/ui-kit";
 import type { Glyphs } from "../glyphs";
+import { paintHighlight, type Highlight } from "../selection";
 import type { TranscriptLine } from "../state";
 import { tuiTheme } from "../theme";
 import { BLOCK_PAD, fitWidth, padTo } from "../viewport";
@@ -23,6 +24,11 @@ export interface MessageListProps {
    */
   readonly width?: number | undefined;
   readonly glyphs?: Glyphs | undefined;
+  /**
+   * What a mouse selection covers on each row, by index (§8.3.5). Absent when
+   * nothing is selected, which keeps the memo holding while somebody types.
+   */
+  readonly marks?: readonly (Highlight | undefined)[] | undefined;
 }
 
 const PAD = " ".repeat(BLOCK_PAD);
@@ -48,6 +54,7 @@ export const MessageList = memo(function MessageList({
   rows,
   width,
   glyphs,
+  marks,
 }: MessageListProps) {
   return (
     <Box flexDirection="column">
@@ -58,12 +65,18 @@ export const MessageList = memo(function MessageList({
           return <Text key={index}>{row.text === "" ? " " : row.text}</Text>;
         }
 
+        const mark = marks?.[index];
+        const text =
+          mark === undefined
+            ? row.text
+            : paintHighlight(row.text, mark, tuiTheme.selectionOpen, tuiTheme.selectionClose);
+
         // The band covers the accent column too, so a prompt reads as one
         // block rather than as text with a stripe of ground beside it.
         if (row.role === "user") {
           return (
             <Text key={index}>
-              {withBackground(rowText(` ${PAD}${row.text}`, row.right, width, true), tuiTheme.bandOpen)}
+              {withBackground(rowText(` ${PAD}${text}`, row.right, width, true), tuiTheme.bandOpen)}
             </Text>
           );
         }
@@ -73,9 +86,7 @@ export const MessageList = memo(function MessageList({
         return (
           <Box key={index}>
             <Text {...(accent ?? {})}>{accent === undefined ? " " : glyphs.accent}</Text>
-            <Text>
-              {rowText(`${PAD}${row.text === "" ? " " : row.text}`, row.right, width - 1, false)}
-            </Text>
+            <Text>{rowText(`${PAD}${text === "" ? " " : text}`, row.right, width - 1, false)}</Text>
           </Box>
         );
       })}

@@ -286,6 +286,12 @@ export const configSchema = z.object({
        * from the first day rather than after the first complaint (§8.3.2).
        */
       suspendOnEdit: z.enum(["auto", "always", "never"]).default("auto"),
+      /**
+       * Whether releasing a drag copies what it selected (§8.3.5). On, because
+       * `Ctrl+Shift+C` never reaches us in Windows Terminal; switchable, because
+       * inside tmux or Zellij two layers copying on select race each other.
+       */
+      copyOnSelect: z.boolean().default(true),
     })
     .prefault({}),
   logLevel: logLevelSchema.default("info"),

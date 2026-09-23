@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { selectionRange } from "../selection";
 import type { TuiState } from "../state";
 import { tuiTheme } from "../theme";
 
@@ -13,10 +14,15 @@ export function footerHints(state: TuiState): Hint[] {
   // Scrolled up: the newest words are arriving off-screen, and the way back is
   // the one key nobody guesses.
   const scrolled: Hint[] = state.scroll > 0 ? [{ key: "End", label: "more below" }] : [];
+  // With text selected `Ctrl+C` copies instead, so the footer must not go on
+  // promising that it quits (§8.3.5).
+  const selecting =
+    state.selection !== undefined && selectionRange(state.selection) !== undefined;
 
   if (state.status === "running") {
     return [
       ...scrolled,
+      ...(selecting ? [{ key: "Ctrl+C", label: "copy" }] : []),
       { key: "Esc", label: "cancel" },
       { key: "Shift+Tab", label: "mode" },
       { key: "Ctrl+O", label: "transcript" },
@@ -28,7 +34,7 @@ export function footerHints(state: TuiState): Hint[] {
     { key: "/", label: "commands" },
     { key: "Shift+Tab", label: "mode" },
     { key: "Ctrl+O", label: "transcript" },
-    { key: "Ctrl+C", label: "quit" },
+    { key: "Ctrl+C", label: selecting ? "copy" : "quit" },
   ];
 }
 

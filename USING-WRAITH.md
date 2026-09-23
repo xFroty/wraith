@@ -726,8 +726,20 @@ prefix. Take the history from `store.get(id)`, and take the prompt history your
 `↑` key walks from the same place: otherwise the composer offers prompts from a
 conversation the user has just left.
 
+If you take the mouse for the wheel, you take the terminal's selection with it —
+no protocol reports the wheel alone. Holding Shift gives the selection back, but
+it selects *cells*: the chrome down the side comes with the text, and a wrapped
+paragraph arrives as one line per row. Our frame selects places in the text
+instead (a line index and an offset into its plain text), which is cheap once
+the transcript only grows at its end and every drawn row remembers the line it
+was wrapped from. Three clipboard rules cost somebody else a bug report each:
+write the clipboard **once** per copy (a terminal writing it through OSC 52 and a
+native tool writing it again leaves it empty over RDP), base64 the **UTF-8
+bytes** when you do use OSC 52, and report an OSC 52 copy as unconfirmed —
+terminals never answer it.
+
 Finally, if your front end takes the alternate screen, it owes the user a way
-back to the text. There is no `Ctrl+F` in there and no mouse selection, so the
+back to the text. There is no `Ctrl+F` in there and no native scrollback, so the
 conversation only exists in the rows you happen to be drawing. Two escapes cover
 it — writing the whole thing where the terminal's own scrollback keeps it, and
 handing it to `$EDITOR` — and both need the screen back first, which means

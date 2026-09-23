@@ -37,6 +37,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "resume", args: "[id]", summary: "pick up another session in this project" },
   { name: "rename", args: "[text]", summary: "name this session, or say what it is called" },
   { name: "session-info", summary: "id, title, model, cost and age of this session" },
+  { name: "copy", summary: "copy the last answer, as the model wrote it" },
   { name: "quit", summary: "leave" },
 ];
 
@@ -74,6 +75,7 @@ export function helpLines(theme: Theme): string[] {
     `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts, or a menu")}`,
     `  ${"PgUp PgDn".padEnd(width)}  ${theme.dim("scroll the fullscreen transcript")}`,
     `  ${"Ctrl+O".padEnd(width)}  ${theme.dim("read the transcript: search, scrollback, $EDITOR")}`,
+    `  ${"drag".padEnd(width)}  ${theme.dim("select transcript text; it is copied when you let go")}`,
     `  ${"Ctrl+L".padEnd(width)}  ${theme.dim("redraw the screen, if the terminal has left something behind")}`,
     `  ${"Ctrl+C".padEnd(width)}  ${theme.dim("clear the line; twice within two seconds leaves")}`,
     "",

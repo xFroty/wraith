@@ -332,6 +332,49 @@ describe("the classic frame", () => {
   });
 
   /**
+   * Windows Terminal pastes line breaks as `\r`. Drawn raw, a `\r` sends the
+   * cursor to column zero and the rest of the line overwrites the frame — the
+   * crooked paste the owner of this repo saw first.
+   */
+  test("a paste with carriage returns lands as lines, not over the frame", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, `${ESCAPE}[200~first row\rsecond row${ESCAPE}[201~`);
+    await until(() => running.frame().includes("second row"), "the pasted text");
+    expect(running.screen()).not.toContain("first row\rsecond row");
+    expect(running.frame()).toContain("  second row");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * Ink parses `\b` and DEL as one Backspace, so which of them is the chord is
+   * the host's to say; the fake says `\b`, as an xterm does.
+   */
+  test("Ctrl+Backspace takes a word, and Backspace still takes a character", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, "hello there world");
+    await until(() => running.frame().includes("hello there world"), "the typed text");
+
+    await press(running, "\b");
+    await until(() => !running.frame().includes("world"), "the word gone");
+    expect(running.frame()).toContain("hello there");
+
+    // The space the word left, then one letter: two characters, not two words.
+    await press(running, BACKSPACE, BACKSPACE);
+    await until(() => !running.frame().includes("hello there"), "two characters gone");
+    expect(running.frame()).toContain("hello ther");
+
+    // `Ctrl+W`, the readline spelling of the same thing.
+    await press(running, String.fromCharCode(23));
+    await until(() => !running.frame().includes("ther"), "the second word gone");
+    expect(running.frame()).toContain("hello");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
    * A card is modal, so while one is open the composer must not be taking
    * keys either: a question where a letter both answers and types is a question
    * whose answer nobody can predict. That is why letters stopped answering at

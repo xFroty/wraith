@@ -173,6 +173,27 @@ export interface EditorHandle {
   open(text: string): Promise<void>;
 }
 
+/** How a copy went, as the hint under the composer reports it. */
+export interface CopyReceipt {
+  /** The route that carried it, named for a person: `PowerShell`, `OSC 52`. */
+  via: string;
+  /**
+   * Whether anything confirmed the write. A native tool that exited cleanly
+   * did; an OSC 52 sequence is a request the terminal never answers, so the
+   * hint says "sent" rather than claiming the text arrived (§8.3.5).
+   */
+  confirmed: boolean;
+}
+
+/**
+ * The system clipboard — child processes and the environment, so the host's
+ * (§4). It writes once per copy: two writers racing for one clipboard is how a
+ * copy over RDP comes out empty (§8.3.5).
+ */
+export interface ClipboardHandle {
+  copy(text: string): Promise<CopyReceipt>;
+}
+
 export interface TitleRequest {
   session: Session;
   messages: readonly ModelMessage[];
@@ -213,6 +234,23 @@ export interface TuiDeps {
   mouse: boolean;
   /** Lines per wheel notch. No terminal reports it and it cannot be detected. */
   scrollSpeed: number;
+  /** Whether releasing a drag copies it (`tui.copyOnSelect`, §8.3.5). */
+  copyOnSelect: boolean;
+  /**
+   * The key that hands a drag back to the terminal's own selection — `Shift`
+   * almost everywhere, `Option` in iTerm2, `Fn` in Terminal.app. Named in the
+   * hint after a copy, because an escape hatch nobody can see is the complaint
+   * Claude Code keeps receiving. The host knows the terminal; this side does not.
+   */
+  nativeSelectKey: string;
+  /**
+   * The byte `Ctrl+Backspace` arrives as. Backspace and `Ctrl+Backspace` send
+   * the two bytes `\b` and DEL, and which is which depends on the host: a
+   * Windows console hands a plain Backspace over as `\b` and the chord as DEL,
+   * an xterm does the reverse. Ink parses both as the same key, so the byte is
+   * the only thing that tells them apart — and the host is the side that knows.
+   */
+  ctrlBackspace: string;
   session: Session;
   store: SessionStore;
   /** Which handler answers permission questions when the run starts (§8.3.1). */
@@ -256,6 +294,8 @@ export interface TuiDeps {
   editor?: EditorHandle;
   /** Reading and writing the config files, for `/config` and the card (§8.2.3). */
   settings?: SettingsHandle;
+  /** Where a selection and `/copy` go. Absent means the hint says so instead. */
+  clipboard?: ClipboardHandle;
   /** Anything surprising about where the API key came from (§5.14). */
   notices: readonly string[];
 

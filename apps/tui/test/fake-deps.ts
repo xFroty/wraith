@@ -26,7 +26,7 @@ import {
   stubToolRunner,
   type ScriptedStep,
 } from "@wraith-ai/testing";
-import type { BuildRequest, TuiBuild, TuiDeps } from "../src/deps";
+import type { BuildRequest, CopyReceipt, TuiBuild, TuiDeps } from "../src/deps";
 import type { ApprovalMode } from "../src/state";
 
 /**
@@ -83,6 +83,11 @@ export interface FakeDepsOptions {
   settings?: false;
   /** What the config files say before anything is written from the screen. */
   settingValues?: Record<string, unknown>;
+  /**
+   * How the fake clipboard answers. Absent means a confirmed native write;
+   * `false` means a host with no clipboard at all.
+   */
+  clipboard?: false | CopyReceipt;
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -110,6 +115,8 @@ export interface FakeWorkspace {
   addedRules: PermissionRule[];
   /** Provider keys stored, in order. Asserted on to prove where they went. */
   keys: { provider: string; key: string }[];
+  /** Everything written to the clipboard, in order. */
+  copied: string[];
 }
 
 export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorkspace> {
@@ -125,6 +132,11 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
   const saved: { path: string; value: unknown; layer: string }[] = [];
   const addedRules: PermissionRule[] = [];
   const keys: { provider: string; key: string }[] = [];
+  const copied: string[] = [];
+  const receipt: CopyReceipt =
+    options.clipboard === undefined || options.clipboard === false
+      ? { via: "fake", confirmed: true }
+      : options.clipboard;
 
   const classifier: ApprovalHandler =
     options.classifier ??
@@ -254,6 +266,10 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     // reason about escape codes appearing in what it asserts on.
     mouse: false,
     scrollSpeed: 3,
+    copyOnSelect: true,
+    nativeSelectKey: "Shift",
+    // The xterm convention, so the DEL the other tests send stays a Backspace.
+    ctrlBackspace: "\b",
     session,
     store,
     permission: options.permission ?? "ask",
@@ -262,6 +278,16 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     newSession: () => store.create({ meta: { source: "chat" } }),
     modelProfiles: options.modelProfiles ?? ["default", "fast"],
     notices: [],
+    ...(options.clipboard === false
+      ? {}
+      : {
+          clipboard: {
+            copy: async (text: string): Promise<CopyReceipt> => {
+              copied.push(text);
+              return receipt;
+            },
+          },
+        }),
     ...(options.titleRecords === undefined ? {} : { titleRecords: options.titleRecords }),
     ...(options.report === undefined ? {} : { report: options.report }),
     ...(options.paths === undefined
@@ -299,7 +325,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
         }),
   };
 
-  return { deps, store, builds, closed, executed, approvals, saved, addedRules, keys };
+  return { deps, store, builds, closed, executed, approvals, saved, addedRules, keys, copied };
 }
 
 /** Records a titler would return, without a model to write them. */

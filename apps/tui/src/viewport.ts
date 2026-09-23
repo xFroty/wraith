@@ -1,6 +1,7 @@
 import sliceAnsi from "slice-ansi";
 import stringWidth from "string-width";
 import wrapAnsi from "wrap-ansi";
+import { stripAnsi } from "@wraith-ai/ui-kit";
 import type { TranscriptLine, TranscriptRole } from "./state";
 
 /**
@@ -48,12 +49,23 @@ export function proseWidth(columns: number): number {
   return Math.max(MIN_WIDTH, columns - CHROME_COLUMNS);
 }
 
-/** A wrapped screen row: the same shape as a line, with the role carried over. */
-export type Row = TranscriptLine;
+/**
+ * A wrapped screen row: the same shape as a line, with the role carried over —
+ * and with where it came from, which is what lets a click on the screen become
+ * a place in the text (§8.3.5).
+ */
+export interface Row extends TranscriptLine {
+  /** The logical line it was wrapped from, as an index into what was wrapped. */
+  readonly line: number;
+  /** Where in that line, colour stripped, this row begins. */
+  readonly start: number;
+  /** Whether it is the line's last row — the one a newline follows. */
+  readonly last: boolean;
+}
 
-export interface Slice {
+export interface Slice<T = Row> {
   /** Exactly the rows to draw, top to bottom. Never longer than `height`. */
-  readonly rows: readonly Row[];
+  readonly rows: readonly T[];
   /** How many rows the whole transcript takes at this width. */
   readonly total: number;
   /** Rows hidden above the slice. Zero means the top is on screen. */
@@ -93,7 +105,7 @@ export function createWrapCache(): WrapCache {
         const line = lines[index];
         starts.push(rows.length);
         if (line === undefined) continue;
-        rows.push(...wrapRows(line.text, line.role, width, line.right));
+        rows.push(...wrapRows(line.text, line.role, width, line.right, index));
       }
       consumed = lines.length;
 
@@ -124,18 +136,34 @@ export function wrapLine(line: string, width: number): string[] {
 /**
  * The same, with the block a row belongs to carried onto every row it takes.
  * Anything pinned right stays on the row that opened the line.
+ *
+ * Offsets are sums of the stripped rows because `trim: false` gives back every
+ * character it was handed: the rows of a line, joined, are the line (§8.3.5).
+ * Measured before this was written, and held by a test, because a wrap that
+ * dropped the space it broke on would shift every selection after it by one.
  */
 export function wrapRows(
   text: string,
   role: TranscriptRole,
   width: number,
   right?: string | undefined,
+  line = 0,
 ): Row[] {
-  return wrapLine(text, width).map((line, index) => ({
-    text: line,
-    role,
-    ...(index === 0 && right !== undefined ? { right } : {}),
-  }));
+  const wrapped = wrapLine(text, width);
+  let start = 0;
+
+  return wrapped.map((row, index) => {
+    const at = start;
+    start += stripAnsi(row).length;
+    return {
+      text: row,
+      role,
+      ...(index === 0 && right !== undefined ? { right } : {}),
+      line,
+      start: at,
+      last: index === wrapped.length - 1,
+    };
+  });
 }
 
 // `slice` would cut inside an escape sequence; `slice-ansi` is what Ink clips
@@ -183,11 +211,11 @@ export function thumb(total: number, height: number, above: number): Thumb {
  * re-wrap the number means a different place, which grok-build says out loud
  * next to the same decision.
  */
-export function slice(
-  rows: readonly Row[],
+export function slice<T>(
+  rows: readonly T[],
   height: number,
   offset: number,
-): Slice {
+): Slice<T> {
   const total = rows.length;
   const visible = Math.max(0, height);
   if (visible === 0) return { rows: [], total, above: total, below: 0 };

@@ -7,6 +7,7 @@ import type {
 import type { CompletionSpan } from "./completion";
 import type { SessionPermissions } from "./deps";
 import type { SelectRow } from "./select";
+import type { Selection } from "./selection";
 
 /**
  * Everything the application knows, kept deliberately outside React.
@@ -43,6 +44,11 @@ export interface TranscriptLine {
   readonly role: TranscriptRole;
   /** Pinned to the right edge of the row it opens: a time, a count. */
   readonly right?: string | undefined;
+  /**
+   * Characters at the start that mark the line rather than say anything — the
+   * prompt's `❯ `. A selection never includes them (§8.3.5).
+   */
+  readonly lead?: number | undefined;
 }
 
 /** Which glyphs the terminal can be trusted with — settled by the host (§4). */
@@ -134,7 +140,7 @@ export interface Entry {
 /**
  * The transcript reader (`Ctrl+O`) and what it is looking for.
  *
- * The alternate screen has neither `Ctrl+F` nor a mouse selection, so old lines
+ * The alternate screen has no `Ctrl+F` and no terminal scrollback, so old lines
  * are reachable only through something we draw ourselves (§8.3.2).
  */
 export interface Viewer {
@@ -323,6 +329,13 @@ export interface TuiState {
    */
   viewportRows?: number | undefined;
   maxScroll?: number | undefined;
+
+  /**
+   * Text chosen with the mouse, held as places in the text rather than on the
+   * screen — which is what lets it survive scrolling and a transcript that goes
+   * on growing underneath it (§8.3.5).
+   */
+  selection?: Selection | undefined;
 
   /** One line under the composer: a warning, a hint, an armed `Ctrl+C`. */
   hint?: string | undefined;

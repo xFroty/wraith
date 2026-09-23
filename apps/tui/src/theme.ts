@@ -101,6 +101,13 @@ export interface TuiTheme {
   readonly keyLabel: TextStyle;
   readonly track: TextStyle;
   readonly thumb: TextStyle;
+  /**
+   * Selected text, as the escapes around it (§8.3.5). Inverse rather than a
+   * colour: it reads on any ground, the band behind a prompt included, and it
+   * is what every terminal's own selection looks like.
+   */
+  readonly selectionOpen: string;
+  readonly selectionClose: string;
 }
 
 export const tuiTheme: TuiTheme = {
@@ -141,6 +148,8 @@ export const tuiTheme: TuiTheme = {
   keyLabel: { dimColor: true },
   track: { color: palette.track },
   thumb: { color: palette.thumb },
+  selectionOpen: `${String.fromCharCode(27)}[7m`,
+  selectionClose: `${String.fromCharCode(27)}[27m`,
 };
 
 // A function, not three tokens: the caller has a number, and a component

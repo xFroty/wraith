@@ -1,9 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useApp, useInput, usePaste, useWindowSize } from "ink";
+import { useApp, useInput, usePaste, useStdin, useWindowSize } from "ink";
 import { approvalRows, type ApprovalRow } from "./approval";
 import {
   backspace,
   deleteForward,
+  deleteWordBackward,
   insert,
   moveLeft,
   moveLineEnd,
@@ -16,8 +17,17 @@ import type { Controller } from "./controller";
 import { Classic } from "./frames/Classic";
 import { Fullscreen, FRAME_MARGIN } from "./frames/Fullscreen";
 import { hitTest } from "./hit";
-import { parseMouse } from "./mouse";
+import { parseMouse, type MouseEvent } from "./mouse";
 import { moveSelection, selectedRow } from "./select";
+import {
+  cellAt,
+  insideViewport,
+  rowAt,
+  selectionRange,
+  spanFor,
+  type SelectionUnit,
+  type ViewportProbe,
+} from "./selection";
 import type { FrameMode } from "./state";
 
 /**
@@ -58,19 +68,75 @@ const SS3_BACKTAB = `${String.fromCharCode(27)}OZ`;
 /** A single digit picks a card row outright, as it does in every other agent. */
 const DIGIT = /^[1-9]$/;
 
+/** Presses on one cell closer together than this are a double or triple click. */
+const MULTI_CLICK_MS = 400;
+
+/**
+ * How often a drag held past the viewport's edge scrolls it by a row. A timer,
+ * because the terminal reports the pointer only when it moves, and holding it
+ * still above the transcript is exactly how somebody asks for more (§8.3.5).
+ */
+const AUTOSCROLL_MS = 50;
+
 export interface AppProps {
   readonly controller: Controller;
   readonly mode: FrameMode;
   /** Lines per wheel notch, from `tui.scrollSpeed`. */
   readonly scrollSpeed: number;
+  /** Whether releasing a drag copies it, from `tui.copyOnSelect` (§8.3.5). */
+  readonly copyOnSelect?: boolean;
+  /** The byte `Ctrl+Backspace` arrives as here — the host knows (`TuiDeps`). */
+  readonly ctrlBackspace?: string;
 }
 
-export function App({ controller, mode, scrollSpeed }: AppProps) {
+export function App({
+  controller,
+  mode,
+  scrollSpeed,
+  copyOnSelect = true,
+  ctrlBackspace = "\b",
+}: AppProps) {
   const store = controller.store;
   const state = useSyncExternalStore(store.subscribe, store.get);
   const { exit } = useApp();
   const window = useWindowSize();
   const interruptedAt = useRef(0);
+
+  // The bytes of the key being handled. Ink parses `\b` and DEL as the same
+  // Backspace and drops the difference, which is the whole of what tells
+  // `Ctrl+Backspace` apart. Declared before `useInput`, so this listener is
+  // registered first and has seen the key by the time the handler asks.
+  //
+  // Ink types `useStdin()` as its public half, but hands back the whole context,
+  // and the emitter `useInput` itself listens on is in it. Should a release take
+  // it away, `Ctrl+W` and `Alt+Backspace` still delete a word.
+  const keys = (useStdin() as { internal_eventEmitter?: NodeJS.EventEmitter })
+    .internal_eventEmitter;
+  const lastKey = useRef("");
+  useEffect(() => {
+    if (keys === undefined) return;
+    const remember = (data: string): void => {
+      lastKey.current = data;
+    };
+    keys.on("input", remember);
+    return () => void keys.off("input", remember);
+  }, [keys]);
+  // What the fullscreen frame drew and where, for the mouse to find text by.
+  const probe = useRef<ViewportProbe | undefined>(undefined);
+  const lastPress = useRef<{ at: number; row: number; column: number; count: number } | undefined>(
+    undefined,
+  );
+  const autoscroll = useRef<{ timer: ReturnType<typeof setInterval>; direction: number } | undefined>(
+    undefined,
+  );
+
+  const stopAutoscroll = (): void => {
+    if (autoscroll.current === undefined) return;
+    clearInterval(autoscroll.current.timer);
+    autoscroll.current = undefined;
+  };
+  // A timer outliving the tree would scroll a frame that is no longer there.
+  useEffect(() => stopAutoscroll, []);
 
   // Three reasons to unmount and only one of them is leaving: a frame switch
   // and an escape from the alternate screen both take the tree down so
@@ -96,6 +162,7 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
   usePaste((text) => {
     const current = store.get();
     if (current.approval !== undefined) return;
+    if (current.selection !== undefined) store.update({ selection: undefined });
     edit(insert({ draft: current.draft, cursor: current.cursor }, text));
   });
 
@@ -137,6 +204,115 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
     store.update({ scroll: Math.min(ceiling, Math.max(0, current.scroll + rows)) });
   };
 
+  /**
+   * The selection's moving end, put under a screen position.
+   *
+   * Above the viewport means the start of its top row and below means the end
+   * of its bottom one, so a drag that leaves the transcript keeps everything up
+   * to the edge rather than snapping back to wherever the pointer left it.
+   */
+  const extendTo = (row: number, column: number): void => {
+    const at = probe.current;
+    const current = store.get();
+    const selection = current.selection;
+    if (at === undefined || selection === undefined) return;
+
+    const drawn = rowAt(at, row);
+    if (drawn === undefined) return;
+    const edge =
+      row < at.top ? 0 : row >= at.top + at.height ? Number.MAX_SAFE_INTEGER : column;
+    const lines = [...current.transcript, ...current.pending];
+    store.update({ selection: { ...selection, focus: cellAt(drawn, lines, edge), moved: true } });
+  };
+
+  /** Scrolls while a drag is held past the viewport, and stops when it comes back. */
+  const followEdge = (row: number, column: number): void => {
+    const at = probe.current;
+    if (at === undefined) return;
+
+    // `scroll` counts from the bottom, so up is positive.
+    const direction = row < at.top ? 1 : row >= at.top + at.height ? -1 : 0;
+    if (direction === 0) return stopAutoscroll();
+    if (autoscroll.current?.direction === direction) return;
+
+    stopAutoscroll();
+    const timer = setInterval(() => {
+      scrollBy(direction);
+      extendTo(row, column);
+    }, AUTOSCROLL_MS);
+    autoscroll.current = { timer, direction };
+  };
+
+  /**
+   * One gesture of the left button over the transcript (§8.3.5). Returns
+   * whether it was one, so everything else a click can do comes after.
+   */
+  const selectWithMouse = (mouse: MouseEvent): boolean => {
+    const current = store.get();
+
+    if (mouse.kind === "drag") {
+      if (current.selection?.dragging !== true) return true;
+      extendTo(mouse.row, mouse.column);
+      followEdge(mouse.row, mouse.column);
+      return true;
+    }
+
+    if (mouse.kind === "release") {
+      stopAutoscroll();
+      const selection = current.selection;
+      if (selection?.dragging !== true) return true;
+
+      // A terminal that knows 1000 but not 1002 reports the press and the
+      // release and nothing between: a drag still arrives, as two ends.
+      const pressed = lastPress.current;
+      if (pressed !== undefined && (pressed.row !== mouse.row || pressed.column !== mouse.column)) {
+        extendTo(mouse.row, mouse.column);
+      }
+
+      const moved = store.get().selection ?? selection;
+      const settled = { ...moved, dragging: false };
+      if (selectionRange(settled) === undefined) {
+        store.update({ selection: undefined });
+        return true;
+      }
+      store.update({ selection: settled });
+      if (copyOnSelect) controller.copySelection();
+      return true;
+    }
+
+    if (mouse.kind !== "press") return false;
+
+    const at = probe.current;
+    if (at === undefined || !insideViewport(at, mouse.row)) return false;
+    const drawn = rowAt(at, mouse.row);
+    if (drawn === undefined) return true;
+
+    const lines = [...current.transcript, ...current.pending];
+    const cell = cellAt(drawn, lines, mouse.column);
+
+    // Shift-click extends, on the terminals that let Shift through at all.
+    if (mouse.shift && current.selection !== undefined) {
+      store.update({ selection: { ...current.selection, focus: cell, moved: true, dragging: true } });
+      return true;
+    }
+
+    const now = Date.now();
+    const previous = lastPress.current;
+    const count =
+      previous !== undefined &&
+      now - previous.at < MULTI_CLICK_MS &&
+      previous.row === mouse.row &&
+      previous.column === mouse.column
+        ? (previous.count % 3) + 1
+        : 1;
+    lastPress.current = { at: now, row: mouse.row, column: mouse.column, count };
+
+    const unit: SelectionUnit = count === 2 ? "word" : count === 3 ? "line" : "character";
+    const span = spanFor(unit, lines, cell);
+    store.update({ selection: { anchor: span, focus: span, unit, moved: false, dragging: true } });
+    return true;
+  };
+
   useInput((input, key) => {
     const current = store.get();
 
@@ -151,16 +327,24 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
         return;
       }
 
-      // Only in the fullscreen frame: the classic one is drawn wherever the
-      // scrollback happens to be, so a row number says nothing about it. A card
-      // is answered from the keyboard — its rows are not laid out from the
-      // bottom the way the panel and the composer are.
-      // The reader has neither composer nor panel at the rows this arithmetic
-      // assumes, so a click there would land on something that is not drawn.
+      // The classic frame has no rows of its own to point at: it is drawn
+      // wherever the scrollback happens to be.
+      if (mode !== "fullscreen") return;
+      if (selectWithMouse(mouse)) return;
+
+      // A press anywhere else lets go of what was selected.
+      if (mouse.kind === "press" && current.selection !== undefined) {
+        store.update({ selection: undefined });
+      }
+
+      // A card is answered from the keyboard — its rows are not laid out from
+      // the bottom the way the panel and the composer are. The reader has
+      // neither composer nor panel at the rows this arithmetic assumes, so a
+      // click there would land on something that is not drawn.
       if (
-        mouse.kind === "click" &&
-        mode === "fullscreen" &&
+        mouse.kind === "press" &&
         current.approval === undefined &&
+        current.entry === undefined &&
         current.viewer === undefined
       ) {
         const overlay = current.overlay;
@@ -192,6 +376,24 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       return;
     }
 
+    const interrupt = input.startsWith(ETX) || (key.ctrl && input === "c");
+
+    /**
+     * A selection outranks everything below for exactly one key: `Ctrl+C`
+     * copies it instead of arming the way out, as it does in Claude Code and
+     * opencode. The keys that move the view keep it — scrolling is how the rest
+     * of it gets seen — and anything else lets go of it and then does its own
+     * job, `Esc` cancelling a turn included (§8.3.5).
+     */
+    if (current.selection !== undefined) {
+      if (interrupt && controller.copySelection()) {
+        store.update({ selection: undefined });
+        return;
+      }
+      const scrolling = key.pageUp || key.pageDown || (key.ctrl && (key.home || key.end));
+      if (!scrolling) store.update({ selection: undefined });
+    }
+
     // Two keys outrank an open card, and only these two. `Ctrl+C` is the way
     // out of an application that has stopped making sense — and until this step
     // the card swallowed it, which is to say it stopped working at exactly the
@@ -201,7 +403,7 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
     // `startsWith` rather than equality: a terminal may hand over two presses
     // in one chunk, and a `Ctrl+C` that only counts when it arrives alone is a
     // `Ctrl+C` that does nothing exactly when somebody is hammering it.
-    if (input.startsWith(ETX) || (key.ctrl && input === "c")) {
+    if (interrupt) {
       const now = Date.now();
       if (now - interruptedAt.current < INTERRUPT_WINDOW_MS) {
         controller.requestExit(130);
@@ -351,8 +553,8 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
       return;
     }
 
-    // The way back to old lines. In the alternate screen there is no `Ctrl+F`
-    // and no mouse selection, so this is the only one there is (§8.3.2).
+    // The way back to old lines. In the alternate screen there is no `Ctrl+F`,
+    // so this is the only search there is (§8.3.2).
     if (key.ctrl && input === "o") {
       controller.openReader();
       return;
@@ -415,6 +617,12 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
     if (key.rightArrow) return void edit(moveRight(caret));
     if (key.home) return void edit(moveLineStart(caret));
     if (key.end) return void edit(moveLineEnd(caret));
+    // `Ctrl+W` and `Alt+Backspace` mean the same everywhere; `Ctrl+Backspace`
+    // is a byte that differs by host.
+    const wordBack =
+      (key.backspace && (key.meta || lastKey.current === ctrlBackspace)) ||
+      (key.ctrl && input === "w");
+    if (wordBack) return void edit(deleteWordBackward(caret));
     if (key.backspace) return void edit(backspace(caret));
     if (key.delete) return void edit(deleteForward(caret));
 
@@ -428,7 +636,7 @@ export function App({ controller, mode, scrollSpeed }: AppProps) {
   });
 
   return mode === "fullscreen" ? (
-    <Fullscreen state={state} store={store} />
+    <Fullscreen state={state} store={store} probe={probe} />
   ) : (
     <Classic state={state} />
   );

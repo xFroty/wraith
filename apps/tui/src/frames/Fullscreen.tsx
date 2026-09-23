@@ -11,6 +11,7 @@ import { ReaderBar } from "../components/ReaderBar";
 import { Scrollbar } from "../components/Scrollbar";
 import { TopBar } from "../components/TopBar";
 import { glyphsFor } from "../glyphs";
+import { highlightRow, selectionRange, type ViewportProbe } from "../selection";
 import type { TuiState, TuiStore } from "../state";
 import {
   SCROLLBAR_COLUMNS,
@@ -42,6 +43,12 @@ import {
 export interface FullscreenProps {
   readonly state: TuiState;
   readonly store: TuiStore;
+  /**
+   * Filled in after every render with what the viewport drew and where, for the
+   * mouse to find text by (§8.3.5). A ref rather than state: nothing re-renders
+   * when it changes, because nothing on screen depends on it.
+   */
+  readonly probe?: { current: ViewportProbe | undefined } | undefined;
 }
 
 /**
@@ -73,7 +80,7 @@ const REVEAL_CONTEXT = 2;
  */
 export const FRAME_MARGIN = 1;
 
-export function Fullscreen({ state, store }: FullscreenProps) {
+export function Fullscreen({ state, store, probe }: FullscreenProps) {
   const window = useWindowSize();
   const viewRef = useRef<DOMElement | null>(null);
   const metrics = useBoxMetrics(viewRef);
@@ -101,11 +108,27 @@ export function Fullscreen({ state, store }: FullscreenProps) {
   // subtree instead of a screenful of new nodes.
   const view = useMemo(() => {
     const settled = cache.current.rows(state.transcript, text);
-    const tail = state.pending.flatMap((line) => wrapRows(line.text, line.role, text));
+    // Numbered after the transcript, so a selection can reach into the tail
+    // with the same kind of place it uses everywhere else.
+    const tail = state.pending.flatMap((line, index) =>
+      wrapRows(line.text, line.role, text, undefined, state.transcript.length + index),
+    );
     // Copied only when there is a tail to append: while somebody is typing,
     // this is every keystroke, and the transcript is the whole conversation.
     return slice(tail.length === 0 ? settled : [...settled, ...tail], height, state.scroll);
   }, [state.transcript, state.pending, text, height, state.scroll]);
+
+  // Keyed on the selection itself, so a keystroke with nothing selected hands
+  // `MessageList` the same `undefined` and its memo holds.
+  const marks = useMemo(() => {
+    const range = state.selection === undefined ? undefined : selectionRange(state.selection);
+    return range === undefined ? undefined : view.rows.map((row) => highlightRow(row, range));
+  }, [state.selection, view.rows]);
+
+  const top = state.viewer === undefined ? 1 : 0;
+  useEffect(() => {
+    if (probe !== undefined) probe.current = { rows: view.rows, top, height };
+  });
 
   // Reported back so the keys can page by a screen and stop at the top. Written
   // from an effect, not during render: the store notifies subscribers, and a
@@ -163,7 +186,7 @@ export function Fullscreen({ state, store }: FullscreenProps) {
           justifyContent="flex-end"
           overflow="hidden"
         >
-          <MessageList rows={view.rows} width={blockWidth} glyphs={glyphs} />
+          <MessageList rows={view.rows} width={blockWidth} glyphs={glyphs} marks={marks} />
         </Box>
         <Scrollbar total={view.total} height={height} above={view.above} glyphs={glyphs} />
       </Box>

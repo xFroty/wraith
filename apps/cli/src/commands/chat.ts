@@ -2,12 +2,20 @@ import { CORE_VERSION, describeTools, type Session } from "@wraith-ai/core";
 import { approvalModes } from "../approval";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
+import { createClipboard, processRunner } from "../clipboard";
 import { completePath } from "../complete-path";
 import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
 import { settingsWriter } from "../settings";
-import { displayPath, legacyConsole } from "../terminal";
+import {
+  ctrlBackspace,
+  displayPath,
+  legacyConsole,
+  nativeSelectKey,
+  tmuxMouseNotice,
+  underWsl,
+} from "../terminal";
 import { doctor } from "./doctor";
 import { toolsList } from "./tools";
 
@@ -98,6 +106,13 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   });
   if (frame.counted) await recordAttempt(workspace.paths, CORE_VERSION, failures);
 
+  // The env switch is read here because the core may not (§4), and it exists
+  // because taking the wheel takes the terminal's own selection with it — the
+  // first person working over ssh needs an answer other than "sorry".
+  const mouse = workspace.config.tui.mouse && process.env.WRAITH_DISABLE_MOUSE !== "1";
+  const tmuxNotice = mouse ? await tmuxMouseNotice() : undefined;
+  const stdout = options.stdout ?? process.stdout;
+
   const code = await startTui({
     cwd: options.cwd,
     location: displayPath(options.cwd),
@@ -113,11 +128,11 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       if (mode === "fullscreen") void recordSuccess(workspace.paths, CORE_VERSION);
     },
     colour: io.colour,
-    // The env switch is read here because the core may not (§4), and it exists
-    // because taking the wheel takes the terminal's own selection with it —
-    // the first person working over ssh needs an answer other than "sorry".
-    mouse: workspace.config.tui.mouse && process.env.WRAITH_DISABLE_MOUSE !== "1",
+    mouse,
     scrollSpeed: workspace.config.tui.scrollSpeed,
+    copyOnSelect: workspace.config.tui.copyOnSelect,
+    nativeSelectKey: nativeSelectKey(),
+    ctrlBackspace: ctrlBackspace(),
     session: opened.session,
     store: workspace.store,
     permission: modes.initial,
@@ -179,7 +194,13 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     // the front end stands down for it, and that is the host's question (§4).
     editor: editorHandle(workspace.config.tui.suspendOnEdit),
     settings: settingsWriter(workspace.paths, () => workspace.reload()),
-    notices: workspace.notices,
+    // OSC 52 goes to the same stream the frame is drawn on: it moves no cursor,
+    // so it can sit between two frames without disturbing either.
+    clipboard: createClipboard(
+      { platform: process.platform, env: process.env, wsl: underWsl() },
+      processRunner(stdout),
+    ),
+    notices: tmuxNotice === undefined ? workspace.notices : [...workspace.notices, tmuxNotice],
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     ...(options.stdout === undefined ? {} : { stdout: options.stdout }),
   });

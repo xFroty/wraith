@@ -54,6 +54,23 @@ describe("loadConfig precedence", () => {
     expect(config.capabilities).toEqual({ source: "models.dev", ttlHours: 24 });
   });
 
+  test("the front end's block is spelled out, so config show can render it", () => {
+    const { config } = load();
+    expect(config.tui).toEqual({
+      mode: "fullscreen",
+      mouse: true,
+      scrollSpeed: 3,
+      suspendOnEdit: "auto",
+      copyOnSelect: true,
+    });
+  });
+
+  test("copying on select can be switched off without touching the mouse", () => {
+    const { config } = load({ overrides: { tui: { copyOnSelect: false } } });
+    expect(config.tui.copyOnSelect).toBe(false);
+    expect(config.tui.mouse).toBe(true);
+  });
+
   test("a closed network can switch the catalog off and keep everything else", () => {
     const { config } = load({
       overrides: { capabilities: { source: "off" }, compaction: { model: "cheap" } },
