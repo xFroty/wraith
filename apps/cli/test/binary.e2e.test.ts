@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DEV_VERSION } from "@wraith-ai/core";
+import { writeTrust } from "../src/trust";
 import { startFakeProvider, type FakeProvider } from "./fake-provider";
 
 /**
@@ -62,6 +63,8 @@ async function harness(): Promise<Harness> {
     }),
     "utf8",
   );
+  // The fixture's config is the user's own; an untrusted one is not loaded (§5.10.3).
+  writeTrust(home, workspace, "trusted");
 
   return {
     workspace,
