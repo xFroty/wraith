@@ -68,5 +68,5 @@ export function serializeError(value: unknown): SerializedError {
   if (value instanceof Error) {
     return { code: "unknown", message: value.message, details: {} };
   }
-  return { code: "unknown", message: String(value), details: {} };
+  return { code: "unknown", message: typeof value === "string" ? value : JSON.stringify(value), details: {} };
 }

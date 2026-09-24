@@ -45,7 +45,28 @@ function bodyOf(error: APICallError): string {
 }
 
 export function mapProviderError(error: unknown, context: ProviderErrorContext): unknown {
-  if (!APICallError.isInstance(error)) return error;
+  if (!APICallError.isInstance(error)) {
+    // Some providers emit stream errors as plain objects.
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === 429 &&
+      "message" in error &&
+      typeof error.message === "string"
+    ) {
+      return new AgentError("provider/rate-limited", error.message, {
+        cause: error,
+        details: {
+          provider: context.providerName,
+          model: context.modelId,
+          status: 429,
+        },
+      });
+    }
+
+    return error;
+  }
 
   const details: Record<string, unknown> = {
     provider: context.providerName,
