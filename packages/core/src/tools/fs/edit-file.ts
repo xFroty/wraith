@@ -17,7 +17,9 @@ export const editFileTool = defineTool({
   description:
     "Replace an exact string in a file. `old_string` must appear exactly once " +
     "unless `replace_all` is true — include surrounding lines to make it " +
-    "unique. Read the file first; the match is literal, whitespace included.",
+    "unique. Read the file first; the match is literal, whitespace included. " +
+    "read_file prefixes each line with its number and a tab; never copy that " +
+    "prefix into `old_string` or `new_string`.",
   danger: "write",
   inputSchema: z.object({
     path: z.string().min(1).describe("Path to the file, relative to the workspace root."),

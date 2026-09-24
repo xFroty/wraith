@@ -22,6 +22,8 @@ export const listDirTool = defineTool({
     depth: z.number().int().min(1).max(5).optional().describe("How many levels to descend."),
   }),
   resources: (input) => ({ paths: [pathOrRoot(input.path)] }),
+  // No `describe`: the default line is built from the path declared above.
+  // Deliberately left as the one built-in proving that fallback works (§5.4).
   execute: async (input, context) => {
     const path = pathOrRoot(input.path);
     const base = resolveInWorkspace(context.cwd, path);

@@ -18,8 +18,10 @@ import { resolveInWorkspace, workspaceRelative } from "../../paths";
  * description promising you could page through a longer file.
  */
 
-/** Cap on what one call returns, not on how far into a file it may look. */
-const MAX_BYTES = 512 * 1024;
+/** Cap on what one call returns, not on how far into a file it may look (§7.3). */
+const MAX_BYTES = 50 * 1024;
+/** Up to this size the scan goes on to the end, so `totalLines` is exact. */
+const COUNT_TO_END_BYTES = 512 * 1024;
 const MAX_LINES = 2_000;
 const MAX_LINE_LENGTH = 2_000;
 const BINARY_PROBE_BYTES = 8_192;
@@ -28,9 +30,11 @@ const CHUNK_BYTES = 64 * 1024;
 export const readFileTool = defineTool({
   name: "read_file",
   description:
-    "Read a UTF-8 text file from the workspace. Returns at most 2000 lines; " +
-    "use `offset` (1-based line number) and `limit` to page through a longer " +
-    "file. When `truncated` is true the content is incomplete.",
+    `Read a UTF-8 text file from the workspace. Returns at most ${String(MAX_LINES)} lines ` +
+    `or ${String(MAX_BYTES / 1024)} KB, each line prefixed with its number and a tab; ` +
+    "the prefix is not part of the file. If you know which part you need (grep gives " +
+    "line numbers), read only that part with `offset` (1-based line number) and `limit`. " +
+    "When more of the file is left, `notice` says which `offset` continues it.",
   danger: "read",
   inputSchema: z.object({
     path: z.string().min(1).describe("Path to the file, relative to the workspace root."),
@@ -38,9 +42,13 @@ export const readFileTool = defineTool({
     limit: z.number().int().min(1).max(MAX_LINES).optional().describe("How many lines to return."),
   }),
   resources: (input) => ({ paths: [input.path] }),
-  // No `describe`: the path is already declared to the permission policy, and
-  // the default line is built from that. Deliberately left as the one built-in
-  // proving that fallback works (§5.4).
+  describe: (input) => {
+    if (input.limit === undefined) {
+      return input.offset === undefined ? input.path : `${input.path}, from line ${String(input.offset)}`;
+    }
+    const from = input.offset ?? 1;
+    return `${input.path}, lines ${String(from)}-${String(from + input.limit - 1)}`;
+  },
   execute: async (input, context) => {
     const absolute = resolveInWorkspace(context.cwd, input.path);
     const handle = await open(absolute, "r").catch((cause: unknown) => {
@@ -72,26 +80,47 @@ export const readFileTool = defineTool({
       const slice = await readSlice(handle, {
         startLine,
         limit,
-        // Counting on to the end costs a scan, so it is worth it only for a
-        // file we would have read whole anyway. Bigger ones answer `null`,
-        // which is what "we did not look that far" has always meant here.
-        countToEnd: stat.size <= MAX_BYTES,
+        // Counting on to the end costs a scan, so only a file small enough for
+        // that to be cheap gets one. Bigger ones answer `null`, which is what
+        // "we did not look that far" has always meant here.
+        countToEnd: stat.size <= COUNT_TO_END_BYTES,
       });
+
+      // The first line of a window always fits the byte cap, so an empty slice
+      // past line 1 means the file ended before it — and the scan counted it all.
+      if (slice.lines.length === 0 && startLine > 1) {
+        throw new AgentError(
+          "tool/failed",
+          `Offset ${String(startLine)} is beyond the end of "${input.path}" (${String(slice.totalLines)} lines).`,
+          { details: { path: input.path, totalLines: slice.totalLines } },
+        );
+      }
+
+      const end = startLine + slice.lines.length - 1;
+      const of = slice.totalLines === null ? "" : ` of ${String(slice.totalLines)}`;
+      const notice = slice.truncated
+        ? `Showing lines ${String(startLine)}-${String(end)}${of}. Use offset=${String(end + 1)} to continue.`
+        : undefined;
 
       return {
         path: workspaceRelative(context.cwd, absolute),
-        content: slice.lines.join("\n"),
+        content: slice.lines.map((line, index) => `${String(startLine + index)}\t${line}`).join("\n"),
         startLine,
         lineCount: slice.lines.length,
         totalLines: slice.totalLines,
         truncated: slice.truncated,
+        notice,
       };
     } finally {
       await handle.close();
     }
   },
+  // Not "truncated": a window the model asked for is not a cut, and the screen
+  // read it as one.
   describeResult: (output) =>
-    `${String(output.lineCount)} lines${output.truncated ? ", truncated" : ""}`,
+    output.totalLines === null || output.totalLines === output.lineCount
+      ? `${String(output.lineCount)} lines`
+      : `${String(output.lineCount)} of ${String(output.totalLines)} lines`,
 });
 
 interface SliceRequest {
