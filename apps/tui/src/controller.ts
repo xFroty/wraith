@@ -75,6 +75,28 @@ export interface ControllerOptions {
  */
 const REPLAY = { labels: "user", reasoning: false } as const;
 
+/**
+ * A stored message cut where its parts change kind, so tool lines wear the tool
+ * accent and prose does not, as the live turn tagged them.
+ */
+function partRuns(message: ModelMessage): { role: "assistant" | "tool"; message: ModelMessage }[] {
+  const own = message.role === "tool" ? "tool" : "assistant";
+  if (!Array.isArray(message.content)) return [{ role: own, message }];
+
+  const runs: { role: "assistant" | "tool"; parts: unknown[] }[] = [];
+  for (const part of message.content as readonly unknown[]) {
+    const type = (part as { type?: unknown }).type;
+    const role = type === "tool-call" || type === "tool-result" ? "tool" : own;
+    const last = runs.at(-1);
+    if (last?.role === role) last.parts.push(part);
+    else runs.push({ role, parts: [part] });
+  }
+  return runs.map((run) => ({
+    role: run.role,
+    message: { ...message, content: run.parts } as ModelMessage,
+  }));
+}
+
 /** Wall-clock, as a prompt wears it: short enough to sit in a margin. */
 function clock(at: number): string {
   const time = new Date(at);
@@ -352,20 +374,20 @@ export async function createController(
     // (§8.1).
     pairToolResults(messages).flatMap((message) =>
       // A resumed prompt gets the same band as a fresh one; anything else is
-      // shown by the formatter `sessions show` uses (§8.1).
+      // shown by the formatter `sessions show` uses (§8.1). No blank line after
+      // a step: the live turn draws its steps back to back.
       message.role === "user"
         ? [...promptBlock(messageBody(message.content, tools)), ...tag([""], "system")]
-        : [
-            ...tag(
-              formatMessage(message, {
+        : partRuns(message).flatMap((run) =>
+            tag(
+              formatMessage(run.message, {
                 theme,
                 ...REPLAY,
                 ...(tools === undefined ? {} : { tools }),
               }),
-              message.role === "assistant" ? "assistant" : "tool",
+              run.role,
             ),
-            ...tag([""], "system"),
-          ],
+          ),
     );
 
   const problem = (error: unknown): string =>

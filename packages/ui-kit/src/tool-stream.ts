@@ -1,5 +1,5 @@
 import type { AgentEvent, ModelMessage } from "@wraith-ai/core";
-import { formatCall, type FormatOptions, oneLine } from "./format-event";
+import { formatCall, type FormatOptions, formatResult, oneLine } from "./format-event";
 import type { Theme } from "./theme";
 
 /**
@@ -143,7 +143,7 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
   const orphan = (line: string): string => `${line}${theme.dim("  (no matching call)")}`;
 
   const resultLine = (toolName: string, output: unknown): string =>
-    theme.dim(`  ${options.tools?.result(toolName, output) ?? summarizeOutput(output)}`);
+    formatResult(toolName, output, theme, options.tools);
 
   return {
     push(event) {
@@ -322,19 +322,4 @@ export function pairToolResults(messages: readonly ModelMessage[]): ModelMessage
   }
 
   return paired;
-}
-
-/**
- * Tool output is data, not prose, and printing all of it drowns the run. What a
- * reader wants is confirmation that something came back and roughly how much.
- */
-function summarizeOutput(output: unknown): string {
-  if (output === null || output === undefined) return "(no output)";
-  if (typeof output === "string") return oneLine(output);
-  if (Array.isArray(output)) return `${String(output.length)} items`;
-  if (typeof output === "object") {
-    const keys = Object.keys(output as object);
-    return keys.length === 0 ? "{}" : oneLine(output);
-  }
-  return String(output);
 }

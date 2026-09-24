@@ -10,6 +10,7 @@ import {
   formatSessionRow,
 } from "../src/format-session";
 import { usageLine } from "../src/format-event";
+import { stripAnsi } from "../src/plain";
 import { ansiTheme } from "../src/theme";
 
 const ESC = String.fromCharCode(27);
@@ -79,7 +80,7 @@ describe("formatMessage", () => {
       role: "assistant",
       content: [{ type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "x" } }],
     });
-    expect(lines[1]).toBe('→ grep({"pattern":"x"})');
+    expect(lines[1]).toBe('grep({"pattern":"x"})');
   });
 
   /**
@@ -108,26 +109,49 @@ describe("formatMessage", () => {
       },
       { tools },
     );
-    expect(lines[1]).toBe("→ grep(x)");
+    expect(lines[1]).toBe("grep(x)");
 
     // Stored the way the loop stores it: the text a model reads, not the value
     // the tool returned. Describing the wrapper instead would answer with
     // confident nonsense, so the formatter unwraps first (§8.1).
-    const back = formatMessage(
+    const result = {
+      type: "tool-result",
+      toolCallId: "c1",
+      toolName: "grep",
+      output: { type: "text", value: JSON.stringify({ matchCount: 3, matches: [] }) },
+    } as const;
+
+    // Alone, as `sessions show` lists it, the answer names its tool.
+    const back = formatMessage({ role: "tool", content: [result] }, { tools });
+    expect(back[1]).toBe("grep  3 matches");
+
+    // Under its own call, as a replay pairs them, it is indented like the live stream.
+    const paired = formatMessage(
       {
-        role: "tool",
+        role: "assistant",
         content: [
-          {
-            type: "tool-result",
-            toolCallId: "c1",
-            toolName: "grep",
-            output: { type: "text", value: JSON.stringify({ matchCount: 3, matches: [] }) },
-          },
+          { type: "tool-call", toolCallId: "c1", toolName: "grep", input: { pattern: "x" } },
+          result,
         ],
-      },
+      } as never,
       { tools },
     );
-    expect(back[1]).toBe("← grep: 3 matches");
+    expect(paired.slice(1)).toEqual(["grep(x)", "  3 matches"]);
+  });
+
+  test("a failed call comes back as the error the model saw", () => {
+    const lines = formatMessage({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "c1",
+          toolName: "read_file",
+          output: { type: "error-text", value: "Cannot read \"x\"" },
+        },
+      ],
+    });
+    expect(lines[1]).toBe('read_file  Cannot read "x"');
   });
 
   /**
@@ -153,7 +177,7 @@ describe("formatMessage", () => {
       { limit: 100 },
     );
 
-    expect(lines.join("\n")).toContain("… (truncated)");
+    expect(lines.join("\n")).toContain("…");
     expect(lines.join("\n").length).toBeLessThan(200);
   });
 
@@ -217,9 +241,9 @@ describe("a replayed answer reads like the one that streamed", () => {
       { theme: ansiTheme },
     );
 
-    // The arrow line must not go through the renderer: `**/*.ts` in an argument
+    // The call line must not go through the renderer: `**/*.ts` in an argument
     // is a glob, and markdown would read the stars as emphasis.
-    expect(lines.some((line) => line.includes('→ grep({"pattern":"x"})'))).toBe(true);
+    expect(lines.some((line) => stripAnsi(line) === 'grep({"pattern":"x"})')).toBe(true);
   });
 });
 
@@ -278,7 +302,7 @@ describe("formatRecord", () => {
         },
       ],
     });
-    expect(lines[1]).toContain("← grep:");
+    expect(lines[1]).toBe("grep  3 hits");
 
     // A part nobody has taught this formatter still says what it was, rather
     // than vanishing: a blank where content should be is the worse failure.

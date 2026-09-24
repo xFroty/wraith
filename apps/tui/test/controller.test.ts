@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createMemorySessionStore, userMessage } from "@wraith-ai/core";
-import { plainTheme } from "@wraith-ai/ui-kit";
+import { plainTheme, stripAnsi } from "@wraith-ai/ui-kit";
 import { createController, type Controller } from "../src/controller";
 import { fakeDeps, titleAs, type FakeWorkspace } from "./fake-deps";
 
@@ -662,11 +662,17 @@ describe("the other commands", () => {
     expect(lines.join("\n")).not.toContain("let me think");
 
     // What the stream *does* write stays: a resumed prompt wears the same
-    // marker a fresh one does (step 9), and calls keep their arrows.
+    // marker a fresh one does (step 9), and a call reads as it did live — its
+    // answer indented under it, both wearing the tool accent, no blank between.
     expect(lines.join("\n")).toContain("❯ look around");
     expect(lines).not.toContain("user");
-    expect(lines.join("\n")).toContain("→ list_dir");
-    expect(lines.join("\n")).toContain("← list_dir");
+    const transcriptLines = controller.store.get().transcript;
+    const call = transcriptLines.findIndex((line) => stripAnsi(line.text) === 'list_dir({"path":"."})');
+    expect(call).toBeGreaterThan(-1);
+    expect(stripAnsi(transcriptLines[call + 1]?.text ?? "")).toBe("  {}");
+    expect(transcriptLines[call]?.role).toBe("tool");
+    expect(transcriptLines[call + 1]?.role).toBe("tool");
+    expect(stripAnsi(transcriptLines[call + 2]?.text ?? "")).toContain("Found it.");
     await controller.close();
   });
 

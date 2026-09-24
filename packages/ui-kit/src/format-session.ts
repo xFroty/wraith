@@ -1,12 +1,11 @@
 import {
-  callLine,
   toolResultValue,
   type ModelMessage,
   type SessionRecord,
   type ToolDescriber,
   type Usage,
 } from "@wraith-ai/core";
-import { usageLine } from "./format-event";
+import { formatCall, formatResult, usageLine } from "./format-event";
 import { renderMarkdown, type MarkdownOptions } from "./markdown";
 import { plainTheme, type Theme } from "./theme";
 
@@ -91,7 +90,8 @@ export function formatMessage(
 
   const body = bodyLines(message.content, {
     ...(options.tools === undefined ? {} : { tools: options.tools }),
-    limit: options.limit ?? PART_LIMIT,
+    // A theme means a screen, which gets the live stream's cap; a log gets more.
+    limit: options.limit ?? (options.theme === undefined ? PART_LIMIT : undefined),
     theme,
     reasoning: options.reasoning === true,
     ...(prose ? { prose: { theme } } : {}),
@@ -122,7 +122,8 @@ export function messageBody(
 
 interface BodyOptions {
   tools?: ToolDescriber;
-  limit: number;
+  /** Absent means the live stream's own cap. */
+  limit: number | undefined;
   theme: Theme;
   reasoning: boolean;
   /** Present when text parts are the model's own prose, so markdown applies. */
@@ -133,23 +134,24 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): stri
   if (typeof content === "string") return textLines(content, options);
   if (!Array.isArray(content)) return [JSON.stringify(content)];
 
-  return (content as readonly unknown[]).flatMap((part) => {
+  return (content as readonly unknown[]).flatMap((part, at, parts) => {
     const record = part as Record<string, unknown>;
     const name = String(record.toolName);
     switch (record.type) {
       case "text":
         return textLines(String(record.text ?? ""), options);
+      // Both tool lines are the live stream's own, so a resumed session reads
+      // like the turn that produced it (§8.1).
       case "tool-call": {
         const described = options.tools?.call(name, record.input) ?? JSON.stringify(record.input);
-        return [`→ ${callLine(name, cut(described, options.limit))}`];
+        return [formatCall(name, described, options.theme, options.limit)];
       }
       case "tool-result": {
-        // Unwrapped first: a stored result is the text a model reads, not the
-        // value the tool returned, and a describer handed the wrapper answers
-        // confidently and wrongly (§8.1).
-        const value = toolResultValue(record.output);
-        const described = value === undefined ? undefined : options.tools?.result(name, value);
-        return [`← ${name}: ${cut(described ?? JSON.stringify(record.output), options.limit)}`];
+        const line = storedResult(name, record.output, options);
+        // Under its own call it needs nothing more; standing alone, as in a log
+        // read message by message, it has to say whose answer it is.
+        const previous = parts[at - 1] as { toolCallId?: unknown } | undefined;
+        return [previous?.toolCallId === record.toolCallId ? line : `${options.theme.label(name)}${line}`];
       }
       case "reasoning": {
         // The text, or nothing. `(reasoning)` was the part's *type* printed
@@ -171,8 +173,15 @@ function textLines(text: string, options: BodyOptions): string[] {
   return options.prose === undefined ? text.split("\n") : renderMarkdown(text, options.prose);
 }
 
-function cut(value: string, limit: number): string {
-  return value.length > limit ? `${value.slice(0, limit)}… (truncated)` : value;
+/**
+ * Unwrapped first: a stored result is the text a model reads, not the value the
+ * tool returned, and a describer handed the wrapper answers confidently and
+ * wrongly (§8.1). An error has no value to describe, only the message the model saw.
+ */
+function storedResult(name: string, output: unknown, options: BodyOptions): string {
+  const part = output as { type?: unknown; value?: unknown } | null | undefined;
+  if (part?.type === "error-text") return options.theme.danger(`  ${String(part.value)}`);
+  return formatResult(name, toolResultValue(output), options.theme, options.tools, options.limit);
 }
 
 /**

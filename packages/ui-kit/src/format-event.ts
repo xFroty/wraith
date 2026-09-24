@@ -134,6 +134,36 @@ export function formatCall(
   return `${theme.label(toolName)}${theme.dim(`(${oneLine(args, limit)})`)}`;
 }
 
+/**
+ * What came back, as the line under its call. Shared by the live stream and a
+ * replayed session, so a resumed conversation cannot drift from the one that
+ * produced it (§8.1).
+ */
+export function formatResult(
+  toolName: string,
+  output: unknown,
+  theme: Theme,
+  tools?: ToolDescriber,
+  limit?: number,
+): string {
+  return theme.dim(`  ${tools?.result(toolName, output) ?? summarizeOutput(output, limit)}`);
+}
+
+/**
+ * Tool output is data, not prose, and printing all of it drowns the run. What a
+ * reader wants is confirmation that something came back and roughly how much.
+ */
+function summarizeOutput(output: unknown, limit?: number): string {
+  if (output === null || output === undefined) return "(no output)";
+  if (typeof output === "string") return oneLine(output, limit);
+  if (Array.isArray(output)) return `${String(output.length)} items`;
+  if (typeof output === "object") {
+    const keys = Object.keys(output as object);
+    return keys.length === 0 ? "{}" : oneLine(output, limit);
+  }
+  return String(output);
+}
+
 /** Tool input on one line, short enough to sit next to the tool's name. */
 export function oneLine(input: unknown, limit = 72): string {
   if (input === undefined) return "";
