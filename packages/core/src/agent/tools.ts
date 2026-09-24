@@ -1,5 +1,6 @@
 import type { SerializedError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
+import type { FileChange } from "../tools/change";
 import type { ModelMessage } from "./messages";
 
 /**
@@ -53,6 +54,8 @@ export interface ToolOutcome {
   output?: unknown;
   /** Present on failure; the model is told, the run continues. */
   error?: SerializedError;
+  /** What a write did, for the screen and the log — not for the model (§8.1). */
+  change?: FileChange;
   /**
    * What happened on the way, for runners that do not call `emit`.
    *

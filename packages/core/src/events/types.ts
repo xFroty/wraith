@@ -1,5 +1,6 @@
 import type { SerializedError } from "../errors";
 import type { ApprovalDecidedBy, ApprovalDecision } from "../permissions/types";
+import type { FileChange } from "../tools/change";
 import type { DangerLevel } from "../tools/define";
 
 /**
@@ -40,15 +41,19 @@ export interface Usage {
   costSource?: CostSource;
 }
 
-export type FinishReason =
-  | "stop"
-  | "tool-calls"
-  | "length"
-  | "content-filter"
-  | "max-steps"
-  | "aborted"
-  | "error"
-  | "other";
+/** A list as well as a type, so a stored reason can be checked against it (§5.7). */
+export const FINISH_REASONS = [
+  "stop",
+  "tool-calls",
+  "length",
+  "content-filter",
+  "max-steps",
+  "aborted",
+  "error",
+  "other",
+] as const;
+
+export type FinishReason = (typeof FINISH_REASONS)[number];
 
 interface EventBase {
   runId: string;
@@ -96,6 +101,8 @@ export type AgentEvent = EventBase &
         input: unknown;
         danger: DangerLevel;
         summary: string;
+        /** What the call would change on disk, for the screen alone (§8.1). */
+        change?: FileChange;
       }
     /**
      * `decidedBy` and `reason` are here from the start, before the classifier
@@ -116,7 +123,14 @@ export type AgentEvent = EventBase &
          */
         usage?: Usage;
       }
-    | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown }
+    /** `change` is what a write did, for the screen alone — never in what the model gets (§8.1). */
+    | {
+        type: "tool-result";
+        toolCallId: string;
+        toolName: string;
+        output: unknown;
+        change?: FileChange;
+      }
     | { type: "tool-error"; toolCallId: string; toolName: string; error: SerializedError }
     /** `usage` is the run's running total; `stepUsage` is this request alone. */
     | { type: "step-finish"; step: number; usage: Usage; stepUsage: Usage }

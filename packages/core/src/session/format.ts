@@ -1,7 +1,15 @@
 import type { ModelMessage } from "../agent/messages";
 import { WRAITH } from "../app";
-import { AgentError } from "../errors";
-import { USAGE_KEYS, type CostSource, type Usage, addUsage } from "../events/types";
+import { AgentError, type SerializedError } from "../errors";
+import {
+  FINISH_REASONS,
+  USAGE_KEYS,
+  type CostSource,
+  type FinishReason,
+  type Usage,
+  addUsage,
+} from "../events/types";
+import type { FileChange } from "../tools/change";
 import {
   APPROVAL_DECIDED_BY,
   APPROVAL_DECISIONS,
@@ -24,7 +32,7 @@ import { type Session, type SessionSummary, sourceOf } from "./session";
  * of history, and it marks the last point known to be complete.
  */
 
-export const SESSION_FORMAT_VERSION = 4;
+export const SESSION_FORMAT_VERSION = 5;
 
 /**
  * Where a session's name came from, weakest first.
@@ -113,6 +121,23 @@ export type SessionRecord = RecordBase &
      */
     | { type: "title"; title: string; source: TitleSource }
     /**
+     * The system prompt as it was sent (format 5), written only when it changes.
+     * A resumed session sends this one rather than a freshly built one, whose
+     * date or directory listing may differ — and a system prompt that differs by
+     * one character is a prompt cache lost for the whole history (§5.12, rule 6).
+     */
+    | { type: "system"; text: string }
+    /**
+     * What a write did to a file, for a screen (format 5). The fold never reads
+     * it, so it has no road to the model (§8.1).
+     */
+    | { type: "change"; toolCallId: string; change: FileChange }
+    /**
+     * How a run ended (format 5), so a resumed conversation can draw the line
+     * the live one ended with — and the error, when there was one.
+     */
+    | { type: "finish"; reason: FinishReason; error?: SerializedError }
+    /**
      * The closing record of every append, and the only one `list()` reads.
      *
      * Format 3 adds three fields that were already in the log and unreachable
@@ -152,6 +177,9 @@ const RECORD_TYPES: readonly SessionRecordType[] = [
   "approval",
   "meta",
   "title",
+  "system",
+  "change",
+  "finish",
   "checkpoint",
 ];
 
@@ -235,6 +263,19 @@ function readMeta(value: unknown): Record<string, unknown> {
   return asRecord(value) ?? {};
 }
 
+function readChange(value: unknown, where: string): FileChange {
+  const source = asRecord(value);
+  if (source === null) throw corrupt(`Session record ${where} has no change.`);
+  const change: FileChange = {
+    path: requireString(source, "path", where),
+    startLine: requireNumber(source, "startLine", where),
+    before: requireString(source, "before", where),
+    after: requireString(source, "after", where),
+  };
+  if (source.cut === true) change.cut = true;
+  return change;
+}
+
 /**
  * Validation is deliberately narrow: shape and primitives, never the message
  * body. A `ModelMessage` belongs to the SDK, so re-validating it here would
@@ -306,6 +347,33 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
         title: requireString(source, "title", where),
         source: requireOneOf(source, "source", TITLE_SOURCES, where),
       };
+    case "system":
+      return { seq, ts, type: "system", text: requireString(source, "text", where) };
+    case "change":
+      return {
+        seq,
+        ts,
+        type: "change",
+        toolCallId: requireString(source, "toolCallId", where),
+        change: readChange(source.change, where),
+      };
+    case "finish": {
+      const record: Extract<SessionRecord, { type: "finish" }> = {
+        seq,
+        ts,
+        type: "finish",
+        reason: requireOneOf(source, "reason", FINISH_REASONS, where),
+      };
+      const error = asRecord(source.error);
+      if (error !== null) {
+        record.error = {
+          code: requireString(error, "code", where) as SerializedError["code"],
+          message: requireString(error, "message", where),
+          details: asRecord(error.details) ?? {},
+        };
+      }
+      return record;
+    }
     case "checkpoint": {
       const record: Extract<SessionRecord, { type: "checkpoint" }> = {
         seq,
@@ -394,6 +462,12 @@ export const migrations: Record<number, Migration> = {
    * `title` record as a corrupt one.
    */
   3: (records) => records,
+  /**
+   * 4 → 5 added `system`, `change` and `finish`, all optional. An old log
+   * resumed simply has no stored prompt and gets its first `system` record on
+   * the next turn (§5.12, rule 6).
+   */
+  4: (records) => records,
 };
 
 export function migrate(
@@ -460,6 +534,7 @@ interface Projection {
   messages: ModelMessage[];
   usage: Usage;
   meta: Record<string, unknown>;
+  system: string | undefined;
 }
 
 /**
@@ -474,11 +549,15 @@ function fold(
   let messages = base.messages;
   let usage = base.usage;
   let meta = base.meta;
+  let system = base.system;
 
   for (const record of records) {
     switch (record.type) {
       case "message":
         messages = [...messages, record.message];
+        break;
+      case "system":
+        system = record.text;
         break;
       case "usage":
         usage = addUsage(usage, record.usage);
@@ -497,14 +576,17 @@ function fold(
     }
   }
 
-  return { messages, usage, meta };
+  return { messages, usage, meta, system };
 }
 
 export function project(records: readonly SessionRecord[]): Session {
   const header = headerOf(records);
   assertReadableVersion(header.formatVersion);
 
-  const folded = fold({ messages: [], usage: {}, meta: { ...header.meta } }, records);
+  const folded = fold(
+    { messages: [], usage: {}, meta: { ...header.meta }, system: undefined },
+    records,
+  );
   const last = records[records.length - 1];
 
   return {
@@ -514,6 +596,7 @@ export function project(records: readonly SessionRecord[]): Session {
     messages: folded.messages,
     usage: folded.usage,
     meta: folded.meta,
+    ...(folded.system === undefined ? {} : { system: folded.system }),
   };
 }
 
@@ -527,7 +610,7 @@ export function applyRecords(
   now = Date.now(),
 ): Session {
   const folded = fold(
-    { messages: session.messages, usage: session.usage, meta: session.meta },
+    { messages: session.messages, usage: session.usage, meta: session.meta, system: session.system },
     records,
   );
 
@@ -537,6 +620,7 @@ export function applyRecords(
     messages: folded.messages,
     usage: folded.usage,
     meta: folded.meta,
+    ...(folded.system === undefined ? {} : { system: folded.system }),
   };
 }
 

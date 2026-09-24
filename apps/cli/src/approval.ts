@@ -5,7 +5,7 @@ import type {
   ApprovalResolution,
   Config,
 } from "@wraith-ai/core";
-import { oneLine, themeFor } from "@wraith-ai/ui-kit";
+import { formatChange, oneLine, themeFor } from "@wraith-ai/ui-kit";
 import { type CliIO, writeLine } from "./io";
 
 /**
@@ -61,8 +61,14 @@ export function terminalApproval(
     writeLine(io.err);
     writeLine(io.err, theme.warning(`${request.toolName} wants to run:`));
     writeLine(io.err, `  ${request.summary}`);
-    const input = oneLine(request.input, 200);
-    if (input !== "") writeLine(io.err, theme.dim(`  ${input}`));
+    // What will change beats the raw arguments, which for a write are a file
+    // body in JSON (§8.1).
+    if (request.change !== undefined) {
+      for (const line of formatChange(request.change, { theme })) writeLine(io.err, `  ${line}`);
+    } else {
+      const input = oneLine(request.input, 200);
+      if (input !== "") writeLine(io.err, theme.dim(`  ${input}`));
+    }
 
     const answer = (await askQuestion(`allow? [y/N/${ALWAYS}=always] `)).trim().toLowerCase();
 

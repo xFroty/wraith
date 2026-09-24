@@ -107,6 +107,12 @@ export async function sessionsShow(
   const approvals = records.filter(
     (record): record is ApprovalRecord => record.type === "approval",
   );
+  // Diffs are not in messages, only beside them, so the listing looks them up (§8.1).
+  const changes = new Map(
+    records.flatMap((record) =>
+      record.type === "change" ? [[record.toolCallId, record.change] as const] : [],
+    ),
+  );
 
   return [
     `${session.id}`,
@@ -123,7 +129,7 @@ export async function sessionsShow(
         ]),
     "",
     ...session.messages.flatMap((message, index) => [
-      ...formatMessage(message, { index, tools: storedCallNames }),
+      ...formatMessage(message, { index, tools: storedCallNames, changes }),
       "",
     ]),
   ].join("\n");

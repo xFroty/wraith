@@ -9,11 +9,15 @@ export const UI_KIT_VERSION = "0.0.0";
 
 export {
   formatCall,
+  formatCompaction,
+  formatError,
   formatEvent,
+  formatFinish,
   oneLine,
   usageLine,
   type FormatOptions,
   type Rendered,
+  type Verdict,
 } from "./format-event";
 
 export {
@@ -50,7 +54,14 @@ export {
 
 export { highlight, noHighlight, type HighlightFn } from "./highlight";
 
-export { diffStat, formatDiff, type DiffOptions, type DiffStat } from "./diff";
+export {
+  diffStat,
+  formatChange,
+  formatDiff,
+  type ChangeOptions,
+  type DiffOptions,
+  type DiffStat,
+} from "./diff";
 
 export { stripAnsi, withBackground } from "./plain";
 

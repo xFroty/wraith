@@ -30,6 +30,27 @@ async function refusal(input: unknown): Promise<string> {
 }
 
 describe("edit_file", () => {
+  test("previews the edit without making it, and reports the real one for the screen", async () => {
+    const input = { path: "unique.ts", old_string: "const only = 1;", new_string: "const only = 2;" };
+
+    const preview = await editFileTool.preview(input, context);
+    expect(preview).toEqual({
+      path: "unique.ts",
+      before: "const only = 1;\n",
+      after: "const only = 2;\n",
+    });
+    expect(readFileSync(dir.file("unique.ts"), "utf8")).toBe("const only = 1;\n");
+
+    const shown: unknown[] = [];
+    const output = await editFileTool.execute(
+      input,
+      toolContext({ cwd: dir.path, showChange: (change) => shown.push(change) }),
+    );
+    expect(shown).toEqual([preview]);
+    // The model's answer stays one line; the file never rides in it (§8.1).
+    expect(output).toEqual({ path: "unique.ts", replacements: 1 });
+  });
+
   test("replaces a unique match", async () => {
     const result = await edit({
       path: "unique.ts",

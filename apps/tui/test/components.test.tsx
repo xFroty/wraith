@@ -139,6 +139,33 @@ describe("the approval card", () => {
     expect(card).toContain("list the workspace");
   });
 
+  /** A write's arguments are a file body in JSON; the diff is the answer to "what changes" (§8.1). */
+  test("a write shows its diff instead of its arguments", () => {
+    const card = drawn(
+      <ApprovalCard
+        state={asking({
+          approval: {
+            request: {
+              approvalId: "a3",
+              toolCallId: "c3",
+              toolName: "edit_file",
+              input: { path: "a.ts", old_string: "SOURCE-JSON", new_string: "y" },
+              danger: "write",
+              claim: {},
+              summary: "edit_file(a.ts)",
+            },
+            diff: ["+1 −1", "@@ -3 +3 @@", "- old line", "+ new line"],
+            resolve: () => {},
+          },
+        })}
+      />,
+    );
+
+    expect(card).toContain("- old line");
+    expect(card).toContain("+ new line");
+    expect(card).not.toContain("SOURCE-JSON");
+  });
+
   /**
    * The cursor has to be visible on the row it is on. Colour cannot carry it —
    * Ink emits none without a terminal, so a test asserting "this row is blue"

@@ -109,6 +109,47 @@ describe("project", () => {
     expect(JSON.stringify(session.messages[0])).toContain("second");
   });
 
+  /**
+   * Format 5. The prompt is session state — the last one wins — while a change
+   * and a finish are for the screen and must not reach what the model is fed.
+   */
+  test("the three format 5 records survive the file, and only the prompt is state", () => {
+    const records = log(
+      { type: "system", text: "first" },
+      { type: "message", message: userMessage("one") },
+      {
+        type: "change",
+        toolCallId: "c1",
+        change: { path: "a.txt", startLine: 4, before: "x", after: "y", cut: true },
+      },
+      {
+        type: "finish",
+        reason: "error",
+        error: { code: "provider/rate-limited", message: "slow down", details: {} },
+      },
+      { type: "system", text: "second" },
+    );
+
+    const decoded = decodeLog(records.map((record) => encodeRecord(record)).join("\n"));
+    expect(decoded.records.map((record) => record.type)).toEqual(records.map((record) => record.type));
+    expect(decoded.records.find((record) => record.type === "change")).toEqual(
+      records.find((record) => record.type === "change"),
+    );
+    expect(decoded.records.find((record) => record.type === "finish")).toEqual(
+      records.find((record) => record.type === "finish"),
+    );
+
+    const session = project(decoded.records);
+    expect(session.system).toBe("second");
+    expect(session.messages).toHaveLength(1);
+  });
+
+  test("a finish with a reason this build does not know is corruption, not a guess", () => {
+    const line = JSON.stringify({ seq: 1, ts: 1, type: "finish", reason: "exploded" });
+    const header = encodeRecord(log()[0] as SessionRecord);
+    expect(() => decodeLog(`${header}\n${line}\n`)).toThrow(/reason/);
+  });
+
   test("refuses a log that does not start with a header", () => {
     const orphan: SessionRecord[] = [{ seq: 0, ts: 1, type: "usage", usage: {} }];
     expect(() => project(orphan)).toThrow(/header/);
@@ -383,6 +424,17 @@ describe("migrate", () => {
     const session = project(migrate(decoded.records, 2));
     expect(session.messages).toHaveLength(1);
     expect(session.usage).toEqual({ inputTokens: 10 });
+  });
+
+  test("reads a format 4 log, which simply has no stored prompt yet", () => {
+    const records = log({ type: "message", message: userMessage("one") });
+    const head = records[0];
+    if (head?.type !== "header") throw new Error("expected a header");
+    head.formatVersion = 4;
+
+    const session = project(migrate(records, 4));
+    expect(session.messages).toHaveLength(1);
+    expect(session.system).toBeUndefined();
   });
 
   test("refuses a version it has no step for", () => {

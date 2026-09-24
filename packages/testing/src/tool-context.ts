@@ -12,6 +12,8 @@ export interface ToolContextOptions {
   signal?: AbortSignal;
   sessionId?: string;
   runId?: string;
+  /** Receives what a write reports for the screen; ignored when absent. */
+  showChange?: ToolContext["showChange"];
 }
 
 export function toolContext(options: ToolContextOptions): ToolContext {
@@ -26,5 +28,6 @@ export function toolContext(options: ToolContextOptions): ToolContext {
     },
     sessionId: options.sessionId ?? "session-test",
     runId: options.runId ?? "run-test",
+    showChange: options.showChange ?? (() => {}),
   };
 }

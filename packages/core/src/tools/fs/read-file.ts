@@ -119,7 +119,7 @@ export const readFileTool = defineTool({
   // read it as one.
   describeResult: (output) =>
     output.totalLines === null || output.totalLines === output.lineCount
-      ? `${String(output.lineCount)} lines`
+      ? `${String(output.lineCount)} ${output.lineCount === 1 ? "line" : "lines"}`
       : `${String(output.lineCount)} of ${String(output.totalLines)} lines`,
 });
 

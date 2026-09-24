@@ -29,6 +29,16 @@ export const editFileTool = defineTool({
   }),
   resources: (input) => ({ paths: [input.path] }),
   describe: (input) => input.path,
+  preview: async (input, context) => {
+    if (input.old_string === input.new_string) return undefined;
+    const absolute = resolveInWorkspace(context.cwd, input.path);
+    const before = await readFile(absolute, "utf8");
+    return {
+      path: workspaceRelative(context.cwd, absolute),
+      before,
+      after: applyEdit(before, input).after,
+    };
+  },
   execute: async (input, context) => {
     const absolute = resolveInWorkspace(context.cwd, input.path);
 
@@ -45,38 +55,47 @@ export const editFileTool = defineTool({
       });
     });
 
-    const occurrences = countOccurrences(before, input.old_string);
-    if (occurrences === 0) {
-      throw new AgentError("tool/failed", `old_string was not found in "${input.path}".`, {
-        details: { path: input.path },
-      });
-    }
-    if (occurrences > 1 && input.replace_all !== true) {
-      throw new AgentError(
-        "tool/failed",
-        `old_string appears ${occurrences} times in "${input.path}". ` +
-          "Include more surrounding text, or pass replace_all.",
-        { details: { path: input.path, occurrences } },
-      );
-    }
-
-    // Never String.replace here: it would read `$&` and friends in new_string
-    // as replacement patterns, which is silent corruption in a code file.
-    const after =
-      input.replace_all === true
-        ? before.split(input.old_string).join(input.new_string)
-        : replaceFirst(before, input.old_string, input.new_string);
-
+    const { after, replacements } = applyEdit(before, input);
     await writeFile(absolute, after, "utf8");
 
-    return {
-      path: workspaceRelative(context.cwd, absolute),
-      replacements: input.replace_all === true ? occurrences : 1,
-    };
+    const path = workspaceRelative(context.cwd, absolute);
+    context.showChange({ path, before, after });
+    return { path, replacements };
   },
   describeResult: (output) =>
     `${String(output.replacements)} ${output.replacements === 1 ? "replacement" : "replacements"}`,
 });
+
+interface EditInput {
+  path: string;
+  old_string: string;
+  new_string: string;
+  replace_all?: boolean | undefined;
+}
+
+/** Shared by `preview` and `execute`, so the card shows the edit that would run. */
+function applyEdit(before: string, input: EditInput): { after: string; replacements: number } {
+  const occurrences = countOccurrences(before, input.old_string);
+  if (occurrences === 0) {
+    throw new AgentError("tool/failed", `old_string was not found in "${input.path}".`, {
+      details: { path: input.path },
+    });
+  }
+  if (occurrences > 1 && input.replace_all !== true) {
+    throw new AgentError(
+      "tool/failed",
+      `old_string appears ${occurrences} times in "${input.path}". ` +
+        "Include more surrounding text, or pass replace_all.",
+      { details: { path: input.path, occurrences } },
+    );
+  }
+
+  // Never String.replace here: it would read `$&` and friends in new_string
+  // as replacement patterns, which is silent corruption in a code file.
+  return input.replace_all === true
+    ? { after: before.split(input.old_string).join(input.new_string), replacements: occurrences }
+    : { after: replaceFirst(before, input.old_string, input.new_string), replacements: 1 };
+}
 
 function replaceFirst(haystack: string, needle: string, replacement: string): string {
   const index = haystack.indexOf(needle);

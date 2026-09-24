@@ -1,3 +1,4 @@
+import type { FileChange } from "@wraith-ai/core";
 import { plainTheme, type Theme } from "./theme";
 
 /**
@@ -20,6 +21,8 @@ export interface DiffOptions {
   context?: number;
   /** Shown in the header, when there is one to show. */
   path?: string;
+  /** Where `before` and `after` start in the file, for hunk headers that name real lines. */
+  startLine?: number;
 }
 
 /** Above this many lines on each side, after trimming, the shape is summarised instead. */
@@ -73,7 +76,41 @@ export function formatDiff(before: string, after: string, options: DiffOptions =
     ...beforeLines.slice(beforeLines.length - tail).map((text) => ({ kind: "same" as const, text })),
   ];
 
-  return [...header, ...renderHunks(edits, context, theme)];
+  return [...header, ...renderHunks(edits, context, theme, options.startLine ?? 1)];
+}
+
+export interface ChangeOptions {
+  theme?: Theme;
+  /** Lines of diff shown before the rest is summarised as a count. */
+  maxLines?: number;
+}
+
+const CHANGE_LINES = 24;
+
+/**
+ * What a write did, the way every screen draws it: a `+n −m` count, then the
+ * hunks, capped (§8.1). One function for the approval card, the live transcript
+ * and a replayed one, so none of them can draw it differently.
+ */
+export function formatChange(change: FileChange, options: ChangeOptions = {}): string[] {
+  const theme = options.theme ?? plainTheme;
+  const limit = options.maxLines ?? CHANGE_LINES;
+  const stat = diffStat(change.before, change.after);
+  const counts = [
+    ...(stat.added > 0 ? [theme.added(`+${String(stat.added)}`)] : []),
+    ...(stat.removed > 0 ? [theme.removed(`−${String(stat.removed)}`)] : []),
+  ].join(" ");
+
+  const hunks = formatDiff(change.before, change.after, { theme, startLine: change.startLine });
+  const shown = hunks.slice(0, limit);
+  const hidden = hunks.length - shown.length;
+
+  return [
+    ...(counts === "" ? [] : [counts]),
+    ...shown,
+    ...(hidden > 0 ? [theme.dim(`… ${String(hidden)} more lines`)] : []),
+    ...(change.cut === true ? [theme.dim("… the rest of the change is not kept")] : []),
+  ];
 }
 
 /**
@@ -138,15 +175,20 @@ function diffLines(before: readonly string[], after: readonly string[]): Edit[] 
 }
 
 /** Unchanged runs longer than twice the context collapse into a hunk header. */
-function renderHunks(edits: readonly Edit[], context: number, theme: Theme): string[] {
+function renderHunks(
+  edits: readonly Edit[],
+  context: number,
+  theme: Theme,
+  startLine: number,
+): string[] {
   const interesting = edits
     .map((edit, index) => (edit.kind === "same" ? -1 : index))
     .filter((index) => index >= 0);
   if (interesting.length === 0) return [theme.dim("(no change)")];
 
   const lines: string[] = [];
-  let beforeLine = 1;
-  let afterLine = 1;
+  let beforeLine = startLine;
+  let afterLine = startLine;
   const positions = edits.map((edit) => {
     const at = { before: beforeLine, after: afterLine };
     if (edit.kind !== "add") beforeLine += 1;

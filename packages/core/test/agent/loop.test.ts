@@ -421,6 +421,7 @@ describe("session records", () => {
       "message", // the tool results
       "usage",
       "message", // the closing answer
+      "finish", // how it ended, for a replay to draw
     ]);
   });
 
@@ -611,6 +612,120 @@ describe("prompt caching", () => {
     expect(after.length).toBeGreaterThan(before.length);
     expect(after.slice(0, before.length)).toEqual(before);
     expect(second?.tools).toEqual(first?.tools);
+  });
+});
+
+/**
+ * The host rebuilds its prompt on every start, and the prompt carries the date
+ * and a directory listing. Sent as rebuilt, a resume the next day misses the
+ * cache for the whole history (§5.12, rule 6).
+ */
+describe("a session keeps the system prompt it was sent", () => {
+  const systemOf = (prompt: unknown): unknown =>
+    (prompt as { role: string; content: unknown }[]).find((part) => part.role === "system")?.content;
+
+  async function yesterday() {
+    const { agent } = agentWith([{ text: "hi" }], { system: "Today: 2026-09-24" });
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    return { result, resumed: applyRecords(session(), result.records, 1) };
+  }
+
+  test("a new session records the prompt it sent", async () => {
+    const { result, resumed } = await yesterday();
+    expect(result.records).toContainEqual({ type: "system", text: "Today: 2026-09-24" });
+    expect(resumed.system).toBe("Today: 2026-09-24");
+  });
+
+  test("a resumed session sends the stored prompt, not the one just built", async () => {
+    const { resumed } = await yesterday();
+    const { agent, scripted } = agentWith([{ text: "again" }], { system: "Today: 2026-09-25" });
+
+    const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
+
+    expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-24");
+    expect(result.records.some((record) => record.type === "system")).toBe(false);
+  });
+
+  test("another model gets the fresh prompt, because its cache starts empty anyway", async () => {
+    const { resumed } = await yesterday();
+    const { agent, scripted } = agentWith([{ text: "again" }], {
+      system: "Today: 2026-09-25",
+      modelId: "vendor/other",
+    });
+
+    const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
+
+    expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-25");
+    expect(result.records).toContainEqual({ type: "system", text: "Today: 2026-09-25" });
+  });
+
+  test("a compaction switches to the fresh prompt, since the prefix is rewritten anyway", async () => {
+    const { resumed } = await yesterday();
+    const compactor: Compactor = {
+      async maybeCompact() {
+        return {
+          summary: "earlier",
+          keptMessages: 1,
+          droppedMessages: 1,
+          tokensBefore: 900,
+          tokensAfter: 40,
+          usage: {},
+        };
+      },
+    };
+    const { agent, scripted } = agentWith([{ text: "again" }], {
+      system: "Today: 2026-09-25",
+      compactor,
+    });
+
+    const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
+
+    expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-25");
+    expect(applyRecords(resumed, result.records, 2).system).toBe("Today: 2026-09-25");
+  });
+});
+
+describe("how a run ends, for a replay to draw", () => {
+  test("an error is recorded with the finish", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { agent } = agentWith([{ text: "never" }]);
+
+    const { result } = await collect(
+      run(agent, { session: session(), prompt: "hi" }, { signal: controller.signal }),
+    );
+
+    expect(result.records.at(-1)).toMatchObject({
+      type: "finish",
+      reason: "aborted",
+      error: { code: "run/aborted" },
+    });
+  });
+
+  test("what a write did is recorded beside the result, and never sent to the model", async () => {
+    const change = { path: "a.txt", startLine: 1, before: "old", after: "SECRET-DIFF" };
+    const tools: ToolRunner = {
+      ...recordingTools("written"),
+      execute: async (call) => ({
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        output: "written",
+        change,
+      }),
+    };
+    const { agent, scripted } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } }] },
+        { text: "done" },
+      ],
+      { tools },
+    );
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "edit" }));
+
+    expect(result.records).toContainEqual({ type: "change", toolCallId: "c1", change });
+    expect(eventsOfType(events, "tool-result")[0]?.change).toEqual(change);
+    expect(JSON.stringify(scripted.calls[1])).not.toContain("SECRET-DIFF");
   });
 });
 

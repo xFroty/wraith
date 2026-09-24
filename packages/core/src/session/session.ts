@@ -21,6 +21,12 @@ export interface Session {
   messages: ModelMessage[];
   usage: Usage;
   meta: Record<string, unknown>;
+  /**
+   * The system prompt this session was last sent with (format 5). A resumed
+   * run sends this rather than a fresh one, so the cached prefix still matches
+   * (§5.12, rule 6). Absent for a new session and for logs older than format 5.
+   */
+  system?: string;
 }
 
 export interface SessionSummary {

@@ -149,6 +149,7 @@ export {
   type AgentEvent,
   type AgentEventType,
   type CostSource,
+  FINISH_REASONS,
   type FinishReason,
   type Usage,
 } from "./events/types";
@@ -255,6 +256,8 @@ export {
   type ResourceClaim,
   type ToolContext,
 } from "./tools/define";
+
+export { compactChange, type FileChange, type FileEdit } from "./tools/change";
 
 export { BUILTIN_SOURCE_ID, exposedName, type ToolSource } from "./tools/source";
 

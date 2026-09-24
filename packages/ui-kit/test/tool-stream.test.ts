@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentEvent } from "@wraith-ai/core";
+import { formatMessage } from "../src/format-session";
 import { plainTheme } from "../src/theme";
 import { createToolStream, pairToolResults, type ToolStreamOptions } from "../src/tool-stream";
 
@@ -61,6 +62,39 @@ describe("a single call", () => {
         result("c1", "grep", { matchCount: 12 }),
       ]),
     ).toEqual(["grep(TODO)", "  12 matches"]);
+  });
+
+  /**
+   * One drawing for both roads: the live stream and a conversation replayed
+   * from its log must put the same lines under a write (§8.1).
+   */
+  test("a write shows what it changed under its result, exactly as a replay does", () => {
+    const change = { path: "a.txt", startLine: 12, before: "x\nold\ny", after: "x\nnew\ny" };
+    const live = transcript(stream(), [
+      call("c1", "edit_file", { path: "a.txt" }),
+      event({ type: "tool-result", toolCallId: "c1", toolName: "edit_file", output: "ok", change }),
+    ]);
+
+    expect(live).toContain("    @@ -12 +12 @@");
+    expect(live).toContain("    - old");
+    expect(live).toContain("    + new");
+
+    const replayed = formatMessage(
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: "c1", toolName: "edit_file", input: { path: "a.txt" } },
+          {
+            type: "tool-result",
+            toolCallId: "c1",
+            toolName: "edit_file",
+            output: { type: "text", value: "ok" },
+          },
+        ],
+      } as never,
+      { theme: plainTheme, labels: "user", changes: new Map([["c1", change]]) },
+    );
+    expect(replayed).toEqual(live);
   });
 
   test("an error settles the call the way a result does", () => {

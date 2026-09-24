@@ -1,6 +1,7 @@
 import type { ZodType } from "zod";
 import { AgentError } from "../errors";
 import type { Logger } from "../logger";
+import type { FileEdit } from "./change";
 
 /**
  * What a tool is, and what it has to tell the permission policy about itself.
@@ -37,6 +38,12 @@ export interface ToolContext {
   logger: Logger;
   sessionId: string;
   runId: string;
+  /**
+   * What a write actually did, for the screen alone (§8.1). The model never
+   * sees it: `output` is its answer, and a diff there would put the file into
+   * the context on every edit.
+   */
+  showChange(edit: FileEdit): void;
 }
 
 export interface AgentToolDefinition<TInput, TOutput> {
@@ -69,6 +76,12 @@ export interface AgentToolDefinition<TInput, TOutput> {
    * would make `unknown` the answer everywhere rather than an error here.
    */
   describeResult?: (output: NoInfer<TOutput>) => string;
+  /**
+   * What the call *would* change, computed without writing, so an approval
+   * prompt can show a diff before anybody says yes (§8.1). Answering nothing
+   * leaves the prompt without one; it never stops the call.
+   */
+  preview?: (input: TInput, context: ToolContext) => Promise<FileEdit | undefined>;
   execute: (input: TInput, context: ToolContext) => Promise<TOutput>;
 }
 
@@ -88,6 +101,7 @@ export interface AgentTool {
   resources(input: unknown): ResourceClaim;
   describe(input: unknown): string;
   describeResult(output: unknown): string | undefined;
+  preview(input: unknown, context: ToolContext): Promise<FileEdit | undefined>;
   execute(input: unknown, context: ToolContext): Promise<unknown>;
 }
 
@@ -118,6 +132,7 @@ export function defineTool<TInput, TOutput>(
     resources,
     describe: (input) => definition.describe?.(parseInput(input)) ?? claimed(resources(input)),
     describeResult: (output) => definition.describeResult?.(output as TOutput),
+    preview: async (input, context) => definition.preview?.(parseInput(input), context),
     execute: (input, context) => definition.execute(parseInput(input), context),
   };
 }

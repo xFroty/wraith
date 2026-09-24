@@ -1,24 +1,33 @@
 import {
   APP_NAME,
+  addUsage,
   applyCompaction,
   isAgentError,
   run,
   type ApprovalHandler,
   type ApprovalResolution,
+  type FileChange,
   type ModelMessage,
   type Session,
+  type SessionRecord,
+  type Usage,
 } from "@wraith-ai/core";
 import {
   createProseStream,
   createToolStream,
+  formatChange,
+  formatCompaction,
   formatCost,
+  formatError,
   formatEvent,
+  formatFinish,
   formatMessage,
   type FormatOptions,
   messageBody,
   pairToolResults,
   timestamp,
   type Theme,
+  type Verdict,
 } from "@wraith-ai/ui-kit";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
@@ -74,6 +83,9 @@ export interface ControllerOptions {
  * produced it, which is the whole thing `formatMessage` is here to prevent.
  */
 const REPLAY = { labels: "user", reasoning: false } as const;
+
+/** A card has the height of a terminal to share with the transcript above it. */
+const CARD_DIFF_LINES = 16;
 
 /**
  * A stored message cut where its parts change kind, so tool lines wear the tool
@@ -217,6 +229,10 @@ export async function createController(
       store.update({
         approval: {
           request,
+          diff:
+            request.change === undefined
+              ? undefined
+              : formatChange(request.change, { theme, maxLines: CARD_DIFF_LINES }),
           resolve: (resolution) => {
             store.update({ approval: undefined, approvalChoice: 0 });
             resolve(resolution);
@@ -364,31 +380,89 @@ export async function createController(
     say([theme.dim("nothing to copy yet — the model has not answered in this session")]);
   };
 
-  /** A stored conversation as transcript lines, each block keeping its role. */
+  /**
+   * A stored conversation as the stream drew it, read from the log's records
+   * rather than its messages: the clock, the verdicts, the diffs and the line a
+   * turn ended with live in records of their own (§8.1).
+   */
   const replay = (
-    messages: readonly ModelMessage[],
+    records: readonly SessionRecord[],
     tools?: TuiBuild["tools"] | undefined,
-  ): TranscriptLine[] =>
+  ): TranscriptLine[] => {
+    const changes = new Map<string, FileChange>();
+    const verdicts = new Map<string, Verdict>();
+    for (const record of records) {
+      if (record.type === "change") changes.set(record.toolCallId, record.change);
+      // A person answered on a card, which the transcript never shows.
+      if (record.type === "approval" && record.decidedBy !== "user") {
+        verdicts.set(record.toolCallId, record);
+      }
+    }
+
+    const lines: TranscriptLine[] = [];
+    let steps: ModelMessage[] = [];
+    let usage: Usage = {};
+
     // Each answer under the call it answers, the way the live turn showed it —
-    // the log keeps them in two messages because the model's API requires that
-    // (§8.1).
-    pairToolResults(messages).flatMap((message) =>
-      // A resumed prompt gets the same band as a fresh one; anything else is
-      // shown by the formatter `sessions show` uses (§8.1). No blank line after
-      // a step: the live turn draws its steps back to back.
-      message.role === "user"
-        ? [...promptBlock(messageBody(message.content, tools)), ...tag([""], "system")]
-        : partRuns(message).flatMap((run) =>
-            tag(
-              formatMessage(run.message, {
-                theme,
-                ...REPLAY,
-                ...(tools === undefined ? {} : { tools }),
-              }),
-              run.role,
+    // the log keeps them in two messages because the model's API requires that.
+    // No blank line between steps: the live turn draws them back to back.
+    const flush = (): void => {
+      for (const message of pairToolResults(steps)) {
+        for (const run of partRuns(message)) {
+          const options = { theme, ...REPLAY, changes, verdicts };
+          lines.push(
+            ...tag(formatMessage(run.message, tools === undefined ? options : { ...options, tools }), run.role),
+          );
+        }
+      }
+      steps = [];
+    };
+
+    for (const record of records) {
+      switch (record.type) {
+        case "message":
+          if (record.message.role !== "user") {
+            steps.push(record.message);
+            break;
+          }
+          flush();
+          usage = {};
+          lines.push(
+            ...promptBlock(messageBody(record.message.content, tools), record.ts),
+            ...tag([""], "system"),
+          );
+          break;
+        case "usage":
+          usage = addUsage(usage, record.usage);
+          break;
+        case "compaction":
+          flush();
+          lines.push(
+            ...tag(
+              [formatCompaction(record.droppedMessages, record.tokensBefore, record.tokensAfter, theme)],
+              "tool",
             ),
-          ),
-    );
+          );
+          break;
+        case "finish":
+          flush();
+          // A turn that failed ended on its error, not on a `stop` line.
+          lines.push(
+            ...tag(
+              record.error === undefined
+                ? formatFinish(record.reason, usage, theme)
+                : [formatError(record.error, theme)],
+              "tool",
+            ),
+          );
+          break;
+        default:
+          break;
+      }
+    }
+    flush();
+    return lines;
+  };
 
   const problem = (error: unknown): string =>
     isAgentError(error)
@@ -1289,7 +1363,8 @@ export async function createController(
 
     try {
       const session = await deps.store.get(id);
-      if (session === null) {
+      const records = await deps.store.records(id);
+      if (session === null || records === null) {
         fail(`no session "${id}" in this project`);
         return;
       }
@@ -1310,7 +1385,7 @@ export async function createController(
         transcript: [
           ...state.transcript,
           ...tag(["", theme.label(`— resumed ${session.id} —`), ""], "system"),
-          ...replay(session.messages, build?.tools),
+          ...replay(records, build?.tools),
         ],
       }));
       await refreshTotals(session.id);
@@ -1604,8 +1679,9 @@ export async function createController(
   // A resumed conversation is shown with the same formatter `sessions show`
   // uses, so the history reads the same wherever it is printed (§8.1).
   if (deps.session.messages.length > 0) {
+    const records = (await deps.store.records(deps.session.id)) ?? [];
     store.update((state) => ({
-      transcript: [...state.transcript, ...replay(deps.session.messages, build?.tools)],
+      transcript: [...state.transcript, ...replay(records, build?.tools)],
     }));
   }
   if (store.get().costMicros === undefined) void refreshTotals(deps.session.id);

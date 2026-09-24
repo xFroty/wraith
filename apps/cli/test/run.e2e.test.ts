@@ -180,6 +180,65 @@ describe("wraith run", () => {
     expect(JSON.stringify(lastBody)).toContain("first");
   });
 
+  /**
+   * §5.12, rule 6, across two real processes. The host rebuilds its prompt on
+   * every start, and the prompt lists the top level of the workspace — so a
+   * file created between two runs used to change the system prompt, and with it
+   * the prefix of every cached token in the history.
+   */
+  test("a resumed session sends the prompt it started with, whatever changed on disk", async () => {
+    active = await harness([{ text: "first" }, { text: "second" }, { text: "third" }]);
+
+    await active.run(["run", "one"]);
+    writeFileSync(join(active.workspace, "NEW-TOP-LEVEL.md"), "x", "utf8");
+    await active.run(["run", "two", "--continue"]);
+    await active.run(["run", "three"]);
+
+    const systems = active.provider.requests
+      .filter((body) => body.stream === true)
+      .map((body) => (body.messages as { role: string }[])[0]);
+    expect(systems).toHaveLength(3);
+    expect(systems[0]?.role).toBe("system");
+    expect(systems[1]).toEqual(systems[0]);
+    expect(JSON.stringify(systems[1])).not.toContain("NEW-TOP-LEVEL");
+    // The control: a new session does see the file, so the prompt really would
+    // have changed — the one above held because it was frozen, not by accident.
+    expect(JSON.stringify(systems[2])).toContain("NEW-TOP-LEVEL");
+  });
+
+  /**
+   * The diff is drawn for the person and kept from the model (§8.1): it rides
+   * beside the output, in the event and the log, and the request that carries
+   * the tool's answer back must not contain the file.
+   */
+  test("a write shows its diff under the call, and the model never receives it", async () => {
+    active = await harness([
+      {
+        toolCall: {
+          name: "edit_file",
+          arguments: { path: "a.txt", old_string: "old line", new_string: "new line" },
+        },
+      },
+      { text: "done" },
+    ]);
+    writeFileSync(join(active.workspace, "a.txt"), "UNTOUCHED-CONTEXT\nold line\n", "utf8");
+
+    const { stdout } = await active.run(["run", "edit it", "--yolo"]);
+
+    expect(stdout).toContain("1 replacement");
+    expect(stdout).toContain("- old line");
+    expect(stdout).toContain("+ new line");
+    const answer = active.provider.requests.at(-1)?.messages as { role: string }[];
+    expect(JSON.stringify(answer.find((message) => message.role === "tool"))).not.toContain(
+      "UNTOUCHED-CONTEXT",
+    );
+
+    const listed = await active.run(["sessions", "list"]);
+    const sessionId = /\d{8}-\d{6}-\w+/.exec(listed.stdout)?.[0] ?? "";
+    const shown = await active.run(["sessions", "show", sessionId]);
+    expect(shown.stdout).toContain("+ new line");
+  });
+
   test("a fresh run does not pick up the previous session", async () => {
     active = await harness([{ text: "first" }, { text: "second" }]);
 
@@ -278,7 +337,7 @@ describe("wraith run", () => {
     const { stdout } = await active.run(["run", "write a file", "--yolo"]);
 
     expect(stdout).toContain("write_file(out.txt)");
-    expect(stdout).toContain("created, 1 bytes");
+    expect(stdout).toContain("created, 1 line");
     expect(stdout).not.toContain("{");
   });
 
@@ -296,7 +355,7 @@ describe("wraith run", () => {
       {
         toolCalls: [
           { name: "write_file", arguments: { path: "one.txt", content: "x" } },
-          { name: "write_file", arguments: { path: "two.txt", content: "yy" } },
+          { name: "write_file", arguments: { path: "two.txt", content: "y\ny" } },
         ],
       },
       { text: "written" },
@@ -305,9 +364,9 @@ describe("wraith run", () => {
     const { stdout } = await active.run(["run", "write two files", "--yolo"]);
 
     const first = stdout.indexOf("write_file(one.txt)");
-    const firstResult = stdout.indexOf("created, 1 bytes");
+    const firstResult = stdout.indexOf("created, 1 line");
     const second = stdout.indexOf("write_file(two.txt)");
-    const secondResult = stdout.indexOf("created, 2 bytes");
+    const secondResult = stdout.indexOf("created, 2 lines");
 
     expect(first).toBeGreaterThanOrEqual(0);
     expect(secondResult).toBeGreaterThanOrEqual(0);

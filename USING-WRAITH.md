@@ -130,6 +130,14 @@ written.
 
 A complete, compiled version of both lives in `examples/custom-tool.ts`.
 
+A tool that writes files can also let a person see **what** it changes, without
+the model ever receiving it. `preview(input, context)` returns
+`{ path, before, after }` computed without writing, and the approval prompt draws
+it as a diff; inside `execute`, `context.showChange({ path, before, after })`
+reports what was actually written, and the diff lands under the call in the
+transcript and in the session log. Neither goes into `output`, which is the
+model's answer — a diff there would put the file into the context on every edit.
+
 ---
 
 ## 3. Sessions that outlive the process
@@ -400,6 +408,10 @@ will not tell you.
     anything else that changes between steps invalidates the cached prefix on
     every single request. Put changing facts in the last user message. The same
     goes for switching `reasoning` effort mid-session: it rewrites the prefix.
+    Between processes the loop protects you: a session stores the system prompt
+    it was sent (`Session.system`) and a resumed run sends that one, not the one
+    you just built — a fresh prompt enters only on a model switch or a
+    compaction, where the cache is lost anyway.
 28. **History only ever grows at the end.** Do not insert reminders before
     existing messages, reorder them, or rewrite them. Everything before the
     newest message is the prefix a provider caches; touching it throws that

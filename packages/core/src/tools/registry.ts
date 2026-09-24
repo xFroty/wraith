@@ -16,6 +16,7 @@ import {
   type PermissionPolicy,
   type PermissionVerdict,
 } from "../permissions/types";
+import { compactChange, type FileChange, type FileEdit } from "./change";
 import type { AgentTool, ResourceClaim, ToolContext } from "./define";
 import { callLine, describeCall } from "./describe";
 import { exposedName, type ToolSource } from "./source";
@@ -157,6 +158,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     // travel beside it in `input`: shortening belongs to whoever draws, and an
     // approval prompt never shortens.
     const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
+    const change = await previewOf(entry.tool, call.input, context);
 
     publish({
       type: "tool-approval-request",
@@ -166,6 +168,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
       input: call.input,
       danger: entry.tool.danger,
       summary,
+      ...(change === undefined ? {} : { change }),
     });
 
     // No handler means nobody can be asked; a handler that answers with nothing
@@ -184,6 +187,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
               danger: entry.tool.danger,
               claim,
               summary,
+              ...(change === undefined ? {} : { change }),
             },
             {
               sessionId: context.sessionId,
@@ -215,6 +219,34 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
     return outcome;
   };
+
+  /** A diff for the card, or nothing — a preview that fails costs the card a diff, never the call. */
+  const previewOf = async (
+    tool: AgentTool,
+    input: unknown,
+    context: ToolRunContext,
+  ): Promise<FileChange | undefined> => {
+    try {
+      const edit = await tool.preview(input, toolContextFor(context, context.signal, () => {}));
+      return edit === undefined ? undefined : compactChange(edit);
+    } catch (error) {
+      logger.debug("tool preview failed", { tool: tool.name, error: String(error) });
+      return undefined;
+    }
+  };
+
+  const toolContextFor = (
+    context: ToolRunContext,
+    signal: AbortSignal,
+    showChange: (edit: FileEdit) => void,
+  ): ToolContext => ({
+    cwd: options.cwd,
+    signal,
+    logger,
+    sessionId: context.sessionId,
+    runId: context.runId,
+    showChange,
+  });
 
   return {
     entries: [...tools.values()],
@@ -299,10 +331,14 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
           }
         }
 
+        // The last report wins: a tool that writes twice means the file as it was left.
+        let change: FileChange | undefined;
         const output = await runTool(entry, call.input, context, {
-          cwd: options.cwd,
-          logger,
           timeoutMs,
+          toolContext: (signal) =>
+            toolContextFor(context, signal, (edit) => {
+              change = compactChange(edit);
+            }),
         });
 
         const outcome: ToolOutcome = {
@@ -310,6 +346,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
           toolName: call.toolName,
           output,
         };
+        if (change !== undefined) outcome.change = change;
         if (events.length > 0) outcome.events = events;
         return outcome;
       } catch (error) {
@@ -321,9 +358,9 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 }
 
 interface RunOptions {
-  cwd: string;
-  logger: Logger;
   timeoutMs: number;
+  /** Built around the call's own signal, which only exists once the timeout does. */
+  toolContext: (signal: AbortSignal) => ToolContext;
 }
 
 /**
@@ -349,16 +386,8 @@ async function runTool(
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = AbortSignal.any([context.signal, timeout]);
 
-  const toolContext: ToolContext = {
-    cwd: options.cwd,
-    signal,
-    logger: options.logger,
-    sessionId: context.sessionId,
-    runId: context.runId,
-  };
-
   return Promise.race([
-    entry.tool.execute(input, toolContext),
+    entry.tool.execute(input, options.toolContext(signal)),
     rejectWhenAborted(signal, timeout, entry.name, options.timeoutMs),
   ]);
 }

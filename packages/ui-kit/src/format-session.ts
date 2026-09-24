@@ -1,11 +1,19 @@
 import {
   toolResultValue,
+  type FileChange,
   type ModelMessage,
   type SessionRecord,
   type ToolDescriber,
   type Usage,
 } from "@wraith-ai/core";
-import { formatCall, formatResult, usageLine } from "./format-event";
+import {
+  formatCall,
+  formatChangeUnder,
+  formatResult,
+  formatVerdict,
+  usageLine,
+  type Verdict,
+} from "./format-event";
 import { renderMarkdown, type MarkdownOptions } from "./markdown";
 import { plainTheme, type Theme } from "./theme";
 
@@ -40,6 +48,13 @@ export interface MessageFormatOptions {
    * like the turn that produced it rather than like a log file.
    */
   tools?: ToolDescriber;
+  /**
+   * What each write did, by call id, drawn under its result the way the live
+   * stream drew it. These live in `change` records, not in messages (§8.1).
+   */
+  changes?: ReadonlyMap<string, FileChange>;
+  /** Verdicts to draw under their calls, by call id — the ones the stream showed. */
+  verdicts?: ReadonlyMap<string, Verdict>;
   /**
    * Render the model's own words as markdown, the way the stream does (§8.1).
    *
@@ -90,6 +105,8 @@ export function formatMessage(
 
   const body = bodyLines(message.content, {
     ...(options.tools === undefined ? {} : { tools: options.tools }),
+    ...(options.changes === undefined ? {} : { changes: options.changes }),
+    ...(options.verdicts === undefined ? {} : { verdicts: options.verdicts }),
     // A theme means a screen, which gets the live stream's cap; a log gets more.
     limit: options.limit ?? (options.theme === undefined ? PART_LIMIT : undefined),
     theme,
@@ -122,6 +139,8 @@ export function messageBody(
 
 interface BodyOptions {
   tools?: ToolDescriber;
+  changes?: ReadonlyMap<string, FileChange>;
+  verdicts?: ReadonlyMap<string, Verdict>;
   /** Absent means the live stream's own cap. */
   limit: number | undefined;
   theme: Theme;
@@ -144,14 +163,23 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): stri
       // like the turn that produced it (§8.1).
       case "tool-call": {
         const described = options.tools?.call(name, record.input) ?? JSON.stringify(record.input);
-        return [formatCall(name, described, options.theme, options.limit)];
+        const verdict = options.verdicts?.get(String(record.toolCallId));
+        return [
+          formatCall(name, described, options.theme, options.limit),
+          ...(verdict === undefined ? [] : [formatVerdict(verdict, options.theme)]),
+        ];
       }
       case "tool-result": {
         const line = storedResult(name, record.output, options);
+        const change = options.changes?.get(String(record.toolCallId));
+        const diff = change === undefined ? [] : formatChangeUnder(change, options.theme);
         // Under its own call it needs nothing more; standing alone, as in a log
         // read message by message, it has to say whose answer it is.
         const previous = parts[at - 1] as { toolCallId?: unknown } | undefined;
-        return [previous?.toolCallId === record.toolCallId ? line : `${options.theme.label(name)}${line}`];
+        return [
+          previous?.toolCallId === record.toolCallId ? line : `${options.theme.label(name)}${line}`,
+          ...diff,
+        ];
       }
       case "reasoning": {
         // The text, or nothing. `(reasoning)` was the part's *type* printed
@@ -208,6 +236,14 @@ export function formatRecord(record: SessionRecord, theme: Theme = plainTheme): 
       return `${head}meta      ${JSON.stringify(record.meta)}`;
     case "title":
       return `${head}title     ${JSON.stringify(record.title)} ${theme.dim(`by ${record.source}`)}`;
+    case "system":
+      return `${head}system    ${String(record.text.length)} chars`;
+    case "change":
+      return `${head}change    ${record.change.path} ${theme.dim(`from line ${String(record.change.startLine)}`)}`;
+    case "finish":
+      return `${head}finish    ${record.reason}${
+        record.error === undefined ? "" : ` ${theme.danger(`${record.error.code}: ${record.error.message}`)}`
+      }`;
     case "checkpoint":
       return `${head}checkpoint messages=${String(record.messages)}${
         record.title === undefined ? "" : ` title=${JSON.stringify(record.title)}`

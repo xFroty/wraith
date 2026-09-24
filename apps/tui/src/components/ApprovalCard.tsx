@@ -26,9 +26,12 @@ export function ApprovalCard({ state }: ApprovalCardProps) {
   const approval = state.approval;
   if (approval === undefined) return null;
 
-  const { request } = approval;
+  const { request, diff } = approval;
   const danger = tuiTheme.danger[request.danger];
-  const input = oneLine(request.input, 200);
+  // What will change, when the tool can say; otherwise the raw arguments. A
+  // write's arguments are a file body in JSON, which answers "what will you
+  // change" worse than no answer (§8.1).
+  const input = diff === undefined ? oneLine(request.input, 200) : "";
   const rows = approvalRows(state);
 
   return (
@@ -41,6 +44,11 @@ export function ApprovalCard({ state }: ApprovalCardProps) {
       </Text>
       <Text>{request.summary}</Text>
       {input === "" ? null : <Text {...tuiTheme.muted}>{input}</Text>}
+      {diff?.map((line, index) => (
+        <Text key={index} wrap="truncate-end">
+          {line}
+        </Text>
+      ))}
 
       <Box flexDirection="column" marginTop={1}>
         <SelectList rows={rows} index={state.approvalChoice} numbered />

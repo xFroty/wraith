@@ -179,6 +179,8 @@ export interface ComposerSelection {
 /** A question on screen, and the promise the tool registry is waiting on. */
 export interface OpenApproval {
   request: ApprovalRequest;
+  /** The would-be change, painted once when the card opens; absent when the tool could not say. */
+  diff?: readonly string[] | undefined;
   resolve(resolution: ApprovalResolution): void;
 }
 

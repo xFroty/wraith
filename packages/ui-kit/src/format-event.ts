@@ -1,4 +1,14 @@
-import type { AgentEvent, ToolDescriber, Usage } from "@wraith-ai/core";
+import type {
+  AgentEvent,
+  ApprovalDecidedBy,
+  ApprovalDecision,
+  FileChange,
+  FinishReason,
+  SerializedError,
+  ToolDescriber,
+  Usage,
+} from "@wraith-ai/core";
+import { formatChange } from "./diff";
 import { formatCost } from "./format-session";
 import type { Theme } from "./theme";
 
@@ -88,33 +98,67 @@ export function formatEvent(
      * away, and a reader who is not told assumes a bug.
      */
     case "compaction":
-      return {
-        lines: [
-          theme.dim(
-            `compacted ${String(event.droppedMessages)} messages, ${String(event.tokensBefore)} → ${String(event.tokensAfter)} tokens`,
-          ),
-        ],
-      };
+      return { lines: [formatCompaction(event.droppedMessages, event.tokensBefore, event.tokensAfter, theme)] };
 
     case "step-finish":
       return options.verbose === true ? { lines: [theme.dim(`  ${usageLine(event.usage)}`)] } : EMPTY;
 
     case "run-finish":
-      return {
-        lines: [
-          "",
-          theme.dim(`${event.reason}  ${usageLine(event.usage)}`),
-        ],
-      };
+      return { lines: formatFinish(event.reason, event.usage, theme) };
 
     case "error":
-      return { lines: [theme.danger(`${event.error.code}: ${event.error.message}`)] };
+      return { lines: [formatError(event.error, theme)] };
 
     // An unknown event must never break a front end: adding one to the contract
     // is not a breaking change (§5.1).
     default:
       return EMPTY;
   }
+}
+
+/*
+ * The lines below are drawn by the live stream and by a conversation replayed
+ * from its log. Kept here, once, so a resumed session cannot end its turns or
+ * mark its verdicts differently from the one that produced it (§8.1).
+ */
+
+export function formatCompaction(
+  droppedMessages: number,
+  tokensBefore: number,
+  tokensAfter: number,
+  theme: Theme,
+): string {
+  return theme.dim(
+    `compacted ${String(droppedMessages)} messages, ${String(tokensBefore)} → ${String(tokensAfter)} tokens`,
+  );
+}
+
+export function formatFinish(reason: FinishReason, usage: Usage, theme: Theme): string[] {
+  return ["", theme.dim(`${reason}  ${usageLine(usage)}`)];
+}
+
+export function formatError(error: SerializedError, theme: Theme): string {
+  return theme.danger(`${error.code}: ${error.message}`);
+}
+
+export interface Verdict {
+  decision: ApprovalDecision;
+  decidedBy: ApprovalDecidedBy;
+  reason?: string | undefined;
+}
+
+/** Who let a call through, as the line under it. */
+export function formatVerdict(verdict: Verdict, theme: Theme): string {
+  const mark =
+    verdict.decision === "approved" ? theme.success("approved") : theme.danger("denied");
+  const by = verdict.decidedBy === "user" ? "" : theme.dim(` by ${verdict.decidedBy}`);
+  const why = verdict.reason === undefined ? "" : theme.dim(` — ${verdict.reason}`);
+  return `  ${mark}${by}${why}`;
+}
+
+/** A write's diff, indented under its result line. */
+export function formatChangeUnder(change: FileChange, theme: Theme): string[] {
+  return formatChange(change, { theme }).map((line) => `    ${line}`);
 }
 
 /**

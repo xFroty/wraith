@@ -7,6 +7,7 @@ import type {
   PermissionRule,
   WorkspaceWrites,
 } from "../config/schema";
+import type { FileChange } from "../tools/change";
 import type { DangerLevel, ResourceClaim } from "../tools/define";
 
 /**
@@ -66,6 +67,8 @@ export interface ApprovalRequest {
   claim: ResourceClaim;
   /** One line describing the call, ready to show. */
   summary: string;
+  /** What the call would change on disk, when the tool can say before it runs (§8.1). */
+  change?: FileChange;
 }
 
 /**

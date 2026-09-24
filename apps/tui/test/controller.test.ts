@@ -676,6 +676,77 @@ describe("the other commands", () => {
     await controller.close();
   });
 
+  /**
+   * What the stream drew besides the messages lives in records of its own — the
+   * clock in `ts`, the verdict, the diff, how the turn ended — and a replay that
+   * read only messages lost all four (§8.1).
+   */
+  test("a replay draws what the log kept beside the messages", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({ meta: { source: "chat" } });
+    await store.append(seeded.id, [
+      { type: "message", message: userMessage("fix it") },
+      { type: "usage", usage: { inputTokens: 100, outputTokens: 5 } },
+      {
+        type: "message",
+        message: {
+          role: "assistant",
+          content: [{ type: "tool-call", toolCallId: "c1", toolName: "edit_file", input: { path: "a.ts" } }],
+        },
+      },
+      {
+        type: "approval",
+        toolCallId: "c1",
+        toolName: "edit_file",
+        decision: "approved",
+        decidedBy: "classifier",
+        reason: "in scope",
+      },
+      { type: "change", toolCallId: "c1", change: { path: "a.ts", startLine: 3, before: "old", after: "new" } },
+      {
+        type: "message",
+        message: {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "c1",
+              toolName: "edit_file",
+              output: { type: "text", value: '{"replacements":1}' },
+            },
+          ],
+        },
+      },
+      { type: "usage", usage: { inputTokens: 200, outputTokens: 7 } },
+      { type: "message", message: { role: "assistant", content: "Fixed." } },
+      { type: "finish", reason: "stop" },
+      { type: "message", message: userMessage("again") },
+      {
+        type: "finish",
+        reason: "error",
+        error: { code: "provider/rate-limited", message: "slow down", details: {} },
+      },
+    ]);
+    const session = (await store.get(seeded.id)) ?? seeded;
+
+    const workspace = await fakeDeps({ store, session });
+    const controller = await createController(workspace.deps, OPTIONS);
+    await until(() => transcript(controller).includes("slow down"), "the replayed history");
+
+    const lines = controller.store.get().transcript;
+    const text = lines.map((line) => stripAnsi(line.text));
+    const prompt = lines.find((line) => stripAnsi(line.text).includes("fix it"));
+    expect(stripAnsi(prompt?.right ?? "")).toMatch(/^\d\d:\d\d$/);
+    expect(text).toContain("  approved by classifier — in scope");
+    expect(text).toContain("    - old");
+    expect(text).toContain("    + new");
+    expect(text).toContain("stop  300 in, 12 out");
+    // A failed turn ends on its error, as it did live, not on a second stop line.
+    expect(text).toContain("provider/rate-limited: slow down");
+    expect(text.filter((line) => line.startsWith("stop"))).toHaveLength(1);
+    await controller.close();
+  });
+
   test("leaving after an interrupt reports 130 and names the session", async () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);

@@ -82,6 +82,25 @@ describe("the terminal prompt", () => {
     approval.close();
   });
 
+  test("a write is asked about with its diff, not its arguments", async () => {
+    const { approval, io } = answering("n");
+    await approval.handler(
+      {
+        ...request,
+        toolName: "write_file",
+        input: { path: "a.txt", content: "SOURCE-JSON" },
+        summary: "write_file(a.txt)",
+        change: { path: "a.txt", startLine: 1, before: "old", after: "new" },
+      },
+      context,
+    );
+
+    expect(io.stderr()).toContain("- old");
+    expect(io.stderr()).toContain("+ new");
+    expect(io.stderr()).not.toContain("SOURCE-JSON");
+    approval.close();
+  });
+
   /** Every human handler is written this way, and has to keep compiling. */
   test("a one-argument handler still satisfies the type", async () => {
     const oneArgument: ApprovalHandler = async (only: ApprovalRequest) =>

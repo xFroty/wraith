@@ -12,7 +12,7 @@ const context = toolContext({ cwd: dir.path });
 async function write(input: unknown) {
   return (await writeFileTool.execute(input, context)) as {
     path: string;
-    bytes: number;
+    lines: number;
     created: boolean;
   };
 }
@@ -34,9 +34,34 @@ describe("write_file", () => {
     expect(readFileSync(dir.file("twice.txt"), "utf8")).toBe("second");
   });
 
-  test("counts bytes, not characters", async () => {
-    const result = await write({ path: "utf8.txt", content: "łódź" });
-    expect(result.bytes).toBe(7);
+  test("counts lines the way read_file does", async () => {
+    expect((await write({ path: "lines.txt", content: "a\nb\n" })).lines).toBe(2);
+    expect((await write({ path: "lines.txt", content: "a\nb" })).lines).toBe(2);
+    expect((await write({ path: "lines.txt", content: "" })).lines).toBe(0);
+  });
+
+  /**
+   * The screen gets the diff; the model gets `output` alone, so the file must
+   * not travel in it (§8.1).
+   */
+  test("reports what it did for the screen, and keeps it out of the output", async () => {
+    await write({ path: "shown.txt", content: "one\ntwo\n" });
+    const edits: unknown[] = [];
+    const output = await writeFileTool.execute(
+      { path: "shown.txt", content: "one\nTWO\n" },
+      toolContext({ cwd: dir.path, showChange: (edit) => edits.push(edit) }),
+    );
+
+    expect(edits).toEqual([{ path: "shown.txt", before: "one\ntwo\n", after: "one\nTWO\n" }]);
+    expect(JSON.stringify(output)).not.toContain("TWO");
+  });
+
+  test("previews the change without writing it", async () => {
+    await write({ path: "untouched.txt", content: "old\n" });
+    const preview = await writeFileTool.preview({ path: "untouched.txt", content: "new\n" }, context);
+
+    expect(preview).toEqual({ path: "untouched.txt", before: "old\n", after: "new\n" });
+    expect(readFileSync(dir.file("untouched.txt"), "utf8")).toBe("old\n");
   });
 
   test("refuses to leave the workspace", async () => {
@@ -54,6 +79,13 @@ describe("write_file", () => {
     // The path, and never the content: this line goes to a screen and into an
     // event, so a file body here would travel to both (§5.4).
     expect(writeFileTool.describe({ path: "a.txt", content: "hello" })).toBe("a.txt");
+    expect(writeFileTool.describeResult({ path: "a.txt", lines: 38, created: true })).toBe(
+      "created, 38 lines",
+    );
+    expect(writeFileTool.describeResult({ path: "a.txt", lines: 1, created: false })).toBe(
+      "written, 1 line",
+    );
+    // A log written before lines were counted still reads, rather than saying "undefined lines".
     expect(writeFileTool.describeResult({ path: "a.txt", bytes: 5, created: true })).toBe(
       "created, 5 bytes",
     );

@@ -1,5 +1,12 @@
 import type { AgentEvent, ModelMessage } from "@wraith-ai/core";
-import { formatCall, type FormatOptions, formatResult, oneLine } from "./format-event";
+import {
+  formatCall,
+  formatChangeUnder,
+  type FormatOptions,
+  formatResult,
+  formatVerdict,
+  oneLine,
+} from "./format-event";
 import type { Theme } from "./theme";
 
 /**
@@ -185,19 +192,18 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
           if (options.approvalsPromptedElsewhere === true && event.decidedBy === "user") {
             return update(NOTHING);
           }
-          const mark =
-            event.decision === "approved" ? theme.success("approved") : theme.danger("denied");
-          const by = event.decidedBy === "user" ? "" : theme.dim(` by ${event.decidedBy}`);
-          const why = event.reason === undefined ? "" : theme.dim(` — ${event.reason}`);
           const entry = find(askedFor.get(event.approvalId) ?? "");
-          return update(hold(entry, `  ${mark}${by}${why}`));
+          return update(hold(entry, formatVerdict(event, theme)));
         }
 
         case "tool-result": {
           const entry = find(event.toolCallId);
           const line = resultLine(event.toolName, event.output);
-          if (entry === undefined) return update([orphan(`${theme.label(event.toolName)}${line}`)]);
-          entry.extra.push(line);
+          const diff = event.change === undefined ? [] : formatChangeUnder(event.change, theme);
+          if (entry === undefined) {
+            return update([orphan(`${theme.label(event.toolName)}${line}`), ...diff]);
+          }
+          entry.extra.push(line, ...diff);
           entry.settled = true;
           return update(drain());
         }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { diffStat, formatDiff } from "../src/diff";
+import { diffStat, formatChange, formatDiff } from "../src/diff";
 
 /**
  * L1 — the unified diff (§8.1).
@@ -9,6 +9,32 @@ import { diffStat, formatDiff } from "../src/diff";
 
 const lines = (count: number, prefix = "line"): string =>
   `${Array.from({ length: count }, (_, index) => `${prefix} ${String(index + 1)}`).join("\n")}\n`;
+
+describe("formatChange", () => {
+  test("counts, then the hunks, numbered where the fragment sits in the file", () => {
+    const change = { path: "a.txt", startLine: 40, before: "one\ntwo", after: "one\nTWO\nthree" };
+    expect(formatChange(change)).toEqual([
+      "+2 −1",
+      "@@ -40 +40 @@",
+      "  one",
+      "- two",
+      "+ TWO",
+      "+ three",
+    ]);
+  });
+
+  test("a long diff is capped with a count of what is left", () => {
+    const change = { path: "n.txt", startLine: 1, before: "", after: lines(50) };
+    const shown = formatChange(change, { maxLines: 10 });
+    expect(shown).toHaveLength(12);
+    expect(shown.at(-1)).toBe("… 41 more lines");
+  });
+
+  test("a change the log kept only part of says so", () => {
+    const change = { path: "n.txt", startLine: 1, before: "", after: "a", cut: true };
+    expect(formatChange(change).at(-1)).toBe("… the rest of the change is not kept");
+  });
+});
 
 describe("formatDiff", () => {
   test("says so when nothing changed", () => {

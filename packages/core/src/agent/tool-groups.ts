@@ -146,6 +146,7 @@ export async function* drainAll(
               toolCallId: outcome.toolCallId,
               toolName: outcome.toolName,
               output: outcome.output,
+              ...(outcome.change === undefined ? {} : { change: outcome.change }),
             }
           : {
               type: "tool-error",

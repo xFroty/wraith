@@ -7,7 +7,7 @@ import {
   addUsage,
   normaliseUsage,
 } from "../events/types";
-import { AgentError, serializeError } from "../errors";
+import { AgentError, type SerializedError, serializeError } from "../errors";
 import { mapProviderError } from "../providers/errors";
 import type { SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
@@ -78,9 +78,24 @@ export async function* run(
   // cache resets — a log that cannot say so leaves both facts to guesswork.
   const records: SessionRecordInput[] = [];
   const identity = modelIdentity(agent);
-  if (identityChanged(input.session.meta, identity)) {
+  const modelChanged = identityChanged(input.session.meta, identity);
+  if (modelChanged) {
     records.push({ type: "meta", meta: identity });
   }
+
+  // The prompt this session was last sent with, not the one the host just
+  // built: that may carry today's date or a new directory listing, and one
+  // character of difference loses the cache for the whole history. A fresh one
+  // enters only where the cache is lost anyway — another model, a compaction
+  // (§5.12, rule 6).
+  let system =
+    modelChanged || input.session.system === undefined ? agent.system : input.session.system;
+  const useSystem = (next: string | undefined): void => {
+    system = next;
+    if (next !== undefined) records.push({ type: "system", text: next });
+  };
+  if (system !== input.session.system) useSystem(system);
+
   records.push({ type: "message", message: prompt });
   let usage: Usage = {};
   let lastInputTokens: number | undefined;
@@ -94,14 +109,11 @@ export async function* run(
     records.push({ type: "usage", usage: delta });
   };
 
-  const finish = (reason: FinishReason): RunResult => ({
-    runId,
-    messages,
-    records,
-    usage,
-    text,
-    reason,
-  });
+  // Recorded so a resumed conversation can end each turn the way the live one did.
+  const finish = (reason: FinishReason, error?: SerializedError): RunResult => {
+    records.push({ type: "finish", reason, ...(error === undefined ? {} : { error }) });
+    return { runId, messages, records, usage, text, reason };
+  };
 
   yield event({
     type: "run-start",
@@ -138,6 +150,9 @@ export async function* run(
           tokensAfter: compacted.tokensAfter,
         });
         addUsageRecord(compacted.usage);
+        // The history was just rewritten, so the cache is lost either way and a
+        // frozen prompt has nothing left to protect.
+        if (agent.system !== undefined && agent.system !== system) useSystem(agent.system);
         yield event({
           type: "compaction",
           summary: compacted.summary,
@@ -153,7 +168,7 @@ export async function* run(
     // rest of the file free of SDK type gymnastics.
     const callOptions = {
       model: agent.model,
-      ...(agent.system === undefined ? {} : { system: agent.system }),
+      ...(system === undefined ? {} : { system }),
       messages,
       tools: agent.tools.modelTools,
       abortSignal: signal,
@@ -218,11 +233,9 @@ export async function* run(
     }
 
     if (aborted) {
-      yield event({
-        type: "error",
-        error: serializeError(new AgentError("run/aborted", "The run was cancelled.")),
-      });
-      return finish("aborted");
+      const error = serializeError(new AgentError("run/aborted", "The run was cancelled."));
+      yield event({ type: "error", error });
+      return finish("aborted", error);
     }
 
     if (streamError !== undefined) {
@@ -230,8 +243,9 @@ export async function* run(
         providerName: agent.providerName,
         modelId: agent.modelId,
       });
-      yield event({ type: "error", error: serializeError(mapped) });
-      return finish("error");
+      const error = serializeError(mapped);
+      yield event({ type: "error", error });
+      return finish("error", error);
     }
 
     const priced = priceCall(stepUsage, agent.pricing, {
@@ -319,6 +333,13 @@ export async function* run(
         signal,
       });
       outcomes.push(...settled);
+    }
+
+    // Beside the result, never in it: the model gets `output` alone (§8.1).
+    for (const outcome of outcomes) {
+      if (outcome.change !== undefined) {
+        records.push({ type: "change", toolCallId: outcome.toolCallId, change: outcome.change });
+      }
     }
 
     const resultMessage = toolResultMessage(outcomes);

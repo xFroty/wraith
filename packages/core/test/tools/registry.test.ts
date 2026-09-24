@@ -439,6 +439,82 @@ describe("running the tool", () => {
   });
 });
 
+/**
+ * A diff is for the screen: it travels beside `output` in the outcome and the
+ * approval request, cut to what changed, and never inside `output` (§8.1).
+ */
+describe("what a write changes", () => {
+  const before = `${Array.from({ length: 20 }, (_, index) => `line ${String(index + 1)}`).join("\n")}\n`;
+  const after = before.replace("line 10\n", "line ten\n");
+
+  const editTool = defineTool({
+    name: "edit",
+    description: "Edits.",
+    danger: "write",
+    inputSchema: z.object({ path: z.string() }),
+    resources: (input) => ({ paths: [input.path] }),
+    preview: async (input) => ({ path: input.path, before, after }),
+    execute: async (input, context) => {
+      context.showChange({ path: input.path, before, after });
+      return { edited: input.path };
+    },
+  });
+
+  test("the approval request carries the would-be change, cut to the region", async () => {
+    const requests: unknown[] = [];
+    const registry = await registryWith({
+      sources: [source("builtin", [editTool])],
+      approval: async (request) => {
+        requests.push(request.change);
+        return "approved";
+      },
+    });
+
+    const outcome = await registry.execute(call("edit"), runContext);
+
+    expect(requests[0]).toMatchObject({ path: "src/a.ts", startLine: 7 });
+    const asked = outcome.events?.find((event) => event.type === "tool-approval-request");
+    expect(asked).toMatchObject({ change: { startLine: 7 } });
+  });
+
+  test("the outcome carries what the write did, and the output does not", async () => {
+    const registry = await registryWith({
+      sources: [source("builtin", [editTool])],
+      approval: async () => "approved",
+    });
+
+    const outcome = await registry.execute(call("edit"), runContext);
+
+    expect(outcome.change).toMatchObject({ path: "src/a.ts", startLine: 7 });
+    expect(outcome.change?.after).toContain("line ten");
+    expect(outcome.output).toEqual({ edited: "src/a.ts" });
+  });
+
+  test("a preview that fails costs the card its diff, never the call", async () => {
+    const brittle = defineTool({
+      ...{ name: "brittle", description: "Fails to preview.", danger: "write" as const },
+      inputSchema: z.object({ path: z.string() }),
+      preview: async () => {
+        throw new Error("cannot read");
+      },
+      execute: async () => "done",
+    });
+    const requests: unknown[] = [];
+    const registry = await registryWith({
+      sources: [source("builtin", [brittle])],
+      approval: async (request) => {
+        requests.push(request);
+        return "approved";
+      },
+    });
+
+    const outcome = await registry.execute(call("brittle"), runContext);
+
+    expect(outcome.output).toBe("done");
+    expect(requests[0]).not.toHaveProperty("change");
+  });
+});
+
 describe("preflight", () => {
   test("a read the policy allows may run beside others", async () => {
     const registry = await registryWith();
