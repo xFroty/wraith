@@ -34,7 +34,7 @@ import { transcriptLines, transcriptText } from "./transcript";
 
 export async function startTui(deps: TuiDeps): Promise<number> {
   const controller = await createController(deps, {
-    theme: themeFor({ colour: deps.colour }),
+    theme: themeFor({ colour: deps.colour, depth: deps.colourDepth }),
   });
   const store = controller.store;
 

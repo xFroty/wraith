@@ -10,6 +10,7 @@ import type {
   SessionStore,
   ToolDescriber,
 } from "@wraith-ai/core";
+import type { ColourDepth } from "@wraith-ai/ui-kit";
 import type { ApprovalMode, FrameMode, GlyphSet } from "./state";
 
 /**
@@ -227,6 +228,8 @@ export interface TuiDeps {
   onFrameReady?(mode: FrameMode): void;
   /** Whether to paint. The CLI has already weighed `NO_COLOR` and the TTY. */
   colour: boolean;
+  /** How many colours the terminal shows; absent is the 16 every terminal has (§8.1). */
+  colourDepth?: ColourDepth | undefined;
   /**
    * Whether to take the wheel from the terminal (§8.3.3). The CLI has already
    * weighed `tui.mouse` and `WRAITH_DISABLE_MOUSE`; this side only obeys.

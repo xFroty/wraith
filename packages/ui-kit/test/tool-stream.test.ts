@@ -75,9 +75,9 @@ describe("a single call", () => {
       event({ type: "tool-result", toolCallId: "c1", toolName: "edit_file", output: "ok", change }),
     ]);
 
-    expect(live).toContain("    @@ -12 +12 @@");
-    expect(live).toContain("    - old");
-    expect(live).toContain("    + new");
+    expect(live).toContain("    12   x");
+    expect(live).toContain("    13 - old");
+    expect(live).toContain("    13 + new");
 
     const replayed = formatMessage(
       {

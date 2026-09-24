@@ -24,12 +24,20 @@ export interface FileChange extends FileEdit {
   startLine: number;
   /** Lines past the cap were dropped from both sides. */
   cut?: boolean;
+  /**
+   * Lines just above the fragment, never shown. A highlighter reads them first,
+   * or it cannot know the fragment starts inside a comment, a string or a
+   * `<style>` block — the CSS of an HTML file would come out uncoloured.
+   */
+  lead?: string;
 }
 
 /** Unchanged lines kept on each side of the change. */
 const CONTEXT_LINES = 3;
 /** Per side; a screen shows far fewer, the log keeps enough to scroll. */
 const MAX_LINES = 200;
+/** Enough to reach the opening of most blocks, cheap enough to keep with every write. */
+const LEAD_LINES = 40;
 
 export function compactChange(edit: FileEdit): FileChange {
   // A CR would return the cursor mid-line and overwrite the frame (§8.3.2).
@@ -59,12 +67,16 @@ export function compactChange(edit: FileEdit): FileChange {
     keptAfter = keptAfter.slice(0, MAX_LINES);
   }
 
+  // Above `from` both sides are the same text, so either one serves as the lead.
+  const lead = before.slice(Math.max(0, from - LEAD_LINES), from);
+
   return {
     path: edit.path,
     startLine: from + 1,
     before: keptBefore.join("\n"),
     after: keptAfter.join("\n"),
     ...(cut ? { cut: true } : {}),
+    ...(lead.length === 0 ? {} : { lead: lead.join("\n") }),
   };
 }
 

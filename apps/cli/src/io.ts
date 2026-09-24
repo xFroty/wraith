@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline/promises";
+import type { ColourDepth } from "@wraith-ai/ui-kit";
 
 /**
  * Everything the CLI knows about its own terminal, in one object.
@@ -21,6 +22,8 @@ export interface CliIO {
   interactive: boolean;
   /** Whether stdout is a terminal: should output carry colour. */
   colour: boolean;
+  /** How many colours it can show, which decides whether a diff gets backgrounds (§8.1). */
+  colourDepth: ColourDepth;
   /** Reads the whole of stdin, for `run` with a piped prompt. */
   readStdin(): Promise<string>;
   /**
@@ -96,6 +99,26 @@ async function readSecretFromTerminal(prompt: string): Promise<string | undefine
   });
 }
 
+/** Terminals that take 24-bit colour without announcing it in `COLORTERM`. */
+const TRUECOLOR_PROGRAMS = new Set(["iTerm.app", "WezTerm", "vscode", "ghostty"]);
+
+/**
+ * The colour depth the environment admits to. Windows counts as truecolor: its
+ * console has spoken 24-bit escapes since 2017, and the TUI's prompt band
+ * already relies on it.
+ */
+export function colourDepthOf(
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+): ColourDepth {
+  const announced = env.COLORTERM?.toLowerCase();
+  if (announced === "truecolor" || announced === "24bit") return "truecolor";
+  if (platform === "win32" || env.WT_SESSION !== undefined) return "truecolor";
+  if (TRUECOLOR_PROGRAMS.has(env.TERM_PROGRAM ?? "")) return "truecolor";
+  if (env.TERM?.includes("256") === true) return "256";
+  return "basic";
+}
+
 export function processIO(): CliIO {
   return {
     out: { write: (text) => void process.stdout.write(text) },
@@ -103,6 +126,7 @@ export function processIO(): CliIO {
     interactive: process.stdin.isTTY === true,
     // NO_COLOR is a convention worth honouring, and a pipe never wants escapes.
     colour: process.stdout.isTTY === true && process.env.NO_COLOR === undefined,
+    colourDepth: colourDepthOf(process.env),
     readStdin: async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
@@ -128,6 +152,7 @@ export function captureIO(options: Partial<Omit<CliIO, "out" | "err">> = {}): Ca
     err: { write: (text) => void err.push(text) },
     interactive: options.interactive ?? false,
     colour: options.colour ?? false,
+    colourDepth: options.colourDepth ?? "basic",
     readStdin: options.readStdin ?? (async () => ""),
     readSecret: options.readSecret ?? (async () => undefined),
     readLine: options.readLine ?? (async () => undefined),

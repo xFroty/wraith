@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@wraith-ai/core": "workspace:*",
+    "highlight.js": "^11.11.1",
     "marked": "^18.0.11"
   }
 }

@@ -36,11 +36,24 @@ export interface Theme {
   // Diffs.
   added: Paint;
   removed: Paint;
+  /**
+   * Backgrounds behind added and removed lines, as the escape that turns each
+   * on. Absent where the terminal has too few colours for a tint to read; the
+   * lines are then coloured instead and their code is not highlighted (§8.1).
+   */
+  addedBackground?: string;
+  removedBackground?: string;
 
   // Syntax highlighting. Comments use `dim`, which is what they are.
   keyword: Paint;
   string: Paint;
   number: Paint;
+  /** Function, class and section names. */
+  title: Paint;
+  /** Markup tags and CSS selectors. */
+  tag: Paint;
+  /** Attribute and property names. */
+  attr: Paint;
 }
 
 const identity: Paint = (text) => text;
@@ -64,6 +77,9 @@ export const plainTheme: Theme = {
   keyword: identity,
   string: identity,
   number: identity,
+  title: identity,
+  tag: identity,
+  attr: identity,
 };
 
 // Built rather than typed: a literal escape byte in source is invisible, and an
@@ -94,12 +110,30 @@ export const ansiTheme: Theme = {
   keyword: sgr("35"),
   string: sgr("32"),
   number: sgr("33"),
+  title: sgr("94"),
+  tag: sgr("36"),
+  attr: sgr("34"),
+};
+
+/** How many colours the terminal can show. The host finds out; this package never asks. */
+export type ColourDepth = "basic" | "256" | "truecolor";
+
+// Codex's tints for a dark terminal: dark enough for syntax colours to read on,
+// far enough apart to tell an addition from a removal.
+const DIFF_BACKGROUNDS: Record<Exclude<ColourDepth, "basic">, { added: string; removed: string }> = {
+  "256": { added: `${ESC}[48;5;22m`, removed: `${ESC}[48;5;52m` },
+  truecolor: { added: `${ESC}[48;2;33;58;43m`, removed: `${ESC}[48;2;74;34;29m` },
 };
 
 /**
  * Terminals honour NO_COLOR by convention; a caller that reads the environment
- * passes the answer in rather than this package reaching for it.
+ * passes the answer in rather than this package reaching for it. The same goes
+ * for the depth, which decides whether a diff can afford backgrounds.
  */
-export function themeFor(options: { colour: boolean }): Theme {
-  return options.colour ? ansiTheme : plainTheme;
+export function themeFor(options: { colour: boolean; depth?: ColourDepth | undefined }): Theme {
+  if (!options.colour) return plainTheme;
+  const depth = options.depth ?? "basic";
+  if (depth === "basic") return ansiTheme;
+  const backgrounds = DIFF_BACKGROUNDS[depth];
+  return { ...ansiTheme, addedBackground: backgrounds.added, removedBackground: backgrounds.removed };
 }

@@ -40,7 +40,7 @@ export interface TextRendererOptions extends FormatOptions {
 }
 
 export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Renderer {
-  const theme = themeFor({ colour: io.colour });
+  const theme = themeFor({ colour: io.colour, depth: io.colourDepth });
   const spinner: Spinner = options.progress === true ? createSpinner(io.err) : silentSpinner;
   // Reasoning still streams without line breaks of its own, so the renderer has
   // to remember whether it is mid-line before printing anything structural.

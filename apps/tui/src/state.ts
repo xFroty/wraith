@@ -4,6 +4,7 @@ import type {
   CompactionPolicy,
   Session,
 } from "@wraith-ai/core";
+import { stripAnsi } from "@wraith-ai/ui-kit";
 import type { CompletionSpan } from "./completion";
 import type { SessionPermissions } from "./deps";
 import type { SelectRow } from "./select";
@@ -401,6 +402,25 @@ export function tag(
   return lines.map((text) => ({ text, role }));
 }
 
+const GAP: TranscriptLine = { text: "", role: "system" };
+
+const blank = (line: TranscriptLine): boolean => stripAnsi(line.text).trim() === "";
+
+/**
+ * `next`, with a blank row in front where it crosses between the model's prose
+ * and anything else — the spacing Claude Code draws, so a long turn reads as
+ * blocks rather than one wall. Lines of one kind stay packed: a run of tool
+ * calls is one block, and so is one answer.
+ */
+export function spaced(
+  last: TranscriptLine | undefined,
+  next: readonly TranscriptLine[],
+): TranscriptLine[] {
+  const first = next[0];
+  if (last === undefined || first === undefined || blank(last) || blank(first)) return [...next];
+  return (last.role === "assistant") === (first.role === "assistant") ? [...next] : [GAP, ...next];
+}
+
 export function createTuiStore(initial: TuiState): TuiStore {
   let state = initial;
   const listeners = new Set<() => void>();
@@ -423,7 +443,8 @@ export function createTuiStore(initial: TuiState): TuiStore {
     },
     append: (lines, role) => {
       if (lines.length === 0) return;
-      state = { ...state, transcript: [...state.transcript, ...tag(lines, role)] };
+      const added = spaced(state.transcript[state.transcript.length - 1], tag(lines, role));
+      state = { ...state, transcript: [...state.transcript, ...added] };
       notify();
     },
   };

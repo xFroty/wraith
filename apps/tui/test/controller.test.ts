@@ -59,6 +59,35 @@ describe("a turn", () => {
     await controller.close();
   });
 
+  /** What was said stands apart from what was done, the way Claude Code spaces a turn. */
+  test("the model's words get a dot and a blank row either side, tool lines neither", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { text: "Checking.", toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "All done." },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("go");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    controller.answerApproval({ decision: "approved" });
+    await idle(controller);
+
+    const text = controller.store.get().transcript.map((line) => stripAnsi(line.text));
+    const said = text.indexOf("● Checking.");
+    const call = text.findIndex((line) => line.startsWith("probe("));
+    const answer = text.indexOf("● All done.");
+
+    expect(said).toBeGreaterThan(-1);
+    expect(call).toBeGreaterThan(said);
+    expect(text[call - 1]).toBe("");
+    expect(answer).toBeGreaterThan(call);
+    expect(text[answer - 1]).toBe("");
+    expect(text.filter((line) => line.startsWith("●"))).toHaveLength(2);
+    await controller.close();
+  });
+
   test("input during a turn is queued, not dropped and not blocking", async () => {
     const workspace = await fakeDeps({
       steps: [
@@ -672,7 +701,10 @@ describe("the other commands", () => {
     expect(stripAnsi(transcriptLines[call + 1]?.text ?? "")).toBe("  {}");
     expect(transcriptLines[call]?.role).toBe("tool");
     expect(transcriptLines[call + 1]?.role).toBe("tool");
-    expect(stripAnsi(transcriptLines[call + 2]?.text ?? "")).toContain("Found it.");
+    // The model's words stand apart from the tools: a blank row, then a dot.
+    expect(transcriptLines[call + 2]?.text).toBe("");
+    expect(stripAnsi(transcriptLines[call + 3]?.text ?? "")).toBe("● Found it.");
+    expect(transcriptLines[call + 3]?.lead).toBe(2);
     await controller.close();
   });
 
@@ -738,8 +770,8 @@ describe("the other commands", () => {
     const prompt = lines.find((line) => stripAnsi(line.text).includes("fix it"));
     expect(stripAnsi(prompt?.right ?? "")).toMatch(/^\d\d:\d\d$/);
     expect(text).toContain("  approved by classifier — in scope");
-    expect(text).toContain("    - old");
-    expect(text).toContain("    + new");
+    expect(text).toContain("    3 - old");
+    expect(text).toContain("    3 + new");
     expect(text).toContain("stop  300 in, 12 out");
     // A failed turn ends on its error, as it did live, not on a second stop line.
     expect(text).toContain("provider/rate-limited: slow down");

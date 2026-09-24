@@ -120,7 +120,7 @@ describe("project", () => {
       {
         type: "change",
         toolCallId: "c1",
-        change: { path: "a.txt", startLine: 4, before: "x", after: "y", cut: true },
+        change: { path: "a.txt", startLine: 4, before: "x", after: "y", cut: true, lead: "above" },
       },
       {
         type: "finish",

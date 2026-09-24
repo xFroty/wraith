@@ -65,4 +65,11 @@ export {
 
 export { stripAnsi, withBackground } from "./plain";
 
-export { ansiTheme, plainTheme, themeFor, type Paint, type Theme } from "./theme";
+export {
+  ansiTheme,
+  plainTheme,
+  themeFor,
+  type ColourDepth,
+  type Paint,
+  type Theme,
+} from "./theme";

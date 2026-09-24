@@ -1,198 +1,195 @@
+import hljs from "highlight.js/lib/core";
+import bash from "highlight.js/lib/languages/bash";
+import c from "highlight.js/lib/languages/c";
+import cpp from "highlight.js/lib/languages/cpp";
+import csharp from "highlight.js/lib/languages/csharp";
+import css from "highlight.js/lib/languages/css";
+import diff from "highlight.js/lib/languages/diff";
+import dockerfile from "highlight.js/lib/languages/dockerfile";
+import go from "highlight.js/lib/languages/go";
+import ini from "highlight.js/lib/languages/ini";
+import java from "highlight.js/lib/languages/java";
+import javascript from "highlight.js/lib/languages/javascript";
+import json from "highlight.js/lib/languages/json";
+import kotlin from "highlight.js/lib/languages/kotlin";
+import markdown from "highlight.js/lib/languages/markdown";
+import php from "highlight.js/lib/languages/php";
+import powershell from "highlight.js/lib/languages/powershell";
+import python from "highlight.js/lib/languages/python";
+import ruby from "highlight.js/lib/languages/ruby";
+import rust from "highlight.js/lib/languages/rust";
+import scss from "highlight.js/lib/languages/scss";
+import shell from "highlight.js/lib/languages/shell";
+import sql from "highlight.js/lib/languages/sql";
+import swift from "highlight.js/lib/languages/swift";
+import typescript from "highlight.js/lib/languages/typescript";
+import xml from "highlight.js/lib/languages/xml";
+import yaml from "highlight.js/lib/languages/yaml";
 import type { Paint, Theme } from "./theme";
 
 /**
- * Syntax colouring for fenced code blocks (§8.1).
+ * Syntax colouring, for code blocks and diffs (§8.1).
  *
- * A seam with a small implementation behind it, not a dependency. `highlight.js`
- * would bring megabytes into a binary that already weighs eighty, in exchange
- * for a distinction — is this word a keyword — that a terminal renders as one of
- * four colours. What actually makes code readable at a glance is comments,
- * strings and numbers standing apart from everything else, and that is a lexer
- * of about a hundred lines.
- *
- * The seam is the point: `HighlightFn` is an option everywhere it is used, so a
- * host that wants a real grammar can pass one, and a host that wants none can
- * pass a function that paints nothing.
+ * `highlight.js` with a hand-picked list of languages rather than the whole
+ * package: the engine is 76 KB and each language a few more, while the full set
+ * is the megabytes an earlier version of this file cited to justify a lexer of
+ * its own. The seam stays: a host that wants another engine, or none, passes its
+ * own `HighlightFn`.
  */
 
 export type HighlightFn = (code: string, lang: string | undefined, theme: Theme) => string[];
 
-interface Language {
-  keywords: readonly string[];
-  lineComment: readonly string[];
-  blockComment?: readonly [string, string];
-  quotes: readonly string[];
-}
-
-const C_LIKE_QUOTES = ['"', "'", "`"] as const;
-
-const JS_KEYWORDS = [
-  "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "declare",
-  "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
-  "from", "function", "if", "implements", "import", "in", "instanceof", "interface", "let",
-  "new", "null", "of", "readonly", "return", "satisfies", "static", "super", "switch", "this",
-  "throw", "true", "try", "type", "typeof", "undefined", "var", "void", "while", "yield",
-];
-
-const LANGUAGES: Record<string, Language> = {
-  ts: { keywords: JS_KEYWORDS, lineComment: ["//"], blockComment: ["/*", "*/"], quotes: C_LIKE_QUOTES },
-  json: { keywords: ["true", "false", "null"], lineComment: [], quotes: ['"'] },
-  py: {
-    keywords: [
-      "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
-      "elif", "else", "except", "False", "finally", "for", "from", "global", "if", "import",
-      "in", "is", "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True",
-      "try", "while", "with", "yield",
-    ],
-    lineComment: ["#"],
-    quotes: ['"', "'"],
-  },
-  sh: {
-    keywords: [
-      "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if",
-      "in", "local", "return", "then", "until", "while",
-    ],
-    lineComment: ["#"],
-    quotes: ['"', "'"],
-  },
-  rust: {
-    keywords: [
-      "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
-      "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
-      "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "type",
-      "unsafe", "use", "where", "while",
-    ],
-    lineComment: ["//"],
-    blockComment: ["/*", "*/"],
-    quotes: ['"'],
-  },
-  go: {
-    keywords: [
-      "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough",
-      "false", "for", "func", "go", "goto", "if", "import", "interface", "map", "nil",
-      "package", "range", "return", "select", "struct", "switch", "true", "type", "var",
-    ],
-    lineComment: ["//"],
-    blockComment: ["/*", "*/"],
-    quotes: ['"', "`"],
-  },
+const LANGUAGES = {
+  bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, kotlin,
+  markdown, php, powershell, python, ruby, rust, scss, shell, sql, swift, typescript, xml,
+  yaml,
 };
 
-/** What nothing else claims: strings, numbers and `#`/`//` comments, and no keywords. */
-const GENERIC: Language = { keywords: [], lineComment: ["#", "//"], quotes: ['"', "'"] };
+let registered = false;
 
-const ALIASES: Record<string, string> = {
-  javascript: "ts", js: "ts", jsx: "ts", mjs: "ts", cjs: "ts",
-  typescript: "ts", tsx: "ts",
-  python: "py",
-  bash: "sh", shell: "sh", zsh: "sh", console: "sh",
-  golang: "go",
-  jsonc: "json",
-};
-
-function languageFor(lang: string | undefined): Language {
-  if (lang === undefined) return GENERIC;
-  const key = lang.trim().toLowerCase().split(/[\s:]/)[0] ?? "";
-  return LANGUAGES[ALIASES[key] ?? key] ?? GENERIC;
+// On first use rather than on import: registering is ~7 ms, and a start that
+// never shows code — `--version`, `doctor` — should not pay it.
+function engine(): typeof hljs {
+  if (!registered) {
+    for (const [name, language] of Object.entries(LANGUAGES)) hljs.registerLanguage(name, language);
+    registered = true;
+  }
+  return hljs;
 }
-
-const IDENTIFIER_START = /[A-Za-z_$]/;
-const IDENTIFIER_PART = /[A-Za-z0-9_$]/;
 
 /**
- * One line at a time, because a code block is rendered as lines and a lexer
- * that spans them would have to hand back where it stopped. The cost is that an
- * unterminated block comment or a template literal loses its colour at the line
- * break — a wrong colour on one line, never wrong text.
+ * A language by any of its names: a code block's tag (`ts`, `html`) or a file
+ * extension (`tsx`, `ps1`, `toml`) — `highlight.js` aliases cover both.
+ */
+export function languageFor(name: string | undefined): string | undefined {
+  const key = name?.trim().toLowerCase().split(/[\s:{]/)[0];
+  if (key === undefined || key === "") return undefined;
+  return engine().getLanguage(key) === undefined ? undefined : key;
+}
+
+/** `src/app.tsx` → `tsx`; `Dockerfile` has no extension and is its own name. */
+export function languageForPath(path: string): string | undefined {
+  const base = path.split(/[\\/]/).pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  return languageFor(dot === -1 ? base : base.slice(dot + 1));
+}
+
+/**
+ * An unknown language, or none, is plain text: guessing with `highlightAuto`
+ * misreads short fragments, and a wrong colour reads as a wrong claim about
+ * the code.
  */
 export const highlight: HighlightFn = (code, lang, theme) => {
   const language = languageFor(lang);
-  return code.split("\n").map((line) => highlightLine(line, language, theme));
+  if (language === undefined) return noHighlight(code, lang, theme);
+  const html = engine().highlight(code, { language, ignoreIllegals: true }).value;
+  return htmlToLines(html, theme);
 };
-
-function highlightLine(line: string, language: Language, theme: Theme): string {
-  let out = "";
-  let index = 0;
-  // Everything that is not a keyword, a string, a number or a comment is
-  // ordinary code and gets the terminal's own colour. Buffering the run matters
-  // for more than looks: painting each bracket and space on its own turns one
-  // line of code into a line that is mostly escape sequences.
-  let plain = "";
-
-  const flush = (): void => {
-    if (plain === "") return;
-    out += theme.text(plain);
-    plain = "";
-  };
-
-  const paint = (paintFn: Paint, length: number): void => {
-    flush();
-    out += paintFn(line.slice(index, index + length));
-    index += length;
-  };
-
-  const keep = (length: number): void => {
-    plain += line.slice(index, index + length);
-    index += length;
-  };
-
-  while (index < line.length) {
-    const rest = line.slice(index);
-
-    const comment = language.lineComment.find((marker) => rest.startsWith(marker));
-    if (comment !== undefined) {
-      paint(theme.dim, rest.length);
-      continue;
-    }
-
-    if (language.blockComment !== undefined && rest.startsWith(language.blockComment[0])) {
-      const end = rest.indexOf(language.blockComment[1], language.blockComment[0].length);
-      paint(theme.dim, end === -1 ? rest.length : end + language.blockComment[1].length);
-      continue;
-    }
-
-    const quote = language.quotes.find((mark) => rest.startsWith(mark));
-    if (quote !== undefined) {
-      paint(theme.string, stringLength(rest, quote));
-      continue;
-    }
-
-    const character = rest[0] ?? "";
-
-    if (/[0-9]/.test(character)) {
-      paint(theme.number, (/^[0-9][0-9_a-fA-FxXoObB.]*/.exec(rest)?.[0] ?? character).length);
-      continue;
-    }
-
-    if (IDENTIFIER_START.test(character)) {
-      let length = 1;
-      while (length < rest.length && IDENTIFIER_PART.test(rest[length] ?? "")) length += 1;
-      if (language.keywords.includes(rest.slice(0, length))) paint(theme.keyword, length);
-      else keep(length);
-      continue;
-    }
-
-    keep(1);
-  }
-
-  flush();
-  return out;
-}
-
-/** Through the closing mark, or to the end of the line when it never comes. */
-function stringLength(rest: string, quote: string): number {
-  let cursor = quote.length;
-  while (cursor < rest.length) {
-    if (rest[cursor] === "\\") {
-      cursor += 2;
-      continue;
-    }
-    if (rest.startsWith(quote, cursor)) return cursor + quote.length;
-    cursor += 1;
-  }
-  return rest.length;
-}
 
 /** The seam's off switch: structure without colour, for a theme that has none. */
 export const noHighlight: HighlightFn = (code, _lang, theme) =>
   code.split("\n").map((line) => theme.text(line));
+
+/** The colour each `hljs-*` class takes. A class not listed inherits its parent's. */
+function paintFor(scope: string, theme: Theme): Paint | undefined {
+  switch (scope) {
+    case "keyword":
+    case "built_in":
+    case "type":
+    case "selector-pseudo":
+      return theme.keyword;
+    case "string":
+    case "regexp":
+    case "symbol":
+    case "char":
+    case "selector-attr":
+      return theme.string;
+    case "number":
+    case "literal":
+      return theme.number;
+    case "comment":
+    case "quote":
+    case "doctag":
+    case "meta":
+      return theme.dim;
+    case "title":
+    case "section":
+      return theme.title;
+    case "tag":
+    case "name":
+    case "selector-tag":
+    case "selector-id":
+    case "selector-class":
+      return theme.tag;
+    case "attr":
+    case "attribute":
+    case "property":
+    case "variable":
+    case "template-variable":
+      return theme.attr;
+    default:
+      return undefined;
+  }
+}
+
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#x27;": "'",
+  "&#39;": "'",
+};
+
+/**
+ * `highlight.js` answers in HTML for a browser; a terminal wants escapes. One
+ * pass with a stack of paints: a span pushes its colour, its end pops it, text
+ * takes the colour on top. Each line closes and reopens its colour, because the
+ * transcript wraps, scrolls and selects lines one at a time (§8.3.2).
+ */
+function htmlToLines(html: string, theme: Theme): string[] {
+  const lines: string[] = [];
+  const stack: Paint[] = [];
+  let line = "";
+  // Painting each character on its own turns a line into mostly escapes.
+  let run = "";
+
+  const flush = (): void => {
+    if (run === "") return;
+    line += (stack[stack.length - 1] ?? theme.text)(run);
+    run = "";
+  };
+
+  let index = 0;
+  while (index < html.length) {
+    if (html.startsWith("<span", index)) {
+      flush();
+      const end = html.indexOf(">", index);
+      const scope = /class="hljs-([\w-]+)/.exec(html.slice(index, end))?.[1];
+      const inherited = stack[stack.length - 1] ?? theme.text;
+      stack.push((scope === undefined ? undefined : paintFor(scope, theme)) ?? inherited);
+      index = end + 1;
+    } else if (html.startsWith("</span>", index)) {
+      flush();
+      stack.pop();
+      index += "</span>".length;
+    } else if (html[index] === "\n") {
+      flush();
+      lines.push(line);
+      line = "";
+      index += 1;
+    } else if (html[index] === "&") {
+      const end = html.indexOf(";", index);
+      const entity = end === -1 ? undefined : html.slice(index, end + 1);
+      run += (entity === undefined ? undefined : ENTITIES[entity]) ?? "&";
+      index = entity === undefined || ENTITIES[entity] === undefined ? index + 1 : end + 1;
+    } else {
+      run += html[index];
+      index += 1;
+    }
+  }
+
+  flush();
+  lines.push(line);
+  return lines;
+}

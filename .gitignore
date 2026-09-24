@@ -18,5 +18,8 @@ CLAUDE.md
 .wraith/config.local.json
 .wraith/sessions/
 
+# A scratch workspace for trying the agent by hand.
+wraith-test/
+
 .DS_Store
 Thumbs.db

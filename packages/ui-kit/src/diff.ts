@@ -1,4 +1,6 @@
 import type { FileChange } from "@wraith-ai/core";
+import { highlight, languageForPath } from "./highlight";
+import { withBackground } from "./plain";
 import { plainTheme, type Theme } from "./theme";
 
 /**
@@ -13,6 +15,11 @@ import { plainTheme, type Theme } from "./theme";
  * quadratic starts, and an edit to a large file usually differs in a handful of
  * lines. What is left is bounded, and when it is not, saying so beats spending
  * a second on a diff nobody will read line by line.
+ *
+ * Drawn the way Codex and Claude Code draw it: a line number on every line, the
+ * sign in a column of its own, and — where the theme has backgrounds — the code
+ * highlighted, with the change marked by a tint behind it rather than by a
+ * colour that would drown the highlighting.
  */
 
 export interface DiffOptions {
@@ -21,19 +28,26 @@ export interface DiffOptions {
   context?: number;
   /** Shown in the header, when there is one to show. */
   path?: string;
-  /** Where `before` and `after` start in the file, for hunk headers that name real lines. */
+  /** Where `before` and `after` start in the file, so the gutter names real lines. */
   startLine?: number;
+  /** A language name or extension; highlighted only where the theme has diff backgrounds. */
+  language?: string | undefined;
+  /** Text above the fragment, read by the highlighter and never drawn (`FileChange.lead`). */
+  lead?: string | undefined;
 }
 
 /** Above this many lines on each side, after trimming, the shape is summarised instead. */
 const LCS_LIMIT = 1500;
 
+/** A tab's width depends on the column it starts in, and the gutter moves every column. */
+const TAB = "    ";
+
 export function formatDiff(before: string, after: string, options: DiffOptions = {}): string[] {
   const theme = options.theme ?? plainTheme;
   const context = options.context ?? 3;
 
-  const beforeLines = splitLines(before);
-  const afterLines = splitLines(after);
+  const beforeLines = splitLines(before.replace(/\t/g, TAB));
+  const afterLines = splitLines(after.replace(/\t/g, TAB));
 
   const header = options.path === undefined ? [] : [theme.dim(`--- ${options.path}`)];
 
@@ -70,13 +84,50 @@ export function formatDiff(before: string, after: string, options: DiffOptions =
     ];
   }
 
+  const same = (index: number): Edit => ({ kind: "same", before: index, after: index });
   const edits: Edit[] = [
-    ...beforeLines.slice(0, head).map((text) => ({ kind: "same" as const, text })),
-    ...diffLines(beforeMiddle, afterMiddle),
-    ...beforeLines.slice(beforeLines.length - tail).map((text) => ({ kind: "same" as const, text })),
+    ...Array.from({ length: head }, (_, index) => same(index)),
+    ...diffLines(beforeMiddle, afterMiddle).map((edit) => shift(edit, head)),
+    ...Array.from({ length: tail }, (_, index) => ({
+      kind: "same" as const,
+      before: beforeLines.length - tail + index,
+      after: afterLines.length - tail + index,
+    })),
   ];
 
-  return [...header, ...renderHunks(edits, context, theme, options.startLine ?? 1)];
+  const lead = options.lead === undefined ? [] : options.lead.replace(/\t/g, TAB).split("\n");
+  const rows = {
+    before: codeLines(beforeLines, lead, options.language, theme),
+    after: codeLines(afterLines, lead, options.language, theme),
+  };
+  const lastLine = (options.startLine ?? 1) + Math.max(beforeLines.length, afterLines.length);
+
+  return [
+    ...header,
+    ...renderHunks(edits, rows, {
+      context,
+      theme,
+      startLine: options.startLine ?? 1,
+      width: String(lastLine).length,
+    }),
+  ];
+}
+
+/**
+ * Each side highlighted whole, after the lead, and only then cut into lines: a
+ * line on its own does not know it sits inside a comment, a string or a
+ * `<style>` block that began above it.
+ */
+function codeLines(
+  lines: readonly string[],
+  lead: readonly string[],
+  language: string | undefined,
+  theme: Theme,
+): string[] {
+  if (theme.addedBackground === undefined || language === undefined || lines.length === 0) {
+    return [...lines];
+  }
+  return highlight([...lead, ...lines].join("\n"), language, theme).slice(lead.length);
 }
 
 export interface ChangeOptions {
@@ -101,7 +152,12 @@ export function formatChange(change: FileChange, options: ChangeOptions = {}): s
     ...(stat.removed > 0 ? [theme.removed(`−${String(stat.removed)}`)] : []),
   ].join(" ");
 
-  const hunks = formatDiff(change.before, change.after, { theme, startLine: change.startLine });
+  const hunks = formatDiff(change.before, change.after, {
+    theme,
+    startLine: change.startLine,
+    language: languageForPath(change.path),
+    lead: change.lead,
+  });
   const shown = hunks.slice(0, limit);
   const hidden = hunks.length - shown.length;
 
@@ -124,9 +180,21 @@ function splitLines(text: string): string[] {
   return lines;
 }
 
-interface Edit {
-  kind: "same" | "add" | "remove";
-  text: string;
+/** Positions into the `before` and `after` lines, so rows can come from highlighted copies. */
+type Edit =
+  | { kind: "same"; before: number; after: number }
+  | { kind: "remove"; before: number }
+  | { kind: "add"; after: number };
+
+function shift(edit: Edit, by: number): Edit {
+  switch (edit.kind) {
+    case "same":
+      return { kind: "same", before: edit.before + by, after: edit.after + by };
+    case "remove":
+      return { kind: "remove", before: edit.before + by };
+    case "add":
+      return { kind: "add", after: edit.after + by };
+  }
 }
 
 /** Longest common subsequence, walked back into a script of edits. */
@@ -151,50 +219,70 @@ function diffLines(before: readonly string[], after: readonly string[]): Edit[] 
   let column = 0;
   while (row < rows && column < columns) {
     if (before[row] === after[column]) {
-      edits.push({ kind: "same", text: before[row] as string });
+      edits.push({ kind: "same", before: row, after: column });
       row += 1;
       column += 1;
     } else if ((table[row + 1]?.[column] ?? 0) >= (table[row]?.[column + 1] ?? 0)) {
-      edits.push({ kind: "remove", text: before[row] as string });
+      edits.push({ kind: "remove", before: row });
       row += 1;
     } else {
-      edits.push({ kind: "add", text: after[column] as string });
+      edits.push({ kind: "add", after: column });
       column += 1;
     }
   }
   while (row < rows) {
-    edits.push({ kind: "remove", text: before[row] as string });
+    edits.push({ kind: "remove", before: row });
     row += 1;
   }
   while (column < columns) {
-    edits.push({ kind: "add", text: after[column] as string });
+    edits.push({ kind: "add", after: column });
     column += 1;
   }
 
   return edits;
 }
 
-/** Unchanged runs longer than twice the context collapse into a hunk header. */
+interface HunkOptions {
+  context: number;
+  theme: Theme;
+  startLine: number;
+  /** Digits in the largest line number, so the gutter stays one column wide. */
+  width: number;
+}
+
+/** Unchanged runs longer than twice the context are skipped, and the skip is marked. */
 function renderHunks(
   edits: readonly Edit[],
-  context: number,
-  theme: Theme,
-  startLine: number,
+  rows: { before: readonly string[]; after: readonly string[] },
+  options: HunkOptions,
 ): string[] {
+  const { context, theme, startLine, width } = options;
   const interesting = edits
     .map((edit, index) => (edit.kind === "same" ? -1 : index))
     .filter((index) => index >= 0);
   if (interesting.length === 0) return [theme.dim("(no change)")];
 
+  const gutter = (index: number): string => theme.dim(String(startLine + index).padStart(width));
   const lines: string[] = [];
-  let beforeLine = startLine;
-  let afterLine = startLine;
-  const positions = edits.map((edit) => {
-    const at = { before: beforeLine, after: afterLine };
-    if (edit.kind !== "add") beforeLine += 1;
-    if (edit.kind !== "remove") afterLine += 1;
-    return at;
-  });
+
+  const row = (edit: Edit): string => {
+    switch (edit.kind) {
+      case "same":
+        return `${gutter(edit.after)}   ${rows.after[edit.after] ?? ""}`;
+      case "add": {
+        const code = rows.after[edit.after] ?? "";
+        return theme.addedBackground === undefined
+          ? `${gutter(edit.after)} ${theme.added(`+ ${code}`)}`
+          : withBackground(`${gutter(edit.after)} ${theme.added("+")} ${code}`, theme.addedBackground);
+      }
+      case "remove": {
+        const code = rows.before[edit.before] ?? "";
+        return theme.removedBackground === undefined
+          ? `${gutter(edit.before)} ${theme.removed(`- ${code}`)}`
+          : withBackground(`${gutter(edit.before)} ${theme.removed("-")} ${code}`, theme.removedBackground);
+      }
+    }
+  };
 
   let cursor = 0;
   while (cursor < interesting.length) {
@@ -211,17 +299,10 @@ function renderHunks(
     }
     cursor += 1;
 
+    if (lines.length > 0) lines.push(theme.dim(`${" ".repeat(width)}   …`));
     const start = Math.max(0, first - context);
     const end = Math.min(edits.length - 1, last + context);
-    const at = positions[start] ?? { before: 1, after: 1 };
-    lines.push(theme.dim(`@@ -${String(at.before)} +${String(at.after)} @@`));
-
-    for (let index = start; index <= end; index += 1) {
-      const edit = edits[index] as Edit;
-      if (edit.kind === "add") lines.push(theme.added(`+ ${edit.text}`));
-      else if (edit.kind === "remove") lines.push(theme.removed(`- ${edit.text}`));
-      else lines.push(theme.dim("  ") + edit.text);
-    }
+    for (let index = start; index <= end; index += 1) lines.push(row(edits[index] as Edit));
   }
 
   return lines;

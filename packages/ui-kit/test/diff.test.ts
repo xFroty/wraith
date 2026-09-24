@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { diffStat, formatChange, formatDiff } from "../src/diff";
+import { plainTheme, themeFor, type Theme } from "../src/theme";
 
 /**
  * L1 — the unified diff (§8.1).
@@ -13,21 +14,31 @@ const lines = (count: number, prefix = "line"): string =>
 describe("formatChange", () => {
   test("counts, then the hunks, numbered where the fragment sits in the file", () => {
     const change = { path: "a.txt", startLine: 40, before: "one\ntwo", after: "one\nTWO\nthree" };
-    expect(formatChange(change)).toEqual([
-      "+2 −1",
-      "@@ -40 +40 @@",
-      "  one",
-      "- two",
-      "+ TWO",
-      "+ three",
-    ]);
+    expect(formatChange(change)).toEqual(["+2 −1", "40   one", "41 - two", "41 + TWO", "42 + three"]);
   });
 
   test("a long diff is capped with a count of what is left", () => {
     const change = { path: "n.txt", startLine: 1, before: "", after: lines(50) };
     const shown = formatChange(change, { maxLines: 10 });
     expect(shown).toHaveLength(12);
-    expect(shown.at(-1)).toBe("… 41 more lines");
+    expect(shown.at(-1)).toBe("… 40 more lines");
+  });
+
+  /**
+   * The fragment of an HTML file starts inside `<style>`, which only the lines
+   * above it say. Without them the grammar reads the CSS as plain markup text.
+   */
+  test("the lines above a fragment let its CSS come out as CSS", () => {
+    const theme: Theme = {
+      ...plainTheme,
+      attr: (text) => `A(${text})`,
+      addedBackground: "<A>",
+      removedBackground: "<R>",
+    };
+    const bare = { path: "page.html", startLine: 3, before: "a { color: red; }", after: "a { color: blue; }" };
+
+    expect(formatChange({ ...bare, lead: "<html>\n<style>" }, { theme }).join("\n")).toContain("A(color)");
+    expect(formatChange(bare, { theme }).join("\n")).not.toContain("A(color)");
   });
 
   test("a change the log kept only part of says so", () => {
@@ -45,17 +56,12 @@ describe("formatDiff", () => {
     expect(formatDiff("a\n", "b\n", { path: "src/a.ts" })[0]).toBe("--- src/a.ts");
   });
 
-  test("marks what went and what came", () => {
-    expect(formatDiff("one\ntwo\n", "one\nTWO\n")).toEqual([
-      "@@ -1 +1 @@",
-      "  one",
-      "- two",
-      "+ TWO",
-    ]);
+  test("marks what went and what came, each line under its number", () => {
+    expect(formatDiff("one\ntwo\n", "one\nTWO\n")).toEqual(["1   one", "2 - two", "2 + TWO"]);
   });
 
   test("an addition at the end is an addition, not a rewrite", () => {
-    expect(formatDiff("one\n", "one\ntwo\n")).toEqual(["@@ -1 +1 @@", "  one", "+ two"]);
+    expect(formatDiff("one\n", "one\ntwo\n")).toEqual(["1   one", "2 + two"]);
   });
 
   /**
@@ -73,20 +79,20 @@ describe("formatDiff", () => {
     const after = before.replace("line 10", "CHANGED");
     const shown = formatDiff(before, after, { context: 2 });
 
-    expect(shown).toContain("- line 10");
-    expect(shown).toContain("+ CHANGED");
-    expect(shown).toContain("  line 8");
-    expect(shown).not.toContain("  line 7");
-    expect(shown[0]).toBe("@@ -8 +8 @@");
+    expect(shown).toContain("10 - line 10");
+    expect(shown).toContain("10 + CHANGED");
+    expect(shown[0]).toBe(" 8   line 8");
+    expect(shown).not.toContain(" 7   line 7");
   });
+
+  /** A skipped run is marked, so two hunks never read as one block of adjacent lines. */
+  const skips = (shown: readonly string[]): number =>
+    shown.filter((line) => line.trim() === "…").length;
 
   test("distant changes get their own hunks", () => {
     const before = lines(40);
     const after = before.replace("line 5", "FIRST").replace("line 35", "SECOND");
-    const headers = formatDiff(before, after, { context: 2 }).filter((line) =>
-      line.startsWith("@@"),
-    );
-    expect(headers).toHaveLength(2);
+    expect(skips(formatDiff(before, after, { context: 2 }))).toBe(1);
   });
 
   /**
@@ -97,10 +103,7 @@ describe("formatDiff", () => {
   test("nearby changes share one hunk", () => {
     const before = lines(20);
     const after = before.replace("line 10", "A").replace("line 12", "B");
-    const headers = formatDiff(before, after, { context: 3 }).filter((line) =>
-      line.startsWith("@@"),
-    );
-    expect(headers).toHaveLength(1);
+    expect(skips(formatDiff(before, after, { context: 3 }))).toBe(0);
   });
 
   /**
@@ -118,7 +121,44 @@ describe("formatDiff", () => {
     const before = lines(4000);
     const after = before.replace("line 2000", "CHANGED");
     const shown = formatDiff(before, after);
-    expect(shown).toContain("+ CHANGED");
+    expect(shown).toContain("2000 + CHANGED");
+  });
+
+  /**
+   * Where the terminal can tint, the change is marked by a background and the
+   * code keeps its highlighting; a coloured line would drown it (§8.1).
+   */
+  test("with backgrounds the code is highlighted and the change is tinted", () => {
+    const theme: Theme = {
+      ...plainTheme,
+      keyword: (text) => `K(${text})`,
+      addedBackground: "<A>",
+      removedBackground: "<R>",
+    };
+    const shown = formatDiff("const a = 1;\n", "const a = 2;\n", { theme, language: "ts" });
+
+    expect(shown[0]?.startsWith("<R>")).toBe(true);
+    expect(shown[1]?.startsWith("<A>")).toBe(true);
+    expect(shown[1]).toContain("K(const)");
+  });
+
+  test("in sixteen colours the lines are coloured instead, and the code is left alone", () => {
+    const theme: Theme = { ...plainTheme, keyword: (text) => `K(${text})` };
+    const shown = formatDiff("const a = 1;\n", "const a = 2;\n", { theme, language: "ts" });
+    expect(shown.join("\n")).not.toContain("K(");
+  });
+
+  test("a tab is drawn as spaces, so the gutter cannot push it to another stop", () => {
+    expect(formatDiff("\tx\n", "\ty\n")).toEqual(["1 -     x", "1 +     y"]);
+  });
+});
+
+describe("themeFor", () => {
+  test("tints a diff only where the terminal has the colours for it", () => {
+    expect(themeFor({ colour: true, depth: "truecolor" }).addedBackground).toBeDefined();
+    expect(themeFor({ colour: true, depth: "256" }).removedBackground).toBeDefined();
+    expect(themeFor({ colour: true, depth: "basic" }).addedBackground).toBeUndefined();
+    expect(themeFor({ colour: false, depth: "truecolor" })).toBe(plainTheme);
   });
 });
 

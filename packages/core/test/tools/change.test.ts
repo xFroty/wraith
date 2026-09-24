@@ -15,6 +15,8 @@ describe("compactChange", () => {
     expect(change.before).toBe(numbered(7, 7));
     expect(change.after).toBe(["line 7", "line 8", "line 9", "line ten", "line 11", "line 12", "line 13"].join("\n"));
     expect(change.cut).toBeUndefined();
+    // What sits above, for a highlighter to read and a screen never to draw.
+    expect(change.lead).toBe(numbered(6));
   });
 
   test("a new file is all additions from line 1", () => {

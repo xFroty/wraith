@@ -127,6 +127,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       if (mode === "fullscreen") void recordSuccess(workspace.paths, CORE_VERSION);
     },
     colour: io.colour,
+    colourDepth: io.colourDepth,
     mouse,
     scrollSpeed: workspace.config.tui.scrollSpeed,
     copyOnSelect: workspace.config.tui.copyOnSelect,

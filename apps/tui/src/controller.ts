@@ -49,6 +49,7 @@ import {
   createTuiStore,
   FRAME_MODES,
   nextApprovalMode,
+  spaced,
   tag,
   type ApprovalMode,
   type FrameMode,
@@ -314,6 +315,17 @@ export async function createController(
   };
 
   /**
+   * The model's words as the frame shows them: a dot on the first line of a
+   * block, the rest indented under it — tool lines get neither, so what was
+   * said stands apart from what was done. The marks are not selectable.
+   */
+  const proseRows = (lines: readonly string[], opensBlock: boolean): TranscriptLine[] =>
+    lines.map((text, index) => {
+      const lead = index === 0 && opensBlock ? `${glyphsFor(deps.glyphs).message} ` : "  ";
+      return { text: `${lead}${text}`, role: "assistant" as const, lead: lead.length };
+    });
+
+  /**
    * One write to the clipboard, and the hint that says how it went.
    *
    * The hint also names the key that gives the drag back to the terminal: the
@@ -403,6 +415,11 @@ export async function createController(
     let steps: ModelMessage[] = [];
     let usage: Usage = {};
 
+    // Spaced by the same rule the live transcript is.
+    const push = (next: readonly TranscriptLine[]): void => {
+      lines.push(...spaced(lines[lines.length - 1], next));
+    };
+
     // Each answer under the call it answers, the way the live turn showed it —
     // the log keeps them in two messages because the model's API requires that.
     // No blank line between steps: the live turn draws them back to back.
@@ -410,9 +427,8 @@ export async function createController(
       for (const message of pairToolResults(steps)) {
         for (const run of partRuns(message)) {
           const options = { theme, ...REPLAY, changes, verdicts };
-          lines.push(
-            ...tag(formatMessage(run.message, tools === undefined ? options : { ...options, tools }), run.role),
-          );
+          const drawn = formatMessage(run.message, tools === undefined ? options : { ...options, tools });
+          if (drawn.length > 0) push(run.role === "assistant" ? proseRows(drawn, true) : tag(drawn, run.role));
         }
       }
       steps = [];
@@ -427,18 +443,18 @@ export async function createController(
           }
           flush();
           usage = {};
-          lines.push(
+          push([
             ...promptBlock(messageBody(record.message.content, tools), record.ts),
             ...tag([""], "system"),
-          );
+          ]);
           break;
         case "usage":
           usage = addUsage(usage, record.usage);
           break;
         case "compaction":
           flush();
-          lines.push(
-            ...tag(
+          push(
+            tag(
               [formatCompaction(record.droppedMessages, record.tokensBefore, record.tokensAfter, theme)],
               "tool",
             ),
@@ -447,8 +463,8 @@ export async function createController(
         case "finish":
           flush();
           // A turn that failed ended on its error, not on a `stop` line.
-          lines.push(
-            ...tag(
+          push(
+            tag(
               record.error === undefined
                 ? formatFinish(record.reason, usage, theme)
                 : [formatError(record.error, theme)],
@@ -580,7 +596,13 @@ export async function createController(
     // (§8.3.2).
     const prose = createProseStream({ theme });
     let proseOpen = false;
+    /** Whether the block being written already has its dot in the transcript. */
+    let proseMarked = false;
     let inline = "";
+
+    /** Lines of the block in hand, spaced from whatever stands above them. */
+    const proseAfter = (above: TranscriptLine | undefined, lines: readonly string[]): TranscriptLine[] =>
+      lines.length === 0 ? [] : spaced(above, proseRows(lines, !proseMarked));
 
     // The card asks and shows the answer, so rendering the approval events as
     // well would say all of it twice — the lesson from M5.
@@ -600,17 +622,18 @@ export async function createController(
       const rest = prose.flush();
       proseOpen = false;
       queued = [];
-      store.update((state) => ({
-        transcript: [...state.transcript, ...tag(rest, "assistant")],
-        pending: [],
-      }));
+      const transcript = store.get().transcript;
+      const added = proseAfter(transcript[transcript.length - 1], rest);
+      proseMarked = false;
+      store.update({ transcript: [...transcript, ...added], pending: [] });
     };
 
     /** Calls still waiting their turn, in the live tail rather than the transcript. */
     const showQueue = (open: readonly string[]): void => {
       if (open.length === queued.length && open.every((line, at) => line === queued[at])) return;
       queued = [...open];
-      store.update({ pending: tag(queued, "tool") });
+      const transcript = store.get().transcript;
+      store.update({ pending: spaced(transcript[transcript.length - 1], tag(queued, "tool")) });
     };
 
     /** Whatever the queue is still holding when a turn ends some other way. */
@@ -631,13 +654,11 @@ export async function createController(
           proseOpen = true;
           const settled = prose.push(event.text);
           const tail = prose.pending();
-          store.update((state) => ({
-            transcript:
-              settled.length === 0
-                ? state.transcript
-                : [...state.transcript, ...tag(settled, "assistant")],
-            pending: tag(tail, "assistant"),
-          }));
+          const before = store.get().transcript;
+          const added = proseAfter(before[before.length - 1], settled);
+          if (added.length > 0) proseMarked = true;
+          const transcript = added.length === 0 ? before : [...before, ...added];
+          store.update({ transcript, pending: proseAfter(transcript[transcript.length - 1], tail) });
           step = await stream.next();
           continue;
         }

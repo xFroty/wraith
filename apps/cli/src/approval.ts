@@ -43,7 +43,7 @@ export function terminalApproval(
   io: CliIO,
   options: TerminalApprovalOptions = {},
 ): TerminalApproval {
-  const theme = themeFor({ colour: io.colour });
+  const theme = themeFor({ colour: io.colour, depth: io.colourDepth });
   let readline: Interface | undefined;
   let approveEverything = false;
 

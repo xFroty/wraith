@@ -273,6 +273,7 @@ function readChange(value: unknown, where: string): FileChange {
     after: requireString(source, "after", where),
   };
   if (source.cut === true) change.cut = true;
+  if (typeof source.lead === "string") change.lead = source.lead;
   return change;
 }
 

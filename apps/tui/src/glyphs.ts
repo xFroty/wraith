@@ -5,6 +5,8 @@ import type { GlyphSet } from "./state";
 
 export interface Glyphs {
   readonly prompt: string;
+  /** Opens a block of the model's own words. */
+  readonly message: string;
   readonly accent: string;
   readonly topLeft: string;
   readonly topRight: string;
@@ -18,6 +20,7 @@ export interface Glyphs {
 
 const UNICODE: Glyphs = {
   prompt: "❯",
+  message: "●",
   accent: "┃",
   topLeft: "╭",
   topRight: "╮",
@@ -33,6 +36,7 @@ const UNICODE: Glyphs = {
 // changed a width would move the border.
 const ASCII: Glyphs = {
   prompt: ">",
+  message: "*",
   accent: "|",
   topLeft: "+",
   topRight: "+",
