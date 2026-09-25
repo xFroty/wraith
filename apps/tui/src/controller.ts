@@ -121,8 +121,11 @@ export interface Controller {
   store: TuiStore;
   /** A line from the composer: a prompt, or a command when it opens with `/`. */
   submit(line: string): void;
-  /** `Esc`: answers an open card, else aborts the turn (§8.3.1, rule 4). */
-  cancel(): void;
+  /**
+   * `Esc`, and the first `Ctrl+C` of a turn: aborts it and refuses an open card.
+   * True only when this call started the cancel (§8.3.1).
+   */
+  cancel(): boolean;
   answerApproval(resolution: ApprovalResolution): void;
   /** Answers the open card and stops asking for the rest of this turn. */
   approveRest(): void;
@@ -1890,7 +1893,8 @@ export async function createController(
     },
 
     cancel() {
-      if (abort === undefined) return;
+      if (abort === undefined) return false;
+      const started = !abort.signal.aborted;
       abort.abort();
       // A card left open would hold the tool call, and the abort would be
       // waiting on the very question it is trying to walk away from. Refusing
@@ -1900,7 +1904,8 @@ export async function createController(
         decision: "denied",
         reason: "the user cancelled the turn",
       });
-      say([theme.warning("cancelling — finishing the current step")]);
+      if (started) say([theme.warning("cancelling — finishing the current step")]);
+      return started;
     },
 
     answerApproval(resolution) {

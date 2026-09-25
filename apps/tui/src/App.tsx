@@ -44,7 +44,8 @@ function composerText(state: TuiState): string {
  *
  * Every binding lives here rather than in the component it affects, because
  * two of them are about the application and not about a widget: `Esc` stops a
- * turn, and `Ctrl+C` clears the composer once and leaves the second time. Both
+ * turn, and `Ctrl+C` stops one too, else clears the composer once and leaves
+ * the second time. Both
  * have to work while a card is open, while a turn is streaming, and while the
  * composer has focus — which is to say, from one place (§8.3.1).
  *
@@ -480,6 +481,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
         controller.requestExit(130);
         return;
       }
+      // A running turn is stopped first, as in Claude Code — by the press that
+      // starts the cancel only, so a turn that will not end cannot trap anyone.
+      if (controller.cancel()) return;
       interruptedAt.current = now;
       store.update({
         draft: "",

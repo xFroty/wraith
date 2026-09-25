@@ -261,13 +261,15 @@ describe("wraith chat", () => {
     await until(() => active?.screen().includes("first answer") === true, "the first answer");
     // Waiting for the answer is not waiting for the turn: the log is still
     // being written and `/model` refuses mid-turn, on purpose (§8.3.1).
-    await until(() => active?.frame().includes("ready") === true, "the turn to finish");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press("/model quick", RETURN);
     await until(() => active?.screen().includes("local:other-model") === true, "the new model");
 
     await active.press("two", RETURN);
     await until(() => active?.screen().includes("second answer") === true, "the second answer");
+    // A running turn would take the first `Ctrl+C` for itself (§8.3.1).
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
     expect(await chat).toBe(130);
@@ -337,6 +339,7 @@ describe("wraith chat", () => {
     // line is the half a card never shows, so it can only come from the wire.
     expect(active.screen()).toContain("write_file(two.txt)");
     expect(active.screen()).toContain("created, 1 line");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
     expect(await chat).toBe(130);

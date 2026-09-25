@@ -321,9 +321,12 @@ describe("a question outranks the reader", () => {
     const asked = running.mark();
     await press(running, CTRL_O);
     await press(running, RETURN);
-    await until(() => running.since(asked).includes("all done"), "the turn to finish", () =>
+    // The footer's quit key, not the answer: a running turn would take the
+    // first `Ctrl+C` for itself (§8.3.1).
+    await until(() => running.since(asked).includes("Ctrl+C:quit"), "the turn to finish", () =>
       running.since(asked),
     );
+    expect(running.since(asked)).toContain("all done");
 
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(130);

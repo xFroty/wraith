@@ -77,7 +77,7 @@ export function helpLines(theme: Theme): string[] {
     `  ${"Ctrl+O".padEnd(width)}  ${theme.dim("read the transcript: search, scrollback, $EDITOR")}`,
     `  ${"drag".padEnd(width)}  ${theme.dim("select transcript text; it is copied when you let go")}`,
     `  ${"Ctrl+L".padEnd(width)}  ${theme.dim("redraw the screen, if the terminal has left something behind")}`,
-    `  ${"Ctrl+C".padEnd(width)}  ${theme.dim("clear the line; twice within two seconds leaves")}`,
+    `  ${"Ctrl+C".padEnd(width)}  ${theme.dim("stop the turn, else clear the line; twice within two seconds leaves")}`,
     "",
   ];
 }

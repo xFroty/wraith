@@ -73,6 +73,9 @@ async function open(workspace: FakeWorkspace): Promise<Running> {
 }
 
 async function leave(running: Running): Promise<number> {
+  // A running turn takes the first `Ctrl+C` for itself (§8.3.1), and the answer
+  // on screen is not the end of the turn: the log is still being written.
+  await until(() => running.frame().includes("· ready"), "the turn to finish");
   await press(running, ETX, ETX);
   return running.exit;
 }
@@ -219,9 +222,10 @@ describe("the classic frame", () => {
   /**
    * `Ctrl+C` used to be swallowed by the card, which is to say it stopped
    * working at exactly the moment somebody reaches for it: the application is
-   * waiting and will not go on until they answer (§8.3.1).
+   * waiting and will not go on until they answer (§8.3.1). Now its first press
+   * stops the turn and refuses the card, and the next two still leave.
    */
-  test("Ctrl+C still leaves while a card is waiting for an answer", async () => {
+  test("Ctrl+C at a card stops the turn, and then leaves", async () => {
     const running = await open(
       await fakeDeps({
         steps: [
@@ -233,6 +237,14 @@ describe("the classic frame", () => {
 
     await press(running, "go", RETURN);
     await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    await press(running, ETX);
+    await until(() => running.frame().includes("· ready"), "the turn to stop");
+    expect(running.screen()).toContain("cancelling");
+    // Stopping is not arming: whoever wanted the agent to stop keeps the session.
+    expect(running.screen()).not.toContain("press Ctrl+C again");
+    expect(running.screen()).not.toContain("never reached");
+    expect(running.workspace.executed).toEqual([]);
 
     expect(await leave(running)).toBe(130);
   });
@@ -258,6 +270,7 @@ describe("the classic frame", () => {
     expect(running.frame()).toContain("wants to run");
     expect(running.workspace.approvals).toEqual([]);
 
+    await press(running, ETX);
     expect(await leave(running)).toBe(130);
   });
 

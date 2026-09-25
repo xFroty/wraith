@@ -164,10 +164,14 @@ describe("a turn", () => {
     controller.submit("go");
     await until(() => controller.store.get().approval !== undefined, "the approval card");
 
-    controller.cancel();
+    expect(controller.cancel()).toBe(true);
+    // Already on its way out: a second press must fall through to the way out
+    // of the application, or a turn that never ends traps `Ctrl+C` (§8.3.1).
+    expect(controller.cancel()).toBe(false);
     await idle(controller);
 
     expect(controller.store.get().approval).toBeUndefined();
+    expect(controller.cancel()).toBe(false);
     await controller.close();
   });
 });
