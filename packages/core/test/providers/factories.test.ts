@@ -24,8 +24,9 @@ async function load(type: string): Promise<ProviderFactory> {
 }
 
 describe("built-in registration", () => {
-  test("ships openrouter and openai-compatible, and nothing is eagerly imported", () => {
+  test("ships openrouter, openai-compatible and openai-codex, and nothing is eagerly imported", () => {
     expect(Object.keys(builtinProviderFactories).sort()).toEqual([
+      "openai-codex",
       "openai-compatible",
       "openrouter",
     ]);

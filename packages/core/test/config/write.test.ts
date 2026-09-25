@@ -114,6 +114,26 @@ describe("setConfigValue", () => {
     expect(read(written)).toEqual({ defaultModel: "vendor:model" });
   });
 
+  test("the first provider written keeps the default one, which only the schema knew about", async () => {
+    const { paths, read } = fixture({ withProjectDir: false });
+
+    await setConfigValue(paths, { path: "providers.codex.type", value: "openai-codex" });
+
+    expect(read(paths.userConfig)).toEqual({
+      providers: { openrouter: { type: "openrouter" }, codex: { type: "openai-codex" } },
+    });
+  });
+
+  test("once some file names providers, only the new one is added", async () => {
+    const { paths, read } = fixture({ withProjectDir: true });
+    writeFileSync(paths.projectConfig, JSON.stringify({ providers: { local: { type: "openai-compatible" } } }), "utf8");
+
+    await setConfigValue(paths, { path: "providers.codex.type", value: "openai-codex" });
+
+    // The team chose its providers; the default must not reappear beside them.
+    expect(read(paths.projectLocalConfig)).toEqual({ providers: { codex: { type: "openai-codex" } } });
+  });
+
   test("keeps the keys that were already there", async () => {
     const { paths, read } = fixture({ withProjectDir: true });
     writeFileSync(paths.projectLocalConfig, JSON.stringify({ logLevel: "debug" }), "utf8");

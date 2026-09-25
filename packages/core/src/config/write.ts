@@ -158,6 +158,13 @@ function assertNotASecret(path: string): void {
   }
 }
 
+async function namesProviders(paths: AppPaths): Promise<boolean> {
+  for (const file of [paths.userConfig, paths.projectConfig, paths.projectLocalConfig]) {
+    if ("providers" in (await readConfigLayer(file))) return true;
+  }
+  return false;
+}
+
 /**
  * Sets one key and answers with the file it changed.
  *
@@ -182,7 +189,14 @@ export async function setConfigValue(
   assertNotASecret(change.path);
 
   const target = targetFor(paths, change.layer);
-  const layer = await readConfigLayer(target);
+  let layer = await readConfigLayer(target);
+  // The default provider exists only until some file names `providers`, so the
+  // first entry written would make it vanish; it is written down alongside (§5.10.2, rule 7).
+  if (change.path.startsWith("providers.") && !(await namesProviders(paths))) {
+    for (const [name, entry] of Object.entries(configSchema.parse({}).providers)) {
+      layer = withValueAt(layer, `providers.${name}.type`, entry.type);
+    }
+  }
   const next = withValueAt(layer, change.path, change.value);
 
   const parsed = configSchema.safeParse(next);

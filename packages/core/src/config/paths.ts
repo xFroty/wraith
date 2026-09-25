@@ -59,6 +59,8 @@ export interface AppPaths {
   userPrompt: string;
   /** Provider API keys. Never inside the project — the agent reads that (§5.14). */
   userCredentials: string;
+  /** One file per signed-in provider; apart from keys because tokens rotate (§5.17). */
+  userOAuthDir: string;
 
   /** `~/.wraith/projects` — one directory per project worked on. */
   projectsDir: string;
@@ -183,6 +185,7 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
     userConfig: path.join(userDir, CONFIG_FILE_NAME),
     userPrompt: path.join(userDir, PROMPT_FILE_NAME),
     userCredentials: path.join(userDir, CREDENTIALS_FILE_NAME),
+    userOAuthDir: path.join(userDir, "oauth"),
 
     projectsDir,
     projectDataDir,

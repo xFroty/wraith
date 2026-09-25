@@ -5,6 +5,7 @@ import { chatCommand } from "./commands/chat";
 import { configInit, configPath, configSet, configShow } from "./commands/config";
 import { doctor } from "./commands/doctor";
 import { keyList, keyRemove, keySet } from "./commands/key";
+import { login, logout } from "./commands/login";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
 import { runCommand, type RunOptions } from "./commands/run";
 import {
@@ -23,6 +24,8 @@ const COMMANDS = new Set([
   "config",
   "doctor",
   "key",
+  "login",
+  "logout",
   "models",
   "tools",
   "sessions",
@@ -53,6 +56,8 @@ Commands:
   key set <provider>     Store a provider's API key (asks for it, never echoes)
   key list               Show where each provider's key comes from, not the key
   key rm <provider>      Forget a stored key
+  login <provider>       Sign in with a subscription; "login codex" adds the provider if missing
+  logout <provider>      Forget that sign-in
   models                 List configured providers and model profiles
   models remote [name]   Ask a provider which models it currently offers
   models refresh         Update the model capability catalog from models.dev
@@ -218,6 +223,12 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
           return unknown(`subcommand: key ${subcommand}`);
       }
 
+    case "login":
+      return answer(await login(subcommand, io, scope));
+
+    case "logout":
+      return answer(await logout(subcommand, scope));
+
     case "models":
       switch (subcommand) {
         case undefined:
@@ -331,6 +342,7 @@ const USAGE_ERRORS = new Set<AgentErrorCode>([
   "config/invalid",
   "config/unreadable",
   "config/missing-api-key",
+  "config/not-signed-in",
   "model/not-configured",
   "model/unknown-alias",
   "provider/unknown",

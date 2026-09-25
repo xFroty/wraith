@@ -34,6 +34,7 @@ import {
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { surprisingKeySources } from "./key-notice";
+import { fileCredentialStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
 import { openSessionStore } from "./store";
 import { builtinToolOptions } from "./tool-options";
@@ -99,7 +100,10 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     paths,
     capabilities,
     catalog,
-    registry: createProviderRegistry(config, providerEnv(loaded), { capabilities }),
+    registry: createProviderRegistry(config, providerEnv(loaded), {
+      capabilities,
+      credentials: fileCredentialStore(paths.userOAuthDir),
+    }),
     store: openSessionStore(config, paths),
     notices: surprisingKeySources(loaded),
     reload: () => {

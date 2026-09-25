@@ -2,6 +2,7 @@ import {
   APP_NAME,
   addUsage,
   applyCompaction,
+  builtinOAuthMethods,
   isAgentError,
   run,
   type ApprovalHandler,
@@ -1241,6 +1242,11 @@ export async function createController(
     store.update({ entry: undefined });
   };
 
+  /** Types that sign in instead of taking a key (§5.17); the browser flow lives in `login`. */
+  const signsIn = (type: string | undefined): boolean =>
+    type !== undefined && builtinOAuthMethods[type] !== undefined;
+  let signInProviders = new Set<string>();
+
   /** The provider screen: the ones that exist, and the way to add another. */
   const openProviders = async (): Promise<void> => {
     const settings = deps.settings;
@@ -1255,8 +1261,15 @@ export async function createController(
       const rows: SelectRow<string>[] = Object.entries(providers).map(([name, entry]) => ({
         value: name,
         label: name,
-        hint: theme.dim(`${entry.type ?? "?"}  ·  set its API key`),
+        hint: theme.dim(
+          `${entry.type ?? "?"}  ·  ${signsIn(entry.type) ? `signs in: ${APP_NAME} login ${name}` : "set its API key"}`,
+        ),
       }));
+      signInProviders = new Set(
+        Object.entries(providers)
+          .filter(([, entry]) => signsIn(entry.type))
+          .map(([name]) => name),
+      );
 
       store.update({
         overlay: {
@@ -1284,6 +1297,11 @@ export async function createController(
             label: "openai-compatible",
             hint: theme.dim("Ollama, LM Studio, vLLM, a gateway"),
           },
+          {
+            value: "openai-codex",
+            label: "openai-codex",
+            hint: theme.dim("Codex on a ChatGPT subscription, no key"),
+          },
         ],
         index: 0,
         modal: true,
@@ -1305,16 +1323,19 @@ export async function createController(
     const steps: EntryStep[] = [
       { field: "name", title: `add a ${type} provider`, label: "call it:" },
     ];
-    if (type !== "openrouter") {
-      steps.push({ field: "baseURL", title: `add a ${type} provider`, label: "base URL:" });
+    // A sign-in type has a fixed address and no key; the browser flow needs a terminal.
+    if (!signsIn(type)) {
+      if (type !== "openrouter") {
+        steps.push({ field: "baseURL", title: `add a ${type} provider`, label: "base URL:" });
+      }
+      steps.push({
+        field: "key",
+        title: `add a ${type} provider`,
+        label: "API key:",
+        secret: true,
+        optional: true,
+      });
     }
-    steps.push({
-      field: "key",
-      title: `add a ${type} provider`,
-      label: "API key:",
-      secret: true,
-      optional: true,
-    });
 
     askAll(steps, async (answers) => {
       const name = (answers["name"] ?? "").trim();
@@ -1327,6 +1348,7 @@ export async function createController(
         { type, ...(answers["baseURL"] ? { baseURL: answers["baseURL"].trim() } : {}) },
         answers["key"] ?? "",
       );
+      if (signsIn(type)) say([theme.dim(`sign in from a terminal: ${APP_NAME} login ${name}`)]);
     });
   };
 
@@ -1747,7 +1769,10 @@ export async function createController(
       if (overlay.kind === "providers") {
         // The empty value is the "add one" row; a provider never has that name.
         if (row.value === "") openProviderTypes();
-        else askProviderKey(row.value);
+        else if (signInProviders.has(row.value)) {
+          store.update({ overlay: undefined });
+          say([theme.dim(`${row.value} takes no key — sign in from a terminal: ${APP_NAME} login ${row.value}`)]);
+        } else askProviderKey(row.value);
         return;
       }
 

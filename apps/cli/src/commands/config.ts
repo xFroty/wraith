@@ -28,8 +28,8 @@ export function configShow(scope: Scope): string {
   const stored = new Set(credentialProviders);
 
   const keyStatus = Object.entries(config.providers).map(([name, provider]) => {
-    const variable = provider.apiKeyEnv ?? defaultApiKeyEnv(name);
     const origin = registry.keyOrigin(name);
+    const variable = origin.source === "sign-in" ? "-" : (provider.apiKeyEnv ?? defaultApiKeyEnv(name));
     const from =
       origin.source === "env"
         ? origin.variable
@@ -37,7 +37,9 @@ export function configShow(scope: Scope): string {
           ? stored.has(name)
             ? "credentials.json"
             : "config file"
-          : "(not set)";
+          : origin.source === "sign-in"
+            ? `(signs in — ${APP_NAME} login ${name})`
+            : "(not set)";
     return `  ${name.padEnd(16)} ${variable.padEnd(24)} ${from}`;
   });
 

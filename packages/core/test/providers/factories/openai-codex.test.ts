@@ -1,0 +1,281 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { generateText, jsonSchema, type ModelMessage, streamText, tool } from "ai";
+import { configSchema } from "../../../src/config/schema";
+import { isAgentError } from "../../../src/errors";
+import { collectStream } from "../../../src/providers/factories/openai-codex";
+import { type CredentialStore, memoryCredentialStore } from "../../../src/providers/oauth";
+import { createProviderRegistry } from "../../../src/providers/registry";
+
+/**
+ * The real SDK and the real registry against a local server that speaks the
+ * Responses stream. Everything the backend needs differently is asserted on the
+ * request as it arrives, because that is the only place the middleware's work
+ * is visible — each layer on its own would pass with any of it missing.
+ */
+
+function base64Url(text: string): string {
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const ACCESS = `${base64Url("{}")}.${base64Url(
+  JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-123" } }),
+)}.sig`;
+const HOUR = 3_600_000;
+
+// The registry's settings are looser than the SDK's overloads; the loop casts at
+// one boundary for the same reason (loop.ts).
+type StreamOptions = Parameters<typeof streamText>[0];
+type GenerateOptions = Parameters<typeof generateText>[0];
+
+interface Seen {
+  path: string;
+  headers: Headers;
+  body: Record<string, unknown>;
+}
+
+let server: ReturnType<typeof Bun.serve>;
+let seen: Seen[] = [];
+let reply: () => Response;
+
+const sse = (events: unknown[]) =>
+  new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+    headers: { "Content-Type": "text/event-stream" },
+  });
+
+const hello = () =>
+  sse([
+    { type: "response.created", response: { id: "resp_1", created_at: 1_700_000_000, model: "gpt-5.5" } },
+    { type: "response.output_item.added", output_index: 0, item: { type: "message", id: "msg_1" } },
+    { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, delta: "Hel" },
+    { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, delta: "lo" },
+    { type: "response.output_item.done", output_index: 0, item: { type: "message", id: "msg_1" } },
+    { type: "response.completed", response: { usage: { input_tokens: 10, output_tokens: 2 } } },
+  ]);
+
+beforeAll(() => {
+  server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      seen.push({
+        path: new URL(request.url).pathname,
+        headers: request.headers,
+        body: (await request.json()) as Record<string, unknown>,
+      });
+      return reply();
+    },
+  });
+});
+
+afterAll(() => {
+  void server.stop(true);
+});
+
+beforeEach(() => {
+  seen = [];
+  reply = hello;
+});
+
+/** `null` for a host with no store at all — `undefined` would pick the default. */
+function registry(
+  store: CredentialStore | null = memoryCredentialStore({
+    codex: { access: ACCESS, refresh: "r", expires: Date.now() + HOUR },
+  }),
+) {
+  const config = configSchema.parse({
+    providers: { codex: { type: "openai-codex", baseURL: `http://127.0.0.1:${String(server.port)}/codex` } },
+    defaultModel: "codex:gpt-5.5",
+  });
+  return createProviderRegistry(config, () => undefined, store === null ? {} : { credentials: store });
+}
+
+const history: ModelMessage[] = [
+  { role: "user", content: "earlier question" },
+  {
+    role: "assistant",
+    content: [
+      {
+        type: "reasoning",
+        text: "thought about it",
+        providerOptions: { openai: { itemId: "rs_old", reasoningEncryptedContent: "enc-old" } },
+      },
+      { type: "text", text: "earlier answer", providerOptions: { openai: { itemId: "msg_old" } } },
+    ],
+  },
+  { role: "user", content: "now this" },
+];
+
+describe("a turn through the Codex backend", () => {
+  test("reaches {baseURL}/responses signed in, with the session on its headers", async () => {
+    const resolved = await registry().resolve(undefined, { cacheKey: "session-1" });
+    const result = streamText({ model: resolved.model, prompt: "hi", ...resolved.settings } as StreamOptions);
+    expect(await result.text).toBe("Hello");
+
+    const request = seen[0];
+    expect(request?.path).toBe("/codex/responses");
+    expect(request?.headers.get("authorization")).toBe(`Bearer ${ACCESS}`);
+    expect(request?.headers.get("chatgpt-account-id")).toBe("acct-123");
+    expect(request?.headers.get("originator")).toBe("wraith");
+    expect(request?.headers.get("session-id")).toBe("session-1");
+    expect(request?.body["prompt_cache_key"]).toBe("session-1");
+  });
+
+  test("the body is what the backend takes, whatever the caller asked for", async () => {
+    const resolved = await registry().resolve();
+    const result = streamText({
+      model: resolved.model,
+      system: "SYSTEM PROMPT",
+      messages: history,
+      maxOutputTokens: 100,
+      tools: {
+        read_file: tool({
+          description: "Read a file",
+          inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } } }),
+        }),
+      },
+      ...resolved.settings,
+    } as StreamOptions);
+    await result.text;
+
+    const body = seen[0]?.body ?? {};
+    const input = body["input"] as Array<Record<string, unknown>>;
+
+    expect(body["instructions"]).toBe("SYSTEM PROMPT");
+    expect(input.some((item) => item["role"] === "system" || item["role"] === "developer")).toBe(false);
+    expect(body["store"]).toBe(false);
+    expect(body["stream"]).toBe(true);
+    expect(body["include"]).toContain("reasoning.encrypted_content");
+    expect(body).not.toHaveProperty("max_output_tokens");
+    expect((body["tools"] as Array<Record<string, unknown>>)[0]?.["strict"]).toBe(false);
+
+    // Stateless replay: the reasoning travels as its encrypted content, and no
+    // item points at a server-side copy that store: false never made.
+    const reasoning = input.find((item) => item["type"] === "reasoning");
+    expect(reasoning?.["encrypted_content"]).toBe("enc-old");
+    expect(input.every((item) => item["id"] === undefined)).toBe(true);
+    expect(input.some((item) => item["type"] === "item_reference")).toBe(false);
+  });
+
+  test("generateText is served from the stream the backend insists on", async () => {
+    const resolved = await registry().resolve();
+    const result = await generateText({ model: resolved.model, prompt: "hi", ...resolved.settings } as GenerateOptions);
+
+    expect(seen[0]?.body["stream"]).toBe(true);
+    expect(result.text).toBe("Hello");
+    expect(result.usage.inputTokens).toBe(10);
+    expect(result.usage.outputTokens).toBe(2);
+  });
+});
+
+describe("what the backend refuses", () => {
+  test("a spent plan says which plan and when it comes back, without a retry", async () => {
+    reply = () =>
+      Response.json(
+        {
+          error: {
+            code: "usage_limit_reached",
+            plan_type: "PLUS",
+            resets_at: Math.floor(Date.now() / 1000) + 600,
+          },
+        },
+        { status: 429 },
+      );
+    const resolved = await registry().resolve();
+
+    const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
+
+    expect(isAgentError(error) && error.code).toBe("provider/rate-limited");
+    expect(error instanceof Error && error.message).toContain("plus plan");
+    expect(error instanceof Error && error.message).toMatch(/about (9|10) min/);
+    expect(seen).toHaveLength(1);
+  });
+
+  test("a refused token asks for a new sign-in rather than blaming an API key", async () => {
+    reply = () => new Response("", { status: 401 });
+    const resolved = await registry().resolve();
+
+    const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
+
+    expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
+    expect(error instanceof Error && error.message).toContain('"wraith login codex"');
+  });
+
+  test("no sign-in on file stops before any request", async () => {
+    const resolved = await registry(memoryCredentialStore()).resolve();
+
+    const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
+
+    expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
+    expect(seen).toHaveLength(0);
+  });
+
+  test("a host that keeps no sign-ins is told so when the model is built", async () => {
+    const error = await registry(null)
+      .resolve()
+      .catch((e: unknown) => e);
+    expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
+  });
+});
+
+describe("the registry and a provider that signs in", () => {
+  test("reports sign-in instead of a missing key, and knows how to sign in", async () => {
+    const config = configSchema.parse({
+      providers: { codex: { type: "openai-codex" }, openrouter: { type: "openrouter" } },
+    });
+    const providers = createProviderRegistry(config, () => undefined);
+
+    expect(providers.keyOrigin("codex")).toEqual({ source: "sign-in" });
+    expect(providers.keyOrigin("openrouter").source).toBe("none");
+    expect(await providers.oauthMethod("codex")).toBeDefined();
+    expect(await providers.oauthMethod("openrouter")).toBeUndefined();
+  });
+
+  test("an unknown provider is an error, not a quiet undefined", async () => {
+    const providers = createProviderRegistry(configSchema.parse({}), () => undefined);
+    const error = await providers.oauthMethod("nope").catch((e: unknown) => e);
+    expect(isAgentError(error) && error.code).toBe("provider/unknown");
+  });
+});
+
+describe("collectStream", () => {
+  type StreamResult = Parameters<typeof collectStream>[0];
+  const streamOf = (parts: unknown[]): StreamResult =>
+    ({
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part as never);
+          controller.close();
+        },
+      }),
+    }) as StreamResult;
+
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 1, text: 1, reasoning: 0 },
+  };
+  const stop = { unified: "stop", raw: "completed" };
+
+  test("keeps reasoning's closing metadata, where the encrypted content arrives", async () => {
+    const result = await collectStream(
+      streamOf([
+        { type: "reasoning-start", id: "r", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } } },
+        { type: "reasoning-delta", id: "r", delta: "hmm" },
+        { type: "reasoning-end", id: "r", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc" } } },
+        { type: "tool-input-start", id: "t", toolName: "grep" },
+        { type: "tool-call", toolCallId: "t", toolName: "grep", input: "{}" },
+        { type: "finish", usage, finishReason: { unified: "tool-calls", raw: "completed" } },
+      ]),
+    );
+
+    expect(result.content).toEqual([
+      { type: "reasoning", text: "hmm", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc" } } },
+      { type: "tool-call", toolCallId: "t", toolName: "grep", input: "{}" },
+    ]);
+    expect(result.finishReason.unified).toBe("tool-calls");
+  });
+
+  test("an error part is thrown, and a stream with no finish is not a result", async () => {
+    await expect(collectStream(streamOf([{ type: "error", error: new Error("upstream") }]))).rejects.toThrow("upstream");
+    await expect(collectStream(streamOf([{ type: "text-start", id: "x" }]))).rejects.toThrow("finished");
+    expect((await collectStream(streamOf([{ type: "finish", usage, finishReason: stop }]))).content).toEqual([]);
+  });
+});

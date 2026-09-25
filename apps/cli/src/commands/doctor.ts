@@ -11,6 +11,7 @@ import {
 } from "@wraith-ai/core";
 import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
+import { fileCredentialStore } from "../oauth-store";
 import { bundledRipgrep } from "../ripgrep";
 import { providerEnv, type Scope, trustReport } from "../trust";
 
@@ -101,8 +102,20 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   if (providers.length === 0) {
     rows.push({ label: "provider keys", value: "(no providers configured)", ok: false });
   }
+  const signIns = fileCredentialStore(paths.userOAuthDir);
   for (const name of providers) {
     const origin = registry.keyOrigin(name);
+    if (origin.source === "sign-in") {
+      // Only whether a sign-in is on file: its token refreshes on use, so an
+      // expired one here is not a fault.
+      const signedIn = (await signIns.read(name)) !== undefined;
+      rows.push({
+        label: `sign-in ${name}`,
+        value: signedIn ? `signed in (${paths.userOAuthDir})` : `not signed in — run "${APP_NAME} login ${name}"`,
+        ok: signedIn,
+      });
+      continue;
+    }
     rows.push({
       label: `key ${name}`,
       value:

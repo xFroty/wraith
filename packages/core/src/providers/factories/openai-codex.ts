@@ -1,0 +1,287 @@
+import { createOpenAI } from "@ai-sdk/openai";
+import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import { WRAITH, type AppIdentity } from "../../app";
+import { AgentError } from "../../errors";
+import type { CacheOptions, ProviderOptionsMap } from "../cache";
+import type { OAuthCredential } from "../oauth";
+import { codexAccountId } from "../oauth/openai-codex";
+import type { ProviderFactory, ProviderInstance } from "../types";
+
+/**
+ * Codex on a ChatGPT subscription (§5.17).
+ *
+ * Everything the backend wants differently lives in one middleware, so the
+ * loop, the classifier, compaction and titles never learn which provider they
+ * are talking to. What it changes is taken from pi and opencode, which run
+ * this in production.
+ */
+
+const DEFAULT_BASE_URL = "https://chatgpt.com/backend-api/codex";
+
+/** A placeholder, not an omission: without one the SDK reads OPENAI_API_KEY itself. */
+const PLACEHOLDER_KEY = "chatgpt-sign-in";
+
+/** pi's fallback: the backend wants instructions even when a caller has none. */
+const FALLBACK_INSTRUCTIONS = "You are a helpful assistant.";
+
+type CallParams = Parameters<NonNullable<LanguageModelMiddleware["transformParams"]>>[0]["params"];
+type WrapGenerate = NonNullable<LanguageModelMiddleware["wrapGenerate"]>;
+type GenerateResult = Awaited<ReturnType<WrapGenerate>>;
+type StreamResult = Awaited<ReturnType<Parameters<WrapGenerate>[0]["doStream"]>>;
+type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
+type Content = GenerateResult["content"][number];
+type ProviderMetadata = NonNullable<GenerateResult["providerMetadata"]>;
+type PromptMessage = CallParams["prompt"][number];
+
+export function codexCacheCallOptions(cache: CacheOptions): ProviderOptionsMap | undefined {
+  if (!cache.enabled || cache.key === undefined) return undefined;
+  return { openai: { promptCacheKey: cache.key } };
+}
+
+/**
+ * Item ids point at server-side copies, and with `store: false` there are none.
+ * Without the id the SDK sends reasoning as its encrypted content instead,
+ * which is what a stateless turn needs.
+ */
+function withoutItemIds(message: PromptMessage): PromptMessage {
+  if (message.role === "system") return message;
+  const content = (message.content as Array<{ providerOptions?: ProviderMetadata }>).map((part) => {
+    const openai = part.providerOptions?.["openai"];
+    if (openai === undefined || !("itemId" in openai)) return part;
+    const { itemId: _, ...rest } = openai;
+    return { ...part, providerOptions: { ...part.providerOptions, openai: rest } };
+  });
+  return { ...message, content } as PromptMessage;
+}
+
+function mergeMetadata(left: ProviderMetadata | undefined, right: ProviderMetadata | undefined) {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  const merged: ProviderMetadata = { ...left };
+  for (const [provider, fields] of Object.entries(right)) merged[provider] = { ...left[provider], ...fields };
+  return merged;
+}
+
+/**
+ * A generate result assembled from a stream, because the backend only streams
+ * and the classifier, compaction and titles call `generateText`.
+ */
+export async function collectStream(result: StreamResult): Promise<GenerateResult> {
+  type Open = { type: "text" | "reasoning"; text: string; providerMetadata?: ProviderMetadata };
+  const content: Content[] = [];
+  const open = new Map<string, Open>();
+  let warnings: GenerateResult["warnings"] = [];
+  let metadata: Omit<Extract<StreamPart, { type: "response-metadata" }>, "type"> = {};
+  let finish: Extract<StreamPart, { type: "finish" }> | undefined;
+
+  const start = (type: Open["type"], id: string, providerMetadata?: ProviderMetadata) => {
+    const part: Open = { type, text: "", ...(providerMetadata === undefined ? {} : { providerMetadata }) };
+    content.push(part);
+    open.set(`${type}:${id}`, part);
+  };
+  const end = (key: string, providerMetadata?: ProviderMetadata) => {
+    const part = open.get(key);
+    open.delete(key);
+    const merged = mergeMetadata(part?.providerMetadata, providerMetadata);
+    if (part !== undefined && merged !== undefined) part.providerMetadata = merged;
+  };
+
+  const reader = result.stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    switch (value.type) {
+      case "stream-start":
+        warnings = value.warnings;
+        break;
+      case "response-metadata": {
+        const { type: _, ...rest } = value;
+        metadata = rest;
+        break;
+      }
+      case "text-start":
+        start("text", value.id, value.providerMetadata);
+        break;
+      case "reasoning-start":
+        start("reasoning", value.id, value.providerMetadata);
+        break;
+      case "text-delta":
+      case "reasoning-delta": {
+        const part = open.get(`${value.type === "text-delta" ? "text" : "reasoning"}:${value.id}`);
+        if (part !== undefined) part.text += value.delta;
+        break;
+      }
+      case "text-end":
+        end(`text:${value.id}`, value.providerMetadata);
+        break;
+      case "reasoning-end":
+        end(`reasoning:${value.id}`, value.providerMetadata);
+        break;
+      case "tool-input-start":
+      case "tool-input-delta":
+      case "tool-input-end":
+      case "raw":
+        // The finished tool call arrives as its own part.
+        break;
+      case "finish":
+        finish = value;
+        break;
+      case "error":
+        throw value.error;
+      default:
+        content.push(value);
+    }
+  }
+
+  if (finish === undefined) {
+    throw new AgentError("provider/request-failed", "The Codex stream ended before it said it was finished.");
+  }
+
+  const headers = result.response?.headers;
+  return {
+    content,
+    finishReason: finish.finishReason,
+    usage: finish.usage,
+    ...(finish.providerMetadata === undefined ? {} : { providerMetadata: finish.providerMetadata }),
+    ...(result.request === undefined ? {} : { request: result.request }),
+    response: { ...metadata, ...(headers === undefined ? {} : { headers }) },
+    warnings,
+  };
+}
+
+export function codexMiddleware(sessionKey: string | undefined): LanguageModelMiddleware {
+  return {
+    specificationVersion: "v4",
+
+    async transformParams({ params }) {
+      const instructions = params.prompt
+        .flatMap((message) => (message.role === "system" ? [message.content] : []))
+        .join("\n\n");
+      const { maxOutputTokens: _, headers, providerOptions, ...rest } = params;
+      const openai = providerOptions?.["openai"];
+
+      return {
+        ...rest,
+        prompt: params.prompt.filter((message) => message.role !== "system").map(withoutItemIds),
+        // Codex parity: schemas from anywhere must register, strict or not.
+        ...(params.tools === undefined
+          ? {}
+          : { tools: params.tools.map((tool) => (tool.type === "function" ? { ...tool, strict: false } : tool)) }),
+        ...(sessionKey === undefined && headers === undefined
+          ? {}
+          : { headers: { ...headers, ...(sessionKey === undefined ? {} : { "session-id": sessionKey }) } }),
+        providerOptions: {
+          ...providerOptions,
+          openai: {
+            reasoningSummary: "auto",
+            ...openai,
+            // The backend refuses anything else, whatever a profile says.
+            instructions: instructions === "" ? FALLBACK_INSTRUCTIONS : instructions,
+            store: false,
+            include: ["reasoning.encrypted_content"],
+          },
+        },
+      };
+    },
+
+    wrapGenerate: async ({ doStream }) => collectStream(await doStream()),
+  };
+}
+
+function minutesUntil(resetsAt: unknown): number | undefined {
+  if (typeof resetsAt !== "number") return undefined;
+  return Math.max(0, Math.round((resetsAt * 1000 - Date.now()) / 60_000));
+}
+
+/**
+ * Two answers turned into errors before the SDK sees them: a spent plan,
+ * which it would retry as an ordinary 429, and a refused token, which it would
+ * report as a rejected API key there never was.
+ */
+async function refusal(response: Response, provider: string, app: AppIdentity): Promise<AgentError | undefined> {
+  if (response.status === 401) {
+    return new AgentError(
+      "config/not-signed-in",
+      `ChatGPT rejected the sign-in for "${provider}". Run "${app.name} login ${provider}" again.`,
+      { details: { provider, status: 401 } },
+    );
+  }
+  if (response.status !== 429) return undefined;
+
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  const error = (body as { error?: Record<string, unknown> } | undefined)?.error;
+  const code = typeof error?.["code"] === "string" ? error["code"] : typeof error?.["type"] === "string" ? error["type"] : "";
+  const details = { provider, status: 429, code };
+
+  if (code === "usage_not_included") {
+    return new AgentError(
+      "provider/rate-limited",
+      `This ChatGPT plan does not include Codex, so "${provider}" cannot be used with it.`,
+      { details },
+    );
+  }
+  if (code !== "usage_limit_reached") return undefined;
+
+  const plan = typeof error?.["plan_type"] === "string" ? ` (${error["plan_type"].toLowerCase()} plan)` : "";
+  const minutes = minutesUntil(error?.["resets_at"]);
+  const when = minutes === undefined ? "" : ` Try again in about ${String(minutes)} min.`;
+  return new AgentError("provider/rate-limited", `You have hit your ChatGPT usage limit${plan}.${when}`, {
+    details: { ...details, ...(minutes === undefined ? {} : { resetsInMinutes: minutes }) },
+  });
+}
+
+function signedInFetch(
+  provider: string,
+  credential: () => Promise<OAuthCredential>,
+  app: AppIdentity,
+): typeof globalThis.fetch {
+  return Object.assign(
+    async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      const { access } = await credential();
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", `Bearer ${access}`);
+      const accountId = codexAccountId(access);
+      if (accountId !== undefined) headers.set("chatgpt-account-id", accountId);
+      headers.set("originator", app.name);
+
+      const response = await globalThis.fetch(input, { ...init, headers });
+      const refused = await refusal(response, provider, app);
+      if (refused !== undefined) throw refused;
+      return response;
+    },
+    { preconnect: globalThis.fetch.preconnect },
+  );
+}
+
+export const factory: ProviderFactory = (context): ProviderInstance => {
+  const app = context.app ?? WRAITH;
+  let client: ReturnType<typeof createOpenAI> | null = null;
+
+  return {
+    languageModel(modelId, cache) {
+      const credential = context.credential;
+      if (credential === undefined) {
+        throw new AgentError(
+          "config/not-signed-in",
+          `Provider "${context.name}" signs in with a ChatGPT subscription, and this host keeps no sign-ins. Pass a credential store to createProviderRegistry.`,
+          { details: { provider: context.name } },
+        );
+      }
+      // One client per provider: it knows how to reach the backend, not who is asking.
+      client ??= createOpenAI({
+        ...context.config.options,
+        baseURL: context.config.baseURL ?? DEFAULT_BASE_URL,
+        apiKey: PLACEHOLDER_KEY,
+        headers: context.config.headers,
+        fetch: signedInFetch(context.name, credential, app),
+      });
+      // A model per resolve(), so the session key may sit on it (§5.12).
+      return wrapLanguageModel({ model: client.responses(modelId), middleware: codexMiddleware(cache?.key) });
+    },
+    cacheSupport: "automatic",
+    cacheCallOptions: codexCacheCallOptions,
+  };
+};

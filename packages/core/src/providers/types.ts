@@ -1,7 +1,9 @@
 import type { LanguageModel } from "ai";
+import type { AppIdentity } from "../app";
 import type { ModelProfile, ProviderConfig, ReasoningEffort } from "../config/schema";
 import type { CacheOptions, CacheSupport, ProviderOptionsMap } from "./cache";
 import type { ModelInfo } from "./capabilities";
+import type { OAuthCredential } from "./oauth";
 
 /**
  * AI SDK 7 accepts either a model object or a bare id string. Factories always
@@ -21,6 +23,14 @@ export interface ProviderFactoryContext {
   /** Key already resolved from `apiKey` or `apiKeyEnv`; empty when unset. */
   apiKey: string;
   config: ProviderConfig;
+  /**
+   * For a provider that signs in instead (§5.17): a valid credential on every
+   * call, refreshed under the host's lock when due. Absent when the host keeps
+   * no sign-ins, which is every host running on API keys.
+   */
+  credential?: () => Promise<OAuthCredential>;
+  /** Whose name to send where a vendor asks who is calling. */
+  app?: AppIdentity;
 }
 
 export interface ProviderInstance {

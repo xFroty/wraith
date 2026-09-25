@@ -13,4 +13,5 @@ import type { ProviderFactoryLoader } from "../types";
 export const builtinProviderFactories: Record<string, ProviderFactoryLoader> = {
   openrouter: () => import("./openrouter").then((module) => module.factory),
   "openai-compatible": () => import("./openai-compatible").then((module) => module.factory),
+  "openai-codex": () => import("./openai-codex").then((module) => module.factory),
 };

@@ -6,6 +6,14 @@ import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
 import { builtinProviderFactories } from "./factories/index";
 import {
+  type CredentialStore,
+  credentialSource,
+  type OAuthCredential,
+  type OAuthMethod,
+  type OAuthMethodLoader,
+} from "./oauth";
+import { builtinOAuthMethods } from "./oauth/methods";
+import {
   type ProviderFactoryLoader,
   type ProviderInstance,
   type ResolvedModel,
@@ -37,6 +45,13 @@ export interface ProviderRegistryOptions {
    * writes `.forge/config.json` sends them to a file that does not exist.
    */
   app?: AppIdentity;
+  /**
+   * Where sign-ins live, for provider types that sign in instead of taking a
+   * key (§5.17). A host running on API keys leaves this out and nothing changes.
+   */
+  credentials?: CredentialStore;
+  /** Extra sign-in methods, merged over the built-ins, keyed by provider type. */
+  oauthMethods?: Record<string, OAuthMethodLoader>;
 }
 
 export interface ResolveOptions {
@@ -60,7 +75,9 @@ export interface ResolveOptions {
 export type ProviderKeyOrigin =
   | { source: "env"; variable: string }
   | { source: "config" }
-  | { source: "none"; variable: string };
+  | { source: "none"; variable: string }
+  /** Takes no key at all: the provider type signs in (§5.17). */
+  | { source: "sign-in" };
 
 export interface ProviderRegistry {
   providerNames(): string[];
@@ -71,6 +88,8 @@ export interface ProviderRegistry {
   listModels(name: string, fetchImpl?: typeof globalThis.fetch): Promise<CatalogModel[]>;
   /** Where this provider's key came from, for `key list` and `doctor` (§5.14). */
   keyOrigin(name: string): ProviderKeyOrigin;
+  /** How this provider signs in, or undefined when it takes a key (§5.17). */
+  oauthMethod(name: string): Promise<OAuthMethod | undefined>;
 }
 
 interface ProviderEntry {
@@ -112,6 +131,7 @@ export function createProviderRegistry(
   options: ProviderRegistryOptions = {},
 ): ProviderRegistry {
   const loaders = { ...builtinProviderFactories, ...options.factories };
+  const oauthLoaders = { ...builtinOAuthMethods, ...options.oauthMethods };
   const capabilities = options.capabilities ?? permissiveCapabilities;
   const app = options.app ?? WRAITH;
   const providerNames = Object.keys(config.providers);
@@ -127,6 +147,11 @@ export function createProviderRegistry(
    * and it is why the inline key stays in the order instead of being removed.
    */
   for (const [name, providerConfig] of Object.entries(config.providers)) {
+    if (oauthLoaders[providerConfig.type] !== undefined) {
+      entries.set(name, { apiKey: "", origin: { source: "sign-in" }, instance: null });
+      continue;
+    }
+
     const variable = providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name);
     const fromEnv = resolveEnv(variable);
     const fromConfig = providerConfig.apiKey;
@@ -174,13 +199,40 @@ export function createProviderRegistry(
       );
     }
 
+    const credential = await signInFor(name, providerConfig.type);
     const instance = factory({
       name,
       apiKey: entry.apiKey,
       config: { ...providerConfig, apiKeyEnv: providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name) },
+      app,
+      ...(credential === undefined ? {} : { credential }),
     });
     entry.instance = instance;
     return instance;
+  }
+
+  async function loadOAuthMethod(name: string, type: string): Promise<OAuthMethod | undefined> {
+    const loader = oauthLoaders[type];
+    if (loader === undefined) return undefined;
+    try {
+      return await loader(app);
+    } catch (cause) {
+      throw new AgentError(
+        "provider/load-failed",
+        `Could not load how the "${type}" provider signs in.`,
+        { cause, details: { provider: name, type } },
+      );
+    }
+  }
+
+  /** The store and the method folded into one function, so a factory sees neither. */
+  async function signInFor(
+    name: string,
+    type: string,
+  ): Promise<(() => Promise<OAuthCredential>) | undefined> {
+    if (options.credentials === undefined) return undefined;
+    const method = await loadOAuthMethod(name, type);
+    return method === undefined ? undefined : credentialSource(options.credentials, name, method, { app });
   }
 
   function splitRef(ref: string): { providerName: string; modelId: string } {
@@ -216,6 +268,18 @@ export function createProviderRegistry(
           variable: config.providers[name]?.apiKeyEnv ?? defaultApiKeyEnv(name),
         }
       );
+    },
+
+    async oauthMethod(name: string): Promise<OAuthMethod | undefined> {
+      const providerConfig = config.providers[name];
+      if (providerConfig === undefined) {
+        throw new AgentError(
+          "provider/unknown",
+          `Unknown provider "${name}". Configured: ${providerNames.join(", ") || "(none)"}.`,
+          { details: { requested: name, configured: providerNames } },
+        );
+      }
+      return loadOAuthMethod(name, providerConfig.type);
     },
 
     async listModels(name, fetchImpl = globalThis.fetch): Promise<CatalogModel[]> {

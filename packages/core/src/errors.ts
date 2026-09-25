@@ -8,6 +8,7 @@ export type AgentErrorCode =
   | "config/invalid"
   | "config/unreadable"
   | "config/missing-api-key"
+  | "config/not-signed-in"
   | "provider/unknown"
   | "provider/load-failed"
   | "provider/unauthorized"

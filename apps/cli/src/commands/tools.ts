@@ -17,6 +17,7 @@ import {
   type ToolRegistry,
 } from "@wraith-ai/core";
 import { loadCapabilities } from "../capabilities";
+import { fileCredentialStore } from "../oauth-store";
 import { trustBoundary } from "../prompt";
 import { openSessionStore } from "../store";
 import { builtinToolOptions } from "../tool-options";
@@ -176,6 +177,7 @@ async function explainCall(
   const { capabilities } = await loadCapabilities(assembled.config, assembled.paths.cacheDir);
   const providers = createProviderRegistry(assembled.config, providerEnv(assembled.loaded), {
     capabilities,
+    credentials: fileCredentialStore(assembled.paths.userOAuthDir),
   });
 
   const model = await resolveAuxiliaryModel(providers, {

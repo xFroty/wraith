@@ -565,6 +565,20 @@ will not tell you.
     answer: a project never turns on `yolo` or the classifier's auto mode, and a
     `.env` never moves `WRAITH_HOME`. What was refused is in `loaded.ignored`;
     show it, or the protection reads as a setting that does not work.
+50. **A provider of type `"openai-codex"` runs on one person's ChatGPT
+    subscription, not on a key — and only works if you give the registry
+    somewhere to keep the sign-in.** Pass `credentials` to
+    `createProviderRegistry`: `memoryCredentialStore({ codex: { access, refresh,
+    expires } })` for one user in one process, or your own `CredentialStore`.
+    Its `modify` must run one call at a time per provider, **across processes
+    too** if two of them share the sign-in: a refresh token works once, and two
+    refreshes of the same one can cost the sign-in. `keyOrigin()` answers
+    `{ source: "sign-in" }` for these providers and `oauthMethod(name).begin()`
+    starts a login. Without a store the model fails to build with
+    `config/not-signed-in`. **One subscription serves one person.** OpenAI
+    tolerates third-party tools on a personal account and flags a subscription
+    turned into API traffic for others — so never back a multi-tenant server
+    with one.
 
 ---
 
@@ -579,6 +593,8 @@ process — so everything above still applies. Complete example:
 ```bash
 wraith key set openrouter                       # asks for the key, echoes nothing
 wraith key list                                 # which source wins, never the key
+wraith login codex                              # sign in with ChatGPT; adds the provider if missing
+wraith logout codex                             # forget that sign-in
 wraith run "add a test for parseArgs" --json
 echo "what changed?" | wraith run --json        # prompt on stdin
 wraith run "and now fix it" --session <id>      # continue that conversation

@@ -116,6 +116,22 @@ export { parseModelCatalog, type CatalogModel } from "./providers/catalog";
 export { builtinProviderFactories } from "./providers/factories/index";
 
 export {
+  REFRESH_MARGIN_MS,
+  REFRESH_TIMEOUT_MS,
+  credentialSource,
+  memoryCredentialStore,
+  notSignedIn,
+  type CredentialSourceOptions,
+  type CredentialStore,
+  type LoginAttempt,
+  type OAuthCredential,
+  type OAuthMethod,
+  type OAuthMethodLoader,
+} from "./providers/oauth";
+
+export { builtinOAuthMethods } from "./providers/oauth/methods";
+
+export {
   capabilitiesFromTable,
   permissiveCapabilities,
   type ModelCapabilities,

@@ -20,12 +20,14 @@ import { providerEnv, type Scope } from "../trust";
  * shell history and out of the process list.
  */
 
-function describeOrigin(origin: ProviderKeyOrigin, fromCredentials: boolean): string {
+function describeOrigin(name: string, origin: ProviderKeyOrigin, fromCredentials: boolean): string {
   switch (origin.source) {
     case "env":
       return origin.variable;
     case "config":
       return fromCredentials ? "credentials.json" : "config file";
+    case "sign-in":
+      return `(no key — signs in with "${APP_NAME} login ${name}")`;
     default:
       return `(none — set ${origin.variable} or run "${APP_NAME} key set")`;
   }
@@ -91,11 +93,11 @@ export function keyList(scope: Scope): string {
 
   const rows = registry.providerNames().map((name) => {
     const origin = registry.keyOrigin(name);
-    const mark = origin.source === "none" ? " " : "✓";
+    const mark = origin.source === "none" ? " " : origin.source === "sign-in" ? "·" : "✓";
     const viaFile = origin.source === "env" && fromWorkspace.has(origin.variable);
     if (viaFile) inWorkspace.push(origin.variable);
     const via = viaFile ? " (from .env in this project)" : "";
-    return `  ${mark} ${name.padEnd(16)} ${describeOrigin(origin, stored.has(name))}${via}`;
+    return `  ${mark} ${name.padEnd(16)} ${describeOrigin(name, origin, stored.has(name))}${via}`;
   });
 
   const lines = [
