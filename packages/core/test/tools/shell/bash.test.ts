@@ -71,13 +71,13 @@ describe("bash", () => {
   });
 
   /**
-   * The whole point of the fallback: on Windows `bash.exe` ships with Git but
-   * is normally off PATH, so the first attempt fails and the second has to
-   * succeed without the user noticing anything happened.
+   * On Windows `bash.exe` ships with Git but is normally off PATH, so git's
+   * answer is what runs, without the user noticing anything happened.
    */
-  test("a bash that is not on PATH is found and the command still runs", async () => {
+  test("on Windows a bash that is not on PATH is found through git", async () => {
     let asked = 0;
     const tool = createBashTool({
+      platform: "win32",
       shell: "not-a-real-shell-anywhere",
       find: async () => {
         asked += 1;
@@ -95,8 +95,33 @@ describe("bash", () => {
     expect(asked).toBe(1);
   });
 
-  test("when the fallback finds nothing, the original error survives", async () => {
+  /**
+   * Where WSL is enabled, `bash` on PATH is its launcher and runs the command in
+   * Linux (§7.2.1). So a PATH bash that works still has to lose to git's.
+   */
+  test("on Windows git's bash wins even over one PATH has", async () => {
     const tool = createBashTool({
+      platform: "win32",
+      shell: workingBash,
+      find: async () => "git-bash-stand-in",
+    });
+
+    const failure = await tool
+      .execute({ command: "echo hi" }, context)
+      .catch((error: unknown) => error);
+
+    expect(isAgentError(failure) && failure.message).toContain("git-bash-stand-in");
+  });
+
+  test("on Windows without git, PATH is still tried", async () => {
+    const tool = createBashTool({ platform: "win32", shell: workingBash, find: async () => null });
+    const result = (await tool.execute({ command: "echo via-path" }, context)) as { stdout: string };
+    expect(result.stdout.trim()).toBe("via-path");
+  });
+
+  test("when neither git nor PATH has bash, the error names what PATH was asked for", async () => {
+    const tool = createBashTool({
+      platform: "win32",
       shell: "not-a-real-shell-anywhere",
       find: async () => null,
     });
@@ -109,9 +134,25 @@ describe("bash", () => {
     expect(isAgentError(failure) && failure.message).toContain("not-a-real-shell-anywhere");
   });
 
-  test("an explicit path is never second-guessed by the fallback", async () => {
+  test("elsewhere git is never asked", async () => {
     let asked = 0;
     const tool = createBashTool({
+      platform: "linux",
+      shell: workingBash,
+      find: async () => {
+        asked += 1;
+        return null;
+      },
+    });
+
+    await tool.execute({ command: "echo hi" }, context);
+    expect(asked).toBe(0);
+  });
+
+  test("an explicit path is never second-guessed by git", async () => {
+    let asked = 0;
+    const tool = createBashTool({
+      platform: "win32",
       bashPath: "not-a-real-shell-anywhere",
       find: async () => {
         asked += 1;

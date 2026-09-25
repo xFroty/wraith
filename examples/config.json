@@ -45,7 +45,7 @@
     "toolTimeoutMs": 120000
   },
 
-  "$comment-tools": "Deliberately not set here, because a copied absolute path breaks the machine that copies it. \"tools.bashPath\" and \"tools.ripgrepPath\" are escape hatches that win over every other lookup; add them only when `wraith doctor` reports something missing. Otherwise bash is found on PATH and then via `git --exec-path`, and ripgrep from the copy inside the binary and then PATH.",
+  "$comment-tools": "Deliberately not set here, because a copied absolute path breaks the machine that copies it. \"tools.bashPath\" and \"tools.ripgrepPath\" are escape hatches that win over every other lookup; add them only when `wraith doctor` reports something missing. Otherwise bash is found via `git --exec-path` and then PATH on Windows, and on PATH elsewhere; ripgrep from the copy inside the binary and then PATH.",
 
   "permissions": {
     "mode": "ask",

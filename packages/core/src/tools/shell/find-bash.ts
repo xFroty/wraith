@@ -3,13 +3,13 @@ import { join, resolve } from "node:path";
 import { runProcess } from "../bin";
 
 /**
- * Where bash is, when `PATH` does not know (§7.2.1).
+ * Where Git Bash is on Windows, asked before `PATH` (§7.2.1).
  *
  * Git for Windows installs `bash.exe` but leaves it off `PATH` unless the user
- * ticks an option almost nobody ticks, so on Windows the tool would be dead for
- * most people. The way out is not a list of likely directories — that misses
- * anyone who installed Git somewhere unusual, and reading `%ProgramFiles%` in
- * `tools/` would break §4 anyway. Instead we ask git where it lives.
+ * ticks an option almost nobody ticks, and where WSL is enabled `PATH` answers
+ * with WSL's launcher instead. The way out is not a list of likely directories —
+ * that misses anyone who installed Git somewhere unusual, and reading
+ * `%ProgramFiles%` in `tools/` would break §4 anyway. Instead we ask git.
  *
  * Every dependency is injected, because the interesting branches are the ones
  * that need a Windows box with a broken PATH to reproduce otherwise.
@@ -91,9 +91,9 @@ export function resetFoundBash(): void {
  *
  * The tool discovers this lazily and only when something fails; `doctor` has to
  * ask up front, because the whole point of the command is to answer before the
- * model finds out the hard way. The order is the one from §7.2.1 and is not
- * duplicated here — configuration, then PATH, then git — because two orders
- * that drift apart would make `doctor` describe a lookup nobody performs.
+ * model finds out the hard way. The order is the tool's, from §7.2.1 —
+ * configuration, then git on Windows only, then PATH — because two orders that
+ * drift apart would make `doctor` describe a lookup nobody performs.
  */
 export type BashStatus =
   | { mode: "configured"; path: string }
@@ -105,6 +105,7 @@ export interface CheckBashDeps {
   /** Runs `<path> --version`; false when it cannot be executed at all. */
   probe: (path: string) => Promise<boolean>;
   find: () => Promise<string | null>;
+  platform: NodeJS.Platform;
 }
 
 export const defaultCheckBashDeps: CheckBashDeps = {
@@ -123,6 +124,7 @@ export const defaultCheckBashDeps: CheckBashDeps = {
     }
   },
   find: () => findBash(),
+  platform: process.platform,
 };
 
 export async function checkBash(
@@ -139,12 +141,14 @@ export async function checkBash(
       : { mode: "missing", tried: [configured] };
   }
 
+  if (deps.platform === "win32") {
+    const found = await deps.find();
+    if (found !== null && (await deps.probe(found))) return { mode: "git", path: found };
+    tried.push("git --exec-path");
+  }
+
   if (await deps.probe("bash")) return { mode: "path", path: "bash" };
   tried.push("bash (PATH)");
-
-  const found = await deps.find();
-  if (found !== null && (await deps.probe(found))) return { mode: "git", path: found };
-  tried.push("git --exec-path");
 
   return { mode: "missing", tried };
 }

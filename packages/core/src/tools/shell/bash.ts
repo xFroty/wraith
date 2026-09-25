@@ -33,10 +33,6 @@ const INSTALL_HINT =
   "elsewhere install it with your package manager. If it is installed somewhere " +
   'unusual, set "tools.bashPath" in the configuration.';
 
-function isMissingBinary(error: unknown): boolean {
-  return error instanceof AgentError && error.code === "tool/missing-binary";
-}
-
 export interface BashToolOptions {
   /**
    * Where bash is, when neither `PATH` nor git can say (§7.2.1). Supplied by
@@ -45,10 +41,12 @@ export interface BashToolOptions {
    * configuration that always turns out to exist.
    */
   bashPath?: string;
-  /** What to try first. Injected only so the retry below can be tested. */
+  /** The name `PATH` resolves. Injected only so the lookup order can be tested. */
   shell?: string;
-  /** The fallback lookup. Injected for the same reason. */
+  /** The git lookup. Injected for the same reason. */
   find?: () => Promise<string | null>;
+  /** Decides whether git is asked at all. Injected for the same reason. */
+  platform?: NodeJS.Platform;
 }
 
 export function createBashTool(options: BashToolOptions = {}) {
@@ -56,8 +54,10 @@ export function createBashTool(options: BashToolOptions = {}) {
   name: "bash",
   description:
     "Run a command with bash in the workspace and return its output. It is " +
-    "bash on every platform, including Windows, so write POSIX syntax and " +
-    "never cmd or PowerShell. There is no stdin: a command that expects input " +
+    "bash on every platform, including Windows, so write POSIX syntax: " +
+    "`/dev/null` not `NUL`, `$VAR` not `%VAR%`, forward slashes. Windows " +
+    "programs still run from it (`cmd.exe`, `powershell.exe`, `start <url>`). " +
+    "There is no stdin: a command that expects input " +
     "will fail rather than wait. Output is capped and long-running commands " +
     "are killed. Prefer the file tools over shell equivalents — they are safer " +
     "and their output is structured.",
@@ -98,18 +98,13 @@ export function createBashTool(options: BashToolOptions = {}) {
         install: INSTALL_HINT,
       });
 
-    let result;
-    try {
-      result = await run(options.bashPath ?? options.shell ?? "bash");
-    } catch (error) {
-      // Only a missing binary is worth a second attempt, and only when the
-      // host did not already say where bash is.
-      if (!isMissingBinary(error) || options.bashPath !== undefined) throw error;
-
-      const found = await (options.find ?? findBash)();
-      if (found === null) throw error;
-      result = await run(found);
-    }
+    // Git before PATH on Windows: wherever WSL is enabled, `bash` on PATH is its
+    // launcher, which would run the command in Linux instead (§7.2.1).
+    const fromGit =
+      options.bashPath === undefined && (options.platform ?? process.platform) === "win32"
+        ? await (options.find ?? findBash)()
+        : null;
+    const result = await run(options.bashPath ?? fromGit ?? options.shell ?? "bash");
 
     if (result.timedOut) {
       throw new AgentError(

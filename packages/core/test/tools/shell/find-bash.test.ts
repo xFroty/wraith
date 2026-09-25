@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { win32 } from "node:path";
 import {
   bashPathFromExecPath,
+  checkBash,
   findBash,
   resetFoundBash,
+  type CheckBashDeps,
   type FindBashDeps,
 } from "../../../src/tools/shell/find-bash";
 
@@ -84,5 +86,48 @@ describe("findBash", () => {
     expect(await findBash(shared)).toBeNull();
     expect(await findBash(shared)).toBeNull();
     expect(asked).toBe(1);
+  });
+});
+
+const GIT_BASH = "C:/Git/bin/bash.exe";
+
+/** `working` is what `--version` succeeds on; `found` is git's answer. */
+function check(platform: NodeJS.Platform, working: string[], found: string | null = GIT_BASH) {
+  const state = { asked: 0 };
+  const deps: CheckBashDeps = {
+    platform,
+    probe: async (path) => working.includes(path),
+    find: async () => {
+      state.asked += 1;
+      return found;
+    },
+  };
+  return { deps, state };
+}
+
+/** `doctor` has to describe the lookup the tool performs, not a second one. */
+describe("checkBash", () => {
+  test("on Windows reports git's bash even when PATH has one", async () => {
+    const { deps } = check("win32", ["bash", GIT_BASH]);
+    expect(await checkBash(undefined, deps)).toEqual({ mode: "git", path: GIT_BASH });
+  });
+
+  test("on Windows without git falls through to PATH", async () => {
+    const { deps } = check("win32", ["bash"], null);
+    expect(await checkBash(undefined, deps)).toEqual({ mode: "path", path: "bash" });
+  });
+
+  test("elsewhere git is not asked", async () => {
+    const { deps, state } = check("linux", ["bash"]);
+    expect(await checkBash(undefined, deps)).toEqual({ mode: "path", path: "bash" });
+    expect(state.asked).toBe(0);
+  });
+
+  test("missing lists what was tried, in the order it was tried", async () => {
+    const { deps } = check("win32", []);
+    expect(await checkBash(undefined, deps)).toEqual({
+      mode: "missing",
+      tried: ["git --exec-path", "bash (PATH)"],
+    });
   });
 });

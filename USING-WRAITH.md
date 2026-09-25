@@ -341,8 +341,9 @@ will not tell you.
     rather than a quiet fall back to `cmd.exe`. This is not tidiness: permission
     rules are matched against POSIX grammar, so running a different shell would
     judge one language and execute another. On Windows it is found by asking
-    `git --exec-path` when `PATH` has no bash — Git for Windows ships one but
-    leaves it off `PATH` — and `tools.bashPath` overrides everything.
+    `git --exec-path` before `PATH` — Git for Windows ships bash but leaves it
+    off `PATH`, and wherever WSL is enabled `bash` on `PATH` is WSL's launcher,
+    which runs the command in Linux — and `tools.bashPath` overrides everything.
 16. **Tell the model where it is.** Nothing in the core builds a system prompt,
     and an agent with no environment spends its first steps discovering the
     platform, the shell and the directory layout by running commands. Put the
