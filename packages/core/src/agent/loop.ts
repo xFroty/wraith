@@ -14,7 +14,7 @@ import type { Session } from "../session/session";
 import type { Agent } from "./agent";
 import { applyCompaction, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
-import { toolResultMessage, userMessage } from "./messages";
+import { toolResultMessage, userMessage, withoutResultsFor } from "./messages";
 import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
 
@@ -299,10 +299,6 @@ export async function* run(
       records.push({ type: "meta", meta: { routedProvider: routed } });
     }
 
-    const responseMessages = (await result.response).messages;
-    messages = [...messages, ...responseMessages];
-    for (const message of responseMessages) records.push({ type: "message", message });
-
     // The SDK's tool-call object carries provider bookkeeping we do not want
     // crossing into the ToolRunner port, so it is narrowed to our own shape.
     const calls: ToolCall[] = (await result.toolCalls).map((call) => ({
@@ -310,6 +306,13 @@ export async function* run(
       toolName: call.toolName,
       input: call.input,
     }));
+
+    const responseMessages = withoutResultsFor(
+      (await result.response).messages,
+      new Set(calls.map((call) => call.toolCallId)),
+    );
+    messages = [...messages, ...responseMessages];
+    for (const message of responseMessages) records.push({ type: "message", message });
     // `usage` stays the running total it has always been — the meaning of a
     // field already reaching consumers is not changed quietly. `stepUsage` is
     // the new one: recovering "what did the last request weigh" from a

@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type ModelMessage,
   toolResultMessage,
   toolResultValue,
   userMessage,
   withUserPrompt,
+  withoutResultsFor,
 } from "../../src/agent/messages";
 
 /**
@@ -24,6 +26,29 @@ describe("withUserPrompt", () => {
     const next = withUserPrompt(history, "second");
     expect(next).toHaveLength(2);
     expect(history).toHaveLength(1);
+  });
+});
+
+describe("withoutResultsFor", () => {
+  const result = (toolCallId: string) => ({
+    type: "tool-result" as const,
+    toolCallId,
+    toolName: "x",
+    output: { type: "error-text" as const, value: "no" },
+  });
+
+  test("drops only the results for calls we answer ourselves", () => {
+    const assistant: ModelMessage = { role: "assistant", content: "calling" };
+    const reply: ModelMessage[] = [
+      assistant,
+      { role: "tool", content: [result("ours"), result("theirs")] },
+      { role: "tool", content: [result("ours")] },
+    ];
+
+    expect(withoutResultsFor(reply, new Set(["ours"]))).toEqual([
+      assistant,
+      { role: "tool", content: [result("theirs")] },
+    ]);
   });
 });
 

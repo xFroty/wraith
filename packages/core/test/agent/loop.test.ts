@@ -373,6 +373,32 @@ describe("a failing tool", () => {
     expect(types).toContain("tool-error");
     expect(types.at(-1)).toBe("run-finish");
   });
+
+  /**
+   * The SDK writes its own error result for a call it judged invalid, and the
+   * registry answers the same id. Anthropic rejects two results for one call,
+   * and the log kept both, so the session stayed broken on every resume.
+   */
+  test("a call the SDK judged invalid gets one answer, not two", async () => {
+    const resultsFor = (messages: readonly unknown[]): string[] =>
+      (messages as { role: string; content: { toolCallId?: string }[] }[])
+        .filter((message) => message.role === "tool")
+        .flatMap((message) => message.content.map((part) => part.toolCallId ?? ""));
+
+    for (const call of [
+      { toolCallId: "c1", toolName: "read_files", input: {} },
+      { toolCallId: "c1", toolName: "read_file", input: 42 },
+    ]) {
+      const { agent, scripted } = agentWith([{ toolCalls: [call] }, { text: "sorry" }], {
+        tools: recordingTools(),
+      });
+      const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+      expect(resultsFor(result.messages)).toEqual(["c1"]);
+      expect(resultsFor(scripted.calls[1] as unknown[])).toEqual(["c1"]);
+      expect(resultsFor(applyRecords(session(), result.records, 1).messages)).toEqual(["c1"]);
+    }
+  });
 });
 
 describe("stopping", () => {

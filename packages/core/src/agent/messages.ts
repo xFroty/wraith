@@ -27,6 +27,31 @@ export function userMessage(text: string): ModelMessage {
 }
 
 /**
+ * The SDK's reply without the results it wrote itself for calls we answer.
+ *
+ * Our tools reach the model without `execute`, so the SDK writes a result only
+ * for a call it judged invalid — and the registry answers that one too. Two
+ * results for one call is a 400 at Anthropic, and the log would keep both.
+ */
+export function withoutResultsFor(
+  messages: readonly ModelMessage[],
+  answered: ReadonlySet<string>,
+): ModelMessage[] {
+  const kept: ModelMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== "tool") {
+      kept.push(message);
+      continue;
+    }
+    const content = message.content.filter(
+      (part) => !("toolCallId" in part && answered.has(part.toolCallId)),
+    );
+    if (content.length > 0) kept.push({ ...message, content });
+  }
+  return kept;
+}
+
+/**
  * One tool message carrying every result of a step. Parallel calls belong in a
  * single message: splitting them teaches the model to stop calling tools in
  * parallel.
