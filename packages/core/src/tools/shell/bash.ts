@@ -55,8 +55,7 @@ export function createBashTool(options: BashToolOptions = {}) {
   description:
     "Run a command with bash in the workspace and return its output. It is " +
     "bash on every platform, including Windows, so write POSIX syntax: " +
-    "`/dev/null` not `NUL`, `$VAR` not `%VAR%`, forward slashes. Windows " +
-    "programs still run from it (`cmd.exe`, `powershell.exe`, `start <url>`). " +
+    "`/dev/null` not `NUL`, `$VAR` not `%VAR%`, forward slashes. " +
     "There is no stdin: a command that expects input " +
     "will fail rather than wait. Output is capped and long-running commands " +
     "are killed. Prefer the file tools over shell equivalents — they are safer " +
