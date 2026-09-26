@@ -180,22 +180,9 @@ export function analyzeCommand(command: string): CommandAnalysis {
   return { segments, concerns: [...concerns] };
 }
 
-/**
- * Whether the redirection starting at `from` writes to `/dev/null`, which is no
- * file at all. Models put `2>/dev/null` on half their commands, and treating it
- * as a write made every one of them a question. Only the bare word counts: a
- * quoted or longer target is still judged as the file it may be.
- */
+/** `/dev/null` is no file; only the bare word counts, so `/dev/nullx` is still a write. */
 function discards(command: string, from: number): boolean {
-  let index = from;
-  while (command[index] === " " || command[index] === "\t") index += 1;
-  let word = "";
-  for (; index < command.length; index += 1) {
-    const char = command[index] as string;
-    if (/[\s;&|<>()]/.test(char)) break;
-    word += char;
-  }
-  return word === "/dev/null";
+  return /^[ \t]*\/dev\/null(?=[\s;&|<>()]|$)/.test(command.slice(from));
 }
 
 function noteExpansions(char: string, next: string | undefined, concerns: Set<string>): void {
