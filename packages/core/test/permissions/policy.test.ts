@@ -192,6 +192,13 @@ describe("rules", () => {
       expect(bash(`git commit -m "fix; drop rm"`).decision).toBe("allow");
     });
 
+    test("stderr folded into stdout keeps the rule's answer", () => {
+      // Models append 2>&1 to nearly every test and build command.
+      expect(bash("git log 2>&1").decision).toBe("allow");
+      expect(bash("git log 2>&1 | git status").decision).toBe("allow");
+      expect(bash("git log 2>&1 && rm -rf src").decision).toBe("deny");
+    });
+
     test("yolo mode is a decision the user made, and concerns do not undo it", () => {
       const yolo = policyOf({ mode: "yolo" });
       expect(

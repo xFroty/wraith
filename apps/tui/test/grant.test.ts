@@ -43,6 +43,11 @@ describe("standing grants", () => {
     expect(standingGrant(request({ claim: { command: "ls -la" } }))?.rule?.command).toBe("ls*");
   });
 
+  test("stderr folded into stdout still gets an offer", () => {
+    const grant = standingGrant(request({ claim: { command: "bun test 2>&1" } }));
+    expect(grant?.rule?.command).toBe("bun test*");
+  });
+
   test("no offer for a compound line — the policy judges each half separately", () => {
     expect(standingGrant(request({ claim: { command: "npm test && rm -rf dist" } }))).toBeUndefined();
   });

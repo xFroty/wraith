@@ -106,7 +106,32 @@ export function analyzeCommand(command: string): CommandAnalysis {
 
     noteExpansions(char, next, concerns);
 
-    if (char === ">" && next !== "&") {
+    // The `&` of `2>&1` or `<&3` belongs to the redirection; read as a
+    // separator it cut `bun test 2>&1` in two, and no rule matched the "1".
+    if ((char === ">" || char === "<") && next === "&") {
+      // `>&2` points a descriptor at another one; `>&file` writes the file.
+      const target = command[index + 2];
+      if (char === ">" && (target === undefined || !/[0-9-]/.test(target))) {
+        concerns.add("output redirection");
+      }
+      current += char + next;
+      index += 1;
+      continue;
+    }
+
+    if (char === ">") {
+      concerns.add("output redirection");
+      current += char;
+      // `>|` overrides noclobber; the bar is not a pipe.
+      if (next === "|") {
+        current += next;
+        index += 1;
+      }
+      continue;
+    }
+
+    // `&>file` and `&>>file` send both streams to a file.
+    if (char === "&" && next === ">") {
       concerns.add("output redirection");
       current += char;
       continue;

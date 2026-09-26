@@ -38,6 +38,20 @@ describe("splitting a line into the commands it really runs", () => {
   test("an escaped separator is text too", () => {
     expect(segmentsOf("echo a \\&\\& b")).toEqual(["echo a \\&\\& b"]);
   });
+
+  test("the & of a redirection is not a separator", () => {
+    expect(segmentsOf("bun test 2>&1")).toEqual(["bun test 2>&1"]);
+    expect(segmentsOf("bun test 2>&1 | tail -20")).toEqual(["bun test 2>&1", "tail -20"]);
+    expect(segmentsOf("echo oops >&2")).toEqual(["echo oops >&2"]);
+    expect(segmentsOf("read -r line <&3")).toEqual(["read -r line <&3"]);
+    expect(segmentsOf("make 2>&-")).toEqual(["make 2>&-"]);
+    expect(segmentsOf("make &> build.log")).toEqual(["make &> build.log"]);
+    expect(segmentsOf("make &>> build.log && ls")).toEqual(["make &>> build.log", "ls"]);
+  });
+
+  test("the bar of >| is not a pipe", () => {
+    expect(segmentsOf("echo x >| out.txt")).toEqual(["echo x >| out.txt"]);
+  });
 });
 
 describe("what the text does not reveal", () => {
@@ -62,7 +76,22 @@ describe("what the text does not reveal", () => {
 
   test("output redirection", () => {
     expect(concernsOf("echo x > ~/.bashrc")).toContain("output redirection");
+    expect(concernsOf("echo x >| ~/.bashrc")).toContain("output redirection");
+  });
+
+  test("pointing one descriptor at another writes no file", () => {
     expect(concernsOf("make 2>&1")).toEqual([]);
+    expect(concernsOf("echo oops >&2")).toEqual([]);
+    expect(concernsOf("make 2>&-")).toEqual([]);
+    expect(concernsOf("read -r line <&3")).toEqual([]);
+  });
+
+  test("both streams sent to a file are output redirection", () => {
+    expect(concernsOf("make &> ~/.bashrc")).toContain("output redirection");
+    expect(concernsOf("make &>> ~/.bashrc")).toContain("output redirection");
+    // Without a descriptor after it, `>&` names a file.
+    expect(concernsOf("make >& ~/.bashrc")).toContain("output redirection");
+    expect(concernsOf("make >&~/.bashrc")).toContain("output redirection");
   });
 
   test("process substitution", () => {
