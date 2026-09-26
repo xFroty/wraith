@@ -104,3 +104,69 @@ describe("edit_file", () => {
     );
   });
 });
+
+/**
+ * Git for Windows checks out with `core.autocrlf=true`, so any repo without an
+ * `eol=lf` rule is CRLF on disk — while the model writes `\n` whatever it read.
+ * Claude Code shipped this bug too (anthropics/claude-code#27718).
+ */
+describe("edit_file on a CRLF file", () => {
+  const CRLF = "function f() {\r\n  return 1;\r\n}\r\n";
+
+  beforeEach(() => {
+    dir.write({ "crlf.ts": CRLF, "mixed.ts": "a();\r\nb();\nc();\n" });
+  });
+
+  const content = (name: string) => readFileSync(dir.file(name), "utf8");
+
+  test("a multi-line old_string written with \\n still matches", async () => {
+    await edit({
+      path: "crlf.ts",
+      old_string: "function f() {\n  return 1;",
+      new_string: "function f() {\n  return 2;",
+    });
+    expect(content("crlf.ts")).toBe("function f() {\r\n  return 2;\r\n}\r\n");
+  });
+
+  test("new lines are written in the file's own ending", async () => {
+    await edit({
+      path: "crlf.ts",
+      old_string: "  return 1;",
+      new_string: "  const x = 1;\n  return x;",
+    });
+    expect(content("crlf.ts")).toBe("function f() {\r\n  const x = 1;\r\n  return x;\r\n}\r\n");
+  });
+
+  test("an old_string copied with its \\r\\n still matches", async () => {
+    await edit({ path: "crlf.ts", old_string: "{\r\n  return 1;", new_string: "{\n  return 3;" });
+    expect(content("crlf.ts")).toBe("function f() {\r\n  return 3;\r\n}\r\n");
+  });
+
+  test("replace_all counts across the file the same way", async () => {
+    dir.write({ "twice.ts": "a\r\nb\r\na\r\nb\r\n" });
+    const result = await edit({
+      path: "twice.ts",
+      old_string: "a\nb",
+      new_string: "c\nd",
+      replace_all: true,
+    });
+    expect(result.replacements).toBe(2);
+    expect(content("twice.ts")).toBe("c\r\nd\r\nc\r\nd\r\n");
+  });
+
+  test("in a mixed file, the LF lines can still be edited, and nothing else moves", async () => {
+    await edit({ path: "mixed.ts", old_string: "b();\nc();", new_string: "b();\nd();" });
+    expect(content("mixed.ts")).toBe("a();\r\nb();\nd();\n");
+  });
+
+  test("the preview shows the edit that will be written", async () => {
+    const input = { path: "crlf.ts", old_string: "return 1;\n}", new_string: "return 2;\n}" };
+    const preview = await editFileTool.preview(input, context);
+    expect(preview?.after).toBe("function f() {\r\n  return 2;\r\n}\r\n");
+  });
+
+  test("an LF file stays LF even when the model sends \\r\\n", async () => {
+    await edit({ path: "unique.ts", old_string: "const only = 1;", new_string: "a;\r\nb;" });
+    expect(content("unique.ts")).toBe("a;\nb;\n");
+  });
+});

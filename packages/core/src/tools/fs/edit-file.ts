@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
 import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { lineEndingOf, withLineEnding } from "./line-endings";
 
 /**
  * Exact string replacement, and it refuses an ambiguous one on purpose.
@@ -75,7 +76,20 @@ interface EditInput {
 
 /** Shared by `preview` and `execute`, so the card shows the edit that would run. */
 function applyEdit(before: string, input: EditInput): { after: string; replacements: number } {
-  const occurrences = countOccurrences(before, input.old_string);
+  // Both strings take the file's line ending, as opencode does it: converting
+  // the strings rather than the file leaves every line outside the edit alone.
+  const ending = lineEndingOf(before);
+  let oldString = withLineEnding(input.old_string, ending);
+  let newString = withLineEnding(input.new_string, ending);
+  let occurrences = countOccurrences(before, oldString);
+
+  // A mixed file is called CRLF, and the lines being edited may be LF ones.
+  if (occurrences === 0 && ending === "\r\n") {
+    oldString = withLineEnding(input.old_string, "\n");
+    newString = withLineEnding(input.new_string, "\n");
+    occurrences = countOccurrences(before, oldString);
+  }
+
   if (occurrences === 0) {
     throw new AgentError("tool/failed", `old_string was not found in "${input.path}".`, {
       details: { path: input.path },
@@ -93,8 +107,8 @@ function applyEdit(before: string, input: EditInput): { after: string; replaceme
   // Never String.replace here: it would read `$&` and friends in new_string
   // as replacement patterns, which is silent corruption in a code file.
   return input.replace_all === true
-    ? { after: before.split(input.old_string).join(input.new_string), replacements: occurrences }
-    : { after: replaceFirst(before, input.old_string, input.new_string), replacements: 1 };
+    ? { after: before.split(oldString).join(newString), replacements: occurrences }
+    : { after: replaceFirst(before, oldString, newString), replacements: 1 };
 }
 
 function replaceFirst(haystack: string, needle: string, replacement: string): string {

@@ -64,6 +64,26 @@ describe("write_file", () => {
     expect(readFileSync(dir.file("untouched.txt"), "utf8")).toBe("old\n");
   });
 
+  /** Rewriting a CRLF file in LF turns every line into a change (gemini-cli keeps it too). */
+  test("keeps the line ending of the file it replaces", async () => {
+    dir.write({ "crlf.txt": "one\r\ntwo\r\n" });
+    const edits: unknown[] = [];
+    await writeFileTool.execute(
+      { path: "crlf.txt", content: "one\nTWO\n" },
+      toolContext({ cwd: dir.path, showChange: (edit) => edits.push(edit) }),
+    );
+
+    expect(readFileSync(dir.file("crlf.txt"), "utf8")).toBe("one\r\nTWO\r\n");
+    expect(edits).toEqual([{ path: "crlf.txt", before: "one\r\ntwo\r\n", after: "one\r\nTWO\r\n" }]);
+    const preview = await writeFileTool.preview({ path: "crlf.txt", content: "x\ny\n" }, context);
+    expect(preview?.after).toBe("x\r\ny\r\n");
+  });
+
+  test("a new file is written as the model wrote it", async () => {
+    await write({ path: "fresh.txt", content: "a\nb\n" });
+    expect(readFileSync(dir.file("fresh.txt"), "utf8")).toBe("a\nb\n");
+  });
+
   test("refuses to leave the workspace", async () => {
     try {
       await write({ path: "../escape.txt", content: "no" });

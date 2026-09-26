@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
 import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { lineEndingOf, withLineEnding } from "./line-endings";
 
 /** Above this the old file is not read just to draw a diff of it. */
 const DIFF_SOURCE_LIMIT = 1024 * 1024;
@@ -30,15 +31,16 @@ export const writeFileTool = defineTool({
     return {
       path: workspaceRelative(context.cwd, absolute),
       before: previous.text,
-      after: input.content,
+      after: contentFor(input.content, previous),
     };
   },
   execute: async (input, context) => {
     const absolute = resolveInWorkspace(context.cwd, input.path);
     const previous = await previousOf(absolute);
+    const content = contentFor(input.content, previous);
 
     await mkdir(dirname(absolute), { recursive: true });
-    await writeFile(absolute, input.content, "utf8").catch((cause: unknown) => {
+    await writeFile(absolute, content, "utf8").catch((cause: unknown) => {
       throw new AgentError("tool/failed", `Cannot write "${input.path}": ${reason(cause)}`, {
         cause,
         details: { path: input.path },
@@ -47,9 +49,9 @@ export const writeFileTool = defineTool({
 
     const path = workspaceRelative(context.cwd, absolute);
     if (previous.text !== undefined) {
-      context.showChange({ path, before: previous.text, after: input.content });
+      context.showChange({ path, before: previous.text, after: content });
     }
-    return { path, lines: countLines(input.content), created: !previous.existed };
+    return { path, lines: countLines(content), created: !previous.existed };
   },
   describeResult: (output) => {
     // Logs written before lines were counted carry `bytes`, and reading a field
@@ -71,6 +73,16 @@ async function previousOf(path: string): Promise<{ existed: boolean; text?: stri
   } catch {
     return { existed: false, text: "" };
   }
+}
+
+/**
+ * A CRLF file stays CRLF when replaced, as gemini-cli keeps it: in LF every
+ * line would show up as changed. A new file is written as the model wrote it.
+ */
+function contentFor(content: string, previous: { text?: string }): string {
+  return previous.text === undefined || previous.text === ""
+    ? content
+    : withLineEnding(content, lineEndingOf(previous.text));
 }
 
 /** The rule `read_file` counts by: a trailing newline ends a line, it does not start one. */
