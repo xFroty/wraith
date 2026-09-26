@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { makeTempDir, toolContext } from "@wraith-ai/testing";
 import { isAgentError } from "../../../src/errors";
-import { runProcess } from "../../../src/tools/bin";
+import { runProcess, stopRunningProcesses } from "../../../src/tools/bin";
 import { bashTool, createBashTool } from "../../../src/tools/shell/bash";
 import { findBash } from "../../../src/tools/shell/find-bash";
 
@@ -256,6 +256,28 @@ describe("bash", () => {
     } catch (error) {
       expect(isAgentError(error) && error.code).toBe("run/aborted");
     }
+
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(existsSync(marker)).toBe(false);
+  }, 20_000);
+
+  /**
+   * A host leaving without cancelling — `/exit` mid-turn, a second Ctrl+C —
+   * goes through no signal, and on Windows nothing ends a child with its parent.
+   */
+  test("a host on its way out can stop what is still running", async () => {
+    const marker = `${dir.path.replace(/\\/g, "/")}/outlived-exit`;
+    const running = runProcess({
+      command: workingBash,
+      args: ["-c", `(sleep 3; echo alive > "${marker}") & wait`],
+      cwd: dir.path,
+      timeoutMs: 60_000,
+      maxOutputBytes: 1024,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    stopRunningProcesses();
+    await running.catch(() => undefined);
 
     await new Promise((resolve) => setTimeout(resolve, 3_500));
     expect(existsSync(marker)).toBe(false);

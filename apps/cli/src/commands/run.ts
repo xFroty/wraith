@@ -1,4 +1,4 @@
-import { describeTools, run } from "@wraith-ai/core";
+import { describeTools, run, stopRunningProcesses } from "@wraith-ai/core";
 import { buildAgent, openSession, openWorkspace } from "../assemble";
 import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
@@ -139,6 +139,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
 function interruptOnce(controller: AbortController, io: CliIO): () => void {
   const onSignal = (): void => {
     if (controller.signal.aborted) {
+      stopRunningProcesses();
       process.exit(130);
     }
     writeLine(io.err, "\ninterrupted — finishing the current step, press Ctrl+C again to force");

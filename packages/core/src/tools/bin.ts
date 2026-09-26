@@ -53,6 +53,21 @@ const FLUSH_MS = 100;
 
 const onWindows = process.platform === "win32";
 
+/** How to stop each process still running, for a host that is leaving. */
+const running = new Set<() => void>();
+
+/**
+ * Stops every process `runProcess` started that has not finished.
+ *
+ * For a host about to exit without cancelling first. On Windows nothing ends a
+ * child with its parent, so a dev server started by the model would keep its
+ * port after we are gone. pi does the same on its way out.
+ */
+export function stopRunningProcesses(): void {
+  for (const stop of running) stop();
+  running.clear();
+}
+
 export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
   const started = Date.now();
 
@@ -124,9 +139,13 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       stop();
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
+    running.add(stop);
     // A signal outlives the call — the run's lasts the whole turn — and a late
     // abort would `taskkill` a PID the system may have handed to someone else.
-    const detach = (): void => options.signal?.removeEventListener("abort", onAbort);
+    const detach = (): void => {
+      options.signal?.removeEventListener("abort", onAbort);
+      running.delete(stop);
+    };
 
     const timer = setTimeout(() => {
       timedOut = true;

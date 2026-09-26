@@ -328,7 +328,12 @@ export {
 
 export { toModelTool, toModelTools, type ModelToolDefinition } from "./tools/to-model";
 
-export { runProcess, type ProcessResult, type RunProcessOptions } from "./tools/bin";
+export {
+  runProcess,
+  stopRunningProcesses,
+  type ProcessResult,
+  type RunProcessOptions,
+} from "./tools/bin";
 
 export {
   isInsideWorkspace,

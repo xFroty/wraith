@@ -1,6 +1,12 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
-import { APP_NAME, CORE_VERSION, isAgentError, type AgentErrorCode } from "@wraith-ai/core";
+import {
+  APP_NAME,
+  CORE_VERSION,
+  isAgentError,
+  stopRunningProcesses,
+  type AgentErrorCode,
+} from "@wraith-ai/core";
 import { chatCommand } from "./commands/chat";
 import { configInit, configPath, configSet, configShow } from "./commands/config";
 import { doctor } from "./commands/doctor";
@@ -361,6 +367,9 @@ function exitCodeFor(code: AgentErrorCode): number {
 // measured on 1.4.0 it applies to both (§11).
 if (import.meta.main) {
   void runCli(process.argv.slice(2), processIO()).then((code) => {
+    // `/exit` mid-turn leaves without cancelling, and on Windows a child
+    // outlives its parent.
+    stopRunningProcesses();
     process.exit(code);
   });
 }
