@@ -110,6 +110,13 @@ describe("loadConfig precedence", () => {
     expect(configFiles).toEqual([USER, PROJECT, LOCAL]);
   });
 
+  test("a file still carrying the retired limits.toolTimeoutMs loads", () => {
+    const { config } = load({
+      readFile: files({ [USER]: { limits: { maxSteps: 5, toolTimeoutMs: 120_000 } } }),
+    });
+    expect(config.limits).toEqual({ maxSteps: 5 });
+  });
+
   test("the project file beats the user file", () => {
     const { config } = load({
       readFile: files({ [USER]: { logLevel: "silent" }, [PROJECT]: { logLevel: "debug" } }),

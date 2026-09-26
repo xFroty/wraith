@@ -337,9 +337,6 @@ function fromEnvironment(
   const maxSteps = read("MAX_STEPS");
   if (maxSteps) limits.maxSteps = readNumber(maxSteps, envVar("MAX_STEPS", app));
 
-  const toolTimeout = read("TOOL_TIMEOUT_MS");
-  if (toolTimeout) limits.toolTimeoutMs = readNumber(toolTimeout, envVar("TOOL_TIMEOUT_MS", app));
-
   const permissionsMode = read("PERMISSIONS_MODE");
   if (permissionsMode) permissions.mode = permissionsMode;
 

@@ -309,7 +309,6 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     ...(approval === undefined ? {} : { approval }),
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
     deny: config.tools.deny,
-    timeoutMs: config.limits.toolTimeoutMs,
   });
 
   const contextLimit = workspace.capabilities.lookup(

@@ -50,7 +50,6 @@ export interface ToolRegistryOptions {
   /** Name globs; deny wins, and an allow list makes everything else invisible. */
   allow?: readonly string[];
   deny?: readonly string[];
-  timeoutMs?: number;
   newId?: (prefix: string) => string;
 }
 
@@ -60,8 +59,6 @@ export interface ToolRegistry extends ToolRunner {
   preflight(call: ToolCall): Preflight;
   close(): Promise<void>;
 }
-
-const DEFAULT_TIMEOUT_MS = 120_000;
 
 /** What a call is, before anybody is asked or anything runs. */
 type Assessment =
@@ -81,7 +78,6 @@ function concurrencySafe(tool: AgentTool): boolean {
 
 export async function createToolRegistry(options: ToolRegistryOptions): Promise<ToolRegistry> {
   const logger = options.logger ?? noopLogger;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const newId = options.newId ?? defaultIdGenerator();
 
   const tools = new Map<string, ToolRegistryEntry>();
@@ -333,13 +329,14 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
         // The last report wins: a tool that writes twice means the file as it was left.
         let change: FileChange | undefined;
-        const output = await runTool(entry, call.input, context, {
-          timeoutMs,
-          toolContext: (signal) =>
-            toolContextFor(context, signal, (edit) => {
-              change = compactChange(edit);
-            }),
-        });
+        const output = await runTool(
+          entry,
+          call.input,
+          context,
+          toolContextFor(context, context.signal, (edit) => {
+            change = compactChange(edit);
+          }),
+        );
 
         const outcome: ToolOutcome = {
           toolCallId: call.toolCallId,
@@ -357,61 +354,42 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   };
 }
 
-interface RunOptions {
-  timeoutMs: number;
-  /** Built around the call's own signal, which only exists once the timeout does. */
-  toolContext: (signal: AbortSignal) => ToolContext;
-}
-
 /**
- * The timeout both cancels the tool (through its signal) and rejects the call,
- * so a tool that ignores its signal still cannot hold the run open. Killing the
- * process behind that signal is `bin.ts`'s job, and means the whole process
- * group — a signal to the shell alone leaves what the shell started.
+ * Cancelling rejects the call at once, so a tool that ignores its signal still
+ * cannot hold the run open. Killing the process behind that signal is
+ * `bin.ts`'s job.
+ *
+ * No timeout here. A single one over every tool cut `bash` short of the limit
+ * it offers the model, and could stop nothing that ignored its signal; the
+ * tools that can run long carry their own, as in every agent we compared (§M7.6).
  */
 async function runTool(
   entry: ToolRegistryEntry,
   input: unknown,
   context: ToolRunContext,
-  options: RunOptions,
+  toolContext: ToolContext,
 ): Promise<unknown> {
-  // A cancelled run starts nothing new. Racing would not do: a tool that
-  // resolves immediately would win the race and run anyway.
-  if (context.signal.aborted) {
-    throw new AgentError("run/aborted", `${entry.name} was cancelled.`, {
+  const cancelled = (): AgentError =>
+    new AgentError("run/aborted", `${entry.name} was cancelled.`, {
       details: { toolName: entry.name },
     });
-  }
 
-  const timeout = AbortSignal.timeout(options.timeoutMs);
-  const signal = AbortSignal.any([context.signal, timeout]);
+  // A cancelled run starts nothing new. Racing would not do: a tool that
+  // resolves immediately would win the race and run anyway.
+  if (context.signal.aborted) throw cancelled();
 
-  return Promise.race([
-    entry.tool.execute(input, options.toolContext(signal)),
-    rejectWhenAborted(signal, timeout, entry.name, options.timeoutMs),
-  ]);
-}
-
-function rejectWhenAborted(
-  signal: AbortSignal,
-  timeout: AbortSignal,
-  toolName: string,
-  timeoutMs: number,
-): Promise<never> {
-  const abortError = (): AgentError =>
-    timeout.aborted
-      ? new AgentError("tool/timeout", `${toolName} took longer than ${String(timeoutMs)} ms.`, {
-          details: { toolName },
-        })
-      : new AgentError("run/aborted", `${toolName} was cancelled.`, { details: { toolName } });
-
-  return new Promise((_, reject) => {
-    if (signal.aborted) {
-      reject(abortError());
-      return;
-    }
-    signal.addEventListener("abort", () => reject(abortError()), { once: true });
+  let onAbort = (): void => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(cancelled());
+    context.signal.addEventListener("abort", onAbort, { once: true });
   });
+
+  try {
+    return await Promise.race([entry.tool.execute(input, toolContext), aborted]);
+  } finally {
+    // The run's signal outlives this call; a listener left on it per call adds up.
+    context.signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function isVisible(name: string, options: ToolRegistryOptions): boolean {

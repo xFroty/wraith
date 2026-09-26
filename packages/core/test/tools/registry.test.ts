@@ -388,7 +388,7 @@ describe("running the tool", () => {
     expect(outcome.error?.code).toBe("unknown");
   });
 
-  test("a tool that never finishes is cut off by the timeout", async () => {
+  test("a tool that ignores its signal still lets a cancelled run go", async () => {
     const hanging = defineTool({
       name: "hanging",
       description: "Never returns.",
@@ -397,13 +397,15 @@ describe("running the tool", () => {
       execute: () => new Promise(() => {}),
     });
 
-    const registry = await registryWith({
-      sources: [source("builtin", [hanging])],
-      timeoutMs: 50,
+    const controller = new AbortController();
+    const registry = await registryWith({ sources: [source("builtin", [hanging])] });
+    setTimeout(() => controller.abort(), 20);
+    const outcome = await registry.execute(call("hanging", {}), {
+      ...runContext,
+      signal: controller.signal,
     });
-    const outcome = await registry.execute(call("hanging", {}), runContext);
 
-    expect(outcome.error?.code).toBe("tool/timeout");
+    expect(outcome.error?.code).toBe("run/aborted");
   });
 
   test("gets the run identity and the workspace in its context", async () => {

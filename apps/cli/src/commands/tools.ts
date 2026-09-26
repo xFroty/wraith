@@ -63,7 +63,6 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
     policy,
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
     deny: config.tools.deny,
-    timeoutMs: config.limits.toolTimeoutMs,
   });
 
   return { registry, policy, permissions, config, paths, loaded };

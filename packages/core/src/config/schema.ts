@@ -193,7 +193,6 @@ export const configSchema = z.object({
   limits: z
     .object({
       maxSteps: z.number().int().positive().max(1000).default(20),
-      toolTimeoutMs: z.number().int().positive().default(120_000),
     })
     .prefault({}),
   tools: z
