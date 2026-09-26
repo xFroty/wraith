@@ -199,6 +199,12 @@ describe("rules", () => {
       expect(bash("git log 2>&1 && rm -rf src").decision).toBe("deny");
     });
 
+    test("output thrown away keeps the rule's answer, output kept does not", () => {
+      expect(bash("git log 2>/dev/null").decision).toBe("allow");
+      expect(bash("git log > /dev/null 2>&1").decision).toBe("allow");
+      expect(bash("git log > ~/.bashrc").decision).toBe("ask");
+    });
+
     test("yolo mode is a decision the user made, and concerns do not undo it", () => {
       const yolo = policyOf({ mode: "yolo" });
       expect(

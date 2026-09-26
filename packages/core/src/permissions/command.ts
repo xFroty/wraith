@@ -111,7 +111,8 @@ export function analyzeCommand(command: string): CommandAnalysis {
     if ((char === ">" || char === "<") && next === "&") {
       // `>&2` points a descriptor at another one; `>&file` writes the file.
       const target = command[index + 2];
-      if (char === ">" && (target === undefined || !/[0-9-]/.test(target))) {
+      const duplicates = target !== undefined && /[0-9-]/.test(target);
+      if (char === ">" && !duplicates && !discards(command, index + 2)) {
         concerns.add("output redirection");
       }
       current += char + next;
@@ -120,19 +121,16 @@ export function analyzeCommand(command: string): CommandAnalysis {
     }
 
     if (char === ">") {
-      concerns.add("output redirection");
-      current += char;
-      // `>|` overrides noclobber; the bar is not a pipe.
-      if (next === "|") {
-        current += next;
-        index += 1;
-      }
+      // `>>` appends and `>|` overrides noclobber; the bar is not a pipe.
+      const operator = next === ">" || next === "|" ? char + next : char;
+      if (!discards(command, index + operator.length)) concerns.add("output redirection");
+      current += operator;
+      index += operator.length - 1;
       continue;
     }
 
-    // `&>file` and `&>>file` send both streams to a file.
+    // `&>file` and `&>>file` send both streams to a file; the `>` decides which.
     if (char === "&" && next === ">") {
-      concerns.add("output redirection");
       current += char;
       continue;
     }
@@ -180,6 +178,24 @@ export function analyzeCommand(command: string): CommandAnalysis {
   }
 
   return { segments, concerns: [...concerns] };
+}
+
+/**
+ * Whether the redirection starting at `from` writes to `/dev/null`, which is no
+ * file at all. Models put `2>/dev/null` on half their commands, and treating it
+ * as a write made every one of them a question. Only the bare word counts: a
+ * quoted or longer target is still judged as the file it may be.
+ */
+function discards(command: string, from: number): boolean {
+  let index = from;
+  while (command[index] === " " || command[index] === "\t") index += 1;
+  let word = "";
+  for (; index < command.length; index += 1) {
+    const char = command[index] as string;
+    if (/[\s;&|<>()]/.test(char)) break;
+    word += char;
+  }
+  return word === "/dev/null";
 }
 
 function noteExpansions(char: string, next: string | undefined, concerns: Set<string>): void {

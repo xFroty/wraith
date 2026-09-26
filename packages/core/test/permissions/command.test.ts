@@ -86,6 +86,34 @@ describe("what the text does not reveal", () => {
     expect(concernsOf("read -r line <&3")).toEqual([]);
   });
 
+  test("output thrown away writes no file", () => {
+    for (const command of [
+      "ls missing 2>/dev/null",
+      "make > /dev/null",
+      "make >/dev/null 2>&1",
+      "make >> /dev/null",
+      "make &>/dev/null",
+      "make &>> /dev/null",
+      "make >&/dev/null",
+      "make >| /dev/null",
+    ]) {
+      expect(concernsOf(command)).toEqual([]);
+    }
+  });
+
+  test("only /dev/null itself is thrown away", () => {
+    expect(concernsOf("echo x > /dev/nullx")).toContain("output redirection");
+    expect(concernsOf("echo x >/dev/null/../../etc/profile")).toContain("output redirection");
+    // Quoted, it is still /dev/null to bash — but not worth a parser to prove.
+    expect(concernsOf(`echo x > "/dev/null"`)).toContain("output redirection");
+    expect(concernsOf("echo x > /dev/null > ~/.bashrc")).toContain("output redirection");
+  });
+
+  test("a discarded stream does not hide the command after it", () => {
+    expect(segmentsOf("make >/dev/null; rm -rf src")).toEqual(["make >/dev/null", "rm -rf src"]);
+    expect(segmentsOf("make >>/dev/null && ls")).toEqual(["make >>/dev/null", "ls"]);
+  });
+
   test("both streams sent to a file are output redirection", () => {
     expect(concernsOf("make &> ~/.bashrc")).toContain("output redirection");
     expect(concernsOf("make &>> ~/.bashrc")).toContain("output redirection");
