@@ -236,6 +236,48 @@ describe("bash", () => {
     expect(existsSync(marker)).toBe(false);
   }, 20_000);
 
+  /**
+   * The other road to stopping: Esc, or anything else aborting the run. It used
+   * to reach only the shell on Windows — the runtime's own abort handling killed
+   * `bash.exe` first, and `taskkill /t` then found no tree to walk.
+   */
+  test("cancelling stops what the shell started too", async () => {
+    const marker = `${dir.path.replace(/\\/g, "/")}/outlived-cancel`;
+    const controller = new AbortController();
+    const cancellable = toolContext({ cwd: dir.path, signal: controller.signal });
+    setTimeout(() => controller.abort(), 300);
+
+    try {
+      await bashTool.execute(
+        { command: `(sleep 3; echo alive > "${marker}") & wait` },
+        cancellable,
+      );
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(isAgentError(error) && error.code).toBe("run/aborted");
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(existsSync(marker)).toBe(false);
+  }, 20_000);
+
+  test("a run cancelled before the call starts nothing", async () => {
+    const marker = `${dir.path.replace(/\\/g, "/")}/never-ran`;
+    const controller = new AbortController();
+    controller.abort();
+
+    try {
+      await bashTool.execute(
+        { command: `echo ran > "${marker}"` },
+        toolContext({ cwd: dir.path, signal: controller.signal }),
+      );
+      throw new Error("expected a refusal");
+    } catch (error) {
+      expect(isAgentError(error) && error.code).toBe("run/aborted");
+    }
+    expect(existsSync(marker)).toBe(false);
+  });
+
   test("declares the command so the policy can match on it", () => {
     expect(bashTool.danger).toBe("exec");
     expect(bashTool.resources({ command: "git status" })).toEqual({

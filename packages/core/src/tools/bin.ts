@@ -57,6 +57,14 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
   const started = Date.now();
 
   return new Promise((resolve, reject) => {
+    if (options.signal?.aborted === true) {
+      reject(cancelled(options.command));
+      return;
+    }
+
+    // No `signal` here on purpose: the runtime would register its own abort
+    // handler first and kill the direct child, and `taskkill /t` would then
+    // find no tree to walk. pi and gemini-cli spawn the same way.
     const spawnOptions: SpawnOptions = {
       cwd: options.cwd,
       shell: options.shell ?? false,
@@ -67,18 +75,17 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       // where there are no groups anyway — `taskkill /t` does that job.
       detached: !onWindows,
     };
-    if (options.signal !== undefined) spawnOptions.signal = options.signal;
 
     const child = spawn(options.command, [...(options.args ?? [])], spawnOptions);
 
     const stdout = new OutputBuffer(options.maxOutputBytes);
     const stderr = new OutputBuffer(options.maxOutputBytes);
     let timedOut = false;
+    let aborted = false;
     let settled = false;
 
     // One way to stop, reached from both roads: the timeout below and the
-    // caller's signal. Node's own abort handling kills the direct child, which
-    // is what leaves the grandchildren behind.
+    // caller's signal.
     const stop = (): void => {
       const pid = child.pid;
       if (pid === undefined) return;
@@ -112,7 +119,14 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       hard.unref();
     };
 
-    options.signal?.addEventListener("abort", stop, { once: true });
+    const onAbort = (): void => {
+      aborted = true;
+      stop();
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    // A signal outlives the call — the run's lasts the whole turn — and a late
+    // abort would `taskkill` a PID the system may have handed to someone else.
+    const detach = (): void => options.signal?.removeEventListener("abort", onAbort);
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -123,6 +137,7 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
     child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
 
     child.on("error", (error: Error & { code?: string }) => {
+      detach();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -130,9 +145,14 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
     });
 
     const finish = (code: number | null): void => {
+      detach();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (aborted) {
+        reject(cancelled(options.command));
+        return;
+      }
       resolve({
         code,
         stdout: stdout.text(),
@@ -153,9 +173,16 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
      * output already in flight.
      */
     child.on("exit", (code) => {
+      detach();
       const flush = setTimeout(() => finish(code), FLUSH_MS);
       flush.unref();
     });
+  });
+}
+
+function cancelled(command: string): AgentError {
+  return new AgentError("run/aborted", "The command was cancelled.", {
+    details: { command },
   });
 }
 
