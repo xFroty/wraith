@@ -12,7 +12,7 @@ import { mapProviderError } from "../providers/errors";
 import type { SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
-import { applyCompaction } from "./compact";
+import { applyCompaction, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
 import { toolResultMessage, userMessage } from "./messages";
 import { drainAll, planGroups } from "./tool-groups";
@@ -131,11 +131,23 @@ export async function* run(
     // Before the request, never after a context-length error: recovering from
     // one costs a wasted round trip at the least convenient moment (§5.11).
     if (agent.compactor !== undefined) {
-      const compacted = await agent.compactor.maybeCompact({
-        messages,
-        ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
-        signal,
-      });
+      let compacted: CompactionResult | null = null;
+      try {
+        compacted = await agent.compactor.maybeCompact({
+          messages,
+          ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
+          signal,
+        });
+      } catch (error) {
+        // Thrown out of run(), this lost every record of the turn — including
+        // tool calls that had already changed files (§5.11).
+        if (signal.aborted) {
+          const cancelled = serializeError(new AgentError("run/aborted", "The run was cancelled."));
+          yield event({ type: "error", error: cancelled });
+          return finish("aborted", cancelled);
+        }
+        agent.logger.warn("compaction failed, continuing without it", { error: String(error) });
+      }
 
       if (compacted !== null) {
         // Rebuilt here rather than taken from the compactor, so the live

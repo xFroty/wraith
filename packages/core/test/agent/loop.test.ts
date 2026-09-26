@@ -554,6 +554,50 @@ describe("compaction", () => {
     const { types } = await collect(run(agent, { session: session(), prompt: "hi" }));
     expect(types).not.toContain("compaction");
   });
+
+  /** It used to throw out of run(), before any record was returned to be saved. */
+  test("a summary that fails leaves the turn going, uncompacted", async () => {
+    const failing: Compactor = {
+      async maybeCompact() {
+        throw new Error("429 Too Many Requests");
+      },
+    };
+    const { agent } = agentWith([{ text: "carrying on" }], { compactor: failing });
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "next" }));
+
+    expect(result.reason).toBe("stop");
+    expect(result.text).toBe("carrying on");
+    expect(result.records.some((record) => record.type === "compaction")).toBe(false);
+    expect(result.records.filter((record) => record.type === "message")).toHaveLength(2);
+  });
+
+  test("Esc during the summary ends the turn, keeping what it already did", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const cancelledMidway: Compactor = {
+      async maybeCompact() {
+        calls += 1;
+        if (calls === 1) return null;
+        controller.abort();
+        throw new DOMException("The operation was aborted.", "AbortError");
+      },
+    };
+    const { agent } = agentWith(
+      [{ toolCalls: [{ toolCallId: "c1", toolName: "write_file", input: {} }] }, { text: "never" }],
+      { compactor: cancelledMidway, tools: stubToolRunner({ names: ["write_file"] }) },
+    );
+
+    const { result, types } = await collect(
+      run(agent, { session: session(), prompt: "go" }, { signal: controller.signal }),
+    );
+
+    expect(result.reason).toBe("aborted");
+    expect(types.at(-1)).toBe("error");
+    // The prompt, the call and its result: everything that already touched the disk.
+    const messages = result.records.filter((record) => record.type === "message");
+    expect(messages.map((record) => record.message.role)).toEqual(["user", "assistant", "tool"]);
+  });
 });
 
 describe("prompt caching", () => {
