@@ -77,6 +77,8 @@ export type AgentEvent = EventBase &
         contextLimit?: number;
       }
     | { type: "step-start"; step: number }
+    /** A summary is being written; ends with `compaction` or `compaction-failed`, never neither. */
+    | { type: "compaction-start" }
     /**
      * History was summarized mid-run. Without this a front end sees half the
      * conversation vanish and cannot tell it apart from a failure.
@@ -88,6 +90,8 @@ export type AgentEvent = EventBase &
         tokensBefore: number;
         tokensAfter: number;
       }
+    /** The summary did not happen; the run goes on without it, or ends if cancelled. */
+    | { type: "compaction-failed"; error: SerializedError }
     | { type: "text-delta"; text: string }
     | { type: "reasoning-delta"; text: string }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }

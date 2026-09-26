@@ -88,6 +88,19 @@ describe("what is shown regardless of verbosity", () => {
     expect(rendered.lines?.[0]).toContain("compacted 12 messages");
   });
 
+  test("a failed summary is said once, and a cancelled one leaves it to the run's error", () => {
+    const failed = (code: string) =>
+      format({ type: "compaction-failed", error: { code, message: "503 Service Unavailable", details: {} } });
+
+    expect(failed("unknown").lines?.[0]).toContain("compaction failed, continuing without it");
+    expect(failed("unknown").lines?.[0]).toContain("503 Service Unavailable");
+    expect(failed("run/aborted")).toEqual({});
+  });
+
+  test("the wait for a summary is the host's to draw", () => {
+    expect(format({ type: "compaction-start" })).toEqual({});
+  });
+
   test("steps and usage are not, until --verbose", () => {
     expect(format({ type: "step-start", step: 0 })).toEqual({});
     expect(format({ type: "step-start", step: 0 }, { verbose: true }).lines).toEqual(["— step 1"]);

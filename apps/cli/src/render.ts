@@ -127,6 +127,8 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
       // The wait that follows a step boundary is the model's round trip, and it
       // is the one place in a run where nothing is printed for seconds.
       if (event.type === "step-start") spinner.start("thinking…");
+      // A summary takes longer still; the next event stops it, as every event does.
+      if (event.type === "compaction-start") spinner.start("compacting…");
     },
     finish(): void {
       spinner.stop();

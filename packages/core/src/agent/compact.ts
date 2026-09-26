@@ -70,6 +70,8 @@ export interface CompactionInput {
   /** Input tokens the provider reported for the previous request, when it did. */
   lastInputTokens?: number;
   signal?: AbortSignal;
+  /** Called just before the summarizing model is, so a front end can say it is waiting. */
+  onStart?: () => void;
 }
 
 export interface Compactor {
@@ -288,6 +290,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
         ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
       } as Parameters<typeof generateText>[0];
 
+      input.onStart?.();
       const generated = await generateText(callOptions);
 
       const summary = generated.text.trim();

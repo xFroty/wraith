@@ -100,6 +100,16 @@ export function formatEvent(
     case "compaction":
       return { lines: [formatCompaction(event.droppedMessages, event.tokensBefore, event.tokensAfter, theme)] };
 
+    // The wait is the host's to show, and to take down again at the end.
+    case "compaction-start":
+      return EMPTY;
+
+    // A cancelled run says so in its own error line; once is enough.
+    case "compaction-failed":
+      return event.error.code === "run/aborted"
+        ? EMPTY
+        : { lines: [theme.warning(`compaction failed, continuing without it: ${event.error.message}`)] };
+
     case "step-finish":
       return options.verbose === true ? { lines: [theme.dim(`  ${usageLine(event.usage)}`)] } : EMPTY;
 

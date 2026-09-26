@@ -131,23 +131,45 @@ export async function* run(
     // Before the request, never after a context-length error: recovering from
     // one costs a wasted round trip at the least convenient moment (§5.11).
     if (agent.compactor !== undefined) {
+      let markStarted = (): void => {};
+      const started = new Promise<"started">((resolve) => {
+        markStarted = () => resolve("started");
+      });
+      const compacting = agent.compactor.maybeCompact({
+        messages,
+        ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
+        signal,
+        onStart: markStarted,
+      });
+
+      // A generator cannot yield while it awaits, so the start races the result;
+      // nearly every step ends with a null and no event at all (§5.11).
+      const first = await Promise.race([started, compacting.then(() => "done", () => "done")]);
+      const announced = first === "started";
+      if (announced) yield event({ type: "compaction-start" });
+
       let compacted: CompactionResult | null = null;
+      let failure: SerializedError | undefined;
       try {
-        compacted = await agent.compactor.maybeCompact({
-          messages,
-          ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
-          signal,
-        });
+        compacted = await compacting;
       } catch (error) {
         // Thrown out of run(), this lost every record of the turn — including
         // tool calls that had already changed files (§5.11).
         if (signal.aborted) {
           const cancelled = serializeError(new AgentError("run/aborted", "The run was cancelled."));
+          yield event({ type: "compaction-failed", error: cancelled });
           yield event({ type: "error", error: cancelled });
           return finish("aborted", cancelled);
         }
         agent.logger.warn("compaction failed, continuing without it", { error: String(error) });
+        failure = serializeError(error);
       }
+
+      // Every start gets an end, so a front end's "compacting…" always goes away.
+      if (failure === undefined && announced && compacted === null) {
+        failure = serializeError(new Error("The summary came back empty."));
+      }
+      if (failure !== undefined) yield event({ type: "compaction-failed", error: failure });
 
       if (compacted !== null) {
         // Rebuilt here rather than taken from the compactor, so the live

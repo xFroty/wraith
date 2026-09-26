@@ -234,6 +234,24 @@ describe("createCompactor", () => {
     expect(await compactor.maybeCompact({ messages: conversation(1) })).toBeNull();
   });
 
+  test("says it started only when a summary is really being written", async () => {
+    const tight = createCompactor({
+      model: summarizer().model as never,
+      contextLimit: 300,
+      policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
+    });
+    const roomy = createCompactor({ model: summarizer().model as never, contextLimit: 1_000_000 });
+
+    let started = 0;
+    const onStart = () => {
+      started += 1;
+    };
+    await roomy.maybeCompact({ messages: conversation(6), onStart });
+    expect(started).toBe(0);
+    await tight.maybeCompact({ messages: conversation(6), onStart });
+    expect(started).toBe(1);
+  });
+
   test("an empty summary is treated as a failure to compact", async () => {
     const compactor = createCompactor({
       model: scriptedSummary("   ").model as never,

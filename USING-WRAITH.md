@@ -211,6 +211,16 @@ When it fires, the run emits a `compaction` event and the log gains a
 `compaction` record. A resumed session replays that record and sees exactly the
 history the live run saw.
 
+Writing the summary takes a model call, often tens of seconds, so the run first
+emits `compaction-start`. Every `compaction-start` is followed by exactly one of
+`compaction` or `compaction-failed`, and that is the whole rule for a "compacting…"
+indicator: show it on the first, take it down on either of the other two. A failed
+summary does not end the run — it goes on uncompacted — unless the run was
+cancelled, in which case `compaction-failed` carries `run/aborted` and the run ends
+as `aborted` with its records intact. A custom `Compactor` announces its start by
+calling `input.onStart()` just before its model call; one that never does still
+works, without the start event.
+
 A complete, compiled version lives in `examples/session-resume.ts`.
 
 ### Naming a session

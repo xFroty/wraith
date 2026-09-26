@@ -591,6 +591,45 @@ describe("the other commands", () => {
     await controller.close();
   });
 
+  /** Tens of silent seconds read as a hang, and a hang gets Esc (§5.11). */
+  test("a summary written mid-turn shows while it runs and goes when it lands", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({
+      meta: { source: "chat" },
+      messages: [
+        userMessage("one"),
+        { role: "assistant", content: "the first answer, at some length" },
+        userMessage("two"),
+        { role: "assistant", content: "the second answer, also long enough to count" },
+      ],
+    });
+    const workspace = await fakeDeps({
+      store,
+      session: seeded,
+      compaction: {
+        contextLimit: 10,
+        policy: { keepLastTurns: 1, bufferTokens: 0, summaryMaxTokens: 100, reserveOutputTokens: 0 },
+        summary: "## Goal\nkeep going",
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    const tails: string[] = [];
+    const unsubscribe = controller.store.subscribe(() => {
+      tails.push(stripAnsi(controller.store.get().pending.map((line) => line.text).join("\n")));
+    });
+    controller.submit("three");
+    await until(() => transcript(controller).includes("hello"), "the answer");
+    unsubscribe();
+
+    expect(tails.some((tail) => tail.includes("compacting the conversation"))).toBe(true);
+    expect(transcript(controller)).toContain("compacted");
+    expect(stripAnsi(controller.store.get().pending.map((line) => line.text).join(""))).not.toContain(
+      "compacting",
+    );
+    await controller.close();
+  });
+
   test("an unknown command is refused rather than sent to the model", async () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);

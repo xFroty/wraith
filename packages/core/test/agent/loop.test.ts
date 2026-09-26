@@ -572,6 +572,63 @@ describe("compaction", () => {
     expect(result.records.filter((record) => record.type === "message")).toHaveLength(2);
   });
 
+  /** A compactor that starts writing, then does what `finish` says. */
+  const startsThen = (finish: () => Promise<Awaited<ReturnType<Compactor["maybeCompact"]>>>): Compactor => ({
+    async maybeCompact({ onStart }) {
+      onStart?.();
+      return finish();
+    },
+  });
+
+  test("a summary being written is announced before it lands", async () => {
+    const compactor = startsThen(async () => ({
+      summary: "we were reading files",
+      keptMessages: 1,
+      droppedMessages: 1,
+      tokensBefore: 900,
+      tokensAfter: 40,
+      usage: {},
+    }));
+    const { agent } = agentWith([{ text: "carrying on" }], { compactor });
+
+    const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
+    const { types } = await collect(run(agent, { session: seeded, prompt: "next" }));
+
+    expect(types.slice(0, 4)).toEqual(["run-start", "step-start", "compaction-start", "compaction"]);
+  });
+
+  /** Whatever a front end draws on the start, one of these two takes it down. */
+  test("every start ends, also when the summary fails or comes back empty", async () => {
+    for (const compactor of [
+      startsThen(async () => {
+        throw new Error("503 Service Unavailable");
+      }),
+      startsThen(async () => null),
+    ]) {
+      const { agent } = agentWith([{ text: "carrying on" }], { compactor });
+      const { types, events, result } = await collect(
+        run(agent, { session: session(), prompt: "next" }),
+      );
+
+      expect(types.slice(0, 4)).toEqual([
+        "run-start",
+        "step-start",
+        "compaction-start",
+        "compaction-failed",
+      ]);
+      expect(eventsOfType(events, "compaction-failed")[0]?.error.message).not.toBe("");
+      expect(result.text).toBe("carrying on");
+    }
+  });
+
+  test("a compactor that never calls onStart still works, just without the start", async () => {
+    const { agent } = agentWith([{ text: "carrying on" }], { compactor: fakeCompactor() });
+    const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
+    const { types } = await collect(run(agent, { session: seeded, prompt: "next" }));
+    expect(types).not.toContain("compaction-start");
+    expect(types).toContain("compaction");
+  });
+
   test("Esc during the summary ends the turn, keeping what it already did", async () => {
     const controller = new AbortController();
     let calls = 0;

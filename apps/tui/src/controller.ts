@@ -536,6 +536,16 @@ export async function createController(
    * together (§8.3.1, rule 3). A listing that fails is not worth ending a turn
    * over — the number goes stale, nothing else.
    */
+  /** The wait for a summary, in the live tail rather than the transcript. */
+  const showCompacting = (on: boolean): void => {
+    const transcript = store.get().transcript;
+    store.update({
+      pending: on
+        ? spaced(transcript[transcript.length - 1], tag([theme.dim("compacting the conversation…")], "tool"))
+        : [],
+    });
+  };
+
   const refreshTotals = async (id: string): Promise<void> => {
     try {
       const summary = (await deps.store.list()).find((entry) => entry.id === id);
@@ -675,6 +685,16 @@ export async function createController(
         // conversation, not every request the session ever made (§5.16.1).
         if (event.type === "step-finish") {
           store.update({ lastInputTokens: event.stepUsage.inputTokens });
+        }
+
+        // Tens of silent seconds read as a hang, and a hang gets Esc (§5.11).
+        if (event.type === "compaction-start") {
+          showCompacting(true);
+          step = await stream.next();
+          continue;
+        }
+        if (event.type === "compaction" || event.type === "compaction-failed") {
+          showCompacting(false);
         }
 
         /**
@@ -866,7 +886,8 @@ export async function createController(
         ...(state.lastInputTokens === undefined
           ? {}
           : { lastInputTokens: state.lastInputTokens }),
-      });
+        onStart: () => showCompacting(true),
+      }).finally(() => showCompacting(false));
 
       if (result === null) {
         const meter = contextMeter(state);
