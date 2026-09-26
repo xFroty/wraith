@@ -26,14 +26,14 @@ const assistantWithCall = (id: string): ModelMessage => ({
   content: [{ type: "tool-call", toolCallId: id, toolName: "read_file", input: { path: "a.ts" } }],
 });
 
-const toolResult = (id: string): ModelMessage => ({
+const toolResult = (id: string, value = "contents"): ModelMessage => ({
   role: "tool",
   content: [
     {
       type: "tool-result",
       toolCallId: id,
       toolName: "read_file",
-      output: { type: "text", value: "contents" },
+      output: { type: "text", value },
     },
   ],
 });
@@ -73,6 +73,60 @@ describe("findCut", () => {
 
     const cut = findCut(orphaning, 1);
     expect(orphaning[cut]?.role).not.toBe("tool");
+  });
+});
+
+/**
+ * The last turns alone can outgrow the window — one turn reading many files.
+ * Cutting at turn starts only, the compactor then cut right after its own
+ * summary (a user message) and re-summarized it on every step, shrinking nothing.
+ */
+describe("the kept tail has a budget", () => {
+  const big = "x".repeat(4_000); // about 1 000 tokens
+  const heavy: ModelMessage[] = [
+    userMessage("turn 0"),
+    { role: "assistant", content: big },
+    userMessage("turn 1"),
+    { role: "assistant", content: big },
+    userMessage("turn 2"),
+    { role: "assistant", content: big },
+  ];
+
+  test("a tail over budget is cut inside the turn, never in front of a tool result", () => {
+    const messages = [
+      userMessage("read everything"),
+      assistantWithCall("c1"),
+      toolResult("c1", big),
+      assistantWithCall("c2"),
+      toolResult("c2"),
+    ];
+    const budget = estimateTokens(messages.slice(3));
+
+    const cut = findCut(messages, 2, budget);
+    expect(cut).toBe(3);
+    expect(messages[cut]?.role).toBe("assistant");
+    // A budget that fits only the result moves past it rather than orphan it.
+    expect(findCut(messages, 2, estimateTokens(messages.slice(4)))).toBe(5);
+  });
+
+  test("without a budget the cut stays at the turn boundary", () => {
+    expect(findCut(heavy, 2)).toBe(2);
+  });
+
+  test("a compaction leaves a history that fits, so the next step does not summarize again", async () => {
+    const summarizer = scriptedSummary("## Goal\nsummary text");
+    const compactor = createCompactor({
+      model: summarizer.model as never,
+      contextLimit: 2_200,
+      policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 2 },
+    });
+
+    const first = await compactor.maybeCompact({ messages: heavy });
+    expect(first).not.toBeNull();
+    const compacted = applyCompaction(heavy, first ?? { summary: "", keptMessages: 0 });
+
+    expect(await compactor.maybeCompact({ messages: compacted })).toBeNull();
+    expect(summarizer.calls).toHaveLength(1);
   });
 });
 
@@ -179,12 +233,12 @@ describe("createCompactor", () => {
     const scripted = summarizer();
     const compactor = createCompactor({
       model: scripted.model as never,
-      contextLimit: 300,
-      policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
+      contextLimit: 1_000,
+      policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 1 },
     });
 
     const messages = conversation(6);
-    const result = await compactor.maybeCompact({ messages });
+    const result = await compactor.maybeCompact({ messages, lastInputTokens: 950 });
 
     expect(result).not.toBeNull();
     expect(result?.droppedMessages).toBe(20);

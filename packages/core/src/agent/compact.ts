@@ -248,17 +248,33 @@ export function renderTranscript(messages: readonly ModelMessage[]): string {
  * with the tool results that answer it. An orphaned tool result is not a worse
  * summary — it is a 400 from the provider.
  */
-export function findCut(messages: readonly ModelMessage[], keepLastTurns: number): number {
+export function findCut(
+  messages: readonly ModelMessage[],
+  keepLastTurns: number,
+  tailBudget = Number.POSITIVE_INFINITY,
+): number {
   const starts: number[] = [];
   for (let index = 0; index < messages.length; index += 1) {
     if (messages[index]?.role === "user") starts.push(index);
   }
 
   let cut = starts.length <= keepLastTurns ? 0 : (starts[starts.length - keepLastTurns] ?? 0);
-  // Defensive: never begin the kept tail with a result whose call was dropped.
+
+  // Turns that alone outgrow the budget are cut inside, or compaction keeps
+  // re-summarizing its own summary and shrinks nothing (§5.11).
+  let size = estimateTokens(messages.slice(cut));
+  while (cut < messages.length && size > tailBudget) {
+    size -= estimateTokens(messages.slice(cut, cut + 1));
+    cut += 1;
+  }
+
+  // Never begin the kept tail with a result whose call was dropped.
   while (cut < messages.length && messages[cut]?.role === "tool") cut += 1;
   return cut;
 }
+
+/** Share of the threshold the verbatim tail may take — opencode's figure. */
+const TAIL_SHARE = 0.25;
 
 export function createCompactor(options: CompactorOptions): Compactor {
   const policy = { ...defaultCompactionPolicy, ...options.policy };
@@ -271,9 +287,10 @@ export function createCompactor(options: CompactorOptions): Compactor {
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
       // The same sum a status bar draws, asked as a question instead of
       // recomputed here — that is what keeps the two from disagreeing (§5.16.6).
-      if (contextUsage(policy, options.contextLimit, tokensBefore).fraction < 1) return null;
+      const usage = contextUsage(policy, options.contextLimit, tokensBefore);
+      if (usage.fraction < 1) return null;
 
-      const cut = findCut(input.messages, policy.keepLastTurns);
+      const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);
       if (cut === 0) return null;
 
       const dropped = input.messages.slice(0, cut);

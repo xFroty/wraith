@@ -568,12 +568,14 @@ describe("the other commands", () => {
       store,
       session: seeded,
       compaction: {
-        contextLimit: 10,
+        contextLimit: 100,
         policy: { keepLastTurns: 1, bufferTokens: 0, summaryMaxTokens: 100, reserveOutputTokens: 0 },
         summary: "## Goal\nkeep going",
       },
     });
     const controller = await createController(workspace.deps, OPTIONS);
+    // Over the threshold by the provider's count, with room for the last turn in the tail budget.
+    controller.store.update({ lastInputTokens: 1_000 });
 
     controller.submit("/compact");
     await until(() => transcript(controller).includes("compacted"), "the summary");
