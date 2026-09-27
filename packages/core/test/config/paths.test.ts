@@ -179,6 +179,44 @@ describe("finding the project root", () => {
     expect(paths.projectRoot).toBe("/var/lib/wraith/work");
   });
 
+  /**
+   * The fallback, not the walk: started from the home directory itself, the walk
+   * gives up at cwd, and cwd's `.wraith` is the user's own. As a project it was
+   * read twice, asked about as a stranger's, and written to a local file nothing
+   * else reads (§M7.6, point 10).
+   */
+  test("started from the home directory, there is no project, only the user's files", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      cwd: "/home/dev",
+      // Truthfully: ~/.wraith exists, and nothing above it has one.
+      hasProjectDir: (directory) => directory === "/home/dev",
+    });
+
+    expect(paths.projectDir).toBeUndefined();
+    expect(paths.projectConfig).toBeUndefined();
+    expect(paths.projectLocalConfig).toBeUndefined();
+    expect(paths.projectPrompt).toBeUndefined();
+    // Sessions still need a home of their own.
+    expect(paths.projectRoot).toBe("/home/dev");
+    expect(paths.projectSessionsDir).toBe("/home/dev/.wraith/projects/-home-dev/sessions");
+  });
+
+  test("the same without a probe, and on windows whatever the case", () => {
+    expect(resolveAppPaths({ ...linux, cwd: "/home/dev" }).projectConfig).toBeUndefined();
+    expect(resolveAppPaths({ ...windows, cwd: "C:\\users\\DEV" }).projectConfig).toBeUndefined();
+  });
+
+  test("the same when the working directory holds the relocated home", () => {
+    const paths = resolveAppPaths({
+      ...linux,
+      cwd: "/var/lib/wraith",
+      env: { WRAITH_HOME: "/var/lib/wraith/.wraith" },
+      hasProjectDir: (directory) => directory === "/var/lib/wraith",
+    });
+    expect(paths.projectConfig).toBeUndefined();
+  });
+
   test("without a probe it looks in the working directory only", () => {
     expect(resolveAppPaths({ ...linux, cwd: "/work/project/packages/core" }).projectRoot).toBe(
       "/work/project/packages/core",

@@ -68,7 +68,8 @@ export async function main(prompt: string): Promise<void> {
   const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
-  process.stderr.write(`${FORGE.name}: reading ${paths.projectConfig}\n`);
+  // Absent when started from the home directory: its `.forge` is the user's own.
+  process.stderr.write(`${FORGE.name}: reading ${paths.projectConfig ?? paths.userConfig}\n`);
 
   const stream = run(agent, { session, prompt });
   let next = await stream.next();

@@ -436,6 +436,56 @@ describe("agent CLI", () => {
     });
   });
 
+  /**
+   * Windows Terminal starts in the home directory, which is where people run
+   * `login` and then `config set defaultModel` as it suggests. That landed in
+   * `.wraith/config.local.json` beside the user's own file, which no other
+   * directory reads, and every repository said "No model selected"
+   * (§M7.6, point 10).
+   *
+   * Driven through a relocated home whose parent is the working directory: the
+   * same fallback, and the real home stays the one the walk upwards is shielded
+   * from. Overriding the home instead would let the walk from a temp directory
+   * reach the developer's own `~/.wraith` and write into it.
+   */
+  describe("started where the user's own directory is", () => {
+    const own = mkdtempSync(join(tmpdir(), "wraith-cli-own-"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "wraith-cli-elsewhere-"));
+    afterAll(() => {
+      rmSync(own, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    });
+
+    const env = { WRAITH_HOME: join(own, ".wraith") };
+    const userConfig = join(own, ".wraith", "config.json");
+
+    test("config set writes the user's own file, which every directory reads", async () => {
+      mkdirSync(join(own, ".wraith"), { recursive: true });
+
+      const set = await runAgent(["config", "set", "defaultModel", "vendor:from-home"], {
+        cwd: own,
+        env,
+      });
+      expect(set.code).toBe(0);
+      expect(JSON.parse(readFileSync(userConfig, "utf8"))).toEqual({
+        defaultModel: "vendor:from-home",
+      });
+
+      const show = await runAgent(["config", "show"], { cwd: elsewhere, env });
+      expect(show.stdout).toContain("vendor:from-home");
+    });
+
+    test("config init refuses, and leaves the user's file alone", async () => {
+      const { stderr, code } = await runAgent(["config", "init"], { cwd: own, env });
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("config/invalid");
+      expect(JSON.parse(readFileSync(userConfig, "utf8"))).toEqual({
+        defaultModel: "vendor:from-home",
+      });
+    });
+  });
+
   describe("sessions", () => {
     // A throwaway workspace gets its own session directory, so these never
     // depend on what the developer running the suite happens to have stored.

@@ -47,8 +47,19 @@ function invalid(message: string, details: Record<string, unknown> = {}): AgentE
  */
 export function targetFor(paths: AppPaths, layer?: ConfigLayer): string {
   if (layer === "user") return paths.userConfig;
-  if (layer === "projectLocal") return paths.projectLocalConfig;
-  return existsSync(paths.projectDir) ? paths.projectLocalConfig : paths.userConfig;
+  const local = paths.projectLocalConfig;
+  if (layer === "projectLocal") {
+    if (local === undefined) {
+      throw invalid(
+        `${paths.projectRoot} is not a project: its settings directory is your own. Write to the user layer instead.`,
+        { projectRoot: paths.projectRoot },
+      );
+    }
+    return local;
+  }
+  return local !== undefined && paths.projectDir !== undefined && existsSync(paths.projectDir)
+    ? local
+    : paths.userConfig;
 }
 
 /** Windows renames fail transiently while an indexer holds the target open. */
@@ -160,7 +171,7 @@ function assertNotASecret(path: string): void {
 
 async function namesProviders(paths: AppPaths): Promise<boolean> {
   for (const file of [paths.userConfig, paths.projectConfig, paths.projectLocalConfig]) {
-    if ("providers" in (await readConfigLayer(file))) return true;
+    if (file !== undefined && "providers" in (await readConfigLayer(file))) return true;
   }
   return false;
 }

@@ -24,6 +24,9 @@ afterEach(() => {
 interface Fixture {
   paths: AppPaths;
   project: string;
+  /** The project's two files; the fixture's project is never the user's directory. */
+  team: string;
+  local: string;
   read(path: string): unknown;
 }
 
@@ -42,20 +45,25 @@ function fixture(options: { withProjectDir: boolean }): Fixture {
     env: {},
   });
 
+  const { projectConfig: team, projectLocalConfig: local } = paths;
+  if (team === undefined || local === undefined) throw new Error("the fixture resolved no project");
+
   return {
     paths,
     project,
+    team,
+    local,
     read: (path: string) => JSON.parse(readFileSync(path, "utf8")) as unknown,
   };
 }
 
 describe("targetFor", () => {
   test("writes the personal project layer, never the team's file", () => {
-    const { paths } = fixture({ withProjectDir: true });
+    const { paths, team, local } = fixture({ withProjectDir: true });
     // `.wraith/config.json` is committed; a model switched from a status bar has
     // no business travelling into somebody else's checkout (§5.10.2, rule 2).
-    expect(targetFor(paths)).toBe(paths.projectLocalConfig);
-    expect(targetFor(paths)).not.toBe(paths.projectConfig);
+    expect(targetFor(paths)).toBe(local);
+    expect(targetFor(paths)).not.toBe(team);
   });
 
   test("falls back to the user's own file outside a project", () => {
@@ -66,6 +74,28 @@ describe("targetFor", () => {
   test("writes the team's layer only when asked in as many words", () => {
     const { paths } = fixture({ withProjectDir: true });
     expect(targetFor(paths, "user")).toBe(paths.userConfig);
+  });
+
+  /**
+   * From the home directory `~/.wraith` exists, so this used to pick
+   * `~/.wraith/config.local.json` — a file no other directory reads, which is
+   * how `config set defaultModel` worked there and nowhere else (§M7.6, point 10).
+   */
+  test("from the home directory, the user's own file, and no project file on request", () => {
+    temp = makeTempDir("wraith-config-write-");
+    const home = temp.file("home");
+    mkdirSync(join(home, ".wraith"), { recursive: true });
+    const paths = resolveAppPaths({ cwd: home, home, platform: process.platform, env: {} });
+
+    expect(targetFor(paths)).toBe(paths.userConfig);
+
+    let caught: unknown;
+    try {
+      targetFor(paths, "projectLocal");
+    } catch (error) {
+      caught = error;
+    }
+    expect(isAgentError(caught) && caught.code).toBe("config/invalid");
   });
 });
 
@@ -104,11 +134,11 @@ describe("withValueAt", () => {
 
 describe("setConfigValue", () => {
   test("writes only what was set, never the merged configuration", async () => {
-    const { paths, read } = fixture({ withProjectDir: true });
+    const { paths, local, read } = fixture({ withProjectDir: true });
 
     const written = await setConfigValue(paths, { path: "defaultModel", value: "vendor:model" });
 
-    expect(written).toBe(paths.projectLocalConfig);
+    expect(written).toBe(local);
     // Saving the merge would freeze today's defaults into the file, and no
     // future change to a default would ever reach this user again (rule 1).
     expect(read(written)).toEqual({ defaultModel: "vendor:model" });
@@ -125,22 +155,22 @@ describe("setConfigValue", () => {
   });
 
   test("once some file names providers, only the new one is added", async () => {
-    const { paths, read } = fixture({ withProjectDir: true });
-    writeFileSync(paths.projectConfig, JSON.stringify({ providers: { local: { type: "openai-compatible" } } }), "utf8");
+    const { paths, team, local, read } = fixture({ withProjectDir: true });
+    writeFileSync(team, JSON.stringify({ providers: { local: { type: "openai-compatible" } } }), "utf8");
 
     await setConfigValue(paths, { path: "providers.codex.type", value: "openai-codex" });
 
     // The team chose its providers; the default must not reappear beside them.
-    expect(read(paths.projectLocalConfig)).toEqual({ providers: { codex: { type: "openai-codex" } } });
+    expect(read(local)).toEqual({ providers: { codex: { type: "openai-codex" } } });
   });
 
   test("keeps the keys that were already there", async () => {
-    const { paths, read } = fixture({ withProjectDir: true });
-    writeFileSync(paths.projectLocalConfig, JSON.stringify({ logLevel: "debug" }), "utf8");
+    const { paths, local, read } = fixture({ withProjectDir: true });
+    writeFileSync(local, JSON.stringify({ logLevel: "debug" }), "utf8");
 
     await setConfigValue(paths, { path: "limits.maxSteps", value: 40 });
 
-    expect(read(paths.projectLocalConfig)).toEqual({
+    expect(read(local)).toEqual({
       logLevel: "debug",
       limits: { maxSteps: 40 },
     });
@@ -152,7 +182,7 @@ describe("setConfigValue", () => {
    * by the *next* start, and by then the command that did it is out of sight.
    */
   test("refuses a value the schema would reject, and changes nothing", async () => {
-    const { paths } = fixture({ withProjectDir: true });
+    const { paths, local } = fixture({ withProjectDir: true });
 
     const failure = await setConfigValue(paths, {
       path: "permissions.classifier.enabled",
@@ -163,11 +193,11 @@ describe("setConfigValue", () => {
     );
 
     expect(isAgentError(failure) && failure.code).toBe("config/invalid");
-    expect(() => readFileSync(paths.projectLocalConfig, "utf8")).toThrow();
+    expect(() => readFileSync(local, "utf8")).toThrow();
   });
 
   test("refuses to store a provider key, and says where it belongs", async () => {
-    const { paths } = fixture({ withProjectDir: true });
+    const { paths, local } = fixture({ withProjectDir: true });
 
     const failure = await setConfigValue(paths, {
       path: "providers.openrouter.apiKey",
@@ -181,7 +211,7 @@ describe("setConfigValue", () => {
     expect(isAgentError(failure) && failure.message).toContain("key set");
     // The refusal is the point: nothing may write a secret into a file whose
     // whole purpose is being readable and shareable (§5.14).
-    expect(() => readFileSync(paths.projectLocalConfig, "utf8")).toThrow();
+    expect(() => readFileSync(local, "utf8")).toThrow();
   });
 
   test("creates the directory it writes into", async () => {
@@ -194,21 +224,21 @@ describe("setConfigValue", () => {
   });
 
   test("survives a file saved with a byte order mark", async () => {
-    const { paths, read } = fixture({ withProjectDir: true });
+    const { paths, local, read } = fixture({ withProjectDir: true });
     writeFileSync(
-      paths.projectLocalConfig,
+      local,
       `﻿${JSON.stringify({ logLevel: "warn" })}`,
       "utf8",
     );
 
     await setConfigValue(paths, { path: "defaultModel", value: "m" });
 
-    expect(read(paths.projectLocalConfig)).toEqual({ logLevel: "warn", defaultModel: "m" });
+    expect(read(local)).toEqual({ logLevel: "warn", defaultModel: "m" });
   });
 
   test("reports a damaged file instead of overwriting it", async () => {
-    const { paths } = fixture({ withProjectDir: true });
-    writeFileSync(paths.projectLocalConfig, "{ not json", "utf8");
+    const { paths, local } = fixture({ withProjectDir: true });
+    writeFileSync(local, "{ not json", "utf8");
 
     const failure = await setConfigValue(paths, { path: "logLevel", value: "debug" }).then(
       () => null,
@@ -216,6 +246,6 @@ describe("setConfigValue", () => {
     );
 
     expect(isAgentError(failure) && failure.code).toBe("config/unreadable");
-    expect(readFileSync(paths.projectLocalConfig, "utf8")).toBe("{ not json");
+    expect(readFileSync(local, "utf8")).toBe("{ not json");
   });
 });

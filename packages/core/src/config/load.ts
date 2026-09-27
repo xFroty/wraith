@@ -215,7 +215,7 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
   }
 
   const files = [paths.projectConfig, paths.projectLocalConfig].filter(
-    (file) => readFile(file) !== null,
+    (file): file is string => file !== undefined && readFile(file) !== null,
   );
   return { paths, files, variables };
 }
@@ -376,13 +376,14 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const configFiles: string[] = [];
   let merged: Record<string, unknown> = {};
 
-  const layers: { path: string; origin: ConfigOrigin; project: boolean }[] = [
+  const layers: { path: string | undefined; origin: ConfigOrigin; project: boolean }[] = [
     { path: paths.userConfig, origin: "user", project: false },
     { path: paths.projectConfig, origin: "project", project: true },
     { path: paths.projectLocalConfig, origin: "local", project: true },
   ];
 
   for (const layer of layers) {
+    if (layer.path === undefined) continue;
     const contents = readFile(layer.path);
     if (contents === null) continue;
     if (layer.project && !trusted) {

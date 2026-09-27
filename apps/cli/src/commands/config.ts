@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
+  AgentError,
   APP_NAME,
   configSchema,
   createProviderRegistry,
@@ -67,6 +68,15 @@ export function configShow(scope: Scope): string {
 export async function configInit(scope: Scope, force: boolean): Promise<string> {
   const { paths } = loadConfig(scope);
   const target = paths.projectConfig;
+  // Started from the home directory: a team file there would be the user's own
+  // file, filled with a page of defaults (§M7.6, point 10).
+  if (target === undefined) {
+    throw new AgentError(
+      "config/invalid",
+      `${paths.projectRoot} is not a project: its settings directory is your own. Run this inside a repository, or use "${APP_NAME} config set" for a setting of your own.`,
+      { details: { projectRoot: paths.projectRoot } },
+    );
+  }
 
   const contents = {
     "//": [
@@ -176,9 +186,13 @@ export function configPath(scope: Scope): string {
   return [
     "project:",
     `  root         ${paths.projectRoot}`,
-    `  config       ${paths.projectConfig}`,
-    `  local        ${paths.projectLocalConfig}`,
-    `  prompt       ${paths.projectPrompt}`,
+    ...(paths.projectConfig === undefined
+      ? ["  (not a project: its settings directory is your own)"]
+      : [
+          `  config       ${paths.projectConfig}`,
+          `  local        ${paths.projectLocalConfig ?? ""}`,
+          `  prompt       ${paths.projectPrompt ?? ""}`,
+        ]),
     "user:",
     `  home         ${paths.userDir}`,
     `  config       ${paths.userConfig}`,

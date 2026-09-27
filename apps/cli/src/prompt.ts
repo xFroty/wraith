@@ -152,7 +152,8 @@ export async function loadSystemPrompt(
   model?: string,
 ): Promise<string> {
   const override =
-    (await readIfPresent(paths.projectPrompt)) ?? (await readIfPresent(paths.userPrompt));
+    (paths.projectPrompt === undefined ? undefined : await readIfPresent(paths.projectPrompt)) ??
+    (await readIfPresent(paths.userPrompt));
   const product = override ?? (await productPrompt());
 
   return composeSystemPrompt(

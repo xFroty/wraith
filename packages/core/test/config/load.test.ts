@@ -425,6 +425,38 @@ describe("a project's own settings", () => {
     expect(loaded.ignored).toEqual([]);
   });
 
+  /**
+   * From the home directory the user's file was read a second time, as the
+   * project's: reported as ignored, floored, and asked about as if it were a
+   * stranger's (§M7.6, point 10).
+   */
+  test("from the home directory the user's own file is read once, as the user's", () => {
+    const loaded = load({
+      project: "untrusted",
+      cwd: "/home/dev",
+      hasProjectDir: (directory) => directory === "/home/dev",
+      readFile: files({ [USER]: { defaultModel: "codex:gpt", permissions: { mode: "yolo" } } }),
+    });
+
+    expect(loaded.config.defaultModel).toBe("codex:gpt");
+    expect(loaded.config.permissions.mode).toBe("yolo");
+    expect(loaded.configFiles).toEqual([USER]);
+    expect(loaded.origins).toEqual(["defaults", "user"]);
+    expect(loaded.ignored).toEqual([]);
+  });
+
+  test("and there is no project file to ask about", () => {
+    const inspection = inspectProject({
+      cwd: "/home/dev",
+      home: "/home/dev",
+      platform: "linux",
+      env: {},
+      hasProjectDir: (directory) => directory === "/home/dev",
+      readFile: files({ [USER]: { defaultModel: "codex:gpt" } }),
+    });
+    expect(inspection.files).toEqual([]);
+  });
+
   test("an untrusted project's .env sets nothing of ours", () => {
     const loaded = load({
       project: "untrusted",

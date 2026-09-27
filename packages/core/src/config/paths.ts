@@ -39,12 +39,16 @@ export interface PathEnvironment {
 }
 
 export interface AppPaths {
-  /** `<project root>/.wraith` — per project, shared with the team. */
-  projectDir: string;
-  projectConfig: string;
+  /**
+   * `<project root>/.wraith` — per project, shared with the team. Absent, with
+   * the three files in it, when that directory is the user's own: started from
+   * the home directory there is no project (§5.10).
+   */
+  projectDir: string | undefined;
+  projectConfig: string | undefined;
   /** Personal overrides, git-ignored. */
-  projectLocalConfig: string;
-  projectPrompt: string;
+  projectLocalConfig: string | undefined;
+  projectPrompt: string | undefined;
   /** Directory holding `.wraith`: cwd, or the nearest ancestor that has one. */
   projectRoot: string;
   /**
@@ -169,16 +173,23 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
         };
 
   const projectRoot = findProjectRoot(environment.cwd, path, isProjectRoot);
-  const projectDir = path.join(projectRoot, projectDirName);
+  // The walk skips the personal directory, but its fallback to cwd lands on it
+  // when started from the home directory; that is no project, not a second copy.
+  const candidate = path.join(projectRoot, projectDirName);
+  const projectDir = personal.some((dir) => samePath(dir, candidate, environment.platform))
+    ? undefined
+    : candidate;
+  const inProject = (name: string): string | undefined =>
+    projectDir === undefined ? undefined : path.join(projectDir, name);
   const projectsDir = path.join(userDir, "projects");
   const projectDataDir = path.join(projectsDir, projectSlug(projectRoot));
 
   return {
     projectRoot,
     projectDir,
-    projectConfig: path.join(projectDir, CONFIG_FILE_NAME),
-    projectLocalConfig: path.join(projectDir, LOCAL_CONFIG_FILE_NAME),
-    projectPrompt: path.join(projectDir, PROMPT_FILE_NAME),
+    projectConfig: inProject(CONFIG_FILE_NAME),
+    projectLocalConfig: inProject(LOCAL_CONFIG_FILE_NAME),
+    projectPrompt: inProject(PROMPT_FILE_NAME),
     projectEnvFile: path.join(projectRoot, ENV_FILE_NAME),
 
     userDir,

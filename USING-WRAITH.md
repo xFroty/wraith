@@ -625,7 +625,9 @@ boolean and `3` is a number — the alternative writes `"true"` into the file an
 fails the *next* start, long after the command that did it. It writes your
 personal layer (`.wraith/config.local.json`, or `~/.wraith/config.json` outside
 a project), never the team's committed `.wraith/config.json`, and it prints the
-file it changed. API keys are not settings and are refused here; they have
+file it changed. Run from the home directory, there is no project: the
+`.wraith` there is your own, so the setting goes to `~/.wraith/config.json` and
+every directory sees it. API keys are not settings and are refused here; they have
 `wraith key set` and a file of their own.
 
 **Where the key comes from, in order:** `OPENROUTER_API_KEY` (or whatever
