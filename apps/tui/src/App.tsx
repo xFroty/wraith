@@ -3,6 +3,7 @@ import { useApp, useInput, usePaste, useStdin, useWindowSize } from "ink";
 import { approvalRows, type ApprovalRow } from "./approval";
 import {
   backspace,
+  cleanLine,
   deleteForward,
   deleteWordBackward,
   insert,
@@ -28,7 +29,7 @@ import {
   type SelectionUnit,
   type ViewportProbe,
 } from "./selection";
-import type { FrameMode, TuiState } from "./state";
+import type { Entry, FrameMode, TuiState } from "./state";
 
 /** What the composer's selection covers, in either direction. */
 function composerText(state: TuiState): string {
@@ -77,6 +78,30 @@ const SS3_BACKTAB = `${String.fromCharCode(27)}OZ`;
 
 /** A single digit picks a card row outright, as it does in every other agent. */
 const DIGIT = /^[1-9]$/;
+
+/**
+ * Who a key or a paste goes to, after the keys that outrank everything. Both
+ * handlers ask this one function: a paste routed by its own list once put an
+ * API key into the composer under the `/provider` field (§M7.6, point 7).
+ */
+type KeyboardOwner =
+  | { kind: "card" }
+  | { kind: "entry"; entry: Entry }
+  | { kind: "search"; typing: string }
+  | { kind: "reader" }
+  | { kind: "picker" }
+  | { kind: "composer" };
+
+function keyboardOwner(state: TuiState): KeyboardOwner {
+  if (state.approval !== undefined) return { kind: "card" };
+  if (state.entry !== undefined) return { kind: "entry", entry: state.entry };
+  if (state.viewer !== undefined) {
+    const typing = state.viewer.typing;
+    return typing === undefined ? { kind: "reader" } : { kind: "search", typing };
+  }
+  if (state.overlay?.modal === true) return { kind: "picker" };
+  return { kind: "composer" };
+}
 
 /** Presses on one cell closer together than this are a double or triple click. */
 const MULTI_CLICK_MS = 400;
@@ -170,10 +195,14 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   };
 
   // Bracketed paste arrives whole, so a pasted block of code lands as one edit
-  // instead of as a hundred keystrokes and a hundred renders.
+  // instead of as a hundred keystrokes and a hundred renders. It goes where a
+  // typed character would, which at the card, the reader and a picker is nowhere.
   usePaste((text) => {
     const current = store.get();
-    if (current.approval !== undefined) return;
+    const owner = keyboardOwner(current);
+    if (owner.kind === "entry") return void controller.typeEntry(owner.entry.value + cleanLine(text));
+    if (owner.kind === "search") return void controller.typeSearch(owner.typing + cleanLine(text));
+    if (owner.kind !== "composer") return;
     if (current.selection !== undefined || current.composerSelection !== undefined) {
       store.update({ selection: undefined, composerSelection: undefined });
     }
@@ -511,6 +540,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       return;
     }
 
+    const owner = keyboardOwner(current);
+
     /**
      * A card is a modal question, answered from a cursor rather than a letter.
      *
@@ -522,7 +553,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
      * left, then means "cancel the turn" without anything having to remember a
      * mode.
      */
-    if (current.approval !== undefined) {
+    if (owner.kind === "card") {
       const rows = approvalRows(current);
 
       if (key.upArrow || key.downArrow) {
@@ -556,34 +587,31 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
      * card is: the answer is one field, and a keystroke that also reached the
      * composer would be typing a provider's API key into the prompt history.
      */
-    const entry = current.entry;
-    if (entry !== undefined) {
+    if (owner.kind === "entry") {
+      const entry = owner.entry;
       if (key.return) return void controller.acceptEntry();
       if (key.escape) return void controller.cancelEntry();
       if (key.backspace || key.delete) return void controller.typeEntry(entry.value.slice(0, -1));
       if (input === "" || key.ctrl || key.meta || key.tab) return;
-      // Pastes arrive as one chunk, which is how a key usually gets here.
+      // A bracketed paste goes to `usePaste`; one without brackets arrives here whole.
       if (input.charCodeAt(0) < 0x20) return;
-      return void controller.typeEntry(entry.value + input);
+      return void controller.typeEntry(entry.value + cleanLine(input));
     }
 
     /**
      * The transcript reader. It has the whole frame, so nothing argues with it
      * over the arrows, `Home` or `End` — the keys a composer would have owned.
      */
-    const viewer = current.viewer;
-    if (viewer !== undefined) {
-      if (viewer.typing !== undefined) {
-        if (key.return) return void controller.runSearch();
-        if (key.escape) return void controller.closeSearch();
-        if (key.backspace || key.delete) {
-          return void controller.typeSearch(viewer.typing.slice(0, -1));
-        }
-        if (input === "" || key.ctrl || key.meta || key.tab) return;
-        if (input.charCodeAt(0) < 0x20) return;
-        return void controller.typeSearch(viewer.typing + input);
-      }
+    if (owner.kind === "search") {
+      if (key.return) return void controller.runSearch();
+      if (key.escape) return void controller.closeSearch();
+      if (key.backspace || key.delete) return void controller.typeSearch(owner.typing.slice(0, -1));
+      if (input === "" || key.ctrl || key.meta || key.tab) return;
+      if (input.charCodeAt(0) < 0x20) return;
+      return void controller.typeSearch(owner.typing + cleanLine(input));
+    }
 
+    if (owner.kind === "reader") {
       const rows = Math.max(1, (current.viewportRows ?? 1) - 1);
 
       if (key.escape || (key.ctrl && input === "o")) return void controller.closeReader();
@@ -611,7 +639,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       if (key.upArrow || key.downArrow) return void controller.moveOverlay(key.upArrow ? -1 : 1);
       if (key.tab && !key.shift) return void controller.acceptOverlay();
 
-      if (overlay.modal) {
+      if (owner.kind === "picker") {
         if (key.return) return void controller.acceptOverlay();
         if (DIGIT.test(input)) return void controller.acceptOverlay(Number(input) - 1);
         return;

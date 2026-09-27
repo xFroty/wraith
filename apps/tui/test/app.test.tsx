@@ -485,3 +485,82 @@ describe("the menus over the composer", () => {
     expect(await leave(running)).toBe(130);
   });
 });
+
+/**
+ * Ink hands a bracketed paste to `usePaste` and never to `useInput`, so a paste
+ * is routed on its own. It used to know about the card and nothing else: a key
+ * pasted into the `/provider` field sat in the composer, one `Enter` from being
+ * sent to the model, written to the log and kept under `↑` (§M7.6, point 7).
+ */
+describe("a paste goes where a typed key would", () => {
+  const SECRET = "sk-or-test-0123456789";
+  const paste = (text: string): string => `${ESCAPE}[200~${text}${ESCAPE}[201~`;
+
+  test("a key pasted into the provider field is stored, and never reaches the composer", async () => {
+    const workspace = await fakeDeps({ settingValues: { providers: {} } });
+    const running = await open(workspace);
+
+    await press(running, "/provider", RETURN);
+    await until(() => running.frame().includes("add a provider…"), "the provider list");
+    await press(running, RETURN);
+    await until(() => running.frame().includes("one key, many models"), "the provider types");
+    await press(running, RETURN);
+    await until(() => running.frame().includes("call it:"), "the name field");
+    await press(running, "o", "r", RETURN);
+    await until(() => running.frame().includes("API key:"), "the key field");
+
+    // Broken across a line, as a terminal that hard-wraps copies it: `trim()`
+    // at the write takes the ends and would keep the break in the middle.
+    const first = SECRET.slice(0, 10);
+    const second = SECRET.slice(10);
+    await press(running, paste(`  ${first}\r\n${second}\r\n`));
+
+    await press(running, RETURN);
+    await until(() => workspace.keys.length > 0, "the key to be stored");
+    expect(workspace.keys).toEqual([{ provider: "or", key: SECRET }]);
+    expect(running.screen()).not.toContain(first);
+    expect(running.screen()).not.toContain(second);
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("a paste over the picker goes nowhere, like a typed key", async () => {
+    const store = createMemorySessionStore();
+    const older = await store.create({ meta: { source: "chat" } });
+    await store.append(older.id, [{ type: "title", title: "an older thread", source: "user" }]);
+    const running = await open(await fakeDeps({ store }));
+
+    await press(running, "/resume", RETURN);
+    await until(() => running.frame().includes("an older thread"), "the picker");
+
+    await press(running, paste("pasted over the picker"));
+    await press(running, ESCAPE);
+    await until(() => !running.frame().includes("an older thread"), "the picker to close");
+    expect(running.screen()).not.toContain("pasted over the picker");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("a paste at the card neither answers it nor lands in the composer", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "all done" },
+        ],
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    await press(running, paste("1\r"));
+    expect(running.workspace.executed).toEqual([]);
+    expect(running.screen()).not.toContain("› 1");
+
+    await press(running, RETURN);
+    await until(() => running.screen().includes("all done"), "the turn to finish");
+
+    expect(await leave(running)).toBe(130);
+  });
+});

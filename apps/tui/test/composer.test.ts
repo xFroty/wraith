@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   backspace,
+  cleanLine,
   composerRows,
   deleteForward,
   deleteWordBackward,
@@ -68,6 +69,13 @@ describe("what a paste may put in the draft", () => {
   test("tabs become spaces and other controls are dropped", () => {
     const ESC = String.fromCharCode(27);
     expect(insert({ draft: "", cursor: 0 }, `\tx${ESC}[31my`).draft).toBe("    x[31my");
+  });
+});
+
+describe("what a paste may put in a one-line field", () => {
+  test("line breaks, tabs and escapes go, and the rest stays as it came", () => {
+    const ESC = String.fromCharCode(27);
+    expect(cleanLine(`  sk-or\r\n\t-1${ESC}23  `)).toBe("  sk-or-123  ");
   });
 });
 

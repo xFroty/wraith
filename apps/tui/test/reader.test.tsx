@@ -142,6 +142,25 @@ describe("the transcript reader", () => {
     expect(await running.exit).toBe(130);
   });
 
+  // A paste reaches `usePaste` and never `useInput`, so the box only gets it if
+  // the paste is routed the way typing is (§M7.6, point 7).
+  test("a pasted query lands in the search box, not in the composer under it", async () => {
+    const running = await withLongAnswer();
+
+    await press(running, CTRL_O, "/");
+    await until(() => running.screen().includes("search /"), "the search box", running.screen);
+
+    await press(running, `${ESC}[200~line-01\r\n${ESC}[201~`, RETURN);
+    await until(
+      () => running.screen().includes(`1/1 for "line-01"`),
+      "the search to report its one match",
+      running.screen,
+    );
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
   test("a query that matches nothing says so instead of jumping somewhere", async () => {
     const running = await withLongAnswer();
 

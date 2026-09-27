@@ -34,6 +34,17 @@ export function cleanInput(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(CONTROL, "");
 }
 
+// Every C0 control and DEL, the newline included.
+const LINE_CONTROL = /[\u0000-\u001f\u007f]/g;
+
+/**
+ * Text as a one-line field may hold it. `trim()` where the answer is used takes
+ * the ends, not a break in the middle of a key copied from a hard-wrapping terminal.
+ */
+export function cleanLine(text: string): string {
+  return text.replace(LINE_CONTROL, "");
+}
+
 export function insert(edit: Edit, text: string): Edit {
   const cursor = at(edit.draft, edit.cursor);
   const clean = cleanInput(text);
