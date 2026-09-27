@@ -207,9 +207,10 @@ export function thumb(total: number, height: number, above: number): Thumb {
  * `offset` counts rows *from the bottom*, not from the top, and that is the
  * whole trick that makes following free: a transcript that grows while the
  * offset stays zero keeps showing the newest rows without anybody recomputing
- * a scroll position. It is also why a width change drops the offset — after a
- * re-wrap the number means a different place, which grok-build says out loud
- * next to the same decision.
+ * a scroll position. Any other offset has to move by what arrives below it,
+ * which the frame does (§M7.6, point 9) — except across a width change, where
+ * a re-wrap makes the number mean a different place, as grok-build says next
+ * to the same decision.
  */
 export function slice<T>(
   rows: readonly T[],

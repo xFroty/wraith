@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Box, useBoxMetrics, useWindowSize } from "ink";
 import type { DOMElement } from "ink";
 import { ApprovalCard } from "../components/ApprovalCard";
@@ -85,6 +85,8 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
   const viewRef = useRef<DOMElement | null>(null);
   const metrics = useBoxMetrics(viewRef);
   const cache = useRef(createWrapCache());
+  // The rows the offset was last measured against, and at which width.
+  const measured = useRef<{ total: number; width: number } | undefined>(undefined);
   const glyphs = glyphsFor(state.glyphs);
 
   const frameRows = Math.max(1, window.rows - FRAME_MARGIN);
@@ -115,8 +117,21 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
     );
     // Copied only when there is a tail to append: while somebody is typing,
     // this is every keystroke, and the transcript is the whole conversation.
-    return slice(tail.length === 0 ? settled : [...settled, ...tail], height, state.scroll);
+    const rows = tail.length === 0 ? settled : [...settled, ...tail];
+    // Scrolled up, rows added or taken below move the window by as much, since
+    // the offset counts from the bottom. A new width re-wraps, it adds nothing.
+    const before = measured.current;
+    const moved = before !== undefined && before.width === text ? rows.length - before.total : 0;
+    const scroll = state.scroll > 0 ? Math.max(0, state.scroll + moved) : 0;
+    return { ...slice(rows, height, scroll), scroll };
   }, [state.transcript, state.pending, text, height, state.scroll]);
+
+  // A layout effect, so no key can read the old offset in between: the wheel
+  // would scroll from where the window no longer is.
+  useLayoutEffect(() => {
+    measured.current = { total: view.total, width: text };
+    if (view.scroll !== state.scroll) store.update({ scroll: view.scroll });
+  }, [view, text, state.scroll, store]);
 
   // Keyed on the selection itself, so a keystroke with nothing selected hands
   // `MessageList` the same `undefined` and its memo holds.

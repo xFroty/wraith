@@ -148,6 +148,50 @@ describe("the fullscreen frame", () => {
     expect(await running.exit).toBe(130);
   });
 
+  /**
+   * The offset counts from the bottom, which makes following free at zero and
+   * made every other value drift: a turn arriving below moved the text being
+   * read by exactly what it added (§M7.6, point 9).
+   */
+  test("scrolled up, the view stays put while a turn adds lines below it", async () => {
+    const next = Array.from({ length: 12 }, (_, index) => `next-${index + 1}`).join("\n\n");
+    const workspace = await fakeDeps({ steps: [{ text: LONG_ANSWER }, { text: next }] });
+    const running = await open(workspace);
+    const grid = () => screenOf(running.terminal.output(), { columns: 80, rows: 24 });
+    // The labels, not the rows: the scrollbar's thumb rightly moves when more
+    // arrives below, and it is drawn on the same rows.
+    const reading = () => grid().rows.flatMap((row) => row.match(/line-\d\d/g) ?? []);
+    const idle = () => grid().text.includes("Ctrl+C:quit");
+
+    await press(running, "say a lot", RETURN);
+    await until(() => running.screen().includes("line-40") && idle(), "the first turn", running.screen);
+
+    await press(running, PAGE_UP);
+    await until(() => grid().text.includes("more below"), "the view scrolled up", () => grid().text);
+    const before = reading();
+    expect(before.length).toBeGreaterThan(0);
+
+    // The answer is below the window, so the end of the turn is read from the
+    // log and the footer rather than from the screen.
+    await press(running, "and more", RETURN);
+    const logged = async (): Promise<number> =>
+      (await workspace.store.get(workspace.deps.session.id))?.messages.length ?? 0;
+    for (let attempt = 0; attempt < 600 && !((await logged()) >= 4 && idle()); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    expect(await logged()).toBe(4);
+    await settle(running);
+
+    expect(reading()).toEqual(before);
+
+    // The newest lines were written all along; the way back still reaches them.
+    await press(running, CTRL_END);
+    await until(() => grid().text.includes("next-12"), "the second answer", () => grid().text);
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+
   test("the composer and the bar stay on screen while the transcript scrolls", async () => {
     const running = await open(await fakeDeps({ steps: [{ text: LONG_ANSWER }] }));
 
