@@ -293,6 +293,11 @@ export interface TuiDeps {
   clipboard?: ClipboardHandle;
   /** Anything surprising about where the API key came from (§5.14). */
   notices: readonly string[];
+  /**
+   * How long the composer must be quiet before a permission card may take the
+   * keyboard, in milliseconds. Absent means a second, as in Codex (§M7.6, point 8).
+   */
+  approvalIdleMs?: number;
 
   /**
    * Where the frame is drawn and where keys come from. Absent means the real

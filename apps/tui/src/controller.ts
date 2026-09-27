@@ -30,6 +30,7 @@ import {
   type Theme,
   type Verdict,
 } from "@wraith-ai/ui-kit";
+import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
 import type { SettingChange, TuiBuild, TuiDeps } from "./deps";
@@ -54,6 +55,7 @@ import {
   tag,
   type ApprovalMode,
   type FrameMode,
+  type OpenApproval,
   type TranscriptLine,
   type TranscriptRole,
   type TuiState,
@@ -74,6 +76,9 @@ import {
 export interface ControllerOptions {
   theme: Theme;
 }
+
+/** Quiet in the composer before a card may take the keyboard (§M7.6, point 8). */
+const APPROVAL_IDLE_MS = 1_000;
 
 /**
  * How a stored conversation is put back on screen.
@@ -214,6 +219,53 @@ export async function createController(
   /** Which slice of the settings a value list should return to on `Esc`. */
   let settingsSection: SettingSection | undefined;
 
+  const approvalIdleMs = deps.approvalIdleMs ?? APPROVAL_IDLE_MS;
+  /** When something was last typed; a card waits for the typing to stop. */
+  let lastTyped = Number.NEGATIVE_INFINITY;
+  const typed = (): void => {
+    lastTyped = Date.now();
+  };
+  /** A question that arrived mid-typing, held until the keyboard goes quiet. */
+  let parked: { open: OpenApproval; timer: ReturnType<typeof setTimeout> } | undefined;
+
+  const waitingHint = (open: OpenApproval): string =>
+    theme.dim(`${open.request.toolName} is waiting for permission · it opens when you stop typing`);
+
+  const unpark = (): void => {
+    if (parked === undefined) return;
+    clearTimeout(parked.timer);
+    if (store.get().hint === waitingHint(parked.open)) store.update({ hint: undefined });
+    parked = undefined;
+  };
+
+  /**
+   * A card takes the keyboard, so typing as it appears answers it: a digit
+   * picks a row and `Enter` takes the first. It waits for a moment of quiet
+   * instead, as Codex does, with a line saying why (§M7.6, point 8).
+   */
+  const showWhenQuiet = (open: OpenApproval): void => {
+    const wait = lastTyped + approvalIdleMs - Date.now();
+    if (wait > 0) {
+      if (parked !== undefined) clearTimeout(parked.timer);
+      parked = { open, timer: setTimeout(() => showWhenQuiet(open), wait) };
+      store.update({ hint: waitingHint(open) });
+      return;
+    }
+
+    unpark();
+    store.update({
+      approval: open,
+      // Every card opens on its least committing row. Carrying the cursor
+      // over from the last question would put it wherever somebody left it,
+      // which for one of the rows means "and change the mode too".
+      approvalChoice: 0,
+      // The card is the more committing question; a menu or the reader under
+      // it would take the same arrows.
+      overlay: undefined,
+      viewer: undefined,
+    });
+  };
+
   /**
    * The person at the keyboard, as an `ApprovalHandler`.
    *
@@ -231,27 +283,19 @@ export async function createController(
     }
 
     return new Promise<ApprovalResolution>((resolve) => {
-      store.update({
-        approval: {
-          request,
-          diff:
-            request.change === undefined
-              ? undefined
-              : formatChange(request.change, { theme, maxLines: CARD_DIFF_LINES }),
-          resolve: (resolution) => {
-            store.update({ approval: undefined, approvalChoice: 0 });
-            resolve(resolution);
-          },
+      const open: OpenApproval = {
+        request,
+        diff:
+          request.change === undefined
+            ? undefined
+            : formatChange(request.change, { theme, maxLines: CARD_DIFF_LINES }),
+        resolve: (resolution) => {
+          if (parked?.open === open) unpark();
+          store.update({ approval: undefined, approvalChoice: 0 });
+          resolve(resolution);
         },
-        // Every card opens on its least committing row. Carrying the cursor
-        // over from the last question would put it wherever somebody left it,
-        // which for one of the rows means "and change the mode too".
-        approvalChoice: 0,
-        // The card is the more committing question; a menu or the reader under
-        // it would take the same arrows.
-        overlay: undefined,
-        viewer: undefined,
-      });
+      };
+      showWhenQuiet(open);
     });
   };
 
@@ -763,7 +807,7 @@ export async function createController(
       abort = undefined;
       // A card left open would hold a promise nobody is going to answer, and
       // the next turn would deadlock on a question already off the screen.
-      store.get().approval?.resolve({
+      (store.get().approval ?? parked?.open)?.resolve({
         decision: "denied",
         reason: "the turn ended before this was answered",
       });
@@ -1641,6 +1685,7 @@ export async function createController(
   };
 
   const submitLine = (line: string): void => {
+    typed();
     const text = line.trim();
     if (text === "") return;
 
@@ -1759,6 +1804,7 @@ export async function createController(
     submit: submitLine,
 
     edit(next) {
+      typed();
       store.update({ draft: next.draft, cursor: next.cursor, historyIndex: undefined });
       refreshCompletion(next.draft, next.cursor);
     },
@@ -1833,6 +1879,7 @@ export async function createController(
     },
 
     typeEntry(value) {
+      typed();
       const entry = store.get().entry;
       if (entry === undefined) return;
       store.update({ entry: { ...entry, value, cursor: value.length } });
@@ -1904,6 +1951,7 @@ export async function createController(
     },
 
     typeSearch(typing) {
+      typed();
       withViewer((viewer) => ({ viewer: { ...viewer, typing } }));
     },
 
@@ -1921,7 +1969,7 @@ export async function createController(
       // waiting on the very question it is trying to walk away from. Refusing
       // it here is what lets the step end at all — `Esc` cancels the *turn*,
       // and a single call is refused with `n` (§8.3.1).
-      store.get().approval?.resolve({
+      (store.get().approval ?? parked?.open)?.resolve({
         decision: "denied",
         reason: "the user cancelled the turn",
       });
@@ -2004,7 +2052,14 @@ export async function createController(
       // mid-turn (§8.3.1, rule 6). Nothing is written to the transcript: the
       // mode is in the composer's edge, and a key people tap repeatedly would
       // otherwise fill the conversation with its own echo.
-      store.update({ permission: mode });
+      //
+      // The mode adds or takes the card's "auto" row, so the cursor follows the
+      // answer it was on rather than staying at a row number (§M7.6, point 8).
+      const choice = approvalRows(state)[state.approvalChoice]?.value;
+      const index = approvalRows({ ...state, permission: mode }).findIndex(
+        (row) => row.value === choice,
+      );
+      store.update({ permission: mode, approvalChoice: Math.max(0, index) });
     },
 
     requestExit(code) {
@@ -2019,6 +2074,7 @@ export async function createController(
     },
 
     close: async () => {
+      unpark();
       await build?.close();
       build = undefined;
     },

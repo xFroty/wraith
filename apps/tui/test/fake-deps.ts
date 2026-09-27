@@ -266,6 +266,9 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     // reason about escape codes appearing in what it asserts on.
     mouse: false,
     scrollSpeed: 3,
+    // A scripted model asks within milliseconds of `Enter`, so the production
+    // wait would put a second in front of every card. The typing tests set one.
+    approvalIdleMs: 0,
     copyOnSelect: true,
     nativeSelectKey: "Shift",
     session,

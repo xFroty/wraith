@@ -18,6 +18,7 @@ const ETX = String.fromCharCode(3);
 const ESCAPE = String.fromCharCode(27);
 const SHIFT_TAB = `${ESCAPE}[Z`;
 const UP = `${ESCAPE}[A`;
+const DOWN = `${ESCAPE}[B`;
 const TAB = "\t";
 const BACKSPACE = String.fromCharCode(127);
 
@@ -481,6 +482,76 @@ describe("the menus over the composer", () => {
 
     await press(running, ESCAPE);
     await until(() => !running.frame().includes("an older thread"), "the picker to close");
+
+    expect(await leave(running)).toBe(130);
+  });
+});
+
+/**
+ * A card takes the keyboard, and it arrives whenever the model asks. Typed into
+ * as it appeared, a digit picked a row and `Enter` took the first: "then fix 2
+ * tests" approved the rest of the turn and left " tests" behind (§M7.6, point 8).
+ */
+describe("a card and somebody typing", () => {
+  const probeThenDone = [
+    { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+    { text: "all done" },
+  ];
+
+  test("keys typed as the card arrives stay in the composer, and the card waits", async () => {
+    const workspace = await fakeDeps({ steps: probeThenDone });
+    const running = await open({ ...workspace, deps: { ...workspace.deps, approvalIdleMs: 300 } });
+
+    await press(running, "go", RETURN);
+    await press(running, ..."then fix 2 tests".split(""));
+
+    expect(workspace.executed).toEqual([]);
+    await until(() => running.frame().includes("then fix 2 tests"), "the whole line in the composer");
+    expect(running.screen()).toContain("when you stop typing");
+    expect(running.screen()).not.toContain("wants to run");
+
+    // Quiet now, so the card takes the keyboard.
+    await until(() => running.screen().includes("wants to run"), "the card");
+    expect(workspace.executed).toEqual([]);
+
+    await press(running, RETURN);
+    await until(() => running.screen().includes("all done"), "the turn to finish");
+    expect(workspace.executed).toEqual(["probe"]);
+    // Still there to send: waiting did not eat the line.
+    expect(running.frame()).toContain("then fix 2 tests");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * The cursor was a row number, and `Shift+Tab` adds or takes the "auto" row
+   * under it. On "refuse" in auto mode, one press back to ask left it on "let
+   * the classifier decide" — `Enter` then approved and switched modes.
+   */
+  test("Shift+Tab with the card open keeps the cursor on the answer it was on", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "refused then" },
+      ],
+      permission: "auto",
+      // Abstains, so the question comes to the person.
+      classifier: async () => undefined,
+    });
+    const running = await open(workspace);
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("wants to run"), "the approval card");
+
+    // Auto mode offers no "auto" row: allow once, the rest of the turn, refuse.
+    await press(running, DOWN, DOWN);
+    await press(running, SHIFT_TAB);
+    await until(() => running.frame().includes("let the classifier decide"), "the auto row back");
+
+    await press(running, RETURN);
+    await until(() => running.screen().includes("refused then"), "the turn to finish");
+    expect(workspace.executed).toEqual([]);
+    expect(workspace.approvals.map((approval) => approval.decision)).toEqual(["denied"]);
 
     expect(await leave(running)).toBe(130);
   });
