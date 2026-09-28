@@ -184,6 +184,9 @@ describe("wraith chat", () => {
       () => active?.records().some((log) => log.some((record) => record.type === "title")) === true,
       "the session to be named",
     );
+    // The name can land while the turn is still refreshing its totals, and a
+    // Ctrl+C in that window cancels the turn instead of arming the way out.
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
     expect(await chat).toBe(130);
@@ -198,6 +201,25 @@ describe("wraith chat", () => {
 
     // The id has to be discoverable, or the conversation is in practice lost.
     expect(active.io.stderr()).toMatch(/session \S+/);
+  }, 30_000);
+
+  /**
+   * Started and left without a word, a chat used to leave a log with nothing
+   * in it — and the id of that nothing on the way out, which `--session` then
+   * answered with "not found" (§5.7).
+   */
+  test("leaving without a word leaves no session, and names none", async () => {
+    active = await harness([{ text: "never asked" }]);
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press(ETX);
+    await until(() => active?.frame().includes("again") === true, "the way out to be armed");
+    await active.press(ETX);
+    expect(await chat).toBe(130);
+
+    expect(active.records()).toEqual([]);
+    expect(active.io.stderr()).not.toMatch(/session \S+/);
   }, 30_000);
 
   /**

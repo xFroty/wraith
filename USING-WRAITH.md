@@ -385,6 +385,11 @@ will not tell you.
     saying who let each guarded call through and what deciding cost. Appending
     them keeps the full history and lets a reload reproduce the view. Drop them
     and an unattended run leaves no trace of the decisions it made.
+    With `createFileSessionStore`, a session's file opens with its first
+    message: one nobody wrote in leaves nothing on disk, is missing from
+    `list()`, and exists only in the store instance that created it. A store of
+    your own may write at `create()` instead — a server that hands out an id
+    before the first message has to — and the contract allows both.
 21. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
     no method that stores a whole session, on purpose: two write paths that must
     agree eventually stop agreeing.

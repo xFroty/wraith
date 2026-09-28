@@ -2,9 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSession, type ApprovalRequest, type ApprovalResolution } from "@wraith-ai/core";
+import {
+  createFileSessionStore,
+  createSession,
+  userMessage,
+  type ApprovalRequest,
+  type ApprovalResolution,
+} from "@wraith-ai/core";
 import {
   buildAgent,
+  openSession,
   openWorkspace,
   type Build,
   type SessionPermissions,
@@ -160,5 +167,36 @@ describe("session permissions", () => {
     });
     expect(outcome.asked).toBe(false);
     expect(outcome.failed).toBe(false);
+  });
+});
+
+describe("--continue", () => {
+  /**
+   * A chat started and left without a word used to be the newest session of
+   * its kind, so the next `--continue` resumed nothing instead of the last real
+   * conversation (§5.7).
+   */
+  test("resumes the last conversation, not a chat that was left without a word", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wraith-continue-"));
+    // A clock that moves, or the empty chat and the real one tie on the
+    // millisecond and the listing order is left to chance.
+    let clock = 1_000;
+    const now = (): number => (clock += 10);
+    try {
+      const earlier = createFileSessionStore({ dir, now });
+      const real = await earlier.create({ meta: { source: "chat" } });
+      await earlier.append(real.id, [{ type: "message", message: userMessage("the real one") }]);
+      await earlier.create({ meta: { source: "chat" } });
+
+      // The next process, with nothing in memory.
+      const opened = await openSession(createFileSessionStore({ dir, now }), {
+        source: "chat",
+        continueSession: true,
+      });
+      expect(opened.startedFresh).toBe(false);
+      expect(opened.session.id).toBe(real.id);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

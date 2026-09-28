@@ -205,7 +205,10 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   });
 
   // On stderr, after the frame is gone: the id is what a person types to come
-  // back, and stdout may be redirected somewhere they will not look.
-  writeLine(io.err, `session ${current.id}`);
+  // back, and stdout may be redirected somewhere they will not look. Only for a
+  // session that reached the disk — one nobody wrote in never did, and its id
+  // would lead `--session` to "not found" (§5.7).
+  const saved = (await workspace.store.list()).some((summary) => summary.id === current.id);
+  if (saved) writeLine(io.err, `session ${current.id}`);
   return code;
 }

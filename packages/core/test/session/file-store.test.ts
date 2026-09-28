@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { type TempDir, makeTempDir } from "@wraith-ai/testing";
 import { userMessage } from "../../src/agent/messages";
 import { isAgentError } from "../../src/errors";
@@ -118,7 +118,7 @@ describe("createFileSessionStore", () => {
 
   test("ignores files that are not session logs", async () => {
     const { open } = store();
-    const created = await open().create();
+    const created = await open().create({ messages: [userMessage("hello")] });
     tmp?.write({ "sessions/notes.txt": "hello", "sessions/README.md": "hi" });
 
     expect((await open().list()).map((entry) => entry.id)).toEqual([created.id]);
@@ -143,7 +143,7 @@ describe("createFileSessionStore", () => {
   test("appending after another writer touched the file is refused", async () => {
     const { open, file } = store();
     const sessions = open();
-    const created = await sessions.create();
+    const created = await sessions.create({ messages: [userMessage("first")] });
 
     // Its own cursor is warm, so the growth below is invisible to it until
     // the size check — exactly the shape of a second process appending.
@@ -163,7 +163,7 @@ describe("createFileSessionStore", () => {
   test("the refusal drops the stale cursor, so a retry picks up the new tail", async () => {
     const { open, file } = store();
     const sessions = open();
-    const created = await sessions.create();
+    const created = await sessions.create({ messages: [userMessage("first")] });
 
     appendFileSync(
       file(created.id),
@@ -175,6 +175,7 @@ describe("createFileSessionStore", () => {
 
     const session = await sessions.get(created.id);
     expect(session?.messages.map((message) => message.content)).toEqual([
+      "first",
       "from elsewhere",
       "mine",
     ]);
@@ -189,5 +190,95 @@ describe("createFileSessionStore", () => {
 
     const created = await sessions.create();
     expect(created.id).toMatch(/^20260824-153012-[0-9a-z]{6}$/);
+  });
+});
+
+/**
+ * A file opens with the first message (§5.7). `wraith chat` creates a session
+ * on start and on every `/new`, so starting one and leaving used to leave a log
+ * with nothing in it — 28 of 72 on one disk — and `--continue` picked that over
+ * the last real conversation.
+ */
+describe("a session nobody has written in", () => {
+  test("leaves no file and no listing, yet reads back in this instance", async () => {
+    const { open, file } = store();
+    const sessions = open();
+    const created = await sessions.create({ meta: { source: "chat" } });
+
+    expect(existsSync(file(created.id))).toBe(false);
+    expect(await sessions.list()).toEqual([]);
+    expect((await sessions.get(created.id))?.meta).toEqual({ source: "chat" });
+    expect((await sessions.records(created.id))?.[0]?.type).toBe("header");
+    // Another process has nothing to find.
+    expect(await open().get(created.id)).toBeNull();
+  });
+
+  test("a title waits with the header, and the first message writes both at once", async () => {
+    const { open, file } = store();
+    const sessions = open();
+    const created = await sessions.create();
+
+    await sessions.append(created.id, [{ type: "title", title: "Named early", source: "user" }]);
+    expect(existsSync(file(created.id))).toBe(false);
+
+    await sessions.append(created.id, [{ type: "message", message: userMessage("hello") }]);
+    const records = (await open().records(created.id)) ?? [];
+    expect(records.map((record) => record.type)).toEqual([
+      "header",
+      "checkpoint",
+      "title",
+      "checkpoint",
+      "message",
+      "checkpoint",
+    ]);
+    expect(records.map((record) => record.seq)).toEqual(records.map((_, index) => index));
+    expect((await open().list())[0]?.title).toBe("Named early");
+
+    // And from then on it is an ordinary log.
+    await sessions.append(created.id, [{ type: "message", message: userMessage("again") }]);
+    expect((await open().get(created.id))?.messages).toHaveLength(2);
+  });
+
+  test("can be deleted, and is gone for good", async () => {
+    const { open } = store();
+    const sessions = open();
+    const created = await sessions.create();
+
+    expect(await sessions.delete(created.id)).toBe(true);
+    expect(await sessions.get(created.id)).toBeNull();
+    const failure = await sessions
+      .append(created.id, [{ type: "message", message: userMessage("late") }])
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(isAgentError(failure) && failure.code).toBe("session/not-found");
+  });
+
+  test("hands out copies, so a caller cannot rewrite what is still to be written", async () => {
+    const { open } = store();
+    const sessions = open();
+    const created = await sessions.create({ meta: { source: "chat" } });
+
+    const handed = await sessions.records(created.id);
+    const first = handed?.[0];
+    if (first?.type === "header") first.meta.source = "tampered";
+
+    expect((await sessions.get(created.id))?.meta).toEqual({ source: "chat" });
+  });
+
+  test("an id taken on disk is refused at create, not at the first message", async () => {
+    const { dir } = store();
+    const fixed = () => createFileSessionStore({ dir, newId: () => "taken" });
+    await fixed().create({ messages: [userMessage("here first")] });
+
+    // Another process, with nothing in memory, picks the same id.
+    const failure = await fixed()
+      .create()
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(isAgentError(failure) && failure.code).toBe("session/exists");
   });
 });

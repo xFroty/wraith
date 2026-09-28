@@ -37,6 +37,12 @@ import type { SessionStore } from "./store";
  * back. Preventing the collision needs a lock — that is a job for a real
  * database, and the port exists so someone can plug one in — but a silent
  * interleave of two conversations is the one outcome worth ruling out.
+ *
+ * A file opens with the session's first message, not with `create()`: a chat
+ * started and left without a word would otherwise leave a log with nothing in
+ * it, and `--continue` would pick that over the last real conversation. Until
+ * then the records wait in memory, visible to `get` and `records` in this
+ * instance and to nothing else (§5.7).
  */
 
 export interface FileSessionStoreOptions {
@@ -56,6 +62,18 @@ interface Cursor {
   stats: LogStats;
   /** File size as of the last write this process made or the scan that built it. */
   bytes: number;
+}
+
+/** What a session created here has so far, before any of it is on disk. */
+interface Unwritten {
+  records: SessionRecord[];
+  stats: LogStats;
+}
+
+function sessionExists(id: string): AgentError {
+  return new AgentError("session/exists", `A session with id "${id}" already exists.`, {
+    details: { id },
+  });
 }
 
 /**
@@ -146,6 +164,9 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
   const now = options.now ?? Date.now;
   const newId = options.newId ?? (() => timestampId(now(), Math.random));
   const cursors = new Map<string, Cursor>();
+  // Created here and waiting for a first message. An id is in this map or in
+  // `cursors`, never both: the first write moves it across.
+  const unwritten = new Map<string, Unwritten>();
 
   const pathFor = (id: string): string => {
     assertSafeId(id);
@@ -240,44 +261,72 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
     );
   };
 
+  /** A session's first write: everything it has so far, as a file that must not exist yet. */
+  const materialize = async (id: string, records: SessionRecord[], stats: LogStats): Promise<void> => {
+    await mkdir(options.dir, { recursive: true });
+    let bytes: number;
+    try {
+      bytes = await write(pathFor(id), records, true);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw sessionExists(id);
+      throw error;
+    }
+    unwritten.delete(id);
+    cursors.set(id, { nextSeq: (records[records.length - 1]?.seq ?? -1) + 1, stats, bytes });
+  };
+
+  // Copied on the way out, the way a read from disk is a fresh parse: a caller
+  // mutating what it was handed must not rewrite what is still to be written.
+  const pending = (id: string): SessionRecord[] | undefined => {
+    const found = unwritten.get(id);
+    return found === undefined ? undefined : (structuredClone(found.records) as SessionRecord[]);
+  };
+
   return {
     async create(init: CreateSessionInit = {}): Promise<Session> {
-      await mkdir(options.dir, { recursive: true });
       const session = createSession(newId(), init, now());
-      const plan = planAppend(initialRecords(session), 0, session.createdAt, emptyStats);
-
-      let bytes: number;
-      try {
-        bytes = await write(pathFor(session.id), plan.records, true);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-          throw new AgentError(
-            "session/exists",
-            `A session with id "${session.id}" already exists.`,
-            { details: { id: session.id } },
-          );
-        }
-        throw error;
+      const path = pathFor(session.id);
+      // Checked now rather than at the first message, which would report a
+      // taken id far from the call that chose it.
+      if (unwritten.has(session.id) || (await stat(path).then(() => true, () => false))) {
+        throw sessionExists(session.id);
       }
 
-      cursors.set(session.id, {
-        nextSeq: plan.records.length,
-        stats: plan.stats,
-        bytes,
-      });
+      const plan = planAppend(initialRecords(session), 0, session.createdAt, emptyStats);
+      // A history handed in is a conversation already, so it is written now.
+      if (session.messages.length > 0) {
+        await materialize(session.id, plan.records, plan.stats);
+      } else {
+        unwritten.set(session.id, { records: plan.records, stats: plan.stats });
+      }
       return project(plan.records);
     },
 
     async get(id: string): Promise<Session | null> {
-      const records = await readRecords(id);
+      const records = pending(id) ?? (await readRecords(id));
       return records === null ? null : project(records);
     },
 
     async records(id: string): Promise<SessionRecord[] | null> {
-      return readRecords(id);
+      return pending(id) ?? readRecords(id);
     },
 
     async append(id: string, records: readonly SessionRecordInput[]): Promise<void> {
+      const waiting = unwritten.get(id);
+      if (waiting !== undefined) {
+        const nextSeq = (waiting.records[waiting.records.length - 1]?.seq ?? -1) + 1;
+        const plan = planAppend(records, nextSeq, now(), waiting.stats);
+        const all = [...waiting.records, ...plan.records];
+        // A title or a model change is not a conversation; they wait with the
+        // header for the first message, as pi's session file does.
+        if (all.some((record) => record.type === "message")) {
+          await materialize(id, all, plan.stats);
+        } else {
+          unwritten.set(id, { records: all, stats: plan.stats });
+        }
+        return;
+      }
+
       const cursor = await cursorFor(id);
       await assertSoleWriter(id, cursor);
       const plan = planAppend(records, cursor.nextSeq, now(), cursor.stats);
@@ -311,6 +360,7 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
     },
 
     async delete(id: string): Promise<boolean> {
+      if (unwritten.delete(id)) return true;
       try {
         await rm(pathFor(id));
         cursors.delete(id);

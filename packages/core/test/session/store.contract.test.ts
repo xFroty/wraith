@@ -176,15 +176,21 @@ for (const [name, make] of implementations) {
       expect(last?.type === "checkpoint" && last.messages).toBe(2);
     });
 
+    // Every listed session has said something: whether one that has not is
+    // listed at all belongs to the implementation (§5.7).
     test("lists most recently updated first, and honours a limit", async () => {
       const store = open();
       const first = await store.create();
       const second = await store.create();
-      await store.append(first.id, [{ type: "message", message: userMessage("hi") }]);
+      await store.append(second.id, [{ type: "message", message: userMessage("hello") }]);
+      await store.append(first.id, [
+        { type: "message", message: userMessage("hi") },
+        { type: "message", message: userMessage("again") },
+      ]);
 
       const listed = await store.list();
       expect(listed.map((entry) => entry.id)).toEqual([first.id, second.id]);
-      expect(listed[0]?.messageCount).toBe(1);
+      expect(listed[0]?.messageCount).toBe(2);
       expect(await store.list(1)).toHaveLength(1);
     });
 
@@ -195,9 +201,10 @@ for (const [name, make] of implementations) {
      */
     test("carries the session's source into the listing", async () => {
       const store = open();
-      await store.create({ meta: { source: "run" } });
-      await store.create({ meta: { source: "chat" } });
-      await store.create();
+      const said = [userMessage("hi")];
+      await store.create({ meta: { source: "run" }, messages: said });
+      await store.create({ meta: { source: "chat" }, messages: said });
+      await store.create({ messages: said });
 
       const listed = await store.list();
       expect(listed.map((summary) => summary.source)).toEqual([undefined, "chat", "run"]);
