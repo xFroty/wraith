@@ -112,7 +112,8 @@ async function leaveScreen(deps: TuiDeps, store: TuiStore, what: Suspend): Promi
   if (what === "repaint") return;
 
   if (what === "scrollback") {
-    (deps.stdout ?? process.stdout).write(`${transcriptLines(state).join("\n")}\n`);
+    const out = deps.stdout ?? process.stdout;
+    out.write(`${transcriptLines(state, out.columns).join("\n")}\n`);
     return;
   }
 

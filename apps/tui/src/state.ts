@@ -4,7 +4,7 @@ import type {
   CompactionPolicy,
   Session,
 } from "@wraith-ai/core";
-import { stripAnsi } from "@wraith-ai/ui-kit";
+import { stripAnsi, type TableBlock } from "@wraith-ai/ui-kit";
 import type { CompletionSpan } from "./completion";
 import type { SessionPermissions } from "./deps";
 import type { SelectRow } from "./select";
@@ -50,6 +50,12 @@ export interface TranscriptLine {
    * prompt's `❯ `. A selection never includes them (§8.3.5).
    */
   readonly lead?: number | undefined;
+  /**
+   * A row of a table, which the frame fits to the width it draws at rather than
+   * wrapping (§8.1). `text` is the row at its natural width — what a search, a
+   * copy and an editor get.
+   */
+  readonly table?: { readonly block: TableBlock; readonly row: number } | undefined;
 }
 
 /** Which glyphs the terminal can be trusted with — settled by the host (§4). */

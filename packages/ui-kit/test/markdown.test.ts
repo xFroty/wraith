@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { createProseStream, markdownStream, renderMarkdown } from "../src/markdown";
+import stringWidth from "string-width";
+import {
+  createProseStream,
+  markdownStream,
+  renderMarkdown,
+  type MarkdownLine,
+  type TableBlock,
+} from "../src/markdown";
+import { stripAnsi } from "../src/plain";
 import { ansiTheme, plainTheme } from "../src/theme";
 
 /**
@@ -172,6 +180,111 @@ describe("markdownStream", () => {
 
   test("empty in, empty out", () => {
     expect(markdownStream("")).toEqual({ committed: [], pending: [], rest: "" });
+  });
+});
+
+describe("tables and the width they are drawn at (§8.1)", () => {
+  const WIDE = [
+    "| Feature | Score | Why |",
+    "|---|---|---|",
+    `| Codebase | 8/10 | ${"clear boundaries between the core and its front ends ".repeat(2).trim()} |`,
+    `| Usefulness | 7/10 | ${"the CLI and the TUI both work and sessions resume ".repeat(2).trim()} |`,
+  ].join("\n");
+
+  /** Where a line's column separators stand, in terminal columns. */
+  const separators = (line: string): number[] => {
+    const plain = stripAnsi(line);
+    const at: number[] = [];
+    let column = 0;
+    for (const character of plain) {
+      if (character === "│" || character === "┼") at.push(column);
+      column += stringWidth(character);
+    }
+    return at;
+  };
+
+  /**
+   * §M7.6, point 24: at its natural width the rule wrapped into rows of `─`
+   * and the long cells ran back to column 0.
+   */
+  test("a table wider than the width is fitted to it, every line keeping its columns", () => {
+    const lines = renderMarkdown(WIDE, { width: 50 });
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(50);
+    const expected = separators(lines[0] ?? "");
+    expect(expected).toHaveLength(2);
+    for (const line of lines) expect(separators(line)).toEqual(expected);
+  });
+
+  test("long cells wrap inside their column, and a rule marks where each row ends", () => {
+    const lines = renderMarkdown(WIDE, { width: 50 }).map(stripAnsi);
+    const codebase = lines.findIndex((line) => line.startsWith("Codebase"));
+    const usefulness = lines.findIndex((line) => line.startsWith("Usefulness"));
+    // Wrapped over more than one line, and a rule before the next row.
+    expect(usefulness - codebase).toBeGreaterThan(2);
+    expect(lines[usefulness - 1]).toContain("┼");
+    expect(lines.filter((line) => line.includes("┼"))).toHaveLength(2);
+  });
+
+  test("columns are measured in terminal columns, so wide characters line up", () => {
+    const lines = renderMarkdown("| 名前 | x |\n|---|---|\n| 東京 | 1 |\n| a | 2 |");
+    const expected = separators(lines[0] ?? "");
+    for (const line of lines) expect(separators(line)).toEqual(expected);
+  });
+
+  test("a table that fits keeps the layout it always had", () => {
+    expect(renderMarkdown("| a | bb |\n| --- | --- |\n| cccc | d |", { width: 80 })).toEqual(
+      renderMarkdown("| a | bb |\n| --- | --- |\n| cccc | d |"),
+    );
+  });
+
+  /**
+   * A column narrower than its longest word breaks words in half — "Usefuln"
+   * over "ess" — and a record reads better than a column of fragments.
+   */
+  test("a column that would have to break its words turns the rows into records", () => {
+    // Wide enough for three columns of a few letters, not for "Usefulness".
+    const lines = renderMarkdown(WIDE, { width: 28 }).map(stripAnsi);
+    expect(lines).toContain("Feature:");
+    expect(lines).toContain("  Usefulness");
+  });
+
+  /** Too narrow for columns: the records Codex and Claude Code fall back to. */
+  test("with no room for its columns, each row becomes a record", () => {
+    const lines = renderMarkdown(WIDE, { width: 12 }).map(stripAnsi);
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(12);
+    expect(lines).toContain("Feature:");
+    expect(lines).toContain("  Codebase");
+    expect(lines.some((line) => line.includes("│"))).toBe(false);
+  });
+
+  /**
+   * A host that wraps at paint time has no width to give, and a table fitted
+   * to no width is exactly the bug. It gets the table instead, to fit later.
+   */
+  test("deferred, a table comes back as a block fitted when drawn", () => {
+    const lines: MarkdownLine[] = renderMarkdown(`Before.\n\n${WIDE}\n\nAfter.`, { deferTables: true });
+    const block = lines.find((line): line is TableBlock => typeof line !== "string");
+    expect(block).toBeDefined();
+    if (block === undefined) return;
+
+    // Its rows at natural width are what the same table renders to without one.
+    expect(block.rows).toEqual(renderMarkdown(WIDE));
+
+    const fitted = block.fit(50);
+    expect(fitted).toHaveLength(block.rows.length);
+    for (const line of fitted.flat()) expect(stringWidth(line)).toBeLessThanOrEqual(50);
+    // Asked again at the same width, as a frame does once per row, it is not redone.
+    expect(block.fit(50)).toBe(fitted);
+    expect(block.fit(70)).not.toBe(fitted);
+  });
+
+  test("deferred, the stream hands a table over as a block, in the tail too", () => {
+    const prose = createProseStream({ deferTables: true });
+    prose.push(`${WIDE}\n`);
+    expect(prose.pending().some((line) => typeof line !== "string")).toBe(true);
+
+    const settled = prose.push("\nAfter.");
+    expect(settled.some((line) => typeof line !== "string")).toBe(true);
   });
 });
 

@@ -24,6 +24,7 @@ import {
   formatFinish,
   formatMessage,
   type FormatOptions,
+  type MarkdownLine,
   messageBody,
   pairToolResults,
   timestamp,
@@ -365,13 +366,20 @@ export async function createController(
   /**
    * The model's words as the frame shows them: a dot on the first line of a
    * block, the rest indented under it — tool lines get neither, so what was
-   * said stands apart from what was done. The marks are not selectable.
+   * said stands apart from what was done. The marks are not selectable. A
+   * table becomes a line per row, which the frame fits when it draws (§8.1).
    */
-  const proseRows = (lines: readonly string[], opensBlock: boolean): TranscriptLine[] =>
-    lines.map((text, index) => {
-      const lead = index === 0 && opensBlock ? `${glyphsFor(deps.glyphs).message} ` : "  ";
-      return { text: `${lead}${text}`, role: "assistant" as const, lead: lead.length };
-    });
+  const proseRows = (lines: readonly MarkdownLine[], opensBlock: boolean): TranscriptLine[] =>
+    lines
+      .flatMap((line) =>
+        typeof line === "string"
+          ? [{ text: line }]
+          : line.rows.map((text, row) => ({ text, table: { block: line, row } })),
+      )
+      .map(({ text, ...table }, index) => {
+        const lead = index === 0 && opensBlock ? `${glyphsFor(deps.glyphs).message} ` : "  ";
+        return { text: `${lead}${text}`, role: "assistant" as const, lead: lead.length, ...table };
+      });
 
   /**
    * One write to the clipboard, and the hint that says how it went.
@@ -474,9 +482,15 @@ export async function createController(
     const flush = (): void => {
       for (const message of pairToolResults(steps)) {
         for (const run of partRuns(message)) {
-          const options = { theme, ...REPLAY, changes, verdicts };
-          const drawn = formatMessage(run.message, tools === undefined ? options : { ...options, tools });
-          if (drawn.length > 0) push(run.role === "assistant" ? proseRows(drawn, true) : tag(drawn, run.role));
+          const options = { theme, ...REPLAY, changes, verdicts, ...(tools === undefined ? {} : { tools }) };
+          if (run.role === "assistant") {
+            // Tables stay tables, fitted when drawn, as they were live (§8.1).
+            const drawn = formatMessage(run.message, { ...options, deferTables: true });
+            if (drawn.length > 0) push(proseRows(drawn, true));
+          } else {
+            const drawn = formatMessage(run.message, options);
+            if (drawn.length > 0) push(tag(drawn, run.role));
+          }
         }
       }
       steps = [];
@@ -644,25 +658,25 @@ export async function createController(
     /**
      * The whole difference between this and `wraith run`, and the entire value
      * of the frame: settled blocks go to the transcript exactly as the CLI
-     * writes them, and the block still being written is redrawn on every delta
-     * instead of waiting for its closing fence (§8.1).
+     * writes them, and the block still being written is redrawn as each of its
+     * lines finishes instead of waiting for its closing fence (§8.1).
      */
     // No width: the transcript holds logical lines and the frame wraps them at
     // paint time. Wrapping here would bake the terminal's width at the moment
     // the sentence arrived into a line nobody can re-wrap afterwards, which is
     // the whole reason a resize looks broken in every other Ink front end
-    // (§8.3.2).
-    const prose = createProseStream({ theme });
+    // (§8.3.2). Tables, which cannot be wrapped, come as blocks to be fitted.
+    const prose = createProseStream({ theme, deferTables: true });
     let proseOpen = false;
     /** Whether the block being written already has its dot in the transcript. */
     let proseMarked = false;
     /** The tail as last drawn, so a delta that lands mid-line buys no frame. */
-    let shownTail: readonly string[] | undefined;
+    let shownTail: readonly MarkdownLine[] | undefined;
     let shownWaiting = false;
     let inline = "";
 
     /** Lines of the block in hand, spaced from whatever stands above them. */
-    const proseAfter = (above: TranscriptLine | undefined, lines: readonly string[]): TranscriptLine[] =>
+    const proseAfter = (above: TranscriptLine | undefined, lines: readonly MarkdownLine[]): TranscriptLine[] =>
       lines.length === 0 ? [] : spaced(above, proseRows(lines, !proseMarked));
 
     // The card asks and shows the answer, so rendering the approval events as

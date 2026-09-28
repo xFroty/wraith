@@ -1,4 +1,6 @@
 import { marked, type Token, type Tokens } from "marked";
+import stringWidth from "string-width";
+import wrapAnsi from "wrap-ansi";
 import { highlight, type HighlightFn } from "./highlight";
 import { plainTheme, type Paint, type Theme } from "./theme";
 
@@ -19,12 +21,34 @@ import { plainTheme, type Paint, type Theme } from "./theme";
  */
 
 export interface MarkdownOptions {
-  /** Wrap prose to this many columns. Absent or zero means no wrapping. */
+  /** Wrap prose, and fit tables, to this many columns. Absent or zero means neither. */
   width?: number;
   theme?: Theme;
   /** Swap or switch off code colouring (§highlight.ts). */
   highlight?: HighlightFn;
 }
+
+/**
+ * Tables as `TableBlock`s, fitted when they are drawn, for a host that wraps
+ * at paint time and so has no width to give (§8.1).
+ */
+export interface DeferredTables {
+  deferTables: true;
+}
+
+/** A table, laid out once the width it is drawn at is known (§8.1). */
+export interface TableBlock {
+  readonly kind: "table";
+  /**
+   * One entry per row at its natural width — header, rule, then the data. What
+   * a search, a copy and an editor take.
+   */
+  readonly rows: readonly string[];
+  /** The same rows fitted to `width` columns, each as the lines it takes. */
+  fit(width: number): readonly (readonly string[])[];
+}
+
+export type MarkdownLine = string | TableBlock;
 
 export interface MarkdownStream {
   /** Blocks that will never change. Emit once; they are not repeated. */
@@ -85,19 +109,19 @@ function splitSettled(buffer: string): { settled: Token[]; tail: Token[]; rest: 
   return { settled, tail: tokens.slice(settled.length), rest: source.slice(prefix.length) };
 }
 
-export interface ProseStream {
+export interface ProseStream<Line extends MarkdownLine = string> {
   /** Feeds a delta and returns the lines that just became final. */
-  push(delta: string): string[];
+  push(delta: string): Line[];
   /**
    * The block still being written, up to its last finished line. The same
    * array comes back until another line finishes, so a caller can tell by
    * identity that there is nothing new to draw.
    */
-  pending(): string[];
+  pending(): Line[];
   /** Whether some of the block has arrived but is not in `pending()` yet. */
   holding(): boolean;
   /** The rest of it, once nothing more is coming. Leaves the stream empty. */
-  flush(): string[];
+  flush(): Line[];
 }
 
 /**
@@ -109,13 +133,19 @@ export interface ProseStream {
  * would break into blocks in two places — which is the drift this package
  * exists to prevent (§8.1).
  */
-export function createProseStream(options: MarkdownOptions = {}): ProseStream {
+export function createProseStream(
+  options: MarkdownOptions & DeferredTables,
+): ProseStream<MarkdownLine>;
+export function createProseStream(options?: MarkdownOptions): ProseStream;
+export function createProseStream(
+  options: MarkdownOptions & Partial<DeferredTables> = {},
+): ProseStream<MarkdownLine> {
   let buffer = "";
   // The buffer's finished lines as last seen, what of them is shown, and how
   // that renders — so a delta that lands mid-line costs a slice, not a render.
   let whole = "";
   let shown = "";
-  let lines: string[] = [];
+  let lines: MarkdownLine[] = [];
 
   const refresh = (): void => {
     const next = buffer.slice(0, buffer.lastIndexOf("\n") + 1);
@@ -126,14 +156,14 @@ export function createProseStream(options: MarkdownOptions = {}): ProseStream {
     shown = source;
     // The whole source rather than its last block: when a boundary could not
     // be trusted, the buffer still holds blocks nobody has committed.
-    lines = renderMarkdown(source, options);
+    lines = renderAll(source, options);
   };
 
   return {
     push(delta) {
       const step = splitSettled(buffer + delta);
       buffer = step.rest;
-      return renderTokens(step.settled, options);
+      return renderTop(step.settled, options);
     },
     pending() {
       refresh();
@@ -144,7 +174,7 @@ export function createProseStream(options: MarkdownOptions = {}): ProseStream {
       return buffer.slice(shown.length).trim() !== "";
     },
     flush() {
-      const rest = renderMarkdown(buffer, options);
+      const rest = renderAll(buffer, options);
       buffer = "";
       whole = "";
       shown = "";
@@ -167,10 +197,38 @@ function showable(whole: string): string {
   return last?.type === "paragraph" ? whole.slice(0, start) : whole;
 }
 
-export function renderMarkdown(source: string, options: MarkdownOptions = {}): string[] {
-  const lines = renderTokens(marked.lexer(source), options);
+export function renderMarkdown(
+  source: string,
+  options: MarkdownOptions & DeferredTables,
+): MarkdownLine[];
+export function renderMarkdown(source: string, options?: MarkdownOptions): string[];
+export function renderMarkdown(
+  source: string,
+  options: MarkdownOptions & Partial<DeferredTables> = {},
+): MarkdownLine[] {
+  return renderAll(source, options);
+}
+
+function renderAll(source: string, options: MarkdownOptions & Partial<DeferredTables>): MarkdownLine[] {
+  const lines = renderTop(marked.lexer(source), options);
   while (lines[lines.length - 1] === "") lines.pop();
   return lines;
+}
+
+/**
+ * The top level, where a table may stay a table. Anything nested — a table in
+ * a list item or a quote — is drawn as lines at the width the renderer knows,
+ * because an object in the middle of an indented block is a design of its own.
+ */
+function renderTop(
+  tokens: readonly Token[],
+  options: MarkdownOptions & Partial<DeferredTables>,
+): MarkdownLine[] {
+  if (options.deferTables !== true) return renderTokens(tokens, options);
+  const theme = options.theme ?? plainTheme;
+  return tokens.flatMap((token): MarkdownLine[] =>
+    token.type === "table" ? [tableBlock(token as Tokens.Table, theme), ""] : renderTokens([token], options),
+  );
 }
 
 /** Every block is followed by a blank line, so committed and pending concatenate cleanly. */
@@ -230,7 +288,7 @@ function renderBlock(token: Token, options: MarkdownOptions): string[] {
       return renderList(token as Tokens.List, options);
 
     case "table":
-      return renderTable(token as Tokens.Table, options);
+      return layoutTable(cellsOf(token as Tokens.Table), width > 0 ? width : Infinity, theme).flat();
 
     case "hr":
       return [theme.dim("─".repeat(width > 0 ? Math.min(width, 40) : 40))];
@@ -287,29 +345,157 @@ function renderList(list: Tokens.List, options: MarkdownOptions): string[] {
   return lines;
 }
 
-function renderTable(table: Tokens.Table, options: MarkdownOptions): string[] {
-  const theme = options.theme ?? plainTheme;
+interface TableCells {
+  readonly header: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+function cellsOf(table: Tokens.Table): TableCells {
   const header = table.header.map((cell) => plain(cell.tokens));
-  const rows = table.rows.map((row) => row.map((cell) => plain(cell.tokens)));
+  // Every row as wide as the header, so a short one cannot shift its cells left.
+  const rows = table.rows.map((row) => header.map((_, column) => plain(row[column]?.tokens)));
+  return { header, rows };
+}
 
-  const widths = header.map((cell, column) =>
-    Math.max(cell.length, ...rows.map((row) => (row[column] ?? "").length)),
+function tableBlock(table: Tokens.Table, theme: Theme): TableBlock {
+  const cells = cellsOf(table);
+  // A frame asks once per row at the same width, so the last layout is kept.
+  let fitted: { width: number; rows: string[][] } | undefined;
+  return {
+    kind: "table",
+    rows: layoutTable(cells, Infinity, theme).map((lines) => lines[0] ?? ""),
+    fit(width) {
+      if (fitted?.width !== width) fitted = { width, rows: layoutTable(cells, width, theme) };
+      return fitted.rows;
+    },
+  };
+}
+
+/** `" │ "` between two cells, which every row pays for out of its width. */
+const CELL_GAP = 3;
+/** The least a column is given, even when every word in it is shorter. */
+const MIN_COLUMN = 3;
+/** The most one word may claim as a column's minimum: a path or a URL wraps instead. */
+const WORD_CLAIM = 20;
+
+/**
+ * A table's rows as the lines each takes at `width` (§8.1): header, rule, then
+ * the data, one group per row, so a host can tell which lines are which row.
+ *
+ * Columns get what they need when it fits. When it does not, each keeps at
+ * least its longest word and the rest is shared by how much more each wants —
+ * the pi and gemini-cli layout — and cells wrap inside their column. When not
+ * even the longest words fit, the rows become records.
+ */
+function layoutTable(cells: TableCells, width: number, theme: Theme): string[][] {
+  const { header, rows } = cells;
+  const count = header.length;
+  if (count === 0) return [];
+
+  const widths = columnWidths([header, ...rows], width);
+  if (widths === undefined) return records(cells, width, theme);
+
+  const rule = theme.dim(widths.map((size) => "─".repeat(size)).join("─┼─"));
+  const draw = (row: readonly string[], paint: Paint): string[] => {
+    const wrapped = row.map((cell, column) => wrapCell(cell, widths[column] ?? 0));
+    const height = Math.max(1, ...wrapped.map((lines) => lines.length));
+    return Array.from({ length: height }, (_, at) =>
+      wrapped
+        .map((lines, column) => {
+          const text = lines[at] ?? "";
+          // The last column is not padded: trailing spaces are invisible until
+          // somebody selects the line, and then they are the only thing selected.
+          return paint(column === count - 1 ? text : padTo(text, widths[column] ?? 0));
+        })
+        .join(theme.dim(" │ ")),
+    );
+  };
+
+  const body = rows.map((row) => draw(row, theme.text));
+  // Rows that wrap run into each other unless something marks where one ends.
+  if (body.some((lines) => lines.length > 1)) {
+    for (const lines of body.slice(0, -1)) lines.push(rule);
+  }
+  return [draw(header, theme.bold), [rule], ...body];
+}
+
+function columnWidths(table: readonly (readonly string[])[], width: number): number[] | undefined {
+  const count = table[0]?.length ?? 0;
+  const widest = (measure: (cell: string) => number): number[] =>
+    Array.from({ length: count }, (_, column) =>
+      Math.max(0, ...table.map((row) => measure(row[column] ?? ""))),
+    );
+
+  const natural = widest(stringWidth);
+  const room = width - CELL_GAP * (count - 1);
+  if (sum(natural) <= room) return natural;
+
+  // A column holds at least its longest word — capped, so a path or a URL wraps
+  // inside its column rather than claiming the table.
+  const words = widest((cell) => Math.max(0, ...cell.split(/\s+/).map((word) => stringWidth(word))));
+  const floor = natural.map((size, column) =>
+    Math.min(size, Math.max(MIN_COLUMN, Math.min(WORD_CLAIM, words[column] ?? 0))),
   );
+  // Short of that, cells break mid-word — "Użyteczno" over "ść" — and a record
+  // reads better than a column of fragments. Codex falls back at the same point.
+  if (sum(floor) > room) return undefined;
+  return share(floor, natural, room);
+}
 
-  const line = (cells: readonly string[], paint: Paint): string =>
-    cells
-      // The last column is not padded: trailing spaces are invisible until
-      // somebody selects the line, and then they are the only thing selected.
-      .map((cell, column) =>
-        paint(column === cells.length - 1 ? cell : cell.padEnd(widths[column] ?? 0)),
-      )
-      .join(theme.dim(" │ "));
+/** From `from` toward `to`, the room left over split by how much each still wants. */
+function share(from: readonly number[], to: readonly number[], room: number): number[] {
+  const want = to.map((size, column) => size - (from[column] ?? 0));
+  const total = sum(want);
+  const spare = room - sum(from);
+  const widths = from.map((size, column) =>
+    total === 0 ? size : size + Math.floor(((want[column] ?? 0) * spare) / total),
+  );
+  // What the rounding left, a column at a time, to the ones still short.
+  let left = room - sum(widths);
+  while (left > 0 && widths.some((size, column) => size < (to[column] ?? 0))) {
+    for (let column = 0; column < widths.length && left > 0; column += 1) {
+      if ((widths[column] ?? 0) >= (to[column] ?? 0)) continue;
+      widths[column] = (widths[column] ?? 0) + 1;
+      left -= 1;
+    }
+  }
+  return widths;
+}
 
-  return [
-    line(header, theme.bold),
-    theme.dim(widths.map((size) => "─".repeat(size)).join("─┼─")),
-    ...rows.map((row) => line(row, theme.text)),
-  ];
+/**
+ * Too narrow for columns: each row as a record, the header over its value, the
+ * way Codex and Claude Code fall back. The decision is one threshold, the
+ * longest words; Claude Code also weighs how tall the wrapped rows would get,
+ * and people ask to switch its fallback off (#82950).
+ */
+function records(cells: TableCells, width: number, theme: Theme): string[][] {
+  const { header, rows } = cells;
+  const room = Math.max(1, width);
+  if (rows.length === 0) return [wrapCell(header.join(" │ "), room).map(theme.bold), []];
+
+  const rule = theme.dim("─".repeat(Math.min(room, 40)));
+  const body = rows.map((row, index) => [
+    ...row.flatMap((value, column) => [
+      ...((header[column] ?? "") === "" ? [] : wrapCell(`${header[column]}:`, room).map(theme.bold)),
+      ...wrapCell(value, Math.max(1, room - 2)).map((line) => `  ${theme.text(line)}`),
+    ]),
+    ...(index < rows.length - 1 ? [rule] : []),
+  ]);
+  // The header and the rule have no lines of their own here.
+  return [[], [], ...body];
+}
+
+function wrapCell(text: string, width: number): string[] {
+  if (text === "" || !Number.isFinite(width)) return [text];
+  return wrapAnsi(text, Math.max(1, width), { hard: true, trim: true }).split("\n");
+}
+
+function padTo(text: string, width: number): string {
+  return `${text}${" ".repeat(Math.max(0, width - stringWidth(text)))}`;
+}
+
+function sum(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0);
 }
 
 /** Table cells are laid out by width, so they are measured before they are painted. */

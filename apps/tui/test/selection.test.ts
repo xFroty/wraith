@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { renderMarkdown, type TableBlock } from "@wraith-ai/ui-kit";
 import {
   TEXT_COLUMN,
   cellAt,
@@ -188,6 +189,53 @@ describe("what lands in the clipboard", () => {
     expect(selectedText(lines, { start: { line: 0, offset: 0 }, end: { line: 0, offset: 9 } })).toBe(
       "red plain",
     );
+  });
+});
+
+/**
+ * A fitted table's screen rows are not slices of its lines — a wrapped cell
+ * interleaves with its neighbours — so a row of a table goes as one piece, the
+ * way it reads at full width (§8.1).
+ */
+describe("a row of a table", () => {
+  const source = "| name | why |\n|---|---|\n| first | a cell much longer than the column |\n| second | short |";
+  const block = renderMarkdown(source, { deferTables: true }).find(
+    (entry): entry is TableBlock => typeof entry !== "string",
+  );
+  if (block === undefined) throw new Error("no table block");
+  const lines = block.rows.map((text, at) => line(`  ${text}`, { lead: 2, table: { block, row: at } }));
+  const drawn = wrapped(lines, 24);
+  const first = drawn.findIndex((entry) => entry.line === 2);
+  const wrappedRows = drawn.filter((entry) => entry.line === 2);
+
+  test("is taken whole wherever the pointer lands, and copies at its natural width", () => {
+    expect(wrappedRows.length).toBeGreaterThan(1);
+    const cell = cellAt(row(drawn, first + 1), lines, TEXT_COLUMN + 12);
+    expect(cell).toEqual({
+      start: { line: 2, offset: 2 },
+      end: { line: 2, offset: (lines[2]?.text.length ?? 0) },
+    });
+
+    const range = selectionRange(drag(cell, cell));
+    expect(range === undefined ? "" : selectedText(lines, range)).toBe(
+      (block.rows[2] ?? "").trimEnd(),
+    );
+  });
+
+  test("a double click takes the row too, not a word of it", () => {
+    const cell = cellAt(row(drawn, first), lines, TEXT_COLUMN + 3);
+    expect(spanFor("word", lines, cell)).toEqual(cell);
+  });
+
+  test("is lit on every screen row it takes, past the lead", () => {
+    const range = { start: { line: 2, offset: 2 }, end: { line: 3, offset: 2 } };
+    for (const entry of wrappedRows) {
+      expect(highlightRow(entry, range)).toEqual({
+        from: 2,
+        to: entry.text.length,
+        through: entry.last,
+      });
+    }
   });
 });
 

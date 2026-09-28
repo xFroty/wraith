@@ -547,6 +547,10 @@ will not tell you.
     whole lines only and returns the same array until another line finishes, so
     redraw when the array changes, not on every delta; `holding()` says there is
     text it is not showing yet, which is when to show that something is coming.
+    Tables are the one block that depends on the width: pass `width` and they
+    come back fitted to it; a frame that wraps at paint time has no width to
+    give, so it asks for `deferTables: true` and fits each `TableBlock` when it
+    draws — which is what lets a resize re-fit the table instead of breaking it.
 46. **A long transcript is append-only or it is slow.** Keep finished lines in a
     list you never recompute. Re-rendering settled markdown on every delta is
     the flicker the block split exists to remove, and in Ink it is also the

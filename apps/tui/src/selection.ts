@@ -91,6 +91,7 @@ function plain(line: TranscriptLine | undefined): string {
  * occupies both of its columns. Nothing lands inside a line's `lead`.
  */
 export function cellAt(row: Row, lines: readonly TranscriptLine[], column: number): Span {
+  if (row.whole === true) return wholeLine(lines, row.line);
   const text = stripAnsi(row.text);
   const target = column - TEXT_COLUMN;
 
@@ -121,6 +122,16 @@ export function cellAt(row: Row, lines: readonly TranscriptLine[], column: numbe
 }
 
 /**
+ * A row of a table as one piece. Its cells wrap inside their columns, so a row
+ * on the screen is not a slice of the line's text and an offset into it would
+ * point nowhere (§8.1); copying it gives the row as it reads at full width.
+ */
+function wholeLine(lines: readonly TranscriptLine[], line: number): Span {
+  const at = (offset: number): TextPoint => ({ line, offset });
+  return { start: at(lines[line]?.lead ?? 0), end: at(plain(lines[line]).length) };
+}
+
+/**
  * A double click takes the run the cell belongs to — characters that are not
  * white space, so a path or a URL comes whole, as it does in iTerm2 and in
  * Claude Code. A triple click takes the line.
@@ -137,7 +148,7 @@ export function spanFor(
   const lead = lines[line]?.lead ?? 0;
   const at = (offset: number): TextPoint => ({ line, offset });
 
-  if (unit === "line") return { start: at(lead), end: at(text.length) };
+  if (unit === "line" || lines[line]?.table !== undefined) return { start: at(lead), end: at(text.length) };
 
   const offset = cell.start.offset;
   if (offset >= text.length) return cell;
@@ -191,6 +202,15 @@ export interface Highlight {
 
 export function highlightRow(row: Row, range: SelectionRange): Highlight | undefined {
   if (row.line < range.start.line || row.line > range.end.line) return undefined;
+
+  // A table row is selected whole, so every screen row it takes is lit whole.
+  if (row.whole === true) {
+    return {
+      from: row.lead ?? 0,
+      to: stripAnsi(row.text).length,
+      through: row.last && row.line < range.end.line,
+    };
+  }
 
   const rowEnd = row.start + stripAnsi(row.text).length;
   const startOffset = row.line === range.start.line ? range.start.offset : 0;

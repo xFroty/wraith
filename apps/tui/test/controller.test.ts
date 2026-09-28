@@ -744,6 +744,39 @@ describe("the other commands", () => {
   });
 
   /**
+   * A table is fitted to the width it is drawn at, so it has to reach the frame
+   * as a table — live and after a restart alike, or a resumed one would come
+   * back fitted to nothing and scatter the way §M7.6's point 24 did.
+   */
+  test("a table stays a table in the transcript, live and replayed", async () => {
+    const answer = "Scores:\n\n| name | score |\n|---|---|\n| first | 8 |\n\nDone.";
+    const tableRows = (controller: Controller) =>
+      controller.store.get().transcript.filter((line) => line.table !== undefined);
+
+    const live = await fakeDeps({ steps: [{ text: answer }] });
+    const first = await createController(live.deps, OPTIONS);
+    first.submit("rate it");
+    await idle(first);
+    // Header, rule and one row, each its own line, the row text at natural width.
+    expect(tableRows(first).map((line) => stripAnsi(line.text).trim())).toEqual([
+      "name  │ score",
+      "──────┼──────",
+      "first │ 8",
+    ]);
+    await first.close();
+
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({
+      meta: { source: "chat" },
+      messages: [userMessage("rate it"), { role: "assistant", content: answer }],
+    });
+    const resumed = await createController((await fakeDeps({ store, session: seeded })).deps, OPTIONS);
+    await until(() => transcript(resumed).includes("Done."), "the replayed history");
+    expect(tableRows(resumed)).toHaveLength(3);
+    await resumed.close();
+  });
+
+  /**
    * A replay shows what the stream showed, and the stream heads the prompt and
    * nothing else. `assistant`, `tool` and `(reasoning)` were three ways for a
    * resumed conversation to read unlike the one that produced it — the last of

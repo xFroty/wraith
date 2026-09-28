@@ -1,11 +1,12 @@
-import { Box, Static, Text } from "ink";
+import { Box, Static, Text, useWindowSize } from "ink";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
 import { EntryField } from "../components/EntryField";
 import { MessageList } from "../components/MessageList";
 import { OverlayPanel } from "../components/OverlayPanel";
 import { StatusBar } from "../components/StatusBar";
-import type { TuiState } from "../state";
+import type { TranscriptLine, TuiState } from "../state";
+import { rowsOf } from "../viewport";
 
 /**
  * The frame that writes into the terminal's own scrollback.
@@ -26,14 +27,24 @@ export interface ClassicProps {
 }
 
 export function Classic({ state }: ClassicProps) {
+  const window = useWindowSize();
+  // A table is fitted when it is written, at the width the terminal has then:
+  // the terminal's own scrollback never lays anything out again (§8.1).
+  const fitted = (line: TranscriptLine): TranscriptLine[] =>
+    line.table === undefined ? [line] : rowsOf(line, window.columns, 0);
+  const pending = state.pending.flatMap(fitted);
+
   return (
     <Box flexDirection="column">
       <Static items={state.transcript}>
-        {(line, index) => <Text key={index}>{line.text === "" ? " " : line.text}</Text>}
+        {(line, index) => {
+          const text = fitted(line).map((row) => row.text).join("\n");
+          return <Text key={index}>{text === "" ? " " : text}</Text>;
+        }}
       </Static>
 
       <Box flexDirection="column">
-        {state.pending.length === 0 ? null : <MessageList rows={state.pending} />}
+        {pending.length === 0 ? null : <MessageList rows={pending} />}
         <OverlayPanel state={state} />
         <EntryField state={state} />
         <ApprovalCard state={state} />

@@ -61,6 +61,11 @@ export interface Row extends TranscriptLine {
   readonly start: number;
   /** Whether it is the line's last row — the one a newline follows. */
   readonly last: boolean;
+  /**
+   * A row of a fitted table: not a slice of its line's text, so a selection
+   * takes the line whole (§8.1).
+   */
+  readonly whole?: boolean | undefined;
 }
 
 export interface Slice<T = Row> {
@@ -105,7 +110,7 @@ export function createWrapCache(): WrapCache {
         const line = lines[index];
         starts.push(rows.length);
         if (line === undefined) continue;
-        rows.push(...wrapRows(line.text, line.role, width, line.right, index));
+        rows.push(...rowsOf(line, width, index));
       }
       consumed = lines.length;
 
@@ -164,6 +169,28 @@ export function wrapRows(
       last: index === wrapped.length - 1,
     };
   });
+}
+
+/**
+ * A line's rows at a width: wrapped, or — for a row of a table — fitted, since
+ * wrapping a table's rows is exactly what scattered its columns (§8.1). The
+ * table is laid out at the width less the line's lead, which every row keeps.
+ */
+export function rowsOf(line: TranscriptLine, width: number, index: number): Row[] {
+  if (line.table === undefined) return wrapRows(line.text, line.role, width, line.right, index);
+
+  const lead = line.lead ?? 0;
+  const head = line.text.slice(0, lead);
+  const fitted = line.table.block.fit(Math.max(1, width - lead))[line.table.row] ?? [];
+  return fitted.map((text, at) => ({
+    text: `${at === 0 ? head : " ".repeat(lead)}${text}`,
+    role: line.role,
+    lead,
+    line: index,
+    start: 0,
+    last: at === fitted.length - 1,
+    whole: true,
+  }));
 }
 
 // `slice` would cut inside an escape sequence; `slice-ansi` is what Ink clips

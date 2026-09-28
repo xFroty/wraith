@@ -53,6 +53,24 @@ describe("text output", () => {
     expect(io.stdout()).toBe("done\n");
   });
 
+  /** §M7.6, point 24: at its natural width it outgrew the terminal and scattered. */
+  test("a table wider than the terminal is fitted to it", () => {
+    const io = captureIO();
+    const renderer = createRenderer(io, { json: false, width: 40 });
+    const long = "a cell that is much longer than forty columns can hold";
+
+    renderer.handle(event({ type: "text-delta", text: `| name | why |\n|---|---|\n| first | ${long} |\n\n` }));
+    renderer.handle(event({ type: "text-delta", text: "After." }));
+    renderer.finish();
+
+    const lines = io.stdout().trimEnd().split("\n");
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(40);
+    // Wrapped inside its column, so every line of the row still has its separator.
+    const row = lines.filter((line) => line.includes("│"));
+    expect(row.length).toBeGreaterThan(2);
+    expect(new Set(row.map((line) => line.indexOf("│"))).size).toBe(1);
+  });
+
   test("with nothing streamed, finishing writes nothing", () => {
     const io = captureIO();
     createRenderer(io, { json: false }).finish();

@@ -47,9 +47,12 @@ export {
   createProseStream,
   markdownStream,
   renderMarkdown,
+  type DeferredTables,
+  type MarkdownLine,
   type MarkdownOptions,
   type MarkdownStream,
   type ProseStream,
+  type TableBlock,
 } from "./markdown";
 
 export { highlight, noHighlight, type HighlightFn } from "./highlight";

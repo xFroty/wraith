@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import stringWidth from "string-width";
+import { renderMarkdown, type TableBlock } from "@wraith-ai/ui-kit";
 import type { TranscriptLine, TranscriptRole } from "../src/state";
 import {
   CHROME_COLUMNS,
@@ -239,6 +241,51 @@ describe("the wrap cache", () => {
     cache.rows(rows, 40);
 
     expect(cache.rowOf(1)).toBeLessThan(narrow);
+  });
+});
+
+describe("a table in the transcript (§8.1)", () => {
+  const source = [
+    "| name | why |",
+    "|---|---|",
+    "| first | a cell that is much longer than the width can hold |",
+    "| second | short |",
+  ].join("\n");
+  const block = renderMarkdown(source, { deferTables: true }).find(
+    (entry): entry is TableBlock => typeof entry !== "string",
+  );
+  if (block === undefined) throw new Error("no table block");
+  const table: TranscriptLine[] = block.rows.map((text, row) => ({
+    text: `  ${text}`,
+    role: "assistant",
+    lead: 2,
+    table: { block, row },
+  }));
+
+  /**
+   * §M7.6, point 24. Wrapped like prose, the rule broke into rows of `─` and
+   * the long cell ran back to column 0; fitted, it stays a table.
+   */
+  test("is fitted to the width rather than wrapped, and fitted again when that changes", () => {
+    const cache = createWrapCache();
+    const narrow = [...cache.rows(table, 40)];
+    for (const row of narrow) expect(stringWidth(row.text)).toBeLessThanOrEqual(40);
+    // Every line of a fitted table carries its separators, the wrapped cell's too.
+    for (const row of narrow) expect(/[│┼]/.test(row.text)).toBe(true);
+
+    const wide = cache.rows(table, 80);
+    expect(wide.length).toBeLessThan(narrow.length);
+    for (const row of wide) expect(stringWidth(row.text)).toBeLessThanOrEqual(80);
+  });
+
+  test("every row keeps the lead and is marked as no slice of its line", () => {
+    const rows = createWrapCache().rows(table, 40);
+    for (const row of rows) {
+      expect(row.text.startsWith("  ")).toBe(true);
+      expect(row.whole).toBe(true);
+    }
+    // Header, rule and two rows of data: each screen row belongs to one of them.
+    expect([...new Set(rows.map((row) => row.line))]).toEqual([0, 1, 2, 3]);
   });
 });
 

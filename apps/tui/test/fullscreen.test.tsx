@@ -223,6 +223,71 @@ describe("the fullscreen frame", () => {
  * written as ratios and as "nothing at all" rather than as byte budgets, so
  * they survive an Ink upgrade that changes the escapes.
  */
+/**
+ * §M7.6, point 24, through the real frame. Rendered at its natural width, a
+ * table wider than the screen was wrapped like prose: the rule broke into rows
+ * of `─`, and the long cells ran back to column 0 under the first column.
+ */
+describe("a table wider than the screen", () => {
+  const TABLE = [
+    "| Feature | Score | Why |",
+    "|---|---|---|",
+    `| Codebase | 8/10 | ${"clear boundaries between the core and its front ends ".repeat(3).trim()} |`,
+    `| Usefulness | 7/10 | ${"the CLI and the TUI both work and sessions resume ".repeat(3).trim()} |`,
+    "",
+    "After the table.",
+  ].join("\n");
+
+  /** The table's rows on a screen, top to bottom — the scrollbar's columns aside. */
+  const tableOn = (rows: readonly string[], columns: number): string[] => {
+    const top = rows.findIndex((row) => row.includes("Feature"));
+    const bottom = rows.findIndex((row) => row.includes("After the table."));
+    if (top < 0 || bottom < 0) return [];
+    return rows.slice(top, bottom).filter((row) => row.slice(0, columns - 3).trim() !== "");
+  };
+  /** Where a row's column separators stand, leaving out the accent and the scrollbar. */
+  const separators = (row: string, columns: number): number[] =>
+    [...row].flatMap((character, at) =>
+      (character === "│" || character === "┼") && at > 3 && at < columns - 3 ? [at] : [],
+    );
+
+  test("is fitted to the screen, and fitted again when the window narrows", async () => {
+    const running = await open(await fakeDeps({ steps: [{ text: TABLE }] }));
+
+    await press(running, "rate it", RETURN);
+    await until(() => running.screen().includes("After the table."), "the answer", running.screen);
+    await settle(running);
+
+    const wide = tableOn(screenOf(running.terminal.output(), { columns: 80, rows: 24 }).rows, 80);
+    expect(wide.length).toBeGreaterThan(4);
+    const columns = separators(wide[0] ?? "", 80);
+    expect(columns).toHaveLength(2);
+    // Every line of it, wrapped cells included, has its separators where the
+    // header has them — a cell that ran back to column 0 would not.
+    for (const row of wide) expect(separators(row, 80)).toEqual(columns);
+
+    // Taller as well as narrower: fitted to fewer columns the table takes more
+    // rows, and a screen that follows the bottom would push its header off.
+    const resized = running.mark();
+    running.terminal.resize(60, 40);
+    const narrowScreen = (): string[] =>
+      screenOf(running.terminal.frames().slice(resized).join(""), { columns: 60, rows: 40 }).rows;
+    await until(() => tableOn(narrowScreen(), 60).length > 0, "the table after the resize", () =>
+      narrowScreen().join("\n"),
+    );
+    await settle(running);
+
+    const narrow = tableOn(narrowScreen(), 60);
+    const narrowColumns = separators(narrow[0] ?? "", 60);
+    expect(narrowColumns).toHaveLength(2);
+    expect(narrow.length).toBeGreaterThan(wide.length);
+    for (const row of narrow) expect(separators(row, 60)).toEqual(narrowColumns);
+
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
 describe("what a keystroke costs", () => {
   test("a key that changes nothing draws nothing", async () => {
     const running = await open(await fakeDeps({ steps: [{ text: LONG_ANSWER }] }), {

@@ -14,7 +14,12 @@ import {
   usageLine,
   type Verdict,
 } from "./format-event";
-import { renderMarkdown, type MarkdownOptions } from "./markdown";
+import {
+  renderMarkdown,
+  type DeferredTables,
+  type MarkdownLine,
+  type MarkdownOptions,
+} from "./markdown";
 import { plainTheme, type Theme } from "./theme";
 
 /**
@@ -91,8 +96,13 @@ export interface MessageFormatOptions {
  */
 export function formatMessage(
   message: ModelMessage,
-  options: MessageFormatOptions = {},
-): string[] {
+  options: MessageFormatOptions & DeferredTables,
+): MarkdownLine[];
+export function formatMessage(message: ModelMessage, options?: MessageFormatOptions): string[];
+export function formatMessage(
+  message: ModelMessage,
+  options: MessageFormatOptions & Partial<DeferredTables> = {},
+): MarkdownLine[] {
   const theme = options.theme ?? plainTheme;
   const label = options.index === undefined
     ? theme.label(message.role)
@@ -111,7 +121,7 @@ export function formatMessage(
     limit: options.limit ?? (options.theme === undefined ? PART_LIMIT : undefined),
     theme,
     reasoning: options.reasoning === true,
-    ...(prose ? { prose: { theme } } : {}),
+    ...(prose ? { prose: { theme, ...(options.deferTables === true ? { deferTables: true } : {}) } } : {}),
   });
 
   // A body with nothing in it produces nothing at all, rather than a header
@@ -134,7 +144,9 @@ export function messageBody(
     limit: Number.POSITIVE_INFINITY,
     theme: plainTheme,
     reasoning: true,
-  }).join("\n");
+  })
+    .map((line) => (typeof line === "string" ? line : line.rows.join("\n")))
+    .join("\n");
 }
 
 interface BodyOptions {
@@ -146,14 +158,14 @@ interface BodyOptions {
   theme: Theme;
   reasoning: boolean;
   /** Present when text parts are the model's own prose, so markdown applies. */
-  prose?: MarkdownOptions;
+  prose?: MarkdownOptions & Partial<DeferredTables>;
 }
 
-function bodyLines(content: ModelMessage["content"], options: BodyOptions): string[] {
+function bodyLines(content: ModelMessage["content"], options: BodyOptions): MarkdownLine[] {
   if (typeof content === "string") return textLines(content, options);
   if (!Array.isArray(content)) return [JSON.stringify(content)];
 
-  return (content as readonly unknown[]).flatMap((part, at, parts) => {
+  return (content as readonly unknown[]).flatMap((part, at, parts): MarkdownLine[] => {
     const record = part as Record<string, unknown>;
     const name = String(record.toolName);
     switch (record.type) {
@@ -197,8 +209,10 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): stri
 
 // No width: the transcript holds logical lines and the frame wraps them when it
 // paints, which is the only shape that survives a resize (§8.3.2).
-function textLines(text: string, options: BodyOptions): string[] {
-  return options.prose === undefined ? text.split("\n") : renderMarkdown(text, options.prose);
+function textLines(text: string, options: BodyOptions): MarkdownLine[] {
+  if (options.prose === undefined) return text.split("\n");
+  const { deferTables, ...prose } = options.prose;
+  return deferTables === true ? renderMarkdown(text, { ...prose, deferTables }) : renderMarkdown(text, prose);
 }
 
 /**

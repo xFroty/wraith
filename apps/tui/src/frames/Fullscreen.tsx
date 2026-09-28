@@ -17,8 +17,8 @@ import {
   SCROLLBAR_COLUMNS,
   createWrapCache,
   proseWidth,
+  rowsOf,
   slice,
-  wrapRows,
 } from "../viewport";
 
 /**
@@ -113,7 +113,7 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
     // Numbered after the transcript, so a selection can reach into the tail
     // with the same kind of place it uses everywhere else.
     const tail = state.pending.flatMap((line, index) =>
-      wrapRows(line.text, line.role, text, undefined, state.transcript.length + index),
+      rowsOf(line, text, state.transcript.length + index),
     );
     // Copied only when there is a tail to append: while somebody is typing,
     // this is every keystroke, and the transcript is the whole conversation.
