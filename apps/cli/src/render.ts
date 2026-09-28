@@ -74,20 +74,25 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
 
   return {
     handle(event: AgentEvent): void {
-      // Anything about to reach the screen erases the animation first, or the
-      // frame is left stranded in the middle of the output. Re-armed after the
-      // write, not before it, so `--verbose`'s own step line is not overwritten.
-      spinner.stop();
-
       if (event.type === "text-delta") {
         proseOpen = true;
         const settled = prose.push(event.text);
         if (settled.length > 0) {
+          spinner.stop();
           closeLine();
           for (const line of settled) writeLine(io.out, line);
         }
+        // The paragraph in hand shows nothing until it ends, and the first
+        // token used to switch the spinner off for good — a long one read as a
+        // hang. Not over an open line, which the spinner's `\r` would overwrite.
+        if (!openLine) spinner.start("writing…");
         return;
       }
+
+      // Anything about to reach the screen erases the animation first, or the
+      // frame is left stranded in the middle of the output. Re-armed after the
+      // write, not before it, so `--verbose`'s own step line is not overwritten.
+      spinner.stop();
 
       // Whatever comes next is structure, so the paragraph in hand is finished
       // whether or not a blank line ever arrived to say so.

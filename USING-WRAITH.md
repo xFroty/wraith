@@ -543,7 +543,10 @@ will not tell you.
     `createProseStream()` holds the partial block and hands back only the lines
     that will never change again; a frame you can redraw shows `pending()` as a
     live tail, a stream you cannot take back simply waits. Both call the same
-    function, which is the only reason the two look alike.
+    function, which is the only reason the two look alike. `pending()` covers
+    whole lines only and returns the same array until another line finishes, so
+    redraw when the array changes, not on every delta; `holding()` says there is
+    text it is not showing yet, which is when to show that something is coming.
 46. **A long transcript is append-only or it is slow.** Keep finished lines in a
     list you never recompute. Re-rendering settled markdown on every delta is
     the flicker the block split exists to remove, and in Ink it is also the

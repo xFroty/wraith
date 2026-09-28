@@ -40,20 +40,27 @@ export interface MarkdownStream {
 }
 
 export function markdownStream(buffer: string, options: MarkdownOptions = {}): MarkdownStream {
-  // Line endings first, because everything below is offsets into this string.
-  const source = buffer.replace(/\r\n?/g, "\n");
-  const tokens = marked.lexer(source);
-  if (tokens.length === 0) return { committed: [], pending: [], rest: source };
-
+  const { settled, tail, rest } = splitSettled(buffer);
   // The pending block keeps no trailing separator: it is still being written,
   // and a blank row that appears under the cursor and vanishes when the block
   // settles is exactly the flicker this split exists to remove. The separator
   // arrives with the block, once, when it moves into `committed`.
-  const render = (subset: readonly Token[]): string[] => {
-    const lines = renderTokens(subset, options);
-    while (lines[lines.length - 1] === "") lines.pop();
-    return lines;
-  };
+  const pending = renderTokens(tail, options);
+  while (pending[pending.length - 1] === "") pending.pop();
+  return { committed: renderTokens(settled, options), pending, rest };
+}
+
+/**
+ * Where the block in progress starts, without rendering anything.
+ *
+ * Its own function because `push()` needs only the settled half: rendering the
+ * tail there and throwing it away cost a syntax-highlighting pass over a whole
+ * open code fence on every delta (§8.1).
+ */
+function splitSettled(buffer: string): { settled: Token[]; tail: Token[]; rest: string } {
+  // Line endings first, because everything below is offsets into this string.
+  const source = buffer.replace(/\r\n?/g, "\n");
+  const tokens = marked.lexer(source);
 
   // Held back: the last block *and* any whitespace trailing it. A fragment of
   // spaces at the end of the buffer lexes as a token of its own, which would
@@ -73,22 +80,22 @@ export function markdownStream(buffer: string, options: MarkdownOptions = {}): M
   // a time. So the prefix is checked against the source, and when it does not
   // match, nothing is committed this round. Waiting a delta costs a redraw;
   // committing a line that was never there cannot be taken back.
-  if (!source.startsWith(prefix)) {
-    return { committed: [], pending: render(tokens), rest: source };
-  }
+  if (!source.startsWith(prefix)) return { settled: [], tail: tokens, rest: source };
 
-  return {
-    committed: renderTokens(settled, options),
-    pending: render(tokens.slice(settled.length)),
-    rest: source.slice(prefix.length),
-  };
+  return { settled, tail: tokens.slice(settled.length), rest: source.slice(prefix.length) };
 }
 
 export interface ProseStream {
   /** Feeds a delta and returns the lines that just became final. */
   push(delta: string): string[];
-  /** The block still being written, re-rendered from scratch. */
+  /**
+   * The block still being written, up to its last finished line. The same
+   * array comes back until another line finishes, so a caller can tell by
+   * identity that there is nothing new to draw.
+   */
   pending(): string[];
+  /** Whether some of the block has arrived but is not in `pending()` yet. */
+  holding(): boolean;
   /** The rest of it, once nothing more is coming. Leaves the stream empty. */
   flush(): string[];
 }
@@ -104,23 +111,60 @@ export interface ProseStream {
  */
 export function createProseStream(options: MarkdownOptions = {}): ProseStream {
   let buffer = "";
+  // The buffer's finished lines as last seen, what of them is shown, and how
+  // that renders — so a delta that lands mid-line costs a slice, not a render.
+  let whole = "";
+  let shown = "";
+  let lines: string[] = [];
+
+  const refresh = (): void => {
+    const next = buffer.slice(0, buffer.lastIndexOf("\n") + 1);
+    if (next === whole) return;
+    whole = next;
+    const source = showable(whole);
+    if (source === shown) return;
+    shown = source;
+    // The whole source rather than its last block: when a boundary could not
+    // be trusted, the buffer still holds blocks nobody has committed.
+    lines = renderMarkdown(source, options);
+  };
 
   return {
     push(delta) {
-      buffer += delta;
-      const step = markdownStream(buffer, options);
+      const step = splitSettled(buffer + delta);
       buffer = step.rest;
-      return step.committed;
+      return renderTokens(step.settled, options);
     },
     pending() {
-      return markdownStream(buffer, options).pending;
-    },
-    flush() {
-      const lines = renderMarkdown(buffer, options);
-      buffer = "";
+      refresh();
       return lines;
     },
+    holding() {
+      refresh();
+      return buffer.slice(shown.length).trim() !== "";
+    },
+    flush() {
+      const rest = renderMarkdown(buffer, options);
+      buffer = "";
+      whole = "";
+      shown = "";
+      lines = [];
+      return rest;
+    },
   };
+}
+
+/**
+ * What of the block in progress can be shown (§8.1): whole lines, the way Codex
+ * and Claude Code stream, because a line cut mid-way can still change what it
+ * is. A line that may be a table header waits one line more — until its
+ * delimiter row arrives it lexes as a paragraph and would flash as raw pipes.
+ */
+function showable(whole: string): string {
+  const start = whole.lastIndexOf("\n", whole.length - 2) + 1;
+  if (!whole.slice(start).includes("|")) return whole;
+  const last = marked.lexer(whole).findLast((token) => token.type !== "space");
+  return last?.type === "paragraph" ? whole.slice(0, start) : whole;
 }
 
 export function renderMarkdown(source: string, options: MarkdownOptions = {}): string[] {

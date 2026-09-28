@@ -17,6 +17,7 @@ const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "
 const INTERVAL_MS = 80;
 
 export interface Spinner {
+  /** Does nothing while the same label is already turning, so it can be called per event. */
   start(label: string): void;
   /** Erases the line if one is showing. Safe to call at any time. */
   stop(): void;
@@ -27,6 +28,7 @@ export const silentSpinner: Spinner = { start: () => {}, stop: () => {} };
 
 export function createSpinner(err: Writer): Spinner {
   let timer: ReturnType<typeof setInterval> | undefined;
+  let turning: string | undefined;
   let width = 0;
   let frame = 0;
 
@@ -46,7 +48,9 @@ export function createSpinner(err: Writer): Spinner {
 
   return {
     start(label: string): void {
+      if (timer !== undefined && turning === label) return;
       this.stop();
+      turning = label;
       draw(label);
       // Unreferenced so a finished run is never held open by an animation.
       timer = setInterval(() => draw(label), INTERVAL_MS);
@@ -57,6 +61,7 @@ export function createSpinner(err: Writer): Spinner {
         clearInterval(timer);
         timer = undefined;
       }
+      turning = undefined;
       erase();
     },
   };

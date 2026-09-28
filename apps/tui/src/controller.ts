@@ -656,6 +656,9 @@ export async function createController(
     let proseOpen = false;
     /** Whether the block being written already has its dot in the transcript. */
     let proseMarked = false;
+    /** The tail as last drawn, so a delta that lands mid-line buys no frame. */
+    let shownTail: readonly string[] | undefined;
+    let shownWaiting = false;
     let inline = "";
 
     /** Lines of the block in hand, spaced from whatever stands above them. */
@@ -679,6 +682,8 @@ export async function createController(
       if (!proseOpen) return;
       const rest = prose.flush();
       proseOpen = false;
+      shownTail = undefined;
+      shownWaiting = false;
       queued = [];
       const transcript = store.get().transcript;
       const added = proseAfter(transcript[transcript.length - 1], rest);
@@ -711,12 +716,23 @@ export async function createController(
         if (event.type === "text-delta") {
           proseOpen = true;
           const settled = prose.push(event.text);
+          // Line by line, not token by token (§8.1): most deltas land mid-line
+          // and leave the tail as it was, so they cost no update and no frame.
           const tail = prose.pending();
+          // Nothing of the block on screen yet, so a mark that more is coming.
+          const waiting = tail.length === 0 && prose.holding();
+          if (settled.length === 0 && tail === shownTail && waiting === shownWaiting) {
+            step = await stream.next();
+            continue;
+          }
+          shownTail = tail;
+          shownWaiting = waiting;
           const before = store.get().transcript;
           const added = proseAfter(before[before.length - 1], settled);
           if (added.length > 0) proseMarked = true;
           const transcript = added.length === 0 ? before : [...before, ...added];
-          store.update({ transcript, pending: proseAfter(transcript[transcript.length - 1], tail) });
+          const live = waiting ? [theme.dim("…")] : tail;
+          store.update({ transcript, pending: proseAfter(transcript[transcript.length - 1], live) });
           step = await stream.next();
           continue;
         }

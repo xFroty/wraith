@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { markdownStream, renderMarkdown } from "../src/markdown";
+import { createProseStream, markdownStream, renderMarkdown } from "../src/markdown";
 import { ansiTheme, plainTheme } from "../src/theme";
 
 /**
@@ -172,5 +172,122 @@ describe("markdownStream", () => {
 
   test("empty in, empty out", () => {
     expect(markdownStream("")).toEqual({ committed: [], pending: [], rest: "" });
+  });
+});
+
+describe("createProseStream", () => {
+  /** A highlighter that counts, so a test can see when a code block is rendered. */
+  const counting = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      highlight: (code: string) => {
+        calls.push(code);
+        return code === "" ? [] : code.split("\n");
+      },
+    };
+  };
+
+  test("pushing a document and flushing it gives the document rendered whole", () => {
+    const prose = createProseStream({ width: 72 });
+    const emitted: string[] = [];
+    for (const character of DOCUMENT) emitted.push(...prose.push(character));
+    emitted.push(...prose.flush());
+    expect(emitted).toEqual(renderMarkdown(DOCUMENT, { width: 72 }));
+  });
+
+  /**
+   * Line by line, not token by token (§8.1): until its line ends, a fragment
+   * like `**wor` can still turn out to be bold, so it is held, not shown raw.
+   */
+  test("shows the block in progress a whole line at a time", () => {
+    const prose = createProseStream();
+    prose.push("Hello **wor");
+    expect(prose.pending()).toEqual([]);
+    expect(prose.holding()).toBe(true);
+
+    prose.push("ld** and more.\n");
+    expect(prose.pending()).toEqual(["Hello world and more."]);
+    expect(prose.holding()).toBe(false);
+  });
+
+  test("an open code fence arrives line by line", () => {
+    const prose = createProseStream();
+    prose.push("```ts\nconst a = 1;\nconst b");
+    expect(prose.pending()).toEqual(["const a = 1;"]);
+    prose.push(" = 2;\n");
+    expect(prose.pending()).toEqual(["const a = 1;", "const b = 2;"]);
+  });
+
+  test("hands back the same array until another line finishes", () => {
+    const prose = createProseStream();
+    prose.push("one line\nand half");
+    const first = prose.pending();
+    prose.push(" of the next");
+    expect(prose.pending()).toBe(first);
+    prose.push("\n");
+    expect(prose.pending()).not.toBe(first);
+  });
+
+  /**
+   * Until its delimiter row arrives, a table header lexes as a paragraph — so
+   * showing finished lines as they come would flash `| flag | meaning |` raw
+   * and then redraw it as a table.
+   */
+  test("never shows a table's pipes raw while it streams", () => {
+    const prose = createProseStream();
+    for (const character of DOCUMENT) {
+      prose.push(character);
+      expect(prose.pending().filter((line) => line.startsWith("|"))).toEqual([]);
+    }
+  });
+
+  test("a table header waits for its delimiter row, a pipe in code does not", () => {
+    const table = createProseStream();
+    table.push("| a | b |\n");
+    expect(table.pending()).toEqual([]);
+    expect(table.holding()).toBe(true);
+    table.push("| --- | --- |\n");
+    expect(table.pending()[0]).toBe("a │ b");
+
+    const code = createProseStream();
+    code.push("```\na | b\n");
+    expect(code.pending()).toEqual(["a | b"]);
+  });
+
+  /**
+   * `push()` hands back settled blocks only, so rendering the block in progress
+   * there is work thrown away — and for an open fence that work is a
+   * highlighting pass over all of it, on every delta.
+   */
+  test("push never renders the block in progress", () => {
+    const { calls, highlight } = counting();
+    const prose = createProseStream({ highlight });
+    for (const character of "```ts\nconst a = 1;\nconst b = 2;\n```\n") prose.push(character);
+    expect(calls).toEqual([]);
+
+    prose.push("\nAfter.");
+    expect(calls).toEqual(["const a = 1;\nconst b = 2;"]);
+  });
+
+  test("a live tail renders an open fence once per finished line", () => {
+    const { calls, highlight } = counting();
+    const prose = createProseStream({ highlight });
+    const source = "```ts\nconst a = 1;\nconst b = 2;\nconst c = 3;\n";
+    for (const character of source) {
+      prose.push(character);
+      prose.pending();
+    }
+    // The opener, then one render per line of code.
+    expect(calls).toHaveLength(4);
+  });
+
+  test("flush renders what was held, the unfinished line included", () => {
+    const prose = createProseStream();
+    prose.push("first\n\nsecond, not ended");
+    expect(prose.pending()).toEqual([]);
+    expect(prose.flush()).toEqual(["second, not ended"]);
+    expect(prose.pending()).toEqual([]);
+    expect(prose.holding()).toBe(false);
   });
 });

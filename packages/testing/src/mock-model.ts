@@ -18,7 +18,8 @@ export interface ScriptedToolCall {
 }
 
 export interface ScriptedStep {
-  text?: string;
+  /** One delta, or one per element — the way a provider streams a longer answer. */
+  text?: string | readonly string[];
   reasoning?: string;
   toolCalls?: readonly ScriptedToolCall[];
   inputTokens?: number;
@@ -51,9 +52,10 @@ function chunksFor(step: ScriptedStep, index: number): unknown[] {
 
   if (step.text !== undefined) {
     const id = `t${index}`;
+    const deltas = typeof step.text === "string" ? [step.text] : step.text;
     chunks.push(
       { type: "text-start", id },
-      { type: "text-delta", id, delta: step.text },
+      ...deltas.map((delta) => ({ type: "text-delta", id, delta })),
       { type: "text-end", id },
     );
   }

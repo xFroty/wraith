@@ -27,6 +27,18 @@ describe("the spinner", () => {
     expect(written[1]).toBe(`\r${" ".repeat(drawn)}\r`);
   });
 
+  test("starting the same label again leaves the animation alone", () => {
+    const written: string[] = [];
+    const spinner = createSpinner({ write: (text) => void written.push(text) });
+
+    spinner.start("writing…");
+    spinner.start("writing…");
+    spinner.stop();
+
+    // One frame and one erase: a restart per call would redraw on every delta.
+    expect(written).toHaveLength(2);
+  });
+
   test("stopping without starting writes nothing", () => {
     const written: string[] = [];
     createSpinner({ write: (text) => void written.push(text) }).stop();
@@ -52,16 +64,56 @@ describe("progress inside the renderer", () => {
     expect(io.stderr()).toContain("thinking…");
   });
 
-  test("is erased before the model's first word lands", () => {
+  /**
+   * Prose goes out a block at a time, so the first token prints nothing. It
+   * used to switch the spinner off anyway, and a long paragraph then sat on a
+   * blank screen until it ended.
+   */
+  test("keeps turning while the paragraph in hand is held back", () => {
     const io = captureIO({ colour: true });
     const renderer = createRenderer(io, { json: false, progress: true });
 
     renderer.handle(event({ type: "step-start", step: 0 }));
-    renderer.handle(event({ type: "text-delta", text: "hello" }));
+    renderer.handle(event({ type: "text-delta", text: "a paragraph that has not end" }));
 
-    // A carriage return after the frame means the line was cleared, not left
-    // for the answer to be printed on top of.
-    expect(io.stderr().endsWith("\r")).toBe(true);
+    expect(io.stdout()).toBe("");
+    expect(io.stderr()).toContain("writing…");
+    renderer.finish();
+  });
+
+  test("is erased before any of the answer lands", () => {
+    // One log for both streams, because what matters is the order between them.
+    const log: Array<{ to: "out" | "err"; text: string }> = [];
+    const io = {
+      ...captureIO({ colour: true }),
+      out: { write: (text: string) => void log.push({ to: "out", text }) },
+      err: { write: (text: string) => void log.push({ to: "err", text }) },
+    };
+    const renderer = createRenderer(io, { json: false, progress: true });
+
+    renderer.handle(event({ type: "step-start", step: 0 }));
+    renderer.handle(event({ type: "text-delta", text: "first paragraph\n\n" }));
+    renderer.handle(event({ type: "text-delta", text: "second" }));
+
+    const first = log.findIndex((entry) => entry.to === "out");
+    expect(log[first]?.text).toBe("first paragraph\n");
+    // A carriage return right before means the frame was cleared, not left for
+    // the answer to be printed on top of.
+    const before = log.slice(0, first).filter((entry) => entry.to === "err").at(-1);
+    expect(before?.text.endsWith("\r")).toBe(true);
+    renderer.finish();
+  });
+
+  test("does not start over a line the reasoning left open", () => {
+    const io = captureIO({ colour: true });
+    const renderer = createRenderer(io, { json: false, progress: true, reasoning: true });
+
+    renderer.handle(event({ type: "reasoning-delta", text: "weighing it up" }));
+    renderer.handle(event({ type: "text-delta", text: "the answer" }));
+
+    // The spinner's `\r` would put its frame over the reasoning line.
+    expect(io.stderr()).not.toContain("writing…");
+    renderer.finish();
   });
 
   test("off by default, so a pipe stays clean", () => {

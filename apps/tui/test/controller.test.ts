@@ -155,6 +155,59 @@ describe("a turn", () => {
     await controller.close();
   });
 
+  /**
+   * Line by line, the way Codex and Claude Code stream (§8.1). The tail never
+   * shows half a line, which is what a fragment like `**wor` or `| fl` would be,
+   * and before anything of a block is there it shows that something is coming.
+   */
+  test("the live tail shows whole lines, never half of one", async () => {
+    const workspace = await fakeDeps({
+      steps: [{ text: ["The first ", "line.\nThe sec", "ond line.\n\nAnother ", "paragraph."] }],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    const rows = new Set<string>();
+    const unsubscribe = controller.store.subscribe(() => {
+      for (const line of controller.store.get().pending) {
+        rows.add(stripAnsi(line.text).replace(/^(● | {2})/, ""));
+      }
+    });
+    controller.submit("go");
+    await idle(controller);
+    unsubscribe();
+
+    expect(rows.has("…")).toBe(true);
+    expect(rows.has("The first line.")).toBe(true);
+    for (const row of rows) {
+      expect(["", "…", "The first line.", "The second line.", "Another paragraph."]).toContain(row);
+    }
+    expect(transcript(controller)).toContain("Another paragraph.");
+    await controller.close();
+  });
+
+  test("a delta that lands mid-line changes nothing on screen", async () => {
+    const workspace = await fakeDeps({
+      steps: [{ text: ["One", " two", " three", " four", " five", ".\n"] }],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    const drawn: string[] = [];
+    let last = controller.store.get().pending;
+    const unsubscribe = controller.store.subscribe(() => {
+      const pending = controller.store.get().pending;
+      if (pending === last) return;
+      last = pending;
+      if (pending.length > 0) drawn.push(stripAnsi(pending.map((line) => line.text).join("\n")));
+    });
+    controller.submit("go");
+    await idle(controller);
+    unsubscribe();
+
+    // Six deltas, two tails: the mark, then the finished line.
+    expect(drawn).toEqual(["● …", "● One two three four five."]);
+    await controller.close();
+  });
+
   test("a cancelled turn ends without leaving a card waiting on nobody", async () => {
     const workspace = await fakeDeps({
       steps: [{ toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] }],
