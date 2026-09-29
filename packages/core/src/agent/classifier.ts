@@ -9,6 +9,8 @@ import type {
   ApprovalResolution,
 } from "../permissions/types";
 import type { ReasoningEffort } from "../config/schema";
+import type { ModelInfo } from "../providers/capabilities";
+import { quickestEffort } from "../providers/turn-effort";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import type { DangerLevel } from "../tools/define";
 import type { ModelMessage } from "./messages";
@@ -83,12 +85,13 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
   onUnsure?: "ask" | "deny";
   escalateAfter?: { consecutive: number; total: number };
   /**
-   * The effort of the first stage, which should think as little as the model
-   * allows. Absent is `none`, which a model without that level refuses — so a
-   * host that knows the model passes `quickestEffort(info)`, and
-   * `provider-default` for one that does not reason at all.
+   * What the catalog knows about `model` — `ResolvedModel.info` as it is. The
+   * first stage thinks as little as the model allows, and only the catalog
+   * says how little that is: a bare `none` is refused by models without that
+   * level (GPT-6.1 Sol, GPT-6 Astra), and a refused first stage sent every
+   * question to a person. Absent or null means `low` (`quickestEffort`).
    */
-  firstStageEffort?: ReasoningEffort;
+  modelInfo?: ModelInfo | null;
   settings?: ModelCallSettings;
   timeoutMs?: number;
   logger?: Logger;
@@ -328,7 +331,7 @@ export async function classifyCall(
       system,
       `${prefix}\n\n${STAGE_1_INSTRUCTION}`,
       STAGE_1_MAX_TOKENS,
-      options.firstStageEffort ?? "none",
+      quickestEffort(options.modelInfo),
     );
     usage = addUsage(usage, stage1.usage);
     first = stage1.text;

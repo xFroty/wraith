@@ -388,8 +388,10 @@ will not tell you.
     With `createFileSessionStore`, a session's file opens with its first
     message: one nobody wrote in leaves nothing on disk, is missing from
     `list()`, and exists only in the store instance that created it. A store of
-    your own may write at `create()` instead — a server that hands out an id
-    before the first message has to — and the contract allows both.
+    your own may write at `create()` instead, and the contract allows both.
+    A server that returns an id before the first message may persist the
+    session at `create()` so it remains available across restarts or different
+    server instances.
 21. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
     no method that stores a whole session, on purpose: two write paths that must
     agree eventually stop agreeing.
@@ -629,11 +631,13 @@ will not tell you.
     its own profile's effort. Do not rebuild the ref from `session.meta`: a
     profile renamed since would resolve as a bare model id on the only provider
     and quietly pick the wrong model.
-55. **Tell the classifier how little its model can think:
-    `firstStageEffort: quickestEffort(resolved.info) ?? "provider-default"`.**
-    Left out, the first stage asks for `none`, and a model without that level
-    (GPT-6.1 Sol, GPT-6 Astra) refuses it — a refused first stage is "unsure",
-    so every question goes to a person and the classifier looks switched off.
+55. **Hand the classifier its model's catalog entry: `modelInfo: resolved.info`.**
+    The first stage should think as little as the model allows, and only the
+    catalog says how little that is — `none` where the model has it, otherwise
+    its lowest level. Left out, it asks for `low`, which nearly every reasoning
+    model takes; a fixed `none` is refused by models without that level
+    (GPT-6.1 Sol, GPT-6 Astra), and a refused first stage is "unsure", so every
+    question goes to a person and the classifier looks switched off.
 
 ---
 

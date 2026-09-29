@@ -212,16 +212,20 @@ describe("classifyCall", () => {
    * The two stages are different jobs and must not be sent as one.
    *
    * Stage 1 is a sensitivity filter whose mistakes stage 2 exists to correct,
-   * so it is told not to think — deliberation buys nothing and, with a small
-   * budget, eats the answer. Stage 2 is where the hard question lives ("did the
-   * user authorise this three messages ago?"), which is the kind a model
-   * answers worse without thinking, so it is left on the provider's default.
-   * Asserted because neither is visible in any output: sending "none" to both
-   * would look identical from the outside and quietly cost accuracy.
+   * so it thinks as little as the model allows — deliberation buys nothing and,
+   * with a small budget, eats the answer. Stage 2 is where the hard question
+   * lives ("did the user authorise this three messages ago?"), which is the
+   * kind a model answers worse without thinking, so it is left on the
+   * provider's default. Asserted because neither is visible in any output:
+   * one effort for both would look identical from the outside and quietly
+   * cost accuracy.
    */
-  test("only the first stage is told not to think, and it gets the smaller budget", async () => {
+  test("only the first stage is told to think least, and it gets the smaller budget", async () => {
     const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
-    await classifyCall({ request, messages: [] }, { model: scripted.model });
+    await classifyCall(
+      { request, messages: [] },
+      { model: scripted.model, modelInfo: { reasoningEfforts: ["none", "low", "high"] } },
+    );
 
     const [stage1, stage2] = scripted.requests.map((sent) => sent.options ?? {});
 
@@ -233,15 +237,24 @@ describe("classifyCall", () => {
   /**
    * A bare `none` is refused by models without that level — GPT-6.1 Sol, GPT-6
    * Astra — and a refused first stage is "unsure", which sent every question
-   * to a person. The host passes the least the model takes (§5.9.1).
+   * to a person. The catalog says how little a model can think (§5.9.1).
    */
-  test("the first stage thinks as little as the host says the model allows", async () => {
-    const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
-    await classifyCall({ request, messages: [] }, { model: scripted.model, firstStageEffort: "low" });
+  test("the first stage takes the least the catalog lists for the model", async () => {
+    const levels = async (modelInfo: Parameters<typeof classifyCall>[1]["modelInfo"]) => {
+      const scripted = scriptedAnswers([{ text: "allow" }]);
+      await classifyCall(
+        { request, messages: [] },
+        { model: scripted.model, ...(modelInfo === undefined ? {} : { modelInfo }) },
+      );
+      return scripted.requests[0]?.options ?? {};
+    };
 
-    const [stage1, stage2] = scripted.requests.map((sent) => sent.options ?? {});
-    expect(stage1?.reasoning).toBe("low");
-    expect(stage2?.reasoning).toBeUndefined();
+    expect((await levels({ reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] })).reasoning).toBe("low");
+    // Not in the catalog, or no catalog at all: `low`, which nearly every model takes.
+    expect((await levels(null)).reasoning).toBe("low");
+    expect((await levels(undefined)).reasoning).toBe("low");
+    // A model that does not reason gets no level it could refuse.
+    expect((await levels({ reasoning: false })).reasoning).toBeUndefined();
   });
 
   test("a host that knows better can override the effort for both", async () => {

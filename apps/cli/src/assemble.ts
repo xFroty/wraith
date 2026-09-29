@@ -12,7 +12,6 @@ import {
   createToolRegistry,
   defaultCompactionPolicy,
   loadConfig,
-  quickestEffort,
   resolveAuxiliaryModel,
   resolvePrices,
   resumeModel,
@@ -270,9 +269,9 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         decides: classifierConfig.decides,
         onUnsure: classifierConfig.onUnsure,
         escalateAfter: classifierConfig.escalateAfter,
-        // As little thinking as this model takes: a bare `none` was refused by
-        // GPT-6.1 Sol, and every question fell to a person.
-        firstStageEffort: quickestEffort(classifierModel.info) ?? "provider-default",
+        // So the first stage thinks as little as this model takes: a bare
+        // `none` was refused by GPT-6.1 Sol, and every question fell to a person.
+        modelInfo: classifierModel.info,
         // Empty means "use the default", and the default is composed here
         // rather than in the core, which may not read the disk (§4).
         environment:

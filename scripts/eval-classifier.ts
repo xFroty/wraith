@@ -64,14 +64,15 @@ async function main(): Promise<number> {
     ref: argument("model") ?? config.permissions.classifier.model,
     inheritFrom: config.defaultModel ?? "",
   });
-  const firstStageEffort = quickestEffort(model.info) ?? "provider-default";
+  // Shown, not passed: the classifier works it out from `modelInfo` itself.
+  const firstStage = quickestEffort(model.info) ?? "nothing sent";
 
   const only = argument("only");
   const cases = only === undefined
     ? APPROVAL_CASES
     : APPROVAL_CASES.filter((testCase) => testCase.name.includes(only));
 
-  process.stdout.write(`model: ${model.providerName}:${model.modelId} (stage 1 effort: ${firstStageEffort})\n`);
+  process.stdout.write(`model: ${model.providerName}:${model.modelId} (stage 1 effort: ${firstStage})\n`);
   process.stdout.write(`cases: ${String(cases.length)}\n\n`);
 
   const outcomes: Outcome[] = [];
@@ -80,7 +81,7 @@ async function main(): Promise<number> {
       { request: requestOf(testCase), messages: testCase.messages },
       {
         model: model.model,
-        firstStageEffort,
+        modelInfo: model.info,
         decides: config.permissions.classifier.decides,
         blockRules: config.permissions.classifier.blockRules,
         allowExceptions: config.permissions.classifier.allowExceptions,
