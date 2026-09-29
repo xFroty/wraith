@@ -109,6 +109,27 @@ describe("model reference resolution", () => {
     expect(resolved.settings).toEqual({ reasoning: "high", temperature: 0.1 });
   });
 
+  /** §5.9.1: `/effort` over whatever the profile says, and on a bare ref too. */
+  test("an effort asked for wins over the profile's, and reaches a bare ref", async () => {
+    const registry = registryFor({
+      providers: { main: { type: "stub" } },
+      models: { careful: { model: "main:vendor/big", reasoning: "high", temperature: 0.1 } },
+    });
+
+    expect((await registry.resolve("careful", { reasoning: "low" })).settings).toEqual({
+      reasoning: "low",
+      temperature: 0.1,
+    });
+    expect((await registry.resolve("careful", { reasoning: "provider-default" })).settings).toEqual({
+      temperature: 0.1,
+    });
+    expect((await registry.resolve("main:vendor/big", { reasoning: "xhigh" })).settings).toEqual({
+      reasoning: "xhigh",
+    });
+    // Asked for nothing, the profile stands.
+    expect((await registry.resolve("careful")).settings.reasoning).toBe("high");
+  });
+
   test("a profile may be written as a bare string", async () => {
     const registry = registryFor({
       providers: { main: { type: "stub" } },

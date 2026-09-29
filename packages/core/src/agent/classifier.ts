@@ -82,6 +82,13 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
   /** What a timeout, provider error or unparseable answer means. */
   onUnsure?: "ask" | "deny";
   escalateAfter?: { consecutive: number; total: number };
+  /**
+   * The effort of the first stage, which should think as little as the model
+   * allows. Absent is `none`, which a model without that level refuses — so a
+   * host that knows the model passes `quickestEffort(info)`, and
+   * `provider-default` for one that does not reason at all.
+   */
+  firstStageEffort?: ReasoningEffort;
   settings?: ModelCallSettings;
   timeoutMs?: number;
   logger?: Logger;
@@ -309,18 +316,19 @@ export async function classifyCall(
 
   let first: string;
   try {
-    // Stage 1 does not think, on purpose. It is a sensitivity filter whose
-    // mistakes stage 2 is there to correct, so deliberation buys nothing here
-    // and costs a round trip — and on a reasoning model it is what silently ate
-    // the answer. Stage 2 is left on the provider's default: that is where the
-    // hard question lives ("did the user authorise this three messages ago?"),
-    // and it is exactly the question a model answers worse without thinking.
+    // Stage 1 thinks as little as the model allows, on purpose. It is a
+    // sensitivity filter whose mistakes stage 2 is there to correct, so
+    // deliberation buys nothing here and costs a round trip — and on a
+    // reasoning model it is what silently ate the answer. Stage 2 is left on the
+    // provider's default: that is where the hard question lives ("did the user
+    // authorise this three messages ago?"), and it is exactly the question a
+    // model answers worse without thinking.
     const stage1 = await callModel(
       options,
       system,
       `${prefix}\n\n${STAGE_1_INSTRUCTION}`,
       STAGE_1_MAX_TOKENS,
-      "none",
+      options.firstStageEffort ?? "none",
     );
     usage = addUsage(usage, stage1.usage);
     first = stage1.text;

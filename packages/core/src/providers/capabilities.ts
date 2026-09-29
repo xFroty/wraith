@@ -13,6 +13,16 @@
  */
 
 export interface ModelInfo {
+  /** What people call it — "Claude Opus 5" — when the catalog says. */
+  name?: string;
+  /**
+   * Whether the catalog says it reasons. `false` is an answer, absent is not:
+   * `/effort` tells the two apart and blocks neither (§5.9.1).
+   */
+  reasoning?: boolean;
+  /** "2026-07-14". Newest first is the order of an empty search. */
+  releaseDate?: string;
+  status?: "alpha" | "beta" | "deprecated";
   contextLimit?: number;
   outputLimit?: number;
   /** Effort levels this model accepts. Vocabularies differ per vendor. */
@@ -30,13 +40,26 @@ export interface ModelInfo {
   cacheWritePricePerMillion?: number;
 }
 
+export interface ModelListing {
+  id: string;
+  info: ModelInfo;
+}
+
 export interface ModelCapabilities {
   lookup(providerName: string, modelId: string): ModelInfo | null;
+  /**
+   * What the catalog knows a provider offers, for a model picker (§5.9.1).
+   * Never more than `lookup` finds: a row nobody can resolve is a row that
+   * lies. Empty means "no list", never "no models" — a provider the catalog
+   * does not know still takes any id typed by hand.
+   */
+  list(providerName: string): readonly ModelListing[];
 }
 
 /** Knows nothing, blocks nothing. The default until M4 needs more. */
 export const permissiveCapabilities: ModelCapabilities = {
   lookup: () => null,
+  list: () => [],
 };
 
 /** Builds a capability source from a plain table, for tests and for config. */
@@ -45,5 +68,7 @@ export function capabilitiesFromTable(
 ): ModelCapabilities {
   return {
     lookup: (providerName, modelId) => table[providerName]?.[modelId] ?? null,
+    list: (providerName) =>
+      Object.entries(table[providerName] ?? {}).map(([id, info]) => ({ id, info })),
   };
 }

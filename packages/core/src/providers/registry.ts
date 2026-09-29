@@ -1,5 +1,5 @@
 import { CONFIG_FILE_NAME, WRAITH, type AppIdentity } from "../app";
-import { type Config, defaultApiKeyEnv, INHERIT_MODEL } from "../config/schema";
+import { type Config, defaultApiKeyEnv, INHERIT_MODEL, type ReasoningEffort } from "../config/schema";
 import { AgentError } from "../errors";
 import { cacheOptionsFor, mergeProviderOptions } from "./cache";
 import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
@@ -62,6 +62,12 @@ export interface ResolveOptions {
    * session are known at the same time (§5.12).
    */
   cacheKey?: string;
+  /**
+   * The effort for this model, over whatever the profile says (§5.9.1). Here
+   * because this is the one place that composes a profile's settings, and a
+   * bare `provider:model` has none to override. `provider-default` clears it.
+   */
+  reasoning?: ReasoningEffort;
 }
 
 /**
@@ -346,6 +352,8 @@ export function createProviderRegistry(
       const provider = await instantiate(providerName);
       const cache = cacheOptionsFor(config, providerName, options.cacheKey);
       const settings = profile === undefined ? {} : settingsFromProfile(profile);
+      if (options.reasoning === "provider-default") delete settings.reasoning;
+      else if (options.reasoning !== undefined) settings.reasoning = options.reasoning;
 
       // Two ways to the same request body: what the vendor takes when the model
       // is built, and what it takes per call. A factory implements whichever it

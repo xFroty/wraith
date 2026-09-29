@@ -743,6 +743,76 @@ describe("prompt caching", () => {
 });
 
 /**
+ * §5.9.1. Each answer carries the effort it was produced at — a factory places
+ * later changes from those stamps — and the session remembers the level, beside
+ * the model's identity and never in it: an identity change sends a fresh
+ * prompt, which is exactly what an effort change must not do.
+ */
+describe("effort", () => {
+  const stamps = (messages: readonly unknown[]): unknown[] =>
+    messages.map((message) => (message as { providerOptions?: { turn?: unknown } }).providerOptions?.turn);
+
+  test("each answer is stamped with the level it ran at, and nothing else is", async () => {
+    const { agent } = agentWith(
+      [{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }, { text: "done" }],
+      { tools: recordingTools(), settings: { reasoning: "high" } },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(stamps(result.messages)).toEqual([undefined, { effort: "high" }, undefined, { effort: "high" }]);
+    expect(applyRecords(session(), result.records).messages).toEqual(result.messages);
+  });
+
+  test("no choice, no stamp", async () => {
+    const { agent } = agentWith([{ text: "done" }], { settings: { reasoning: "provider-default" } });
+    const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
+    expect(stamps(result.messages)).toEqual([undefined, undefined]);
+  });
+
+  test("the session remembers the level, once, beside the identity", async () => {
+    const { agent } = agentWith([{ text: "one" }, { text: "two" }], { settings: { reasoning: "high" } });
+    const first = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(first.result.records).toContainEqual({ type: "meta", meta: { reasoning: "high" } });
+    const resumed = applyRecords(session(), first.result.records);
+    expect(resumed.meta).toMatchObject({ model: "vendor/model", reasoning: "high" });
+
+    const second = await collect(run(agent, { session: resumed, prompt: "again" }));
+    expect(second.result.records.map((record) => record.type)).not.toContain("meta");
+  });
+
+  test("a change of effort keeps the prompt the session was sent", async () => {
+    const before = agentWith([{ text: "hi" }], { system: "Today: 2026-09-24", settings: { reasoning: "high" } });
+    const { result } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
+    const resumed = applyRecords(session(), result.records);
+
+    const { agent, scripted } = agentWith([{ text: "again" }], {
+      system: "Today: 2026-09-25",
+      settings: { reasoning: "low" },
+    });
+    const after = await collect(run(agent, { session: resumed, prompt: "again" }));
+
+    const system = (scripted.calls[0] as { role: string; content: unknown }[]).find(
+      (part) => part.role === "system",
+    )?.content;
+    expect(system).toBe("Today: 2026-09-24");
+    expect(after.result.records).toContainEqual({ type: "meta", meta: { reasoning: "low" } });
+    expect(after.result.records.some((record) => record.type === "system")).toBe(false);
+  });
+
+  test("going back to no choice is remembered as null, not left standing", async () => {
+    const before = agentWith([{ text: "hi" }], { settings: { reasoning: "high" } });
+    const { result } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
+    const resumed = applyRecords(session(), result.records);
+
+    const { agent } = agentWith([{ text: "again" }]);
+    const after = await collect(run(agent, { session: resumed, prompt: "again" }));
+    expect(applyRecords(resumed, after.result.records).meta.reasoning).toBeNull();
+  });
+});
+
+/**
  * The host rebuilds its prompt on every start, and the prompt carries the date
  * and a directory listing. Sent as rebuilt, a resume the next day misses the
  * cache for the whole history (§5.12, rule 6).

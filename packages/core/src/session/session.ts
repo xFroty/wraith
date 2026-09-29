@@ -1,5 +1,7 @@
 import type { ModelMessage } from "../agent/messages";
+import type { Config } from "../config/schema";
 import type { Usage } from "../events/types";
+import { explicitEffort, type ExplicitEffort } from "../providers/turn-effort";
 
 /**
  * A conversation and what it has cost so far.
@@ -91,4 +93,56 @@ export function summarize(session: Session): SessionSummary {
 /** Anything that is not a string is treated as absent rather than coerced. */
 export function sourceOf(meta: Record<string, unknown>): string | undefined {
   return typeof meta.source === "string" ? meta.source : undefined;
+}
+
+export interface SessionModel {
+  /** The reference the run was asked for — a profile name, or `provider:model`. */
+  profile?: string;
+  /** `provider:model`, which still names the model once a profile is gone. */
+  model?: string;
+  reasoning?: ExplicitEffort;
+}
+
+/**
+ * What the session was last running, for a resume to carry on with (§5.9.1).
+ *
+ * Read here rather than by each host because the loop writes these keys, and
+ * two readers of one format are two chances to read it differently. Both
+ * references are given: a profile renamed since would otherwise resolve as a
+ * bare model id and quietly pick the wrong model. Empty for a session that has
+ * not run a turn.
+ */
+export function sessionModel(session: Session): SessionModel {
+  const { profile, provider, model } = session.meta;
+  const reasoning = explicitEffort(session.meta.reasoning);
+  return {
+    ...(typeof profile === "string" && profile !== "" ? { profile } : {}),
+    ...(typeof provider === "string" && typeof model === "string" ? { model: `${provider}:${model}` } : {}),
+    ...(reasoning === undefined ? {} : { reasoning }),
+  };
+}
+
+export interface ResumedModel {
+  /** A reference `resolve()` takes. */
+  model?: string;
+  reasoning?: ExplicitEffort;
+}
+
+/**
+ * The model and effort a resumed session carries on with, as a pair (§5.9.1).
+ *
+ * A host that names a model itself should not call this: that model brings its
+ * own profile's effort, and laying the session's over it mixes two choices.
+ * The profile is used while the config still has it; once it is gone, the
+ * `provider:model` it stood for is — a bare name would otherwise resolve as a
+ * model id on the only provider and quietly pick the wrong model.
+ */
+export function resumeModel(config: Pick<Config, "models">, session: Session): ResumedModel {
+  const last = sessionModel(session);
+  const model =
+    last.profile !== undefined && (config.models[last.profile] !== undefined || last.profile.includes(":"))
+      ? last.profile
+      : last.model;
+  if (model === undefined) return {};
+  return { model, ...(last.reasoning === undefined ? {} : { reasoning: last.reasoning }) };
 }

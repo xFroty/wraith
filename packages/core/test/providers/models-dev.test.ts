@@ -320,6 +320,143 @@ describe("createModelsDevCapabilities", () => {
     });
   });
 
+  /**
+   * §5.9.1. The table follows the provider's type — models.dev calls Codex's
+   * catalog `openai` — and a cache remembers which tables it was cut for,
+   * because a 304 says the catalog is unchanged, not that our filter is.
+   */
+  describe("the picker's view", () => {
+    const catalog = {
+      openrouter: payload.openrouter,
+      openai: {
+        id: "openai",
+        models: {
+          "gpt-6-sol": {
+            id: "gpt-6-sol",
+            name: "GPT-6 Sol",
+            limit: { context: 272_000 },
+            reasoning: true,
+            release_date: "2026-07-01",
+            reasoning_options: [{ type: "effort", values: [null, "low", "high", "default"] }],
+          },
+          "gpt-6-sol-api-only": { id: "gpt-6-sol-api-only", limit: { context: 272_000 } },
+          "gpt-4-old": { id: "gpt-4-old", limit: { context: 8_000 }, status: "deprecated" },
+        },
+      },
+      // The same id elsewhere with a roomier window: `byModel` keeps this one,
+      // so only the right table gives Codex its own 272k.
+      azure: { id: "azure", models: { "gpt-6-sol": { id: "gpt-6-sol", limit: { context: 1_000_000 } } } },
+    };
+
+    const typed = {
+      openrouter: { type: "openrouter" },
+      codex: { type: "openai-codex" },
+    };
+
+    /** DeepSeek V4 Flash on OpenRouter: levels `high` and `xhigh`, and a toggle. */
+    test("a toggle means thinking can be switched off, which is none", () => {
+      const info = parseCapabilityIndex({
+        openrouter: {
+          models: {
+            flash: {
+              id: "flash",
+              reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["high", "xhigh"] }],
+            },
+          },
+        },
+      }).byProvider.openrouter?.["flash"];
+      expect(info?.reasoningEfforts).toEqual(["none", "high", "xhigh"]);
+    });
+
+    test("the projection carries what a picker shows", () => {
+      const info = parseCapabilityIndex(catalog).byProvider.openai?.["gpt-6-sol"];
+      expect(info).toMatchObject({ name: "GPT-6 Sol", reasoning: true, releaseDate: "2026-07-01" });
+      // null is "reasoning off", which the portable enum calls none; default names no level.
+      expect(info?.reasoningEfforts).toEqual(["none", "low", "high"]);
+      expect(parseCapabilityIndex(catalog).byProvider.openai?.["gpt-4-old"]?.status).toBe("deprecated");
+    });
+
+    test("codex reads the openai table, and lists only what its backend serves", async () => {
+      const models = createModelsDevCapabilities({
+        cache: memoryCache(),
+        providers: typed,
+        fetchImpl: asFetch(async () => respond(catalog)),
+      });
+      await models.refresh();
+
+      expect(models.lookup("codex", "gpt-6-sol")?.contextLimit).toBe(272_000);
+      expect(models.list("codex").map((listing) => listing.id)).toEqual(["gpt-6-sol"]);
+      expect(models.list("openrouter").map((listing) => listing.id)).toEqual([
+        "vendor/big",
+        "vendor/plain",
+      ]);
+    });
+
+    test("a provider the catalog does not know has no list, and lookup still falls back", async () => {
+      const models = createModelsDevCapabilities({
+        cache: memoryCache(),
+        providers: { ...typed, ollama: { type: "openai-compatible" } },
+        fetchImpl: asFetch(async () => respond(catalog)),
+      });
+      await models.refresh();
+
+      expect(models.list("ollama")).toEqual([]);
+      expect(models.lookup("ollama", "vendor/plain")?.contextLimit).toBe(8_000);
+    });
+
+    test("never lists a row lookup cannot find", async () => {
+      const models = createModelsDevCapabilities({
+        cache: memoryCache(),
+        providers: typed,
+        fetchImpl: asFetch(async () => respond(catalog)),
+      });
+      await models.refresh();
+
+      for (const name of ["openrouter", "codex"]) {
+        for (const { id, info } of models.list(name)) expect(models.lookup(name, id)).toEqual(info);
+      }
+    });
+
+    test("a provider added since the cache was written is fetched again, without the ETag", async () => {
+      const cache = memoryCache();
+      await createModelsDevCapabilities({
+        cache,
+        providers: { openrouter: { type: "openrouter" } },
+        fetchImpl: asFetch(async () => respond(catalog, { etag: '"v1"' })),
+      }).refresh();
+
+      const sent: (string | null)[] = [];
+      const widened = createModelsDevCapabilities({
+        cache,
+        providers: typed,
+        now: () => 10_000_000,
+        ttlMs: 60_000,
+        fetchImpl: asFetch(async (_url, init) => {
+          const tag = new Headers(init?.headers).get("if-none-match");
+          sent.push(tag);
+          return tag === null ? respond(catalog, { etag: '"v1"' }) : respond(null, { status: 304 });
+        }),
+      });
+      await widened.load();
+
+      expect(widened.isStale()).toBe(true);
+      await widened.refresh();
+      expect(sent).toEqual([null]);
+      expect(widened.list("codex").map((listing) => listing.id)).toEqual(["gpt-6-sol"]);
+    });
+
+    test("names alone read the table of that name, as before", async () => {
+      const models = createModelsDevCapabilities({
+        cache: memoryCache(),
+        providers: ["openai"],
+        fetchImpl: asFetch(async () => respond(catalog)),
+      });
+      await models.refresh();
+
+      expect(models.list("openai").map((listing) => listing.id)).toHaveLength(3);
+    });
+  });
+
   test("knows when it is stale", async () => {
     let clock = 1_000;
     const cache = memoryCache();

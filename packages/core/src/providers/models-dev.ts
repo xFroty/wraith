@@ -1,4 +1,4 @@
-import type { ModelCapabilities, ModelInfo } from "./capabilities";
+import type { ModelCapabilities, ModelInfo, ModelListing } from "./capabilities";
 
 /**
  * Model capabilities from models.dev (§5.9).
@@ -31,11 +31,52 @@ export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
  * anywhere reporting it.
  *
  * 2: cache read and write prices (M6.5).
+ * 3: name, reasoning, release date and status, for the model picker (§5.9.1).
  *
  * Exported so a host writing a cache fixture follows the bump instead of
  * pinning a number that quietly stops meaning "current".
  */
-export const CAPABILITY_CACHE_VERSION = 2;
+export const CAPABILITY_CACHE_VERSION = 3;
+
+/**
+ * The models the Codex backend on a ChatGPT subscription serves. The `openai`
+ * table lists everything the API does, and the backend refuses most of it; the
+ * catalog cannot tell the two apart, so this is kept by hand — the union of
+ * opencode's list and pi's (§5.9.1).
+ */
+export const CODEX_MODELS: ReadonlySet<string> = new Set([
+  "gpt-6.1-sol",
+  "gpt-6-astra",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-luna",
+  "gpt-5.6-terra",
+  "gpt-5.5",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "gpt-5.3-codex-spark",
+]);
+
+/** Which catalog table a provider reads, and which of its rows it may offer. */
+export interface CatalogView {
+  key: string;
+  only?: ReadonlySet<string>;
+}
+
+const VIEWS_BY_TYPE: Readonly<Record<string, CatalogView>> = {
+  openrouter: { key: "openrouter" },
+  "openai-codex": { key: "openai", only: CODEX_MODELS },
+};
+
+/**
+ * The table follows the provider's **type**, not its name: `codex` is what a
+ * config calls it and `openai` is what models.dev does. Any other type keeps
+ * the name, which is what a gateway called `groq` or `deepinfra` needs.
+ */
+export function catalogView(providerName: string, type?: string): CatalogView {
+  return (type === undefined ? undefined : VIEWS_BY_TYPE[type]) ?? { key: providerName };
+}
 
 export interface CapabilityCache {
   read(): Promise<string | null>;
@@ -56,6 +97,12 @@ interface CachedIndex extends CapabilityIndex {
   cacheVersion: number;
   fetchedAt: number;
   etag?: string;
+  /**
+   * The tables this index was cut for, sorted; absent means all of them.
+   * Without it a 304 kept a provider added since out of the index for good —
+   * the ETag says the catalog is unchanged, not that our filter is (§5.9.1).
+   */
+  providers?: string[];
 }
 
 export type RefreshOutcome = "updated" | "unchanged" | "unavailable";
@@ -64,8 +111,12 @@ export interface ModelsDevOptions {
   cache: CapabilityCache;
   fetchImpl?: typeof globalThis.fetch;
   endpoint?: string;
-  /** Keep only these providers' tables. Everything still lands in `byModel`. */
-  providers?: readonly string[];
+  /**
+   * Keep only these providers' tables; everything still lands in `byModel`.
+   * Names alone read the table of that name. With types — a config's
+   * `providers` fits as it is — a provider reads the table its type maps to.
+   */
+  providers?: readonly string[] | Readonly<Record<string, { readonly type: string }>>;
   ttlMs?: number;
   now?: () => number;
   /**
@@ -97,17 +148,33 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/** `reasoning_options: [{ type: "effort", values: [...] }]` — vendors differ. */
+/**
+ * `reasoning_options: [{ type: "effort", values: [...] }]` — vendors differ.
+ * A JSON `null` is "reasoning off", which the portable enum calls `none`, as
+ * opencode reads it; `default` names no level and is left out.
+ *
+ * A `toggle` beside the levels says thinking can be switched off, which is
+ * `none` too. Read without it, DeepSeek V4 Flash lists only `high` and `xhigh`,
+ * and the classifier's quickest first stage came out as `high`.
+ */
 function readEfforts(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const efforts: string[] = [];
+  let toggle = false;
   for (const entry of value) {
     const option = asRecord(entry);
+    if (option?.type === "toggle") toggle = true;
     if (option?.type !== "effort" || !Array.isArray(option.values)) continue;
-    for (const level of option.values) if (typeof level === "string") efforts.push(level);
+    for (const level of option.values) {
+      const name = level === null ? "none" : level;
+      if (typeof name === "string" && name !== "default" && !efforts.includes(name)) efforts.push(name);
+    }
   }
+  if (toggle && efforts.length > 0 && !efforts.includes("none")) efforts.unshift("none");
   return efforts.length === 0 ? undefined : efforts;
 }
+
+const STATUSES: ReadonlySet<string> = new Set(["alpha", "beta", "deprecated"]);
 
 function toModelInfo(raw: unknown): ModelInfo | null {
   const model = asRecord(raw);
@@ -116,6 +183,15 @@ function toModelInfo(raw: unknown): ModelInfo | null {
   const limit = asRecord(model.limit);
   const cost = asRecord(model.cost);
   const info: ModelInfo = {};
+
+  if (typeof model.name === "string" && model.name !== "") info.name = model.name;
+  if (typeof model.reasoning === "boolean") info.reasoning = model.reasoning;
+  if (typeof model.release_date === "string" && model.release_date !== "") {
+    info.releaseDate = model.release_date;
+  }
+  if (typeof model.status === "string" && STATUSES.has(model.status)) {
+    info.status = model.status as NonNullable<ModelInfo["status"]>;
+  }
 
   const context = asNumber(limit?.context);
   if (context !== undefined) info.contextLimit = context;
@@ -251,11 +327,34 @@ export function createModelsDevCapabilities(
   let fetchedAt = 0;
   let etag: string | undefined;
 
+  const types: Readonly<Record<string, string>> = Array.isArray(options.providers)
+    ? {}
+    : Object.fromEntries(
+        Object.entries((options.providers ?? {}) as Record<string, { type: string }>).map(
+          ([name, provider]) => [name, provider.type],
+        ),
+      );
+  const viewFor = (providerName: string): CatalogView =>
+    catalogView(providerName, types[providerName]);
+
+  const wanted: string[] | undefined =
+    options.providers === undefined
+      ? undefined
+      : [
+          ...new Set(
+            (Array.isArray(options.providers)
+              ? (options.providers as readonly string[])
+              : Object.keys(options.providers)
+            ).map((name) => viewFor(name).key),
+          ),
+        ].sort();
+
   const persist = async (): Promise<void> => {
     const cached: CachedIndex = {
       cacheVersion: CAPABILITY_CACHE_VERSION,
       fetchedAt,
       ...(etag === undefined ? {} : { etag }),
+      ...(wanted === undefined ? {} : { providers: wanted }),
       byProvider: index.byProvider,
       byModel: index.byModel,
     };
@@ -268,7 +367,14 @@ export function createModelsDevCapabilities(
     },
 
     lookup(providerName: string, modelId: string): ModelInfo | null {
-      return index.byProvider[providerName]?.[modelId] ?? index.byModel[modelId] ?? null;
+      return index.byProvider[viewFor(providerName).key]?.[modelId] ?? index.byModel[modelId] ?? null;
+    },
+
+    list(providerName: string): readonly ModelListing[] {
+      const view = viewFor(providerName);
+      return Object.entries(index.byProvider[view.key] ?? {})
+        .filter(([id]) => view.only === undefined || view.only.has(id))
+        .map(([id, info]) => ({ id, info }));
     },
 
     isStale(): boolean {
@@ -290,6 +396,9 @@ export function createModelsDevCapabilities(
       }
 
       index = { byProvider: cached.byProvider ?? {}, byModel: cached.byModel ?? {} };
+      // Cut for other tables: still good for everything it has, but stale, and
+      // fetched without the ETag — a 304 would keep the old cut for good.
+      if (JSON.stringify(cached.providers) !== JSON.stringify(wanted)) return;
       fetchedAt = cached.fetchedAt ?? 0;
       etag = cached.etag;
     },
@@ -322,7 +431,7 @@ export function createModelsDevCapabilities(
         return "unavailable";
       }
 
-      index = parseCapabilityIndex(payload, options.providers);
+      index = parseCapabilityIndex(payload, wanted);
       fetchedAt = now();
       etag = response.headers.get("etag") ?? undefined;
       await persist();

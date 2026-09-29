@@ -230,6 +230,20 @@ describe("classifyCall", () => {
     expect(Number(stage1?.maxOutputTokens)).toBeLessThan(Number(stage2?.maxOutputTokens));
   });
 
+  /**
+   * A bare `none` is refused by models without that level — GPT-6.1 Sol, GPT-6
+   * Astra — and a refused first stage is "unsure", which sent every question
+   * to a person. The host passes the least the model takes (§5.9.1).
+   */
+  test("the first stage thinks as little as the host says the model allows", async () => {
+    const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
+    await classifyCall({ request, messages: [] }, { model: scripted.model, firstStageEffort: "low" });
+
+    const [stage1, stage2] = scripted.requests.map((sent) => sent.options ?? {});
+    expect(stage1?.reasoning).toBe("low");
+    expect(stage2?.reasoning).toBeUndefined();
+  });
+
   test("a host that knows better can override the effort for both", async () => {
     const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
     await classifyCall(

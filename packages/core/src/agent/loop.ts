@@ -9,6 +9,7 @@ import {
 } from "../events/types";
 import { AgentError, type SerializedError, serializeError } from "../errors";
 import { mapProviderError } from "../providers/errors";
+import { explicitEffort, stampEffort } from "../providers/turn-effort";
 import type { SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
@@ -81,6 +82,15 @@ export async function* run(
   const modelChanged = identityChanged(input.session.meta, identity);
   if (modelChanged) {
     records.push({ type: "meta", meta: identity });
+  }
+
+  // Beside the identity, not in it: an identity change sends a fresh system
+  // prompt, and an effort change that did would break the cache the per-turn
+  // form exists to keep (§5.9.1). Null rather than absent, for the key-by-key
+  // merge, as with `profile`.
+  const effort = explicitEffort(agent.settings.reasoning);
+  if ((input.session.meta.reasoning ?? null) !== (effort ?? null)) {
+    records.push({ type: "meta", meta: { reasoning: effort ?? null } });
   }
 
   // The prompt this session was last sent with, not the one the host just
@@ -307,10 +317,12 @@ export async function* run(
       input: call.input,
     }));
 
+    // Each answer carries the effort it was produced at, so a factory can place
+    // later changes without touching the prefix (§5.9.1).
     const responseMessages = withoutResultsFor(
       (await result.response).messages,
       new Set(calls.map((call) => call.toolCallId)),
-    );
+    ).map((message) => stampEffort(message, effort));
     messages = [...messages, ...responseMessages];
     for (const message of responseMessages) records.push({ type: "message", message });
     // `usage` stays the running total it has always been — the meaning of a

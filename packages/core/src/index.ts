@@ -136,17 +136,30 @@ export {
   permissiveCapabilities,
   type ModelCapabilities,
   type ModelInfo,
+  type ModelListing,
 } from "./providers/capabilities";
 
 export {
+  TURN_EFFORT_MODELS,
+  TURN_OPTIONS_KEY,
+  effortOf,
+  explicitEffort,
+  quickestEffort,
+  type ExplicitEffort,
+} from "./providers/turn-effort";
+
+export {
   CAPABILITY_CACHE_VERSION,
+  CODEX_MODELS,
   DEFAULT_TTL_MS,
   MODELS_DEV_ENDPOINT,
+  catalogView,
   createModelsDevCapabilities,
   parseCapabilityIndex,
   parseModelIndex,
   type CapabilityCache,
   type CapabilityIndex,
+  type CatalogView,
   type ModelsDevCapabilities,
   type ModelsDevOptions,
   type RefreshOutcome,
@@ -372,10 +385,14 @@ export type {
 
 export {
   createSession,
+  resumeModel,
+  sessionModel,
   sourceOf,
   summarize,
   type CreateSessionInit,
+  type ResumedModel,
   type Session,
+  type SessionModel,
   type SessionSummary,
 } from "./session/session";
 
