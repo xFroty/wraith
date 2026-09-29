@@ -2,7 +2,7 @@ import { Box, Text } from "ink";
 import { captionFill, rule } from "../box";
 import { composerRows } from "../composer";
 import type { Glyphs } from "../glyphs";
-import type { TuiState } from "../state";
+import { modelCaption, type TuiState } from "../state";
 import { tuiTheme } from "../theme";
 
 /**
@@ -64,7 +64,7 @@ export function Composer({ state, width, glyphs }: ComposerProps) {
   const border = busy ? tuiTheme.border : tuiTheme.borderFocus;
   // The identity the status bar used to show, in the same shape: a profile
   // alias here would hide which model the next turn actually goes to.
-  const model = `${state.model.provider}:${state.model.id}`;
+  const model = modelCaption(state.model);
   const caption = ` ${model} · ${state.permission} `;
   const fill = captionFill("bottom", width, caption.length, glyphs);
 

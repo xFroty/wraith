@@ -3,7 +3,13 @@
  * `@path`. Kept out of the controller so it is testable without a terminal.
  */
 
-export type CompletionKind = "commands" | "paths";
+export type CompletionKind = "commands" | "paths" | "models" | "efforts";
+
+/** Commands whose argument has a menu of its own (§5.9.1). */
+const ARGUMENT_MENUS: Readonly<Record<string, CompletionKind>> = {
+  model: "models",
+  effort: "efforts",
+};
 
 export interface CompletionSpan {
   kind: CompletionKind;
@@ -22,6 +28,7 @@ function tokenEnd(draft: string, from: number): number {
 /**
  * A slash command counts only in the first word: over `/model gpt` a menu of
  * command names would be offering to replace an argument it does not read.
+ * The argument has a menu of its own where the command has one.
  */
 export function completionAt(draft: string, cursor: number): CompletionSpan | undefined {
   const at = Math.max(0, Math.min(cursor, draft.length));
@@ -29,6 +36,13 @@ export function completionAt(draft: string, cursor: number): CompletionSpan | un
   if (draft.startsWith("/")) {
     const end = tokenEnd(draft, 0);
     if (at <= end) return { kind: "commands", query: draft.slice(1, at), from: 0, to: end };
+
+    const kind = ARGUMENT_MENUS[draft.slice(1, end)];
+    if (kind !== undefined) {
+      const from = end + (draft.slice(end).length - draft.slice(end).trimStart().length);
+      const to = tokenEnd(draft, from);
+      if (at >= from && at <= to) return { kind, query: draft.slice(from, at), from, to };
+    }
   }
 
   const before = draft.slice(0, at);

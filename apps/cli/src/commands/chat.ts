@@ -1,4 +1,10 @@
-import { CORE_VERSION, describeTools, type Session } from "@wraith-ai/core";
+import {
+  CORE_VERSION,
+  describeTools,
+  explicitEffort,
+  resumeModel,
+  type Session,
+} from "@wraith-ai/core";
 import { approvalModes } from "../approval";
 import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
@@ -7,6 +13,7 @@ import { completePath } from "../complete-path";
 import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
+import { modelOptions } from "../model-options";
 import { settingsWriter } from "../settings";
 import type { Scope } from "../trust";
 import {
@@ -147,6 +154,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         modes: request.modes,
         permissions: request.permissions,
         ...(request.model === undefined ? {} : { model: request.model }),
+        ...(request.effort === undefined ? {} : { reasoning: request.effort }),
         ...(request.human === undefined ? {} : { human: request.human }),
       });
       // Flattened rather than passed through: `TuiBuild` is the TUI's own
@@ -164,7 +172,19 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         // of tools, and a describer outliving its registry would name calls
         // after tools this build no longer has (§8.1).
         tools: describeTools(built.tools.entries),
+        effort: explicitEffort(built.resolved.settings.reasoning),
+        efforts: built.resolved.info?.reasoningEfforts,
+        reasons: built.resolved.info?.reasoning,
         close: built.close,
+      };
+    },
+
+    models: () => modelOptions(workspace.config, workspace.capabilities),
+    resumeModel: (session) => {
+      const resumed = resumeModel(workspace.config, session);
+      return {
+        ...(resumed.model === undefined ? {} : { model: resumed.model }),
+        ...(resumed.reasoning === undefined ? {} : { effort: resumed.reasoning }),
       };
     },
 

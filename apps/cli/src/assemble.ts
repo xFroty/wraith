@@ -12,8 +12,10 @@ import {
   createToolRegistry,
   defaultCompactionPolicy,
   loadConfig,
+  quickestEffort,
   resolveAuxiliaryModel,
   resolvePrices,
+  resumeModel,
   type Agent,
   type AppPaths,
   type ApprovalHandler,
@@ -24,6 +26,7 @@ import {
   type ModelPrices,
   type PermissionPolicy,
   type ProviderRegistry,
+  type ReasoningEffort,
   type ResolvedModel,
   type Session,
   type SessionRecordInput,
@@ -128,6 +131,8 @@ export interface BuildOptions {
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */
   model?: string;
+  /** Effort over the profile's, for this build only (§5.9.1). */
+  reasoning?: ReasoningEffort;
   maxSteps?: number;
   /**
    * Who answers permission questions — **asked at the moment a call needs
@@ -229,6 +234,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
 
   const resolved = await workspace.registry.resolve(options.model, {
     cacheKey: options.session.id,
+    ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
   });
 
   /**
@@ -264,6 +270,9 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         decides: classifierConfig.decides,
         onUnsure: classifierConfig.onUnsure,
         escalateAfter: classifierConfig.escalateAfter,
+        // As little thinking as this model takes: a bare `none` was refused by
+        // GPT-6.1 Sol, and every question fell to a person.
+        firstStageEffort: quickestEffort(classifierModel.info) ?? "provider-default",
         // Empty means "use the default", and the default is composed here
         // rather than in the core, which may not read the disk (§4).
         environment:
@@ -369,6 +378,38 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     ...(classifierProblem === undefined ? {} : { classifierProblem }),
     close: () => tools.close(),
   };
+}
+
+export interface ResumedBuild {
+  built: Build;
+  /** Why the session's own model was not used, when it was not. */
+  notice?: string;
+}
+
+/**
+ * A build that carries on with what a resumed session was running (§5.9.1).
+ *
+ * The session's model and effort unless the caller named a model — an
+ * explicit `--model` wins. A model that can no longer be used (its provider
+ * left the config, its key is gone) is not a failed resume: the default takes
+ * over and the notice says so.
+ */
+export async function buildForSession(
+  workspace: Workspace,
+  options: BuildOptions,
+): Promise<ResumedBuild> {
+  const resumed = options.model === undefined ? resumeModel(workspace.config, options.session) : {};
+
+  try {
+    return { built: await buildAgent(workspace, { ...resumed, ...options }) };
+  } catch (error) {
+    if (resumed.model === undefined) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      built: await buildAgent(workspace, options),
+      notice: `This session ran on ${resumed.model}, which cannot be used now — continuing on the default model. (${reason})`,
+    };
+  }
 }
 
 /**

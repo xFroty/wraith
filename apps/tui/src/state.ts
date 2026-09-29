@@ -107,7 +107,16 @@ export function nextApprovalMode(
  * recomputed from the result).
  */
 export interface Overlay {
-  kind: "sessions" | "commands" | "paths" | "settings" | "values" | "providers" | "provider-types";
+  kind:
+    | "sessions"
+    | "commands"
+    | "paths"
+    | "models"
+    | "efforts"
+    | "settings"
+    | "values"
+    | "providers"
+    | "provider-types";
   /** A heading over the rows. Pickers have one; completions do not need it. */
   title?: string | undefined;
   rows: readonly SelectRow<string>[];
@@ -196,6 +205,14 @@ export interface ModelIdentity {
   ref: string;
   id: string;
   provider: string;
+  /** The effort the next turn sends; absent is the provider's default (§5.9.1). */
+  effort?: string | undefined;
+}
+
+/** How the model reads in the chrome: the id, and the effort when one is set. */
+export function modelCaption(model: ModelIdentity): string {
+  const id = `${model.provider}:${model.id}`;
+  return model.effort === undefined ? id : `${id} · ${model.effort}`;
 }
 
 export interface TuiState {

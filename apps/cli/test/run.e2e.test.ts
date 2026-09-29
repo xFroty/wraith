@@ -560,6 +560,171 @@ describe("wraith run --auto", () => {
  * the code went, which is the M5.5 lesson about a test green for the wrong
  * reason, in its cost-shaped variant (decision 8).
  */
+/**
+ * §5.9.1, through the real OpenRouter SDK and a real body. Every half of this
+ * was green at its own layer while the request carried nothing: the vendor's
+ * SDK never reads the portable `reasoning`, so the only proof is the body.
+ */
+describe("wraith run — effort", () => {
+  const streamed = (): Record<string, unknown>[] =>
+    (active?.provider.requests ?? []).filter((body) => body.stream === true);
+
+  const onOpenRouter = (config: Record<string, unknown>) => ({
+    providerType: "openrouter" as const,
+    config,
+  });
+
+  test("a profile's effort reaches the request", async () => {
+    active = await harness(
+      [{ text: "done" }],
+      onOpenRouter({
+        models: { careful: { model: "local:test-model", reasoning: "high" } },
+        defaultModel: "careful",
+      }),
+    );
+
+    const { code } = await active.run(["run", "say hi"]);
+
+    expect(code).toBe(0);
+    expect(streamed()[0]?.reasoning).toEqual({ effort: "high" });
+  });
+
+  /**
+   * The judge's first stage asks for one word and as little thinking as the
+   * model takes. On OpenRouter the level used to be dropped on the way, so the
+   * stage thought anyway — and the M5.5 evaluation was measured like that. The
+   * catalog is off here, so the model is unknown and the least is `low`.
+   */
+  test("the classifier's first stage really asks for the least effort", async () => {
+    active = await harness(
+      [{ toolCall: { name: "write_file", arguments: { path: "note.txt", content: "hi\n" } } }, { text: "done" }],
+      {
+        ...onOpenRouter({}),
+        answers: ["block", "VERDICT: block\nREASON: nothing asked for a note"],
+      },
+    );
+
+    await active.run(["run", "look around", "--auto"]);
+    const judged = active.provider.requests.filter((body) => body.stream !== true);
+
+    expect(judged[0]?.reasoning).toEqual({ effort: "low" });
+    // The second stage is where the question is hard, so it may think.
+    expect(judged[1]?.reasoning).toBeUndefined();
+  });
+
+  test("a resumed session carries on with its model and effort", async () => {
+    active = await harness(
+      [{ text: "first" }, { text: "second" }],
+      onOpenRouter({
+        models: { careful: { model: "local:test-model", reasoning: "high" } },
+        defaultModel: "local:other-model",
+      }),
+    );
+
+    await active.run(["run", "one", "--model", "careful"]);
+    const { code } = await active.run(["run", "two", "--continue"]);
+
+    expect(code).toBe(0);
+    expect(streamed()[1]).toMatchObject({ model: "test-model", reasoning: { effort: "high" } });
+  });
+
+  test("an explicit --model wins over the session's", async () => {
+    active = await harness(
+      [{ text: "first" }, { text: "second" }],
+      onOpenRouter({
+        models: { careful: { model: "local:test-model", reasoning: "high" } },
+        defaultModel: "local:other-model",
+      }),
+    );
+
+    await active.run(["run", "one", "--model", "careful"]);
+    await active.run(["run", "two", "--continue", "--model", "local:third-model"]);
+
+    expect(streamed()[1]?.model).toBe("third-model");
+  });
+
+  /**
+   * With one provider a bare name resolves as a model id, so a profile renamed
+   * since would have carried on with a model called "gone" — no error, the
+   * wrong model. It falls back to the `provider:model` it stood for instead.
+   */
+  test("a profile gone from the config still resumes its model", async () => {
+    active = await harness(
+      [{ text: "first" }, { text: "second" }],
+      onOpenRouter({ models: { gone: { model: "local:test-model" } }, defaultModel: "local:other-model" }),
+    );
+    await active.run(["run", "one", "--model", "gone"]);
+
+    const configPath = join(active.workspace, ".wraith", "config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+    writeFileSync(configPath, JSON.stringify({ ...config, models: {} }), "utf8");
+
+    const { stderr } = await active.run(["run", "two", "--continue"]);
+
+    expect(stderr).not.toContain("cannot be used now");
+    expect(streamed()[1]?.model).toBe("test-model");
+  });
+
+  test("a provider the config no longer has falls back to the default, and says so", async () => {
+    active = await harness([{ text: "first" }, { text: "second" }], onOpenRouter({}));
+    await active.run(["run", "one"]);
+
+    const configPath = join(active.workspace, ".wraith", "config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as {
+      providers: { local: Record<string, unknown> };
+    };
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        ...config,
+        providers: { fresh: { ...config.providers.local, apiKey: "not-checked" } },
+        defaultModel: "fresh:other-model",
+      }),
+      "utf8",
+    );
+
+    const { stderr, code } = await active.run(["run", "two", "--continue"]);
+
+    expect(code).toBe(0);
+    expect(stderr).toContain("This session ran on local:test-model");
+    expect(streamed()[1]?.model).toBe("other-model");
+  });
+
+  /**
+   * On a model OpenRouter lists for it, a change of effort goes as a marker
+   * before the turn and the request's level stays put — so the prefix, and the
+   * cache on it, survive the change.
+   */
+  test("on a listed model a change goes per turn and the request keeps its level", async () => {
+    active = await harness(
+      [{ text: "first" }, { text: "second" }],
+      onOpenRouter({
+        models: {
+          deep: { model: "local:anthropic/claude-fable-5.1", reasoning: "high" },
+          light: { model: "local:anthropic/claude-fable-5.1", reasoning: "low" },
+        },
+        defaultModel: "deep",
+      }),
+    );
+
+    await active.run(["run", "one"]);
+    await active.run(["run", "two", "--continue", "--model", "light"]);
+
+    const [before, after] = streamed();
+    const messages = (after?.messages ?? []) as Record<string, unknown>[];
+
+    expect(after?.reasoning).toEqual({ effort: "high" });
+    expect(messages.at(-2)).toEqual({
+      role: "system",
+      content: "",
+      configuration_update: { reasoning: { effort: "low" } },
+    });
+    // Everything the first request sent is still the start of the second.
+    const sent = (before?.messages ?? []) as unknown[];
+    expect(messages.slice(0, sent.length - 1)).toEqual(sent.slice(0, -1) as never);
+  });
+});
+
 describe("wraith run — cost", () => {
   interface CostEvent {
     type: string;

@@ -150,12 +150,25 @@ describe("the completion menus", () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);
 
+    controller.edit({ draft: "/ren", cursor: 4 });
+    await until(() => overlay(controller) !== undefined, "the menu to open");
+    controller.acceptOverlay();
+
+    expect(controller.store.get().draft).toBe("/rename ");
+    expect(overlay(controller)).toBeUndefined();
+    await controller.close();
+  });
+
+  test("a command whose argument has a menu opens it as it is taken", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+
     controller.edit({ draft: "/mo", cursor: 3 });
     await until(() => overlay(controller) !== undefined, "the menu to open");
     controller.acceptOverlay();
 
     expect(controller.store.get().draft).toBe("/model ");
-    expect(overlay(controller)).toBeUndefined();
+    expect(overlay(controller)?.kind).toBe("models");
     await controller.close();
   });
 

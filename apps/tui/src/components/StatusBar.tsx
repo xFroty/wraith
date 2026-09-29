@@ -1,7 +1,7 @@
 import { Box, Text } from "ink";
 import { formatCost } from "@wraith-ai/ui-kit";
 import { contextMeter, contextPercent } from "../meter";
-import type { TuiState } from "../state";
+import { modelCaption, type TuiState } from "../state";
 import { tuiTheme } from "../theme";
 
 /**
@@ -24,9 +24,7 @@ export function StatusBar({ state }: StatusBarProps) {
   return (
     <Box>
       <Text {...tuiTheme.muted}>{state.status === "running" ? "· running " : "· ready   "}</Text>
-      <Text {...tuiTheme.model}>
-        {state.model.provider}:{state.model.id}
-      </Text>
+      <Text {...tuiTheme.model}>{modelCaption(state.model)}</Text>
       <Text {...tuiTheme.muted}>{"  "}</Text>
       <Text {...tuiTheme.mode[state.permission]}>{state.permission}</Text>
       {meter === undefined ? null : (

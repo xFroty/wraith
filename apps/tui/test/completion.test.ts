@@ -6,8 +6,14 @@ describe("what the cursor is inside", () => {
     expect(completionAt("/mod", 4)).toEqual({ kind: "commands", query: "mod", from: 0, to: 4 });
   });
 
-  test("an argument is not", () => {
-    expect(completionAt("/model gpt", 10)).toBeUndefined();
+  test("an argument is not a command, and has a menu only where its command has one", () => {
+    expect(completionAt("/rename gpt", 11)).toBeUndefined();
+    expect(completionAt("/model gpt", 10)).toEqual({ kind: "models", query: "gpt", from: 7, to: 10 });
+    expect(completionAt("/effort ", 8)).toEqual({ kind: "efforts", query: "", from: 8, to: 8 });
+  });
+
+  test("the argument is replaced whole, from wherever the cursor sits in it", () => {
+    expect(completionAt("/model  opus-5 ", 10)).toEqual({ kind: "models", query: "op", from: 8, to: 14 });
   });
 
   test("a command completed from the middle replaces the whole word", () => {

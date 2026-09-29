@@ -4,6 +4,7 @@ import type {
   CompactionPolicy,
   ModelMessage,
   PermissionRule,
+  ReasoningEffort,
   Session,
   SessionPermissions,
   SessionRecordInput,
@@ -56,8 +57,37 @@ export interface TuiBuild {
    * because the set of tools can change with it.
    */
   tools: ToolDescriber;
+  /** The effort this build sends, whoever chose it; absent is the provider's default. */
+  effort?: string | undefined;
+  /** Levels the catalog lists for this model; absent means it does not say (§5.9.1). */
+  efforts?: readonly string[] | undefined;
+  /** Whether the catalog says the model reasons. `false` is said, never enforced. */
+  reasons?: boolean | undefined;
   /** Releases the tool registry. A second build must close the first. */
   close(): Promise<void>;
+}
+
+/** One row of the `/model` search, from a profile or the catalog (§5.9.1). */
+export interface ModelOption {
+  /** What `/model` takes: a profile name or `provider:model`. */
+  ref: string;
+  /** A profile, which is listed first: somebody named it on purpose. */
+  profile?: boolean;
+  /** What people call it, when the catalog says. */
+  name?: string | undefined;
+  contextLimit?: number | undefined;
+  /** USD per million tokens. */
+  inputPrice?: number | undefined;
+  outputPrice?: number | undefined;
+  efforts?: readonly string[] | undefined;
+  /** "2026-07-14"; newest first when nothing is typed. */
+  releaseDate?: string | undefined;
+}
+
+/** What a resumed session was running, as a `BuildRequest` takes it. */
+export interface ResumedModel {
+  model?: string;
+  effort?: ReasoningEffort;
 }
 
 export interface BuildRequest {
@@ -70,6 +100,8 @@ export interface BuildRequest {
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */
   model?: string;
+  /** Effort over the profile's, for this session (`/effort`, §5.9.1). */
+  effort?: ReasoningEffort;
   /**
    * The permission mode, asked when a call needs deciding rather than passed as
    * a value (§8.3.1, rule 6).
@@ -271,6 +303,17 @@ export interface TuiDeps {
   titleRecords?(request: TitleRequest): Promise<SessionRecordInput[]>;
   /** Model profiles the config names, for `/model` with no argument. */
   modelProfiles: readonly string[];
+  /**
+   * Everything `/model` can search: profiles, then what the catalog lists for
+   * each configured provider. The catalog is the host's — it came off the disk
+   * — and absent means the search offers the profiles alone.
+   */
+  models?(): readonly ModelOption[];
+  /**
+   * What a session was last running, so a resume carries on with it (§5.9.1).
+   * The host's, because telling a profile from a model takes the config.
+   */
+  resumeModel?(session: Session): ResumedModel;
   /**
    * Paths matching a prefix, for `@` completion. The CLI's job: this side may
    * not touch the disk (§4). Absent means the menu never opens.

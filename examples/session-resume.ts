@@ -21,6 +21,7 @@ import {
   createProviderRegistry,
   createToolRegistry,
   loadConfig,
+  resumeModel,
   run,
   type AgentEvent,
   type ApprovalDecision,
@@ -73,14 +74,20 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const providers = createProviderRegistry(config, (name) => process.env[name]);
   // The session id doubles as the prompt-cache routing hint, which is why the
   // session is opened first: it keeps every request of one conversation on the
-  // machine that already holds its cached prefix.
-  const model = await providers.resolve(config.defaultModel, { cacheKey: session.id });
+  // machine that already holds its cached prefix. A resumed session carries on
+  // with the model and effort it last ran on; a new one has neither.
+  const last = resumeModel(config, session);
+  const model = await providers.resolve(last.model ?? config.defaultModel, {
+    cacheKey: session.id,
+    ...(last.reasoning === undefined ? {} : { reasoning: last.reasoning }),
+  });
 
   // Reads the cache only: starting up must never wait on the network. Refresh
   // it from a command of your own, or when `capabilities.isStale()`.
   const capabilities = createModelsDevCapabilities({
     cache: fileCache(join(paths.cacheDir, "models-dev.json")),
-    providers: Object.keys(config.providers),
+    // With their types: a provider reads the table its type maps to.
+    providers: config.providers,
   });
   await capabilities.load();
 

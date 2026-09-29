@@ -448,9 +448,39 @@ describe("the menus over the composer", () => {
 
     await press(running, TAB);
     await until(() => running.frame().includes("/model "), "the completed word");
+    // Taking the command opens the search its argument has (§5.9.1).
+    await until(() => running.frame().includes("profile"), "the model search");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("a command without an argument menu leaves no menu behind", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, "/ren");
+    await until(() => running.frame().includes("Tab completes"), "the command menu");
+    await press(running, TAB);
+    await until(() => running.frame().includes("› /rename"), "the completed word");
     // Taking a row closes the menu; leaving it open would put its rows between
     // the composer and everything else for the rest of the session.
     expect(running.frame()).not.toContain("Tab completes");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("Ctrl+S in the model search makes the highlighted model the default", async () => {
+    const workspace = await fakeDeps({
+      models: [{ ref: "openrouter:vendor/pick", name: "Pick" }],
+    });
+    const running = await open(workspace);
+
+    await press(running, "/model pi");
+    await until(() => running.frame().includes("Pick"), "the model search");
+    await press(running, String.fromCharCode(19));
+
+    await until(() => workspace.saved.length === 1, "the default to be written");
+    expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "openrouter:vendor/pick", layer: "project" });
+    await until(() => running.frame().includes("stub:openrouter:vendor/pick"), "the switch");
 
     expect(await leave(running)).toBe(130);
   });

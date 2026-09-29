@@ -199,7 +199,8 @@ export async function loadCapabilities(
 
   const catalog = createModelsDevCapabilities({
     cache: fileCapabilityCache(capabilityCachePath(cacheDir)),
-    providers: Object.keys(config.providers),
+    // Names with types: Codex's table is `openai` in models.dev (§5.9.1).
+    providers: config.providers,
     ttlMs: config.capabilities.ttlHours * 60 * 60 * 1_000,
     fetchImpl: timeBoxedFetch,
     ...(snapshot === undefined ? {} : { snapshot }),

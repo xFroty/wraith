@@ -59,6 +59,28 @@ describe("a turn", () => {
     await controller.close();
   });
 
+  /**
+   * §M7.6, point 16. The session took only the messages from a turn, so its
+   * meta never learned the model: every turn looked like a model change, wrote
+   * the identity again and — with a prompt — sent a fresh one, losing the cache.
+   */
+  test("the session takes the whole turn, so the next one is not a model change", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "one" }, { text: "two" }] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("first");
+    await idle(controller);
+    controller.submit("second");
+    await until(() => transcript(controller).includes("two"), "the second answer");
+    await idle(controller);
+
+    const records = (await workspace.store.records(workspace.deps.session.id)) ?? [];
+    const identities = records.filter((record) => record.type === "meta" && "model" in record.meta);
+    expect(identities).toHaveLength(1);
+    expect(controller.store.get().session.meta).toMatchObject({ model: "vendor/model" });
+    await controller.close();
+  });
+
   /** What was said stands apart from what was done, the way Claude Code spaces a turn. */
   test("the model's words get a dot and a blank row either side, tool lines neither", async () => {
     const workspace = await fakeDeps({

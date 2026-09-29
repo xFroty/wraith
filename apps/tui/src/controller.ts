@@ -2,6 +2,7 @@ import {
   APP_NAME,
   addUsage,
   applyCompaction,
+  applyRecords,
   builtinOAuthMethods,
   isAgentError,
   run,
@@ -9,6 +10,7 @@ import {
   type ApprovalResolution,
   type FileChange,
   type ModelMessage,
+  type ReasoningEffort,
   type Session,
   type SessionRecord,
   type Usage,
@@ -34,10 +36,11 @@ import {
 import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
-import type { SettingChange, TuiBuild, TuiDeps } from "./deps";
+import type { ModelOption, SettingChange, TuiBuild, TuiDeps } from "./deps";
 import { glyphsFor } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
+import { effortLevels, effortRows, isEffortLevel, modelRows } from "./model-choices";
 import { findMatches, stepMatch } from "./search";
 import { moveSelection, selectedRow, type SelectRow } from "./select";
 import { selectedText, selectionRange } from "./selection";
@@ -175,6 +178,8 @@ export interface Controller {
   acceptOverlay(index?: number): void;
   /** `Enter`: takes the row, or sends the line when it would add nothing. */
   acceptOrSubmit(): void;
+  /** `Ctrl+S` in the `/model` search: the highlighted model becomes the default. */
+  saveDefaultModel(): void;
   closeOverlay(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
@@ -211,6 +216,8 @@ export async function createController(
   let abort: AbortController | undefined;
   /** What `/model` chose, replayed into every later build (`Shift+Tab` too). */
   let modelOverride: string | undefined;
+  /** What `/effort` chose, the same way; absent is the profile's (§5.9.1). */
+  let effortOverride: ReasoningEffort | undefined;
   /**
    * "Yes to everything from here on" — for this turn only, and reset when the
    * next one starts. A blanket approval that outlived the request it was given
@@ -322,6 +329,7 @@ export async function createController(
       permissions: () => store.get().permissions,
       human,
       ...(modelOverride === undefined ? {} : { model: modelOverride }),
+      ...(effortOverride === undefined ? {} : { effort: effortOverride }),
     });
 
     const previous = build;
@@ -329,11 +337,42 @@ export async function createController(
     await previous?.close();
 
     store.update({
-      model: { ref: next.modelRef, id: next.modelId, provider: next.providerName },
+      model: {
+        ref: next.modelRef,
+        id: next.modelId,
+        provider: next.providerName,
+        ...(next.effort === undefined ? {} : { effort: next.effort }),
+      },
       contextLimit: next.contextLimit,
       contextPolicy: next.contextPolicy,
       classifierProblem: next.classifierProblem,
     });
+  };
+
+  /**
+   * A build for a session being taken up — at start and on `/resume` — that
+   * carries on with the model and effort it last ran on (§5.9.1). One that can
+   * no longer be used leaves the choice as it was, and the answer says why.
+   */
+  const rebuildFor = async (session: Session): Promise<string | undefined> => {
+    const resumed = deps.resumeModel?.(session) ?? {};
+    if (resumed.model === undefined) {
+      await rebuild({ session });
+      return undefined;
+    }
+
+    const kept = { model: modelOverride, effort: effortOverride };
+    modelOverride = resumed.model;
+    effortOverride = resumed.effort;
+    try {
+      await rebuild({ session });
+      return undefined;
+    } catch (error) {
+      modelOverride = kept.model;
+      effortOverride = kept.effort;
+      await rebuild({ session });
+      return `this session ran on ${resumed.model}, which cannot be used now (${problem(error)}) — continuing on ${store.get().model.ref}`;
+    }
   };
 
   // Most of what the front end says is its own: a notice, a command's answer,
@@ -808,11 +847,12 @@ export async function createController(
       // Rule 1 (§8.3.1): the next turn continues from what the run returned.
       // Compaction may have rewritten the history mid-run, and re-reading the
       // log would be a second road to the same place — the illness
-      // `applyCompaction` already cured once in this project (§5.11).
+      // `applyCompaction` already cured once in this project (§5.11). The meta
+      // and the prompt come from the records: without them every turn looked
+      // like a model change and re-sent a fresh prompt (§M7.6, point 16).
       const advanced: Session = {
-        ...session,
+        ...applyRecords(session, result.records),
         messages: result.messages,
-        updatedAt: Date.now(),
       };
       store.update({ session: advanced });
 
@@ -862,13 +902,42 @@ export async function createController(
       `${theme.label("model")} ${model.provider}:${model.id}${
         model.ref === model.id ? "" : theme.dim(` (${model.ref})`)
       }`,
+      `${theme.label("effort")} ${model.effort ?? theme.dim("default")}`,
       ...(deps.modelProfiles.length === 0
-        ? [theme.dim("no profiles configured — pass provider:model to /model")]
-        : [
-            theme.dim("profiles:"),
-            ...deps.modelProfiles.map((profile) => `  ${profile}`),
-          ]),
+        ? []
+        : [theme.dim("profiles:"), ...deps.modelProfiles.map((profile) => `  ${profile}`)]),
+      theme.dim("type /model and a few letters to search the catalog; Ctrl+S on a row makes it the default"),
     ];
+  };
+
+  /**
+   * An effort the catalog does not list for the new model is kept and sent —
+   * the catalog shapes menus and never refuses (§5.9.1) — but it is said.
+   */
+  const effortWarning = (): string[] => {
+    const effort = effortOverride;
+    const listed = build?.efforts;
+    if (effort === undefined || effort === "provider-default" || listed === undefined) return [];
+    return effortLevels(listed).includes(effort as never)
+      ? []
+      : [theme.warning(`the catalog does not list ${effort} for this model — it is sent anyway`)];
+  };
+
+  const switchModel = async (ref: string): Promise<boolean> => {
+    if (busy("/model")) return false;
+
+    const previous = modelOverride;
+    modelOverride = ref;
+    try {
+      await rebuild();
+      const model = store.get().model;
+      say([theme.success(`model → ${model.provider}:${model.id}`), ...effortWarning()]);
+      return true;
+    } catch (error) {
+      modelOverride = previous;
+      fail(problem(error));
+      return false;
+    }
   };
 
   const setModel = async (ref: string): Promise<void> => {
@@ -876,22 +945,68 @@ export async function createController(
       say(modelLines());
       return;
     }
-    if (busy("/model")) return;
+    // The history and the transcript stay; only the model changed. Writing
+    // this to the config file would turn one experiment into the project's
+    // default, which is somebody else's decision (§8.3.1, rule 5) — asked for,
+    // it is `Ctrl+S` on the row. `defaultModel`, not `models.default`: the
+    // second is a profile that happens to be called "default".
+    if (await switchModel(ref)) {
+      say([theme.dim(`this session only — Ctrl+S in /model, or ${APP_NAME} config set defaultModel ${ref}, keeps it`)]);
+    }
+  };
 
-    const previous = modelOverride;
-    modelOverride = ref;
+  const effortLines = (): string[] => {
+    const current = store.get().model.effort;
+    const listed = build?.efforts;
+    return [
+      `${theme.label("effort")} ${current ?? theme.dim("default")}`,
+      theme.dim(
+        listed === undefined
+          ? `levels: ${effortLevels(undefined).join(", ")} — the catalog does not list any for this model`
+          : `levels: ${effortLevels(listed).join(", ")}`,
+      ),
+      ...(build?.reasons === false ? [theme.dim("the catalog says this model does not reason")] : []),
+    ];
+  };
+
+  /** `/effort`: for this session, remembered in its log and taken up on resume (§5.9.1). */
+  const setEffort = async (level: string): Promise<void> => {
+    if (level === "") {
+      say(effortLines());
+      return;
+    }
+    if (level !== "default" && !isEffortLevel(level)) {
+      fail(`unknown effort "${level}" — one of ${effortLevels(undefined).join(", ")}, or default`);
+      return;
+    }
+    if (busy("/effort")) return;
+
+    const previous = effortOverride;
+    effortOverride = level === "default" ? undefined : level;
     try {
       await rebuild();
-      const model = store.get().model;
-      say([theme.success(`model → ${model.provider}:${model.id}`)]);
-      // The history and the transcript stay; only the model changed. Writing
-      // this to the config file would turn one experiment into the project's
-      // default, which is somebody else's decision (§8.3.1, rule 5).
-      // `defaultModel`, not `models.default`: the second is a profile that
-      // happens to be called "default", and setting it changes nothing.
-      say([theme.dim(`this session only — ${APP_NAME} config set defaultModel ${ref} keeps it`)]);
+      say([
+        theme.success(`effort → ${store.get().model.effort ?? "default"}`),
+        ...effortWarning(),
+        ...(build?.reasons === false ? [theme.dim("the catalog says this model does not reason")] : []),
+      ]);
     } catch (error) {
-      modelOverride = previous;
+      effortOverride = previous;
+      fail(problem(error));
+    }
+  };
+
+  /** `Ctrl+S`: the asked-for write of `defaultModel` (§8.3.1, rule 5), then the switch. */
+  const saveDefaultModel = async (ref: string): Promise<void> => {
+    if (deps.settings === undefined) {
+      say([theme.dim(`nothing here can write settings — ${APP_NAME} config set defaultModel ${ref}`)]);
+      return;
+    }
+    try {
+      const file = await deps.settings.save({ path: "defaultModel", value: ref, layer: "project" });
+      say([theme.success(`defaultModel → ${ref}`), theme.dim(`written to ${file}`)]);
+      if (store.get().model.ref !== ref) await switchModel(ref);
+    } catch (error) {
       fail(problem(error));
     }
   };
@@ -1510,7 +1625,7 @@ export async function createController(
         return;
       }
 
-      await rebuild({ session });
+      const notice = await rebuildFor(session);
       deps.onSession?.(session);
       store.update({
         session,
@@ -1529,6 +1644,7 @@ export async function createController(
           ...replay(records, build?.tools),
         ],
       }));
+      if (notice !== undefined) say([theme.warning(notice)]);
       await refreshTotals(session.id);
     } catch (error) {
       fail(problem(error));
@@ -1662,6 +1778,14 @@ export async function createController(
       hint: specification.summary,
     }));
 
+  /**
+   * What `/model` searches: the host's list, or the profiles alone. Asked on
+   * every keystroke rather than kept: a catalog refreshed in the background
+   * since is the one somebody searching wants to see.
+   */
+  const modelOptions = (): readonly ModelOption[] =>
+    deps.models?.() ?? deps.modelProfiles.map((profile) => ({ ref: profile, profile: true }));
+
   /** Stale path listings are dropped: typing outruns the disk. */
   let completionAge = 0;
 
@@ -1680,13 +1804,18 @@ export async function createController(
       return;
     }
 
-    if (span.kind === "commands") {
-      const rows = commandRows(span.query);
+    if (span.kind !== "paths") {
+      const rows =
+        span.kind === "commands"
+          ? commandRows(span.query)
+          : span.kind === "models"
+            ? modelRows(modelOptions(), span.query)
+            : effortRows(build?.efforts, store.get().model.effort, span.query);
       if (rows.length === 0) {
         close();
         return;
       }
-      store.update({ overlay: { kind: "commands", rows, index: 0, modal: false, span } });
+      store.update({ overlay: { kind: span.kind, rows, index: 0, modal: false, span } });
       return;
     }
 
@@ -1765,6 +1894,9 @@ export async function createController(
       case "model":
         await setModel(parsed.rest);
         return;
+      case "effort":
+        await setEffort(parsed.rest);
+        return;
       case "new":
         await startNewSession();
         return;
@@ -1810,12 +1942,14 @@ export async function createController(
     }
   };
 
-  await rebuild();
+  // `--continue` and `--session` carry on with what the session ran on (§5.9.1).
+  const resumeNotice = await rebuildFor(deps.session);
 
   say([
     theme.dim(`${deps.version}  ${deps.cwd}`),
     theme.dim(`session ${deps.session.id}  ·  ${store.get().model.ref}  ·  /help for commands`),
     ...deps.notices.map((notice) => theme.warning(notice)),
+    ...(resumeNotice === undefined ? [] : [theme.warning(resumeNotice)]),
     "",
   ]);
   // A resumed conversation is shown with the same formatter `sessions show`
@@ -1889,6 +2023,8 @@ export async function createController(
       if (overlay.span === undefined) return;
       const applied = applyCompletion(state.draft, overlay.span, row.value);
       store.update({ overlay: undefined, ...applied, historyIndex: undefined });
+      // `/model ` taken from the menu opens its own search at once.
+      if (overlay.kind === "commands") refreshCompletion(applied.draft, applied.cursor);
     },
 
     acceptOrSubmit() {
@@ -1901,11 +2037,22 @@ export async function createController(
         // A completion that adds nothing is a line somebody has finished typing.
         if (applied.draft.trim() !== state.draft.trim()) {
           store.update({ overlay: undefined, ...applied, historyIndex: undefined });
+          if (overlay.kind === "commands") refreshCompletion(applied.draft, applied.cursor);
           return;
         }
       }
 
       submitLine(state.draft);
+    },
+
+    saveDefaultModel() {
+      const overlay = store.get().overlay;
+      if (overlay?.kind !== "models") return;
+      const row = selectedRow(overlay.rows, overlay.index);
+      if (row === undefined) return;
+      // The line was a command being written, and this answers it.
+      store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
+      void saveDefaultModel(row.value);
     },
 
     typeEntry(value) {

@@ -26,7 +26,7 @@ import {
   stubToolRunner,
   type ScriptedStep,
 } from "@wraith-ai/testing";
-import type { BuildRequest, CopyReceipt, TuiBuild, TuiDeps } from "../src/deps";
+import type { BuildRequest, CopyReceipt, ModelOption, TuiBuild, TuiDeps } from "../src/deps";
 import type { ApprovalMode } from "../src/state";
 
 /**
@@ -88,6 +88,16 @@ export interface FakeDepsOptions {
    * `false` means a host with no clipboard at all.
    */
   clipboard?: false | CopyReceipt;
+  /** What `/model` searches. Absent means a host with no catalog (§5.9.1). */
+  models?: readonly ModelOption[];
+  /** The levels the catalog lists for every model built. */
+  efforts?: readonly string[];
+  /** Whether the catalog says the models reason. */
+  reasons?: boolean;
+  /** What a session was running, as the host reads it from the config. */
+  resumeModel?: TuiDeps["resumeModel"];
+  /** Models a build refuses, the way one whose provider left the config does. */
+  unusable?: readonly string[];
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -222,6 +232,9 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
   const contextPolicy = options.compaction?.policy ?? defaultCompactionPolicy;
 
   const buildAgent = async (request: BuildRequest): Promise<TuiBuild> => {
+    if (request.model !== undefined && options.unusable?.includes(request.model) === true) {
+      throw new Error(`Unknown provider in "${request.model}".`);
+    }
     const index = builds.length;
     builds.push(request);
 
@@ -251,6 +264,9 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
       ...(options.classifierProblem === undefined
         ? {}
         : { classifierProblem: options.classifierProblem }),
+      effort: request.effort === "provider-default" ? undefined : request.effort,
+      efforts: options.efforts,
+      reasons: options.reasons,
       close: async () => void closed.push(index),
     };
   };
@@ -278,6 +294,8 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     buildAgent,
     newSession: () => store.create({ meta: { source: "chat" } }),
     modelProfiles: options.modelProfiles ?? ["default", "fast"],
+    ...(options.models === undefined ? {} : { models: () => options.models ?? [] }),
+    ...(options.resumeModel === undefined ? {} : { resumeModel: options.resumeModel }),
     notices: [],
     ...(options.clipboard === false
       ? {}

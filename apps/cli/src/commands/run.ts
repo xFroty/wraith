@@ -1,5 +1,5 @@
 import { describeTools, run, stopRunningProcesses } from "@wraith-ai/core";
-import { buildAgent, openSession, openWorkspace } from "../assemble";
+import { buildForSession, openSession, openWorkspace } from "../assemble";
 import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
 import { type CliIO, writeLine } from "../io";
@@ -68,7 +68,9 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     switchable: false,
   });
 
-  const built = await buildAgent(workspace, {
+  // A resumed session carries on with its own model and effort unless
+  // `--model` names another (§5.9.1).
+  const { built, notice } = await buildForSession(workspace, {
     session,
     mode: () => modes.initial,
     modes: modes.reachable,
@@ -76,6 +78,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
     ...(terminal === undefined ? {} : { human: terminal.handler }),
   });
+  if (notice !== undefined) writeLine(io.err, notice);
 
   // The session id has to be discoverable from the first invocation or a script
   // cannot come back to it. In `--json` it rides on run-start; in text mode it

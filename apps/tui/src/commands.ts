@@ -23,7 +23,8 @@ export interface CommandSpec {
 export const COMMANDS: readonly CommandSpec[] = [
   { name: "help", summary: "list these commands" },
   { name: "new", summary: "start a fresh session, keeping this one on disk" },
-  { name: "model", args: "[ref]", summary: "switch model for this session, or list the profiles" },
+  { name: "model", args: "[ref]", summary: "switch model for this session; type to search the catalog" },
+  { name: "effort", args: "[level|default]", summary: "how hard the model thinks, for this session" },
   { name: "compact", summary: "summarize the history now, if it is long enough to need it" },
   { name: "context", summary: "how full the context window is" },
   { name: "tui", args: "[fullscreen|classic]", summary: "switch frame, or say which one is drawing" },
@@ -72,6 +73,7 @@ export function helpLines(theme: Theme): string[] {
     `  ${"Esc".padEnd(width)}  ${theme.dim("cancel the turn in progress")}`,
     `  ${"Shift+Tab".padEnd(width)}  ${theme.dim("ask → auto → yolo")}`,
     `  ${"Tab".padEnd(width)}  ${theme.dim("take the highlighted command or path")}`,
+    `  ${"Ctrl+S".padEnd(width)}  ${theme.dim("in /model: make the highlighted model the default")}`,
     `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts, or a menu")}`,
     `  ${"PgUp PgDn".padEnd(width)}  ${theme.dim("scroll the fullscreen transcript")}`,
     `  ${"Ctrl+O".padEnd(width)}  ${theme.dim("read the transcript: search, scrollback, $EDITOR")}`,

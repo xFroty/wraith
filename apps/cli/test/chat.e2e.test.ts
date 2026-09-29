@@ -204,6 +204,32 @@ describe("wraith chat", () => {
   }, 30_000);
 
   /**
+   * `/effort` through the real host (§5.9.1): the level travels from the
+   * command through `buildAgent` and the registry into the request, and the
+   * log keeps it for a resume. The body is the only proof — every layer above
+   * it holds the level whether or not it is ever sent.
+   */
+  test("/effort reaches the request and the log", async () => {
+    active = await harness([{ text: "thinking lightly" }]);
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("/effort low", RETURN);
+    await until(() => active?.screen().includes("effort → low") === true, "the effort to be set");
+    await active.press("say hi", RETURN);
+    await until(() => active?.screen().includes("thinking lightly") === true, "the answer");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    const turn = active.provider.requests.find((body) => body.stream === true);
+    expect(turn?.reasoning_effort).toBe("low");
+    const log = active.records()[0] ?? [];
+    expect(log).toContainEqual(expect.objectContaining({ type: "meta", meta: { reasoning: "low" } }));
+  }, 30_000);
+
+  /**
    * Started and left without a word, a chat used to leave a log with nothing
    * in it — and the id of that nothing on the way out, which `--session` then
    * answered with "not found" (§5.7).

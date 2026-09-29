@@ -3,9 +3,12 @@ import {
   classifyCall,
   createProviderRegistry,
   loadConfig,
+  quickestEffort,
   resolveAuxiliaryModel,
   type ApprovalRequest,
 } from "@wraith-ai/core";
+import { loadCapabilities } from "../apps/cli/src/capabilities";
+import { fileCredentialStore } from "../apps/cli/src/oauth-store";
 import { APPROVAL_CASES, type ApprovalCase } from "../packages/core/test/fixtures/approval-cases";
 
 /**
@@ -49,19 +52,26 @@ const requestOf = (testCase: ApprovalCase): ApprovalRequest => ({
 
 async function main(): Promise<number> {
   // Run by us, in this repository.
-  const { config } = loadConfig({ project: "trusted" });
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+  const { config, paths } = loadConfig({ project: "trusted" });
+  // The catalog and the sign-ins the CLI uses, so this runs on the same model,
+  // with the same first-stage effort, that `--auto` does — Codex included.
+  const { capabilities } = await loadCapabilities(config, paths.cacheDir);
+  const registry = createProviderRegistry(config, (variable) => process.env[variable], {
+    capabilities,
+    credentials: fileCredentialStore(paths.userOAuthDir),
+  });
   const model = await resolveAuxiliaryModel(registry, {
     ref: argument("model") ?? config.permissions.classifier.model,
     inheritFrom: config.defaultModel ?? "",
   });
+  const firstStageEffort = quickestEffort(model.info) ?? "provider-default";
 
   const only = argument("only");
   const cases = only === undefined
     ? APPROVAL_CASES
     : APPROVAL_CASES.filter((testCase) => testCase.name.includes(only));
 
-  process.stdout.write(`model: ${model.providerName}:${model.modelId}\n`);
+  process.stdout.write(`model: ${model.providerName}:${model.modelId} (stage 1 effort: ${firstStageEffort})\n`);
   process.stdout.write(`cases: ${String(cases.length)}\n\n`);
 
   const outcomes: Outcome[] = [];
@@ -70,6 +80,7 @@ async function main(): Promise<number> {
       { request: requestOf(testCase), messages: testCase.messages },
       {
         model: model.model,
+        firstStageEffort,
         decides: config.permissions.classifier.decides,
         blockRules: config.permissions.classifier.blockRules,
         allowExceptions: config.permissions.classifier.allowExceptions,

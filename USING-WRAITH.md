@@ -423,7 +423,8 @@ will not tell you.
 27. **Never put a clock in the system prompt.** A date, a step counter or
     anything else that changes between steps invalidates the cached prefix on
     every single request. Put changing facts in the last user message. The same
-    goes for switching `reasoning` effort mid-session: it rewrites the prefix.
+    goes for switching `reasoning` effort mid-session: on most models it
+    rewrites the prefix (on the few that can say it per turn, rule 53).
     Between processes the loop protects you: a session stores the system prompt
     it was sent (`Session.system`) and a resumed run sends that one, not the one
     you just built — a fresh prompt enters only on a model switch or a
@@ -602,6 +603,37 @@ will not tell you.
     tolerates third-party tools on a personal account and flags a subscription
     turned into API traffic for others — so never back a multi-tenant server
     with one.
+51. **A `ModelCapabilities` of your own must implement `list(providerName)`.**
+    It is what a model picker reads; answer `[]` when you have no list, which
+    means "no list", never "no models". Never list a row your `lookup` cannot
+    find. With `createModelsDevCapabilities`, pass `providers: config.providers`
+    — names *with types* — rather than `Object.keys(...)`: the table follows the
+    provider's type, and a provider of type `"openai-codex"` reads models.dev's
+    `openai` table, narrowed to what the ChatGPT backend serves (`CODEX_MODELS`).
+    Names alone still work and read the table of that name.
+52. **Effort for one session is `resolve(ref, { cacheKey, reasoning })`.** It
+    wins over the profile's; `"provider-default"` clears the profile's.
+    Auxiliary models (`resolveAuxiliaryModel`) never take it. On OpenRouter the
+    factory itself turns the portable level into what the vendor reads — the
+    vendor's SDK ignores `reasoning` — so do not also set
+    `providerOptions.openrouter.reasoning` unless you mean to replace it whole.
+53. **Answers carry the effort they were produced at, under
+    `providerOptions.turn` (`TURN_OPTIONS_KEY`).** The loop stamps them; do not
+    strip the key when you store or edit history. On the OpenRouter models that
+    take an effort change mid-conversation (`TURN_EFFORT_MODELS`), the factory
+    reads those stamps to change effort without restarting the prompt cache, and
+    history without them costs a cache restart per change.
+54. **A resumed session carries on with what it ran on:
+    `resumeModel(config, session)`.** It gives a ref `resolve()` takes and the
+    effort, as a pair. Skip it when you name a model yourself — that model brings
+    its own profile's effort. Do not rebuild the ref from `session.meta`: a
+    profile renamed since would resolve as a bare model id on the only provider
+    and quietly pick the wrong model.
+55. **Tell the classifier how little its model can think:
+    `firstStageEffort: quickestEffort(resolved.info) ?? "provider-default"`.**
+    Left out, the first stage asks for `none`, and a model without that level
+    (GPT-6.1 Sol, GPT-6 Astra) refuses it — a refused first stage is "unsure",
+    so every question goes to a person and the classifier looks switched off.
 
 ---
 
