@@ -641,6 +641,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       if (key.ctrl && input === "s" && overlay.kind === "models") {
         return void controller.saveDefaultModel();
       }
+      if (key.ctrl && input === "g" && overlay.kind === "models") {
+        return void controller.saveDefaultModel("user");
+      }
 
       if (owner.kind === "picker") {
         if (key.return) return void controller.acceptOverlay();

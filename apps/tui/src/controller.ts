@@ -36,11 +36,11 @@ import {
 import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
-import type { ModelOption, SettingChange, TuiBuild, TuiDeps } from "./deps";
+import type { ModelOption, SettingChange, SettingLayer, TuiBuild, TuiDeps } from "./deps";
 import { glyphsFor } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
-import { effortLevels, effortRows, isEffortLevel, modelRows } from "./model-choices";
+import { effortLevels, effortRows, isEffortLevel, MODEL_KEYS, modelRows } from "./model-choices";
 import { findMatches, stepMatch } from "./search";
 import { moveSelection, selectedRow, type SelectRow } from "./select";
 import { selectedText, selectionRange } from "./selection";
@@ -178,8 +178,11 @@ export interface Controller {
   acceptOverlay(index?: number): void;
   /** `Enter`: takes the row, or sends the line when it would add nothing. */
   acceptOrSubmit(): void;
-  /** `Ctrl+S` in the `/model` search: the highlighted model becomes the default. */
-  saveDefaultModel(): void;
+  /**
+   * `Ctrl+S` in the `/model` search: the highlighted model becomes this
+   * project's default. `Ctrl+G` passes `"user"`: every project's.
+   */
+  saveDefaultModel(layer?: SettingLayer): void;
   closeOverlay(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
@@ -906,7 +909,7 @@ export async function createController(
       ...(deps.modelProfiles.length === 0
         ? []
         : [theme.dim("profiles:"), ...deps.modelProfiles.map((profile) => `  ${profile}`)]),
-      theme.dim("type /model and a few letters to search the catalog; Ctrl+S on a row makes it the default"),
+      theme.dim("type /model and a few letters to search the catalog; Ctrl+S on a row makes it this project's default, Ctrl+G every project's"),
     ];
   };
 
@@ -996,14 +999,14 @@ export async function createController(
     }
   };
 
-  /** `Ctrl+S`: the asked-for write of `defaultModel` (§8.3.1, rule 5), then the switch. */
-  const saveDefaultModel = async (ref: string): Promise<void> => {
+  /** `Ctrl+S` / `Ctrl+G`: the asked-for write of `defaultModel` (§8.3.1, rule 5), then the switch. */
+  const saveDefaultModel = async (ref: string, layer: SettingLayer = "project"): Promise<void> => {
     if (deps.settings === undefined) {
       say([theme.dim(`nothing here can write settings — ${APP_NAME} config set defaultModel ${ref}`)]);
       return;
     }
     try {
-      const file = await deps.settings.save({ path: "defaultModel", value: ref, layer: "project" });
+      const file = await deps.settings.save({ path: "defaultModel", value: ref, layer });
       say([theme.success(`defaultModel → ${ref}`), theme.dim(`written to ${file}`)]);
       if (store.get().model.ref !== ref) await switchModel(ref);
     } catch (error) {
@@ -1815,7 +1818,19 @@ export async function createController(
         close();
         return;
       }
-      store.update({ overlay: { kind: span.kind, rows, index: 0, modal: false, span } });
+      store.update({
+        overlay: {
+          kind: span.kind,
+          rows,
+          index: 0,
+          modal: false,
+          span,
+          // Said rather than detected: a project that sets its own default
+          // outranks the user's file by design, and reading the layers apart
+          // at save time is not worth it (§5.9.1).
+          ...(span.kind === "models" ? { title: theme.dim(MODEL_KEYS) } : {}),
+        },
+      });
       return;
     }
 
@@ -1996,6 +2011,14 @@ export async function createController(
       }
 
       if (overlay.kind === "settings") {
+        if (row.value === "defaultModel") {
+          // The catalog is searched, not listed: this is `/model ` typed by hand.
+          // The modal list goes first, or `refreshCompletion` would not open.
+          const draft = "/model ";
+          store.update({ overlay: undefined, draft, cursor: draft.length, historyIndex: undefined });
+          refreshCompletion(draft, draft.length);
+          return;
+        }
         openSettingValues(row.value);
         return;
       }
@@ -2045,14 +2068,14 @@ export async function createController(
       submitLine(state.draft);
     },
 
-    saveDefaultModel() {
+    saveDefaultModel(layer) {
       const overlay = store.get().overlay;
       if (overlay?.kind !== "models") return;
       const row = selectedRow(overlay.rows, overlay.index);
       if (row === undefined) return;
       // The line was a command being written, and this answers it.
       store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
-      void saveDefaultModel(row.value);
+      void saveDefaultModel(row.value, layer);
     },
 
     typeEntry(value) {

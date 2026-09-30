@@ -485,6 +485,24 @@ describe("the menus over the composer", () => {
     expect(await leave(running)).toBe(130);
   });
 
+  test("Ctrl+G in the model search makes it the default for every project", async () => {
+    const workspace = await fakeDeps({
+      models: [{ ref: "openrouter:vendor/pick", name: "Pick" }],
+    });
+    const running = await open(workspace);
+
+    await press(running, "/model pi");
+    await until(() => running.frame().includes("Pick"), "the model search");
+    expect(running.frame()).toContain("Ctrl+G");
+    await press(running, String.fromCharCode(7));
+
+    await until(() => workspace.saved.length === 1, "the default to be written");
+    expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "openrouter:vendor/pick", layer: "user" });
+    await until(() => running.frame().includes("stub:openrouter:vendor/pick"), "the switch");
+
+    expect(await leave(running)).toBe(130);
+  });
+
   test("Esc dismisses the menu and leaves the draft alone", async () => {
     const running = await open(await fakeDeps());
 

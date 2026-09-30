@@ -166,6 +166,29 @@ describe("the settings screen", () => {
     await controller.close();
   });
 
+  test("the default model shows its value and opens the model search, not a value list", async () => {
+    const workspace = await fakeDeps({
+      models: [{ ref: "openrouter:vendor/pick", name: "Pick" }],
+      settingValues: { defaultModel: "openrouter:vendor/now" },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/config");
+    await until(() => overlay(controller)?.kind === "settings", "the settings list");
+    expect(overlay(controller)?.rows.find((row) => row.value === "defaultModel")?.hint).toContain(
+      "openrouter:vendor/now",
+    );
+
+    take(controller, "default model");
+
+    // The catalog is searched, not listed, so the row leads to the one search there is.
+    expect(overlay(controller)?.kind).toBe("models");
+    expect(overlay(controller)?.rows.map((row) => row.value)).toContain("openrouter:vendor/pick");
+    expect(controller.store.get().draft).toBe("/model ");
+
+    await controller.close();
+  });
+
   test("with nowhere to write, the screen says so instead of opening empty", async () => {
     const workspace = await fakeDeps({ settings: false });
     const controller = await createController(workspace.deps, OPTIONS);

@@ -35,7 +35,11 @@ export interface SettingDef {
   label: string;
   section: SettingSection;
   layer: SettingLayer;
-  /** Values to choose between. Anything not expressible this way is not here. */
+  /**
+   * Values to choose between. Anything not expressible this way is not here —
+   * except `defaultModel`, whose empty list the controller answers with the
+   * `/model` search.
+   */
   choices: readonly SettingChoice[];
   applies: "now" | "rebuild" | "restart";
   /** One line under the row. */
@@ -83,6 +87,17 @@ export const SETTINGS: readonly SettingDef[] = [
     ],
     applies: "rebuild",
     help: "a timeout, a provider error, or an answer nobody can parse",
+  },
+  {
+    path: "defaultModel",
+    label: "default model",
+    section: "session",
+    // `layer` and `applies` are never read for this row: it opens the `/model`
+    // search, where Ctrl+S and Ctrl+G choose the layer (§5.9.1).
+    layer: "user",
+    choices: [],
+    applies: "now",
+    help: "what new sessions start on — opens the model search",
   },
   {
     path: "compaction.enabled",

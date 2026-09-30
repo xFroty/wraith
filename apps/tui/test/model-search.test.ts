@@ -130,6 +130,23 @@ describe("/model", () => {
     await controller.close();
   });
 
+  test("Ctrl+G writes the default to the user's file, and the search says a project's own wins", async () => {
+    const workspace = await fakeDeps({ models: catalog });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.edit({ draft: "/model opus", cursor: 11 });
+    await until(() => controller.store.get().overlay !== undefined, "the search to open");
+    // Nothing detects a project that sets its own default; the search says so instead.
+    expect(controller.store.get().overlay?.title).toContain("a project's own wins");
+    controller.saveDefaultModel("user");
+
+    await until(() => workspace.builds.length === 2, "the switch");
+    expect(workspace.saved).toEqual([
+      { path: "defaultModel", value: "openrouter:anthropic/claude-opus-5", layer: "user" },
+    ]);
+    await controller.close();
+  });
+
   test("with no catalog the search offers the profiles", async () => {
     const workspace = await fakeDeps({ modelProfiles: ["fast", "careful"] });
     const controller = await createController(workspace.deps, OPTIONS);
