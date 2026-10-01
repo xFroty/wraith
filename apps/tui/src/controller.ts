@@ -1053,15 +1053,12 @@ export async function createController(
   };
 
   /**
-   * `/compact` is a button on the mechanism from M4, not a second one.
-   *
-   * It asks the same `maybeCompact` the loop asks before every request, which
-   * means it declines while the history still fits — and says so, rather than
-   * pretending. Forcing a summary below the threshold would need a second
-   * entry point in the core's `Compactor`, and M7 changes the core in exactly
-   * one place (§M7).
+   * `/compact [note]`: the summary the loop writes at the threshold, asked for
+   * now (§5.11). It goes through the compactor's own `compactNow`, so the tail
+   * it keeps and the bill it writes are the automatic ones; the note only says
+   * what the summary should hold on to.
    */
-  const compactNow = async (): Promise<void> => {
+  const compactNow = async (note?: string): Promise<void> => {
     if (busy("/compact")) return;
 
     const compactor = build?.agent.compactor;
@@ -1069,25 +1066,39 @@ export async function createController(
       say([theme.dim("compaction is off: no context window is known for this model")]);
       return;
     }
+    if (compactor.compactNow === undefined) {
+      say([theme.dim("this compactor only compacts on its own, at the threshold")]);
+      return;
+    }
 
     const state = store.get();
     const session = state.session;
+    // A null after the model was asked is an empty summary, not a short session;
+    // the loop tells the two apart the same way.
+    let asked = false;
     try {
-      const result = await compactor.maybeCompact({
-        messages: session.messages,
-        ...(state.lastInputTokens === undefined
-          ? {}
-          : { lastInputTokens: state.lastInputTokens }),
-        onStart: () => showCompacting(true),
-      }).finally(() => showCompacting(false));
+      const result = await compactor
+        .compactNow(
+          {
+            messages: session.messages,
+            ...(state.lastInputTokens === undefined
+              ? {}
+              : { lastInputTokens: state.lastInputTokens }),
+            onStart: () => {
+              asked = true;
+              showCompacting(true);
+            },
+          },
+          note,
+        )
+        .finally(() => showCompacting(false));
 
       if (result === null) {
-        const meter = contextMeter(state);
         say([
           theme.dim(
-            meter === undefined
-              ? "nothing to compact yet"
-              : `nothing to compact yet — ${String(contextPercent(meter))}% of the threshold is in use`,
+            asked
+              ? "the summary came back empty — the history is left as it is"
+              : "nothing to compact — the session is too short",
           ),
         ]);
         return;
@@ -1916,7 +1927,7 @@ export async function createController(
         await startNewSession();
         return;
       case "compact":
-        await compactNow();
+        await compactNow(parsed.rest);
         return;
       case "resume":
         await resumeByRef(parsed.rest);

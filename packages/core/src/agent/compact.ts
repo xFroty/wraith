@@ -76,6 +76,11 @@ export interface CompactionInput {
 
 export interface Compactor {
   maybeCompact(input: CompactionInput): Promise<CompactionResult | null>;
+  /**
+   * Compacts because somebody asked, whatever the threshold says. Optional: a
+   * compactor without it cannot do this, and a host has to say so, not pretend.
+   */
+  compactNow?(input: CompactionInput, note?: string): Promise<CompactionResult | null>;
 }
 
 export interface CompactorOptions {
@@ -280,6 +285,57 @@ export function createCompactor(options: CompactorOptions): Compactor {
   const policy = { ...defaultCompactionPolicy, ...options.policy };
   const template = options.template ?? COMPACTION_TEMPLATE;
 
+  /** Everything after the decision to compact, shared so both roads bill alike. */
+  const summarize = async (
+    input: CompactionInput,
+    cut: number,
+    tokensBefore: number,
+    note?: string,
+  ): Promise<CompactionResult | null> => {
+    const dropped = input.messages.slice(0, cut);
+    const kept = input.messages.slice(cut);
+
+    // Ahead of the transcript, where nothing a tool printed can pass for it.
+    const guidance = note?.trim() ?? "";
+    const heading = guidance === "" ? "" : `The user asked this of the summary: ${guidance}\n\n`;
+
+    // Same boundary cast as the loop: the SDK's option types are keyed on the
+    // shape of the call, so one cast here keeps the rest of the file plain.
+    const callOptions = {
+      model: options.model,
+      system: template,
+      prompt: `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`,
+      ...options.settings,
+      maxOutputTokens: policy.summaryMaxTokens,
+      ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
+    } as Parameters<typeof generateText>[0];
+
+    input.onStart?.();
+    const generated = await generateText(callOptions);
+
+    const summary = generated.text.trim();
+    if (summary === "") return null;
+
+    const compacted = applyCompaction(input.messages, {
+      summary,
+      keptMessages: kept.length,
+    });
+    return {
+      summary,
+      keptMessages: kept.length,
+      droppedMessages: dropped.length,
+      tokensBefore,
+      tokensAfter: estimateTokens(compacted),
+      // Priced here, where the model that ran is known. The loop folds this
+      // into the session total through the one door every spend goes through
+      // (§5.16.4, trap 3).
+      usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
+        providerUsage: (generated.usage as { raw?: unknown }).raw,
+        metadata: generated.providerMetadata,
+      }),
+    };
+  };
+
   return {
     async maybeCompact(input: CompactionInput): Promise<CompactionResult | null> {
       // The provider's count measured a prefix of what we are about to send, so
@@ -291,46 +347,16 @@ export function createCompactor(options: CompactorOptions): Compactor {
       if (usage.fraction < 1) return null;
 
       const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);
-      if (cut === 0) return null;
+      return cut === 0 ? null : summarize(input, cut, tokensBefore);
+    },
 
-      const dropped = input.messages.slice(0, cut);
-      const kept = input.messages.slice(cut);
+    async compactNow(input: CompactionInput, note?: string): Promise<CompactionResult | null> {
+      const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
+      const usage = contextUsage(policy, options.contextLimit, tokensBefore);
 
-      // Same boundary cast as the loop: the SDK's option types are keyed on the
-      // shape of the call, so one cast here keeps the rest of the file plain.
-      const callOptions = {
-        model: options.model,
-        system: template,
-        prompt: `Here is the transcript to compact:\n\n${renderTranscript(dropped)}`,
-        ...options.settings,
-        maxOutputTokens: policy.summaryMaxTokens,
-        ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
-      } as Parameters<typeof generateText>[0];
-
-      input.onStart?.();
-      const generated = await generateText(callOptions);
-
-      const summary = generated.text.trim();
-      if (summary === "") return null;
-
-      const compacted = applyCompaction(input.messages, {
-        summary,
-        keptMessages: kept.length,
-      });
-      return {
-        summary,
-        keptMessages: kept.length,
-        droppedMessages: dropped.length,
-        tokensBefore,
-        tokensAfter: estimateTokens(compacted),
-        // Priced here, where the model that ran is known. The loop folds this
-        // into the session total through the one door every spend goes through
-        // (§5.16.4, trap 3).
-        usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
-          providerUsage: (generated.usage as { raw?: unknown }).raw,
-          metadata: generated.providerMetadata,
-        }),
-      };
+      // Asked for, so the threshold is not consulted; the tail is kept all the same.
+      const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);
+      return cut === 0 ? null : summarize(input, cut, tokensBefore, note);
     },
   };
 }

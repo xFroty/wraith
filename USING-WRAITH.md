@@ -221,6 +221,28 @@ as `aborted` with its records intact. A custom `Compactor` announces its start b
 calling `input.onStart()` just before its model call; one that never does still
 works, without the start event.
 
+`maybeCompact` decides by the threshold. To compact because somebody asked — a
+`/compact` command — call the optional `compactNow(input, note?)`: it skips the
+threshold, keeps the same tail, and returns `null` without calling the model when
+nothing is older than that tail. The note says what the summary should hold on
+to; blank means none. The method is optional on the interface, so check for it
+and say so when it is missing rather than calling it blind:
+
+```ts
+const compactor = agent.compactor;
+if (compactor?.compactNow === undefined) {
+  // This compactor only compacts on its own, at the threshold.
+} else {
+  const result = await compactor.compactNow({ messages: session.messages }, "keep the file list");
+  if (result !== null) {
+    const messages = applyCompaction(session.messages, result);
+    // …then append a `compaction` record and a `usage` record, as the loop does.
+  }
+}
+```
+
+A custom `Compactor` may leave `compactNow` out; `createCompactor` provides it.
+
 A complete, compiled version lives in `examples/session-resume.ts`.
 
 ### Naming a session

@@ -605,7 +605,7 @@ describe("the other commands", () => {
     await controller.close();
   });
 
-  test("/compact declines while the history still fits, and says how full it is", async () => {
+  test("/compact on a session with nothing older than the tail says it is too short", async () => {
     const workspace = await fakeDeps({
       compaction: {
         contextLimit: 1_000_000,
@@ -615,7 +615,121 @@ describe("the other commands", () => {
     });
     const controller = await createController(workspace.deps, OPTIONS);
     controller.submit("/compact");
-    await until(() => transcript(controller).includes("nothing to compact yet"), "the refusal");
+    await until(() => transcript(controller).includes("the session is too short"), "the refusal");
+    await controller.close();
+  });
+
+  const threeTurns = () => [
+    userMessage("one"),
+    { role: "assistant" as const, content: "the first answer, at some length" },
+    userMessage("two"),
+    { role: "assistant" as const, content: "the second answer, also long enough to count" },
+    userMessage("three"),
+    { role: "assistant" as const, content: "the third answer" },
+  ];
+
+  /**
+   * The point of the command (§5.11): the window is a thousand times larger
+   * than the history, so the loop would never compact this — and it is asked for.
+   */
+  test("/compact summarizes far below the threshold, because it was asked to", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({ meta: { source: "chat" }, messages: threeTurns() });
+    const workspace = await fakeDeps({
+      store,
+      session: seeded,
+      compaction: {
+        contextLimit: 1_000_000,
+        policy: { keepLastTurns: 1, bufferTokens: 0, summaryMaxTokens: 100, reserveOutputTokens: 0 },
+        summary: "## Goal\nkeep going",
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("compacted 4 messages"), "the summary");
+
+    expect(controller.store.get().session.messages).toHaveLength(3);
+    const written = ((await store.records("seeded")) ?? []).filter(
+      (record) => record.type === "compaction" || record.type === "usage",
+    );
+    expect(written.map((record) => record.type)).toEqual(["compaction", "usage"]);
+    await controller.close();
+  });
+
+  test("/compact hands its note to the compactor, and a bare one hands none", async () => {
+    const workspace = await fakeDeps({ contextLimit: 100_000 });
+    const notes: (string | undefined)[] = [];
+    const original = workspace.deps.buildAgent.bind(workspace.deps);
+    const deps = {
+      ...workspace.deps,
+      buildAgent: async (request: Parameters<typeof original>[0]) => {
+        const built = await original(request);
+        return {
+          ...built,
+          agent: {
+            ...built.agent,
+            compactor: {
+              maybeCompact: async () => null,
+              compactNow: async (_input: unknown, note?: string) => {
+                notes.push(note);
+                return null;
+              },
+            },
+          },
+        };
+      },
+    };
+    const controller = await createController(deps, OPTIONS);
+
+    controller.submit("/compact keep the file list");
+    await until(() => notes.length === 1, "the first call");
+    controller.submit("/compact");
+    await until(() => notes.length === 2, "the second call");
+
+    // Blank is the compactor's to ignore (§5.11); the host passes what was typed.
+    expect(notes).toEqual(["keep the file list", ""]);
+    await controller.close();
+  });
+
+  test("/compact on a compactor that cannot be asked says so instead of throwing", async () => {
+    const workspace = await fakeDeps({ contextLimit: 100_000 });
+    const original = workspace.deps.buildAgent.bind(workspace.deps);
+    const deps = {
+      ...workspace.deps,
+      buildAgent: async (request: Parameters<typeof original>[0]) => {
+        const built = await original(request);
+        return { ...built, agent: { ...built.agent, compactor: { maybeCompact: async () => null } } };
+      },
+    };
+    const controller = await createController(deps, OPTIONS);
+
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("only compacts on its own"), "the answer");
+    await controller.close();
+  });
+
+  test("/compact tells an empty summary from a short session", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({ meta: { source: "chat" }, messages: threeTurns() });
+    const workspace = await fakeDeps({
+      store,
+      session: seeded,
+      compaction: {
+        contextLimit: 1_000_000,
+        policy: { keepLastTurns: 1, bufferTokens: 0, summaryMaxTokens: 100, reserveOutputTokens: 0 },
+        summary: "   ",
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("came back empty"), "the answer");
+
+    // Nothing was rewritten and nothing was logged as a compaction.
+    expect(controller.store.get().session.messages).toHaveLength(6);
+    const records = (await store.records("seeded")) ?? [];
+    expect(records.some((record) => record.type === "compaction")).toBe(false);
     await controller.close();
   });
 

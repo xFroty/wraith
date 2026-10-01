@@ -315,6 +315,82 @@ describe("createCompactor", () => {
 
     expect(await compactor.maybeCompact({ messages: conversation(6) })).toBeNull();
   });
+
+  /**
+   * `/compact` (§5.11): the same summary, asked for. One line separates it from
+   * the automatic road — the threshold — and these hold that it is only one.
+   */
+  describe("compactNow", () => {
+    const roomy = (model: unknown, keepLastTurns = 1) =>
+      createCompactor({
+        model: model as never,
+        contextLimit: 1_000_000,
+        policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns },
+      });
+
+    test("compacts below the threshold, where maybeCompact declines, and bills alike", async () => {
+      const scripted = summarizer();
+      const compactor = roomy(scripted.model);
+      const messages = conversation(6);
+
+      expect(await compactor.maybeCompact({ messages })).toBeNull();
+      const result = await compactor.compactNow?.({ messages });
+
+      // The tail is the automatic one: the last turn stays word for word.
+      expect(result).toMatchObject({ droppedMessages: 20, keptMessages: 4 });
+      expect(result?.usage).toEqual({ inputTokens: 90, outputTokens: 20, totalTokens: 110 });
+      expect(scripted.calls).toHaveLength(1);
+    });
+
+    test("the note goes ahead of the transcript, trimmed; a blank one is no note", async () => {
+      const scripted = summarizer();
+      const compactor = roomy(scripted.model);
+      const messages = conversation(6);
+
+      await compactor.compactNow?.({ messages }, "  keep the file list  ");
+      await compactor.compactNow?.({ messages }, "   ");
+      await compactor.compactNow?.({ messages });
+
+      const [noted, blank, bare] = scripted.calls.map((call) => JSON.stringify(call));
+      expect(noted).toContain("summary: keep the file list\\n\\nHere is the transcript to compact");
+      expect(blank).toBe(bare as string);
+      expect(bare).not.toContain("The user asked");
+    });
+
+    test("without a note it sends exactly what the automatic road sends", async () => {
+      const automatic = summarizer();
+      const asked = summarizer();
+      const tight = (model: unknown) =>
+        createCompactor({
+          model: model as never,
+          contextLimit: 300,
+          policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
+        });
+      const messages = conversation(6);
+
+      await tight(automatic.model).maybeCompact({ messages });
+      await tight(asked.model).compactNow?.({ messages });
+
+      expect(automatic.calls).toHaveLength(1);
+      expect(asked.calls[0]).toEqual(automatic.calls[0]);
+    });
+
+    test("a session with nothing older than the tail is left alone, and no model is asked", async () => {
+      const scripted = summarizer();
+      let started = 0;
+
+      const result = await roomy(scripted.model, 2).compactNow?.({
+        messages: conversation(2),
+        onStart: () => {
+          started += 1;
+        },
+      });
+
+      expect(result).toBeNull();
+      expect(scripted.calls).toHaveLength(0);
+      expect(started).toBe(0);
+    });
+  });
 });
 
 describe("estimateTokens", () => {

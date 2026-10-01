@@ -25,7 +25,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "new", summary: "start a fresh session, keeping this one on disk" },
   { name: "model", args: "[ref]", summary: "switch model for this session; type to search the catalog" },
   { name: "effort", args: "[level|default]", summary: "how hard the model thinks, for this session" },
-  { name: "compact", summary: "summarize the history now, if it is long enough to need it" },
+  { name: "compact", args: "[note]", summary: "summarize the older history now; a note says what to keep" },
   { name: "context", summary: "how full the context window is" },
   { name: "tui", args: "[fullscreen|classic]", summary: "switch frame, or say which one is drawing" },
   { name: "auto", summary: "let the classifier answer permission questions, or stop it" },
