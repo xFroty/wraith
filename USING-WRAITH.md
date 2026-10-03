@@ -94,7 +94,7 @@ export async function ask(prompt: string): Promise<void> {
     next = await stream.next();
   }
 
-  session.messages = next.value.messages; // the run result, kept for the next turn
+  session.messages = next.value.messages; // enough for one turn; for a second, rule 43
   await tools.close();
 }
 ```
@@ -558,7 +558,12 @@ will not tell you.
     Compaction can rewrite the history in the middle of a run, and the result is
     by definition "the history as the model now sees it, compaction applied". A
     second road to the same place is the illness `applyCompaction` already cured
-    once here.
+    once here. Everything else the session carries comes from the records:
+    `{ ...applyRecords(session, result.records), messages: result.messages }`.
+    A session advanced by its messages alone keeps a stale `meta` and no
+    `system`, so every turn looks like a model change to the loop — it logs the
+    whole system prompt again each time and never keeps to the prompt the
+    session was cached with (rule 27).
 44. **Changing the model mid-session means assembling again.** There is no
     setter: the model, the classifier and the compactor are all bound to
     `session.id` through `cacheKey`, so switching is a second
@@ -660,6 +665,12 @@ will not tell you.
     model takes; a fixed `none` is refused by models without that level
     (GPT-6.1 Sol, GPT-6 Astra), and a refused first stage is "unsure", so every
     question goes to a person and the classifier looks switched off.
+56. **Call `stopRunningProcesses()` on every way out of your process.** A `bash`
+    call is a child process, and the core hooks no exit handler: it does not
+    manage the process it runs in. Aborting the run's signal kills the command
+    and everything under it, but a host that leaves without aborting — a quit
+    command mid-turn, a second Ctrl+C — leaves it running, and on Windows a
+    child outlives its parent. One call before `process.exit`.
 
 ---
 
@@ -849,6 +860,16 @@ attached, and our own TUI is that file with a frame around it.
    bakes the mode in has to build a second agent to change it, and building the
    second one closes the tool registry the running turn is using. The seam costs
    one thunk instead of one boolean.
+
+   A permission granted from the question itself — "always allow this command"
+   — is the same problem, and
+   `createLayeredPolicy(config.permissions, () => overrides, { cwd })` is its
+   seam: it answers from the config until the session says otherwise. The
+   session's rules are **added** to the config's, never put in their place, so a
+   grant cannot drop a `deny` somebody wrote down. `overrides` must return a
+   **new object** whenever anything changes: the composed policy is remembered
+   by that object's identity, and a mutated one goes on answering from before
+   the change.
 
 Two things about approvals specifically. The handler is where a screen plugs in:
 park a promise, resolve it from a card, and keep that card modal. One card is

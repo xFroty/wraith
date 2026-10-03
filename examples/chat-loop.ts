@@ -14,6 +14,7 @@
 
 import {
   agentForModel,
+  applyRecords,
   builtinToolSource,
   createFileSessionStore,
   createPermissionPolicy,
@@ -150,8 +151,9 @@ export async function main(prompts: readonly string[]): Promise<void> {
       // (1) The next turn continues from what the run returned. Not from a
       // second read of the log: compaction may have rewritten the history
       // mid-run, and `result.messages` is by definition the history as the
-      // model now sees it.
-      session = { ...session, messages: result.messages };
+      // model now sees it. `meta` and `system` come from the records: without
+      // them every turn looks like a model change and re-sends a fresh prompt.
+      session = { ...applyRecords(session, result.records), messages: result.messages };
 
       // (2) The loop produces records and stores nothing itself, so this is the
       // only place the log grows — and it is `records`, never `messages`.
