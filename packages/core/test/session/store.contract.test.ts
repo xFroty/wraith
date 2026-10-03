@@ -211,6 +211,22 @@ for (const [name, make] of implementations) {
     });
 
     /**
+     * Worktrees of one repository share a session directory, so `--continue`
+     * has to tell their sessions apart from the listing alone (§5.7).
+     */
+    test("carries the session's checkout into the listing", async () => {
+      const store = open();
+      const said = [userMessage("hi")];
+      await store.create({ meta: { source: "run", checkout: "/work/repo" }, messages: said });
+      await store.create({ meta: { checkout: 7 }, messages: said });
+      await store.create({ messages: said });
+
+      const listed = await store.list();
+      // Anything that is not a string is absent, not coerced.
+      expect(listed.map((summary) => summary.checkout)).toEqual([undefined, undefined, "/work/repo"]);
+    });
+
+    /**
      * A picker shows a title, a model and a spend without opening anything
      * (§5.7, format 3). Both stores answer from their running totals — the file
      * one from the checkpoint at the back of the file — so this is the test that

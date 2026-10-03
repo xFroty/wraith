@@ -58,6 +58,12 @@ export interface SessionSummary {
    * listing, not a pass over every log on disk.
    */
   source?: string;
+  /**
+   * The git checkout the session was started in, from the header's
+   * `meta.checkout`. Worktrees share one session directory, so this is what
+   * keeps `--continue` in one from resuming another's conversation (§5.7).
+   */
+  checkout?: string;
 }
 
 export interface CreateSessionInit {
@@ -87,12 +93,18 @@ export function summarize(session: Session): SessionSummary {
   };
   const source = sourceOf(session.meta);
   if (source !== undefined) summary.source = source;
+  const checkout = checkoutOf(session.meta);
+  if (checkout !== undefined) summary.checkout = checkout;
   return summary;
 }
 
 /** Anything that is not a string is treated as absent rather than coerced. */
 export function sourceOf(meta: Record<string, unknown>): string | undefined {
   return typeof meta.source === "string" ? meta.source : undefined;
+}
+
+export function checkoutOf(meta: Record<string, unknown>): string | undefined {
+  return typeof meta.checkout === "string" ? meta.checkout : undefined;
 }
 
 export interface SessionModel {

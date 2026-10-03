@@ -191,10 +191,82 @@ describe("--continue", () => {
       // The next process, with nothing in memory.
       const opened = await openSession(createFileSessionStore({ dir, now }), {
         source: "chat",
+        place: { checkoutRoot: "/work/project", repoRoot: "/work/project" },
         continueSession: true,
       });
       expect(opened.startedFresh).toBe(false);
       expect(opened.session.id).toBe(real.id);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Worktrees of one repository share a session directory (§5.7), and the
+   * newest conversation in it may be about files that exist only in another
+   * checkout. The assertion is on *which* session, never on "one was resumed".
+   */
+  test("stays in its own checkout when worktrees share the directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wraith-continue-"));
+    let clock = 1_000;
+    const now = (): number => (clock += 10);
+    const repoRoot = join(dir, "project");
+    const main = { checkoutRoot: repoRoot, repoRoot };
+    const worktree = { checkoutRoot: join(dir, "project-feature"), repoRoot };
+    const said = [{ type: "message" as const, message: userMessage("hello") }];
+
+    try {
+      const store = createFileSessionStore({ dir: join(dir, "sessions"), now });
+      const inMain = await openSession(store, { source: "chat", place: main, continueSession: false });
+      await store.append(inMain.session.id, said);
+      const inWorktree = await openSession(store, {
+        source: "chat",
+        place: worktree,
+        continueSession: false,
+      });
+      await store.append(inWorktree.session.id, said);
+
+      // The worktree's is the newer one, and the main checkout still gets its own.
+      const again = await openSession(store, { source: "chat", place: main, continueSession: true });
+      expect(again.session.id).toBe(inMain.session.id);
+
+      const there = await openSession(store, { source: "chat", place: worktree, continueSession: true });
+      expect(there.session.id).toBe(inWorktree.session.id);
+
+      // A checkout with no conversation of its own starts one, rather than borrowing.
+      const third = await openSession(store, {
+        source: "chat",
+        place: { checkoutRoot: join(dir, "project-other"), repoRoot },
+        continueSession: true,
+      });
+      expect(third.startedFresh).toBe(true);
+      expect(third.session.meta.checkout).toBe(join(dir, "project-other"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a session from before checkouts were recorded belongs to the main one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wraith-continue-"));
+    const repoRoot = join(dir, "project");
+    try {
+      const store = createFileSessionStore({ dir: join(dir, "sessions") });
+      const old = await store.create({ meta: { source: "chat" } });
+      await store.append(old.id, [{ type: "message", message: userMessage("from before") }]);
+
+      const main = await openSession(store, {
+        source: "chat",
+        place: { checkoutRoot: repoRoot, repoRoot },
+        continueSession: true,
+      });
+      expect(main.session.id).toBe(old.id);
+
+      const worktree = await openSession(store, {
+        source: "chat",
+        place: { checkoutRoot: join(dir, "project-feature"), repoRoot },
+        continueSession: true,
+      });
+      expect(worktree.startedFresh).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

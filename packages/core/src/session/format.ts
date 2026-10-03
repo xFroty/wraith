@@ -16,7 +16,7 @@ import {
   type ApprovalDecidedBy,
   type ApprovalDecision,
 } from "../permissions/types";
-import { type Session, type SessionSummary, sourceOf } from "./session";
+import { type Session, type SessionSummary, checkoutOf, sourceOf } from "./session";
 
 /**
  * A stored session is a log of records, not a serialised object (§5.7).
@@ -824,6 +824,8 @@ export function summaryFrom(
 
   const source = sourceOf(header.meta);
   if (source !== undefined) summary.source = source;
+  const checkout = checkoutOf(header.meta);
+  if (checkout !== undefined) summary.checkout = checkout;
   if (stats.title !== undefined) summary.title = stats.title;
   if (stats.model !== undefined) summary.model = stats.model;
   if (stats.provider !== undefined) summary.provider = stats.provider;

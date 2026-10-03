@@ -54,6 +54,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   // exit status, so this command never decides one for itself.
   const opened = await openSession(workspace.store, {
     source: "run",
+    place: workspace.paths,
     continueSession: options.continueSession,
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   });

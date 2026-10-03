@@ -3,6 +3,7 @@ import {
   agentForModel,
   builtinToolSource,
   chainApproval,
+  checkoutMeta,
   createClassifierApproval,
   createCompactor,
   createLayeredPolicy,
@@ -11,6 +12,7 @@ import {
   createTitler,
   createToolRegistry,
   defaultCompactionPolicy,
+  inCheckout,
   loadConfig,
   resolveAuxiliaryModel,
   resolvePrices,
@@ -28,6 +30,7 @@ import {
   type ReasoningEffort,
   type ResolvedModel,
   type Session,
+  type SessionPlace,
   type SessionRecordInput,
   type SessionPermissions,
   type SessionStore,
@@ -482,6 +485,11 @@ export interface OpenedSession {
   startedFresh: boolean;
 }
 
+/** What a new session's header says about itself — the two things `--continue` filters by. */
+export function sessionMeta(source: SessionSource, place: SessionPlace): Record<string, unknown> {
+  return { source, ...checkoutMeta(place) };
+}
+
 /**
  * New session by default; continuing is something you ask for.
  *
@@ -491,7 +499,12 @@ export interface OpenedSession {
  */
 export async function openSession(
   store: SessionStore,
-  options: { source: SessionSource; sessionId?: string; continueSession: boolean },
+  options: {
+    source: SessionSource;
+    place: SessionPlace;
+    sessionId?: string;
+    continueSession: boolean;
+  },
 ): Promise<OpenedSession> {
   if (options.sessionId !== undefined) {
     const found = await store.get(options.sessionId);
@@ -509,12 +522,20 @@ export async function openSession(
     // Newest first, and only this front end's own sessions: a scheduled run
     // that latched onto somebody's interactive conversation would inherit its
     // history and write turns nobody typed (§8.2.2).
-    const previous = (await store.list()).find((summary) => summary.source === options.source);
+    //
+    // And only this checkout's: worktrees share the directory, and another
+    // one's conversation is about files that are not here (§5.7).
+    const previous = (await store.list()).find(
+      (summary) => summary.source === options.source && inCheckout(summary, options.place),
+    );
     if (previous !== undefined) {
       const found = await store.get(previous.id);
       if (found !== null) return { session: found, startedFresh: false };
     }
   }
 
-  return { session: await store.create({ meta: { source: options.source } }), startedFresh: true };
+  return {
+    session: await store.create({ meta: sessionMeta(options.source, options.place) }),
+    startedFresh: true,
+  };
 }

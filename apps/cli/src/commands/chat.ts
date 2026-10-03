@@ -6,7 +6,7 @@ import {
   type Session,
 } from "@wraith-ai/core";
 import { approvalModes } from "../approval";
-import { buildAgent, openSession, openWorkspace, titleRecords } from "../assemble";
+import { buildAgent, openSession, openWorkspace, sessionMeta, titleRecords } from "../assemble";
 import { refreshInBackground } from "../capabilities";
 import { createClipboard, processRunner } from "../clipboard";
 import { completePath } from "../complete-path";
@@ -81,6 +81,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   // exit status, so this command never decides one for itself.
   const opened = await openSession(workspace.store, {
     source: "chat",
+    place: workspace.paths,
     continueSession: options.continueSession,
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   });
@@ -189,7 +190,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     },
 
     newSession: async () => {
-      current = await workspace.store.create({ meta: { source: "chat" } });
+      current = await workspace.store.create({ meta: sessionMeta("chat", workspace.paths) });
       return current;
     },
 
