@@ -151,6 +151,21 @@ describe("the composer's frame", () => {
     expect(frame).toContain(glyphs.bottomRight);
   });
 
+  test("the sides run down every row of the draft, wrapped ones included", () => {
+    const draft = `one\n${"long ".repeat(12)}`;
+    const rows = plainText(
+      renderToString(<Composer state={state({ draft, cursor: draft.length })} width={30} glyphs={glyphs} />),
+    ).split("\n");
+
+    // Everything between the two rules: the break and the wrap both add rows.
+    const body = rows.slice(1, -1);
+    expect(body.length).toBeGreaterThan(2);
+    for (const row of body) {
+      expect(row.startsWith(glyphs.track)).toBe(true);
+      expect(row.trimEnd().endsWith(glyphs.track)).toBe(true);
+    }
+  });
+
   test("a frame too narrow for the caption is still a frame", () => {
     const frame = plainText(
       renderToString(<Composer state={state()} width={12} glyphs={glyphs} />),

@@ -19,6 +19,20 @@ export interface ComposerProps {
   readonly glyphs?: Glyphs | undefined;
 }
 
+/** Only `left` and `right` are drawn; the rules above and below are our own strings. */
+function sides(glyphs: Glyphs) {
+  return {
+    topLeft: "",
+    top: "",
+    topRight: "",
+    left: glyphs.track,
+    right: glyphs.track,
+    bottomLeft: "",
+    bottom: "",
+    bottomRight: "",
+  };
+}
+
 export function Composer({ state, width, glyphs }: ComposerProps) {
   const rows = composerRows({ draft: state.draft, cursor: state.cursor }, state.composerSelection);
   const busy = state.status === "running";
@@ -72,12 +86,16 @@ export function Composer({ state, width, glyphs }: ComposerProps) {
     <Box flexDirection="column" width={width}>
       {state.hint === undefined ? null : <Text {...tuiTheme.muted}>{state.hint}</Text>}
       <Text {...border}>{rule("top", width, glyphs)}</Text>
-      <Box width={width}>
-        <Text {...border}>{glyphs.track}</Text>
-        <Box flexGrow={1} paddingLeft={1} paddingRight={1}>
-          {lines}
-        </Box>
-        <Text {...border}>{glyphs.track}</Text>
+      {/* Ink's own side borders: they grow with the draft, a glyph in a <Text> does not. */}
+      <Box
+        width={width}
+        borderStyle={sides(glyphs)}
+        borderTop={false}
+        borderBottom={false}
+        borderColor={border.color}
+        paddingX={1}
+      >
+        {lines}
       </Box>
       {fill === undefined ? (
         <Text {...border}>{rule("bottom", width, glyphs)}</Text>
