@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useApp, useInput, usePaste, useStdin, useWindowSize } from "ink";
+import { useApp, useInput, usePaste, useStdin, useWindowSize, type Key } from "ink";
 import { approvalRows, type ApprovalRow } from "./approval";
 import {
   backspace,
@@ -131,6 +131,13 @@ export interface AppProps {
  * suggest. The first version guessed from those and swapped them.
  */
 const CTRL_BACKSPACE = "\b";
+
+// `Shift+Enter` and `Ctrl+Enter` differ from `Enter` only under the kitty
+// protocol; a line feed is `Ctrl+J` anywhere and `Ctrl+Enter` on Windows.
+function breaksLine(input: string, key: Key): boolean {
+  if (key.return) return key.shift || key.ctrl || key.meta;
+  return input === "\n" || (key.ctrl && input === "j");
+}
 
 export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppProps) {
   const store = controller.store;
@@ -651,7 +658,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
         return;
       }
 
-      if (key.return && !current.draft.endsWith("\\")) {
+      if (key.return && !breaksLine(input, key) && !current.draft.endsWith("\\")) {
         controller.acceptOrSubmit();
         return;
       }
@@ -685,10 +692,14 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       if (key.ctrl && key.end) return void store.update({ scroll: 0 });
     }
 
+    if (breaksLine(input, key)) {
+      edit(insert({ draft: current.draft, cursor: current.cursor }, "\n"));
+      return;
+    }
+
     if (key.return) {
-      // A trailing backslash continues on the next line. Terminals disagree
-      // about what `Shift+Enter` and `Ctrl+J` even send, and a multi-line
-      // prompt must not depend on which one is in front of us.
+      // A trailing backslash continues on the next line: the one way that
+      // works in a terminal sending `Shift+Enter` as plain `Enter`.
       if (current.draft.endsWith("\\")) {
         edit(insert({ draft: current.draft.slice(0, -1), cursor: current.cursor - 1 }, "\n"));
         return;

@@ -320,6 +320,28 @@ describe("the classic frame", () => {
     expect(await leave(running)).toBe(130);
   });
 
+  // The prompt as it was sent, not the answer on screen: a key that is dropped
+  // and a key that sends early both still end with the model answering.
+  for (const [name, bytes] of [
+    ["Ctrl+J, and Ctrl+Enter on a Windows console", "\n"],
+    ["Shift+Enter under the kitty protocol", `${ESCAPE}[13;2u`],
+    ["Ctrl+Enter under the kitty protocol", `${ESCAPE}[13;5u`],
+    ["Ctrl+J under the kitty protocol", `${ESCAPE}[106;5u`],
+    ["Alt+Enter", `${ESCAPE}\r`],
+  ] as const) {
+    test(`${name} breaks the line instead of sending it`, async () => {
+      const workspace = await fakeDeps({ steps: [{ text: "two lines seen" }] });
+      const running = await open(workspace);
+
+      await press(running, "first", bytes, "second", RETURN);
+      await until(() => running.screen().includes("two lines seen"), "the answer");
+      expect(await leave(running)).toBe(130);
+
+      const session = await workspace.store.get(workspace.deps.session.id);
+      expect(session?.messages[0]).toEqual({ role: "user", content: "first\nsecond" });
+    });
+  }
+
   test("the caret moves, and backspace takes back what it should", async () => {
     const running = await open(await fakeDeps());
 
@@ -501,6 +523,21 @@ describe("the menus over the composer", () => {
     await until(() => running.frame().includes("stub:openrouter:vendor/pick"), "the switch");
 
     expect(await leave(running)).toBe(130);
+  });
+
+  test("a line-break key under an open menu breaks the line, it does not take a row", async () => {
+    const workspace = await fakeDeps({ steps: [{ text: "seen" }], paths: ["apps/", "apps/cli/"] });
+    const running = await open(workspace);
+
+    await press(running, "look at @ap");
+    await until(() => running.frame().includes("apps/cli/"), "the path menu");
+
+    await press(running, `${ESCAPE}[13;2u`, "then stop", RETURN);
+    await until(() => running.screen().includes("seen"), "the answer");
+    expect(await leave(running)).toBe(130);
+
+    const session = await workspace.store.get(workspace.deps.session.id);
+    expect(session?.messages[0]).toEqual({ role: "user", content: "look at @ap\nthen stop" });
   });
 
   test("Esc dismisses the menu and leaves the draft alone", async () => {
