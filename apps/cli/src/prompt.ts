@@ -42,12 +42,23 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-/** Branch straight from `.git/HEAD`, because spawning git costs a process. */
-async function gitBranch(root: string): Promise<string | undefined> {
-  const head = await readIfPresent(join(root, ".git", "HEAD"));
+/**
+ * Branch straight from the checkout's own `HEAD`, because spawning git costs a
+ * process. Its git directory comes resolved: in a worktree `.git` is a file,
+ * and the main checkout's `HEAD` names somebody else's branch (§5.10).
+ */
+async function gitBranch(paths: AppPaths): Promise<string | undefined> {
+  if (paths.gitDir === undefined) return undefined;
+  const head = await readIfPresent(join(paths.gitDir, "HEAD"));
   if (head === undefined) return undefined;
   const match = /^ref: refs\/heads\/(.+)$/m.exec(head.trim());
   return match?.[1] ?? "(detached)";
+}
+
+/** "on branch x", and whose worktree this is when it is one. */
+function describeCheckout(paths: AppPaths, branch: string): string {
+  const linked = paths.repoRoot === paths.checkoutRoot ? "" : `, in a worktree of ${paths.repoRoot}`;
+  return `on branch ${branch}${linked}`;
 }
 
 async function topLevel(root: string): Promise<string[]> {
@@ -75,7 +86,7 @@ export async function environmentBlock(
   cwd: string,
   model?: string,
 ): Promise<string> {
-  const branch = await gitBranch(paths.projectRoot);
+  const branch = await gitBranch(paths);
   const entries = await topLevel(cwd);
 
   const lines = [
@@ -89,7 +100,7 @@ export async function environmentBlock(
     `Platform: ${process.platform}`,
     "Shell for the bash tool: bash (POSIX syntax on every platform, Windows included)",
     `Today: ${new Date().toISOString().slice(0, 10)}`,
-    `Git repository: ${branch === undefined ? "no" : `yes, on branch ${branch}`}`,
+    `Git repository: ${branch === undefined ? "no" : `yes, ${describeCheckout(paths, branch)}`}`,
   ];
 
   if (entries.length > 0) {
@@ -114,9 +125,9 @@ export async function environmentBlock(
  * may not do (§4) — so the application hands it over as a finished sentence.
  */
 export async function trustBoundary(paths: AppPaths, cwd: string): Promise<string> {
-  const branch = await gitBranch(paths.projectRoot);
+  const branch = await gitBranch(paths);
   const repository =
-    branch === undefined ? "not a git repository" : `a git repository on branch ${branch}`;
+    branch === undefined ? "not a git repository" : `a git repository ${describeCheckout(paths, branch)}`;
 
   return [
     `Inside the trust boundary: the workspace at ${cwd} (${repository}),`,

@@ -109,7 +109,7 @@ export async function configInit(scope: Scope, force: boolean): Promise<string> 
   }
 
   // The user just wrote this file, so there is nobody to protect them from.
-  writeTrust(paths.userDir, paths.projectRoot, "trusted");
+  writeTrust(paths.userDir, paths.repoRoot, "trusted");
 
   return [`Wrote ${target}.`, `Run "${APP_NAME} config show" to see the merged result.`].join("\n");
 }
@@ -186,6 +186,8 @@ export function configPath(scope: Scope): string {
   return [
     "project:",
     `  root         ${paths.projectRoot}`,
+    // Said only when it differs: it is why a worktree's sessions sit under another path's name.
+    ...(paths.repoRoot === paths.projectRoot ? [] : [`  repository   ${paths.repoRoot}`]),
     ...(paths.projectConfig === undefined
       ? ["  (not a project: its settings directory is your own)"]
       : [

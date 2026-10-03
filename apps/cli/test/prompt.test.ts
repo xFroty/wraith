@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAppPaths, TOOL_POLICY_GUIDANCE } from "@wraith-ai/core";
@@ -24,8 +32,34 @@ function workspace(): string {
   return dir;
 }
 
-const pathsFor = (root: string) =>
-  resolveAppPaths({ cwd: root, home: root, platform: process.platform, env: {} });
+/**
+ * The real disk, but only inside the fixture: the walk up to a `.git` must not
+ * go on into whatever the developer keeps above the temp directory.
+ */
+const pathsFor = (root: string, cwd = root) =>
+  resolveAppPaths({
+    cwd,
+    home: join(root, "home"),
+    platform: process.platform,
+    env: {},
+    entryKind: (path) => {
+      if (!path.startsWith(root)) return undefined;
+      try {
+        const stat = statSync(path);
+        return stat.isDirectory() ? "directory" : "file";
+      } catch {
+        return undefined;
+      }
+    },
+    readFile: (path) => {
+      try {
+        return readFileSync(path, "utf8");
+      } catch {
+        return null;
+      }
+    },
+    hasProjectDir: (directory) => directory.startsWith(root) && existsSync(join(directory, ".wraith")),
+  });
 
 describe("the environment block", () => {
   test("states the things the agent would otherwise go looking for", async () => {
@@ -58,6 +92,43 @@ describe("the environment block", () => {
     writeFileSync(join(root, ".git", "HEAD"), "9c1f2b3d4e5f\n", "utf8");
 
     expect(await environmentBlock(pathsFor(root), root)).toContain("(detached)");
+  });
+
+  /**
+   * Found by running the CLI in a worktree (§5.10): `.git` there is a file, so
+   * reading `<root>/.git/HEAD` said "no repository" — and nested inside the
+   * main checkout it found that checkout's HEAD and named somebody else's branch.
+   */
+  test("in a linked worktree it names that worktree's branch and whose worktree it is", async () => {
+    const root = workspace();
+    const main = join(root, "project");
+    const linked = join(main, ".claude", "worktrees", "fix");
+    const admin = join(main, ".git", "worktrees", "fix");
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(linked, { recursive: true });
+    writeFileSync(join(main, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
+    // As git writes them on every platform: forward slashes, absolute.
+    writeFileSync(join(linked, ".git"), `gitdir: ${admin.replaceAll("\\", "/")}\n`, "utf8");
+    writeFileSync(join(admin, "commondir"), "../..\n", "utf8");
+    writeFileSync(join(admin, "gitdir"), `${join(linked, ".git").replaceAll("\\", "/")}\n`, "utf8");
+    writeFileSync(join(admin, "HEAD"), "ref: refs/heads/fix\n", "utf8");
+
+    const block = await environmentBlock(pathsFor(root, linked), linked);
+
+    expect(block).toContain("on branch fix");
+    expect(block).not.toContain("on branch main");
+    expect(block).toContain(`in a worktree of ${main}`);
+    expect(block).toContain(`Project root: ${linked}`);
+  });
+
+  test("from a subdirectory it still finds the repository", async () => {
+    const root = workspace();
+    const sub = join(root, "packages", "core");
+    mkdirSync(sub, { recursive: true });
+    mkdirSync(join(root, ".git"), { recursive: true });
+    writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
+
+    expect(await environmentBlock(pathsFor(root, sub), sub)).toContain("branch main");
   });
 
   test("hides the directories that would crowd out everything else", async () => {

@@ -486,6 +486,53 @@ describe("agent CLI", () => {
     });
   });
 
+  /**
+   * The whole way through a real process and the real disk (§5.10). The
+   * repository is laid out by hand — a `.git` with a HEAD, and the three files
+   * `git worktree add` writes — because that is all the CLI ever reads of it.
+   */
+  describe("one repository, wherever it is started from", () => {
+    const base = mkdtempSync(join(tmpdir(), "wraith-cli-e2e-repo-"));
+    const main = join(base, "project");
+    const sub = join(main, "packages", "core");
+    const linked = join(base, "project-feature");
+    const admin = join(main, ".git", "worktrees", "wt");
+
+    mkdirSync(sub, { recursive: true });
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(linked, { recursive: true });
+    writeFileSync(join(main, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
+    writeFileSync(join(linked, ".git"), `gitdir: ${admin}\n`, "utf8");
+    writeFileSync(join(admin, "commondir"), "../..\n", "utf8");
+    writeFileSync(join(admin, "gitdir"), `${join(linked, ".git")}\n`, "utf8");
+    writeFileSync(join(admin, "HEAD"), "ref: refs/heads/feature\n", "utf8");
+
+    afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+    const lineOf = async (cwd: string, label: string): Promise<string> => {
+      const { stdout } = await runAgent(["config", "path", "--cwd", cwd]);
+      return stdout.split("\n").find((line) => line.trim().startsWith(label))?.trim() ?? "";
+    };
+
+    test("a subdirectory and a worktree share the repository's session directory", async () => {
+      const fromRoot = await lineOf(main, "sessions");
+      expect(fromRoot).toContain("project");
+      expect(await lineOf(sub, "sessions")).toBe(fromRoot);
+      expect(await lineOf(linked, "sessions")).toBe(fromRoot);
+    });
+
+    test("a subdirectory of a repository nobody configured is not a project of its own", async () => {
+      expect(await lineOf(sub, "root")).toBe(`root         ${main}`);
+    });
+
+    test("a worktree keeps its own root and says which repository it belongs to", async () => {
+      expect(await lineOf(linked, "root")).toBe(`root         ${linked}`);
+      expect(await lineOf(linked, "repository")).toBe(`repository   ${main}`);
+      // Nothing to say when they are the same place.
+      expect(await lineOf(main, "repository")).toBe("");
+    });
+  });
+
   describe("sessions", () => {
     // A throwaway workspace gets its own session directory, so these never
     // depend on what the developer running the suite happens to have stored.

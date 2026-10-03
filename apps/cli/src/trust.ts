@@ -83,21 +83,22 @@ export async function decideTrust(io: CliIO, options: TrustOptions): Promise<Pro
   if (inspection.files.length === 0 && inspection.variables.length === 0) return "trusted";
   if (options.once) return "trusted";
 
-  const { userDir, projectRoot } = inspection.paths;
-  const stored = readTrust(userDir, projectRoot);
+  // The repository, not the checkout: a worktree of a trusted repository is not a stranger (§5.10).
+  const { userDir, repoRoot } = inspection.paths;
+  const stored = readTrust(userDir, repoRoot);
   if (stored !== undefined) return stored;
 
   if (!io.interactive) {
     writeLine(
       io.err,
-      `note: ${projectRoot} has project settings that were not loaded, because the project is not trusted. ` +
+      `note: ${repoRoot} has project settings that were not loaded, because the project is not trusted. ` +
         `Run "${APP_NAME} trust" there, or pass --trust.`,
     );
     return "untrusted";
   }
 
   // stderr, not stdout: stdout may be a pipe, and the question has to reach a person.
-  writeLine(io.err, `${projectRoot} brings its own ${APP_NAME} settings:`);
+  writeLine(io.err, `${repoRoot} brings its own ${APP_NAME} settings:`);
   for (const line of describeFindings(inspection)) writeLine(io.err, line);
   writeLine(
     io.err,
@@ -107,7 +108,7 @@ export async function decideTrust(io: CliIO, options: TrustOptions): Promise<Pro
 
   // Anything that is not clearly a yes is a no, and the no is remembered too.
   const decision: ProjectTrust = YES.has(answer.trim().toLowerCase()) ? "trusted" : "untrusted";
-  writeTrust(userDir, projectRoot, decision);
+  writeTrust(userDir, repoRoot, decision);
   if (decision === "untrusted") {
     writeLine(io.err, `Project settings ignored. "${APP_NAME} trust" changes your mind.`);
   }
@@ -117,13 +118,13 @@ export async function decideTrust(io: CliIO, options: TrustOptions): Promise<Pro
 /** `wraith trust` and `wraith trust --revoke`. */
 export function trustCommand(cwd: string, revoke: boolean): string {
   const inspection = inspectProject({ cwd });
-  const { userDir, projectRoot } = inspection.paths;
-  writeTrust(userDir, projectRoot, revoke ? "untrusted" : "trusted");
+  const { userDir, repoRoot } = inspection.paths;
+  writeTrust(userDir, repoRoot, revoke ? "untrusted" : "trusted");
   const found = describeFindings(inspection);
   return [
     revoke
-      ? `${projectRoot} is not trusted: its settings will be ignored.`
-      : `${projectRoot} is trusted: its settings will be loaded.`,
+      ? `${repoRoot} is not trusted: its settings will be ignored.`
+      : `${repoRoot} is trusted: its settings will be loaded.`,
     ...(found.length === 0 ? [] : ["", "It brings:", ...found]),
   ].join("\n");
 }

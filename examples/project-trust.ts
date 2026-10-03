@@ -42,7 +42,8 @@ export async function forInteractiveHost(
     return loadConfig({ cwd, project: "trusted" });
   }
 
-  const root = inspection.paths.projectRoot;
+  // The repository, not the directory: its worktrees are not strangers.
+  const root = inspection.paths.repoRoot;
   let decision = known.get(root);
   if (decision === undefined) {
     const findings = [

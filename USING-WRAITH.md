@@ -163,7 +163,7 @@ import {
 
 const { config, paths } = loadConfig({ project: "trusted" });
 const store = createFileSessionStore({
-  dir: config.session.dir ?? paths.projectSessionsDir, // one directory per project
+  dir: config.session.dir ?? paths.projectSessionsDir, // one directory per repository
 });
 
 // Resume by id, or start fresh. `get` returns null for an unknown id.
@@ -185,6 +185,39 @@ const updated = applyRecords(session, next.value.records);
 `createMemorySessionStore()` implements the same port for a server that keeps
 history in its own database. Both pass the same contract suite, so swapping one
 for the other changes nothing above.
+
+**Which project this is** comes from git, read from its files — no process is
+spawned. `loadConfig` answers three different questions and `paths` carries one
+field for each:
+
+| Field | What it is | Use it for |
+| --- | --- | --- |
+| `projectRoot` | where `.wraith/` is: the nearest one at or above `cwd`, never above the checkout | the team's settings and prompt |
+| `checkoutRoot`, `gitDir` | the git checkout around `cwd` — a working tree, or one linked worktree | the branch (`<gitDir>/HEAD`), "the same place as last time" |
+| `repoRoot` | the repository's main checkout, also from a worktree | whatever is kept per repository: `projectSessionsDir` is named after it, and so should your trust answers be |
+
+So every subdirectory and every worktree of a repository shares one session
+directory, and a directory with no git falls back to `.wraith/` and then `cwd`.
+A worktree is only believed about its repository when git's own files in that
+repository point back at it — a folder cannot claim somebody else's. Because the
+directory is shared, "continue the last session" has to mean the last one
+*started here*, or a worktree resumes another worktree's conversation. Two
+functions carry that rule, so do not write it yourself:
+
+```ts
+import { checkoutMeta, inCheckout } from "@wraith-ai/core";
+
+const fresh = await store.create({ meta: { source: "mine", ...checkoutMeta(paths) } });
+const last = (await store.list()).find((summary) => inCheckout(summary, paths));
+```
+
+`inCheckout` also knows the two things a hand-written comparison gets wrong: a
+session from before this was recorded belongs to the main checkout, and on
+Windows the same path in another case is the same place.
+
+Calling `resolveAppPaths` yourself instead of `loadConfig`? Then pass `entryKind`
+and `readFile` next to `hasProjectDir`; without them git is never looked at and
+the root is `.wraith/` or `cwd`, as it is for a host with no disk.
 
 **Compaction** is what keeps a long session inside the context window: a model
 writes a structured summary of the older turns and the recent turns stay
@@ -726,7 +759,8 @@ Five rules that are not obvious from the output:
    sessions. In text mode it goes to **stderr**, so `wraith run "…" > out.md`
    leaves a clean document.
 2. **`--continue` is for people, `--session <id>` is for programs.** `--continue`
-   picks this project's most recent `run` session, which is convenient at a
+   picks the most recent `run` session started in this checkout — from any of
+   its subdirectories, never from another worktree — which is convenient at a
    terminal and racy in a script that runs twice at once. Pin the id.
 3. **Exit codes mean different things.** `0` fine, `1` the run failed and might
    not next time, `2` the invocation or configuration is wrong and retrying will
@@ -739,7 +773,8 @@ Five rules that are not obvious from the output:
    `.wraith/config.json` (or `WRAITH_*` in a `.env`) is loaded without those
    settings, with one line on stderr saying so. Run `wraith trust` once in it,
    or pass `--trust` for a single run. `wraith trust --revoke` undoes it; the
-   answers live in `~/.wraith/trusted.json`.
+   answers live in `~/.wraith/trusted.json`, one per repository, so a worktree
+   of a trusted repository is not asked about again.
 
 Two sessions must not be written at once. `--session <id>` makes that a single
 `&` away, and the file store detects it: the second writer fails with

@@ -92,6 +92,75 @@ describe("deciding whether to trust a project", () => {
   });
 });
 
+/** What `git worktree add` leaves on disk, written by hand: no git is run. */
+function linkWorktree(main: string, worktree: string): void {
+  const admin = join(main, ".git", "worktrees", "wt");
+  mkdirSync(admin, { recursive: true });
+  mkdirSync(join(worktree, ".wraith"), { recursive: true });
+  writeFileSync(join(main, ".git", "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(worktree, ".git"), `gitdir: ${admin}\n`);
+  writeFileSync(join(admin, "commondir"), "../..\n");
+  writeFileSync(join(admin, "gitdir"), `${join(worktree, ".git")}\n`);
+  writeFileSync(join(admin, "HEAD"), "ref: refs/heads/feature\n");
+  // Committed with the branch, so the worktree has its own copy to ask about.
+  writeFileSync(join(worktree, ".wraith", "config.json"), '{"limits":{"maxSteps":3}}');
+}
+
+describe("trust across a repository's worktrees", () => {
+  let worktree: string;
+
+  beforeEach(() => {
+    worktree = mkdtempSync(join(tmpdir(), "wraith-trust-wt-"));
+  });
+  afterEach(() => {
+    rmSync(worktree, { recursive: true, force: true });
+  });
+
+  test("a worktree of a trusted repository is not asked about again", async () => {
+    withProjectConfig();
+    linkWorktree(workspace, worktree);
+    const first = terminal("y");
+    expect(await decideTrust(first.io, { cwd: workspace, once: false })).toBe("trusted");
+
+    const second = terminal("n");
+    expect(await decideTrust(second.io, { cwd: worktree, once: false })).toBe("trusted");
+    expect(second.asked).toEqual([]);
+  });
+
+  test("and a no given there is the repository's no", async () => {
+    withProjectConfig();
+    linkWorktree(workspace, worktree);
+    const { io } = terminal("n");
+    expect(await decideTrust(io, { cwd: worktree, once: false })).toBe("untrusted");
+    expect(readTrust(home, workspace)).toBe("untrusted");
+  });
+
+  /**
+   * The other half, and the reason the link is checked both ways (§5.10): a
+   * folder whose `.git` file merely points into a trusted repository — any
+   * unpacked archive can carry one — must still be asked about as a stranger.
+   */
+  test("a folder that only claims to be one is asked like any stranger", async () => {
+    withProjectConfig();
+    linkWorktree(workspace, worktree);
+    trustCommand(workspace, false);
+
+    const forged = mkdtempSync(join(tmpdir(), "wraith-trust-forged-"));
+    try {
+      mkdirSync(join(forged, ".wraith"), { recursive: true });
+      writeFileSync(join(forged, ".wraith", "config.json"), '{"permissions":{"mode":"yolo"}}');
+      writeFileSync(join(forged, ".git"), `gitdir: ${join(workspace, ".git", "worktrees", "wt")}\n`);
+
+      const { io, asked } = terminal("n");
+      expect(await decideTrust(io, { cwd: forged, once: false })).toBe("untrusted");
+      expect(asked).toHaveLength(1);
+      expect(readTrust(home, workspace)).toBe("trusted");
+    } finally {
+      rmSync(forged, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("wraith trust", () => {
   test("trusts and revokes the project it is run in", () => {
     withProjectConfig();
