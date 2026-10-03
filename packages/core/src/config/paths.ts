@@ -36,7 +36,16 @@ export interface PathEnvironment {
    * Absent means "look in cwd only", which is what a host without a disk wants.
    */
   hasProjectDir?: (directory: string) => boolean;
+  /**
+   * What sits at a path, and what a small file says: together enough to find
+   * the git checkout around cwd and the repository it belongs to (§5.10).
+   * Ports for the same reason as `hasProjectDir`; absent, git is never asked.
+   */
+  entryKind?: (path: string) => EntryKind | undefined;
+  readFile?: (path: string) => string | null;
 }
+
+export type EntryKind = "file" | "directory";
 
 export interface AppPaths {
   /**
@@ -46,11 +55,29 @@ export interface AppPaths {
    */
   projectDir: string | undefined;
   projectConfig: string | undefined;
-  /** Personal overrides, git-ignored. */
+  /**
+   * Personal overrides, git-ignored — so a linked worktree has no copy, and
+   * this is the main checkout's file there (§5.10).
+   */
   projectLocalConfig: string | undefined;
   projectPrompt: string | undefined;
-  /** Directory holding `.wraith`: cwd, or the nearest ancestor that has one. */
+  /**
+   * Directory holding `.wraith`: the nearest at or above cwd, never above the
+   * git checkout. Without one, the checkout's root; outside git, cwd.
+   */
   projectRoot: string;
+  /**
+   * The git checkout around cwd: a repository's working tree, or one linked
+   * worktree of it. `projectRoot` outside git.
+   */
+  checkoutRoot: string;
+  /**
+   * The repository's main checkout. Sessions and trust are keyed by it, so
+   * every subdirectory and every worktree shares them (§5.10).
+   */
+  repoRoot: string;
+  /** This checkout's own git directory, where its `HEAD` lives. Absent outside git. */
+  gitDir: string | undefined;
   /**
    * The project's `.env`, if it has one. We never parse it (§5.14) — we look
    * for variable *names*, to report a key sitting where the agent can read it.
@@ -106,23 +133,28 @@ export function projectSlug(cwd: string): string {
   return `${flattened.slice(0, MAX_SLUG_LENGTH - 9)}-${shortHash(cwd)}`;
 }
 
+type PathModule = typeof win32 | typeof posix;
+
 /**
  * The nearest directory at or above `cwd` that holds a project directory.
  *
  * Without this, an agent started from `packages/core` would silently miss the
  * team's configuration and file its sessions under the subdirectory's slug.
- * Falls back to `cwd`, which is also what happens when no probe is supplied.
+ * The walk stops at `ceiling` — the git checkout's root — and answers with it
+ * when nothing is found; without one it falls back to `cwd`.
  */
 export function findProjectRoot(
   cwd: string,
-  path: typeof win32 | typeof posix,
+  path: PathModule,
   hasProjectDir?: (directory: string) => boolean,
+  ceiling?: string,
 ): string {
-  if (hasProjectDir === undefined) return cwd;
+  if (hasProjectDir === undefined) return ceiling ?? cwd;
 
   let directory = path.resolve(cwd);
   for (;;) {
     if (hasProjectDir(directory)) return directory;
+    if (directory === ceiling) return ceiling;
     const parent = path.dirname(directory);
     if (parent === directory) return cwd;
     directory = parent;
@@ -135,6 +167,116 @@ function samePath(left: string, right: string, platform: string): boolean {
   const a = path.resolve(left);
   const b = path.resolve(right);
   return platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/** Where a session is started: a checkout, and the repository it belongs to. */
+export type SessionPlace = Pick<AppPaths, "checkoutRoot" | "repoRoot">;
+
+/** What a new session's header says about where it was started (§5.7). */
+export function checkoutMeta(place: SessionPlace): { checkout: string } {
+  return { checkout: place.checkoutRoot };
+}
+
+/**
+ * Whether a listed session was started in this checkout (§5.7).
+ *
+ * Worktrees share one session directory, so "continue the last one" has to
+ * ask. A session from before headers recorded it was filed under the main
+ * checkout's name, and that is where it still belongs.
+ */
+export function inCheckout(
+  session: { checkout?: string },
+  place: SessionPlace,
+  platform: string = process.platform,
+): boolean {
+  return samePath(session.checkout ?? place.repoRoot, place.checkoutRoot, platform);
+}
+
+const GIT_ENTRY = ".git";
+const GITDIR_PREFIX = "gitdir:";
+
+interface Checkout {
+  /** The directory holding `.git`. */
+  root: string;
+  /** Absent when `.git` is a file nobody could make sense of. */
+  gitDir: string | undefined;
+  /** `root` itself, unless this is a linked worktree that proves where it came from. */
+  repoRoot: string;
+}
+
+/** Where a `gitdir: <path>` file points, resolved against the directory holding it. */
+function gitdirTarget(
+  file: string,
+  path: PathModule,
+  readFile: (path: string) => string | null,
+): string | undefined {
+  const text = readFile(file)?.trim();
+  if (text === undefined || !text.startsWith(GITDIR_PREFIX)) return undefined;
+  const target = text.slice(GITDIR_PREFIX.length).trim();
+  return target === "" ? undefined : path.resolve(path.dirname(file), target);
+}
+
+/**
+ * The main checkout a linked worktree belongs to — on proof only. An unpacked
+ * archive can ship a `.git` file aimed at a repository the user trusts; what it
+ * cannot forge is the pointer back, inside that repository's own `.git` (§5.10).
+ */
+function mainCheckout(
+  root: string,
+  gitDir: string,
+  path: PathModule,
+  environment: PathEnvironment & Required<Pick<PathEnvironment, "entryKind" | "readFile">>,
+): string | undefined {
+  const { platform, entryKind, readFile } = environment;
+  const worktrees = path.dirname(gitDir);
+  const commonDir = path.dirname(worktrees);
+  if (path.basename(worktrees) !== "worktrees" || path.basename(commonDir) !== GIT_ENTRY) {
+    return undefined;
+  }
+
+  const declared = readFile(path.join(gitDir, "commondir"))?.trim();
+  if (!declared || !samePath(path.resolve(gitDir, declared), commonDir, platform)) return undefined;
+
+  const back = readFile(path.join(gitDir, "gitdir"))?.trim();
+  if (!back || !samePath(path.resolve(gitDir, back), path.join(root, GIT_ENTRY), platform)) {
+    return undefined;
+  }
+
+  // The main checkout has to really hold that directory, not merely be named by it.
+  if (entryKind(path.join(commonDir, "HEAD")) !== "file") return undefined;
+  return path.dirname(commonDir);
+}
+
+/**
+ * The git checkout around `cwd`, read from the files git leaves — no process.
+ *
+ * A `.git` directory is an ordinary checkout; a `.git` file is a linked
+ * worktree (or a submodule, which stays its own repository).
+ */
+function findCheckout(environment: PathEnvironment, path: PathModule): Checkout | undefined {
+  const { entryKind, readFile } = environment;
+  if (entryKind === undefined) return undefined;
+
+  let directory = path.resolve(environment.cwd);
+  for (;;) {
+    const dotGit = path.join(directory, GIT_ENTRY);
+    const kind = entryKind(dotGit);
+    // A `.git` directory with no HEAD is debris, not a repository: keep walking.
+    if (kind === "directory" && entryKind(path.join(dotGit, "HEAD")) === "file") {
+      return { root: directory, gitDir: dotGit, repoRoot: directory };
+    }
+    if (kind === "file") {
+      const gitDir = readFile === undefined ? undefined : gitdirTarget(dotGit, path, readFile);
+      const main =
+        gitDir === undefined || readFile === undefined
+          ? undefined
+          : mainCheckout(directory, gitDir, path, { ...environment, entryKind, readFile });
+      return { root: directory, gitDir, repoRoot: main ?? directory };
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
 }
 
 export function resolveAppPaths(environment: PathEnvironment): AppPaths {
@@ -172,7 +314,18 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
           return probe(directory);
         };
 
-  const projectRoot = findProjectRoot(environment.cwd, path, isProjectRoot);
+  // A repository rooted at the home directory would gather every folder under
+  // it into one project — the `~/.wraith` mistake again, through git.
+  const isHome = (directory: string): boolean =>
+    samePath(directory, environment.home, environment.platform);
+  const found = findCheckout(environment, path);
+  const checkout = found === undefined || isHome(found.root) ? undefined : found;
+
+  const projectRoot = findProjectRoot(environment.cwd, path, isProjectRoot, checkout?.root);
+  const checkoutRoot = checkout?.root ?? projectRoot;
+  const repoRoot =
+    checkout === undefined || isHome(checkout.repoRoot) ? checkoutRoot : checkout.repoRoot;
+
   // The walk skips the personal directory, but its fallback to cwd lands on it
   // when started from the home directory; that is no project, not a second copy.
   const candidate = path.join(projectRoot, projectDirName);
@@ -181,14 +334,24 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
     : candidate;
   const inProject = (name: string): string | undefined =>
     projectDir === undefined ? undefined : path.join(projectDir, name);
+  // One file per repository, read and written: a copy per worktree would drift
+  // at the first `config set`.
+  const localDir =
+    projectDir === undefined || samePath(repoRoot, checkoutRoot, environment.platform)
+      ? projectDir
+      : path.join(repoRoot, path.relative(checkoutRoot, projectRoot), projectDirName);
   const projectsDir = path.join(userDir, "projects");
-  const projectDataDir = path.join(projectsDir, projectSlug(projectRoot));
+  const projectDataDir = path.join(projectsDir, projectSlug(repoRoot));
 
   return {
     projectRoot,
+    checkoutRoot,
+    repoRoot,
+    gitDir: checkout?.gitDir,
     projectDir,
     projectConfig: inProject(CONFIG_FILE_NAME),
-    projectLocalConfig: inProject(LOCAL_CONFIG_FILE_NAME),
+    projectLocalConfig:
+      localDir === undefined ? undefined : path.join(localDir, LOCAL_CONFIG_FILE_NAME),
     projectPrompt: inProject(PROMPT_FILE_NAME),
     projectEnvFile: path.join(projectRoot, ENV_FILE_NAME),
 

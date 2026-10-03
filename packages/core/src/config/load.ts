@@ -1,9 +1,9 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { WRAITH, type AppIdentity, envVar } from "../app";
+import { LOCAL_CONFIG_FILE_NAME, WRAITH, type AppIdentity, envVar } from "../app";
 import { AgentError } from "../errors";
-import { type AppPaths, resolveAppPaths } from "./paths";
+import { type AppPaths, type EntryKind, resolveAppPaths } from "./paths";
 import {
   type Config,
   type ConfigInput,
@@ -110,6 +110,8 @@ export interface LoadConfigOptions {
   readFile?: (path: string) => string | null;
   /** Same, for the walk up to the project root (`paths.ts`). */
   hasProjectDir?: (directory: string) => boolean;
+  /** Same, for finding the git checkout and its repository (`paths.ts`). */
+  entryKind?: (path: string) => EntryKind | undefined;
 }
 
 function defaultReadFile(path: string): string | null {
@@ -117,6 +119,15 @@ function defaultReadFile(path: string): string | null {
     return readFileSync(path, "utf8");
   } catch {
     return null;
+  }
+}
+
+function defaultEntryKind(path: string): EntryKind | undefined {
+  try {
+    const stat = statSync(path);
+    return stat.isDirectory() ? "directory" : stat.isFile() ? "file" : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -195,6 +206,8 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
     platform,
     app,
     hasProjectDir: options.hasProjectDir ?? defaultHasProjectDir(app),
+    entryKind: options.entryKind ?? defaultEntryKind,
+    readFile,
   };
 
   const variablesIn = (roots: readonly string[]): { name: string; file: string }[] =>
@@ -394,6 +407,25 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     merged = deepMerge(merged, layer.project ? applyFloor(parsed, layer.path, ignored) : parsed);
     configFiles.push(layer.path);
     origins.push(layer.origin);
+  }
+
+  // A worktree's personal file is the main checkout's; one of its own is not read (§5.10).
+  const pathModule = (options.platform ?? process.platform) === "win32" ? win32 : posix;
+  const ownLocal =
+    paths.projectDir === undefined
+      ? undefined
+      : pathModule.join(paths.projectDir, LOCAL_CONFIG_FILE_NAME);
+  if (
+    ownLocal !== undefined &&
+    paths.projectLocalConfig !== undefined &&
+    ownLocal !== paths.projectLocalConfig &&
+    readFile(ownLocal) !== null
+  ) {
+    ignored.push({
+      source: ownLocal,
+      setting: "*",
+      reason: `a worktree shares the main checkout's file, ${paths.projectLocalConfig}`,
+    });
   }
 
   // Variables a workspace `.env` declared arrive through `process.env` looking

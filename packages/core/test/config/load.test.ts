@@ -28,6 +28,7 @@ function load(options: Partial<LoadConfigOptions> = {}) {
     readFile: () => null,
     // Without a probe the loader would stat the real disk from a unit test.
     hasProjectDir: () => false,
+    entryKind: () => undefined,
     ...options,
   });
 }
@@ -515,7 +516,52 @@ describe("inspectProject", () => {
     platform: "linux",
     env: {},
     hasProjectDir: () => false,
+    entryKind: () => undefined,
   };
+
+  /**
+   * `config.local.json` is git-ignored, so `git worktree add` leaves it behind:
+   * a worktree read only its own files and lost the personal layer without a
+   * word (§5.10).
+   */
+  test("a linked worktree is asked about, and loads, the main checkout's personal file", () => {
+    const worktree = "/work/project-feature";
+    const admin = "/work/project/.git/worktrees/wt";
+    const contents: Record<string, string> = {
+      [`${worktree}/.git`]: `gitdir: ${admin}\n`,
+      [`${admin}/commondir`]: "../..\n",
+      [`${admin}/gitdir`]: `${worktree}/.git\n`,
+      "/work/project/.git/HEAD": "ref: refs/heads/main\n",
+      [LOCAL]: JSON.stringify({ limits: { maxSteps: 7 } }),
+    };
+    const options = {
+      ...base,
+      cwd: worktree,
+      readFile: (candidate: string) => contents[candidate] ?? null,
+      entryKind: (candidate: string) => (candidate in contents ? ("file" as const) : undefined),
+    };
+
+    expect(inspectProject(options).files).toEqual([LOCAL]);
+
+    const loaded = loadConfig({ ...options, project: "trusted" });
+    expect(loaded.config.limits.maxSteps).toBe(7);
+    expect(loaded.configFiles).toEqual([LOCAL]);
+    expect(loaded.paths.repoRoot).toBe("/work/project");
+    expect(loaded.ignored).toEqual([]);
+
+    // One of its own is not read — and that is said, never dropped in silence (§5.10.1).
+    const own = `${worktree}/.wraith/config.local.json`;
+    const withOwn = loadConfig({
+      ...options,
+      project: "trusted",
+      readFile: (candidate: string) =>
+        candidate === own ? JSON.stringify({ limits: { maxSteps: 99 } }) : options.readFile(candidate),
+    });
+    expect(withOwn.config.limits.maxSteps).toBe(7);
+    expect(withOwn.ignored).toEqual([
+      { source: own, setting: "*", reason: `a worktree shares the main checkout's file, ${LOCAL}` },
+    ]);
+  });
 
   test("a folder with nothing of its own gives nothing to ask about", () => {
     const found = inspectProject({ ...base, readFile: () => null });

@@ -27,6 +27,7 @@ function config(mode?: "fullscreen" | "classic") {
     env: {},
     readFile: () => null,
     hasProjectDir: () => false,
+    entryKind: () => undefined,
     overrides: mode === undefined ? {} : { tui: { mode } },
   }).config;
 }
@@ -47,6 +48,7 @@ function isolated(): AppPaths {
     env: { WRAITH_HOME: dir.file("home") },
     readFile: () => null,
     hasProjectDir: () => false,
+    entryKind: () => undefined,
   }).paths;
 }
 

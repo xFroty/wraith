@@ -57,9 +57,8 @@ export function targetFor(paths: AppPaths, layer?: ConfigLayer): string {
     }
     return local;
   }
-  return local !== undefined && paths.projectDir !== undefined && existsSync(paths.projectDir)
-    ? local
-    : paths.userConfig;
+  // The directory of the file itself: in a worktree that is the main checkout's (§5.10).
+  return local !== undefined && existsSync(dirname(local)) ? local : paths.userConfig;
 }
 
 /** Windows renames fail transiently while an indexer holds the target open. */

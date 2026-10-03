@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "@wraith-ai/testing";
 import { isAgentError } from "../../src/errors";
@@ -74,6 +74,51 @@ describe("targetFor", () => {
   test("writes the team's layer only when asked in as many words", () => {
     const { paths } = fixture({ withProjectDir: true });
     expect(targetFor(paths, "user")).toBe(paths.userConfig);
+  });
+
+  /**
+   * Read and write have to meet in one file. A worktree reads the main
+   * checkout's personal layer, and usually has no `.wraith` of its own — asking
+   * whether *its* directory exists sent `config set` to the user's file, where
+   * it changed every project instead of this one (§5.10).
+   */
+  test("from a worktree, the main checkout's personal layer — the file it reads", () => {
+    temp = makeTempDir("wraith-config-write-");
+    const main = temp.file("project");
+    const worktree = temp.file("project-feature");
+    const admin = join(main, ".git", "worktrees", "wt");
+    mkdirSync(join(main, ".wraith"), { recursive: true });
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(worktree, { recursive: true });
+    // What `git worktree add` leaves behind, written by hand.
+    writeFileSync(join(main, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(worktree, ".git"), `gitdir: ${admin}\n`);
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    writeFileSync(join(admin, "gitdir"), `${join(worktree, ".git")}\n`);
+
+    const paths = resolveAppPaths({
+      cwd: worktree,
+      home: temp.file("home"),
+      platform: process.platform,
+      env: {},
+      entryKind: (path) => {
+        try {
+          return statSync(path).isDirectory() ? "directory" : "file";
+        } catch {
+          return undefined;
+        }
+      },
+      readFile: (path) => {
+        try {
+          return readFileSync(path, "utf8");
+        } catch {
+          return null;
+        }
+      },
+    });
+
+    // The worktree has no `.wraith` at all, and that must not matter.
+    expect(targetFor(paths)).toBe(join(main, ".wraith", "config.local.json"));
   });
 
   /**

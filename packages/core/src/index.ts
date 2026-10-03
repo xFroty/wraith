@@ -39,10 +39,14 @@ export {
 } from "./logger";
 
 export {
+  checkoutMeta,
+  inCheckout,
   projectSlug,
   resolveAppPaths,
   type AppPaths,
+  type EntryKind,
   type PathEnvironment,
+  type SessionPlace,
 } from "./config/paths";
 
 export {
