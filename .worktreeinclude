@@ -1,0 +1,6 @@
+# Ignored files a new worktree still needs a copy of.
+ARCHITECTURE.md
+CLAUDE.md
+
+.env
+.env.local
