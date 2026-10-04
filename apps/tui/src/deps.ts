@@ -280,6 +280,11 @@ export interface TuiDeps {
   nativeSelectKey: string;
   session: Session;
   store: SessionStore;
+  /**
+   * `--model`: what to start on instead of the default, and over what a resumed
+   * session ran on. For this process only — it is never written down (§5.9.1).
+   */
+  model?: string;
   /** Which handler answers permission questions when the run starts (§8.3.1). */
   permission: ApprovalMode;
   /**

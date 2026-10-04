@@ -175,8 +175,10 @@ export async function login(
   notes.push(`Signed in to ${provider}. The sign-in is kept in ${paths.userOAuthDir}.`);
   // A hint rather than a change: which model to run by default is not this command's call.
   if (config.defaultModel === undefined) {
+    // `--user`: without it, run inside a repository, the default would be that
+    // repository's alone (§5.9.1).
     notes.push(
-      `Pick a model with --model ${provider}:<model>, or keep one: ${APP_NAME} config set defaultModel ${provider}:<model>`,
+      `Pick a model: "${APP_NAME} chat" opens a list, or keep one with "${APP_NAME} config set --user defaultModel ${provider}:<model>".`,
     );
   }
   return notes.join("\n");

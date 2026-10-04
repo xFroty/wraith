@@ -8,8 +8,8 @@ import type { SelectRow } from "./select";
  * enough already.
  */
 
-/** Over the `/model` search: which key writes the default where. */
-export const MODEL_KEYS = "Ctrl+S default here · Ctrl+G everywhere — a project's own wins";
+/** Over the `/model` search: which key also keeps the pick. */
+export const MODEL_KEYS = "Enter saves as default · Ctrl+S this session only";
 
 /** The portable levels, in order. `max` is not one: the SDK's enum stops at `xhigh`. */
 export const EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh"] as const;

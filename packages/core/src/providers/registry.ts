@@ -1,4 +1,4 @@
-import { CONFIG_FILE_NAME, WRAITH, type AppIdentity } from "../app";
+import { WRAITH, type AppIdentity } from "../app";
 import { type Config, defaultApiKeyEnv, INHERIT_MODEL, type ReasoningEffort } from "../config/schema";
 import { AgentError } from "../errors";
 import { cacheOptionsFor, mergeProviderOptions } from "./cache";
@@ -332,9 +332,13 @@ export function createProviderRegistry(
     async resolve(ref?: string, options: ResolveOptions = {}): Promise<ResolvedModel> {
       const requested = ref ?? config.defaultModel;
       if (requested === undefined || requested === "") {
+        // `--user`, or the default lands in one project's layer and every other
+        // directory is still without a model (§5.9.1).
+        const provider = providerNames[0] ?? "<provider>";
+        const example = `${provider}${PROVIDER_SEPARATOR}<model>`;
         throw new AgentError(
           "model/not-configured",
-          `No model selected. Run "${app.name} models remote" to see what your providers offer, then set "defaultModel" in ${app.projectDirName}/${CONFIG_FILE_NAME} or pass --model.`,
+          `No model selected. Pass --model ${example}, or keep one for every project: "${app.name} config set --user defaultModel ${example}". "${app.name} chat" opens a list to pick from, and "${app.name} models remote ${provider}" prints what that provider offers.`,
           { details: { profiles: Object.keys(config.models), providers: providerNames } },
         );
       }

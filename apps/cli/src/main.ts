@@ -84,7 +84,7 @@ Options:
       --classic         With "chat": draw in the terminal's own scrollback
       --fullscreen      With "chat": take the screen, even after a failed start
       --json            With "run": one AgentEvent per line (NDJSON)
-      --model <ref>     Profile name or "provider:model" for this run
+      --model <ref>     Profile name or "provider:model" for this run or chat
       --max-steps <n>   Stop the run after this many steps
   -c, --continue        Continue this project's most recent run or chat
       --session <id>    Continue a specific session; it has to exist
@@ -185,6 +185,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         yolo: flag("yolo"),
         auto: flag("auto"),
         continueSession: flag("continue"),
+        ...(text("model") === undefined ? {} : { model: text("model") as string }),
         ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
       });
     }

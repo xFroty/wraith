@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { AgentError } from "@wraith-ai/core";
 import { plainTheme } from "@wraith-ai/ui-kit";
 import { createController, type Controller } from "../src/controller";
 import type { ModelOption } from "../src/deps";
@@ -97,53 +98,93 @@ describe("/model", () => {
     await controller.close();
   });
 
-  test("Enter takes the row, and the next Enter switches to it", async () => {
+  /**
+   * One press, not two: the list's own title says "Enter saves as default", and
+   * a first press that only completed the line would make that a lie. And the
+   * layer is asserted, because a default written into one project is the bug
+   * this replaced — every other directory started with no model at all.
+   */
+  test("Enter takes the row, switches, and keeps it as the user's default", async () => {
     const workspace = await fakeDeps({ models: catalog });
     const controller = await createController(workspace.deps, OPTIONS);
 
     controller.edit({ draft: "/model opus", cursor: 11 });
     await until(() => controller.store.get().overlay !== undefined, "the search to open");
+    expect(controller.store.get().overlay?.title).toContain("Enter saves as default");
     controller.acceptOrSubmit();
-    expect(controller.store.get().draft).toBe("/model openrouter:anthropic/claude-opus-5 ");
 
-    controller.acceptOrSubmit();
-    await until(() => workspace.builds.length === 2, "the second build");
+    await until(() => workspace.saved.length === 1, "the default to be written");
     expect(workspace.builds[1]?.model).toBe("openrouter:anthropic/claude-opus-5");
-    await controller.close();
-  });
-
-  test("Ctrl+S writes the default where `config set` would, and switches", async () => {
-    const workspace = await fakeDeps({ models: catalog });
-    const controller = await createController(workspace.deps, OPTIONS);
-
-    controller.edit({ draft: "/model opus", cursor: 11 });
-    await until(() => controller.store.get().overlay !== undefined, "the search to open");
-    controller.saveDefaultModel();
-
-    await until(() => workspace.builds.length === 2, "the switch");
     expect(workspace.saved).toEqual([
-      { path: "defaultModel", value: "openrouter:anthropic/claude-opus-5", layer: "project" },
+      { path: "defaultModel", value: "openrouter:anthropic/claude-opus-5", layer: "user" },
     ]);
     expect(controller.store.get().draft).toBe("");
-    expect(transcript(controller)).toContain("defaultModel → openrouter:anthropic/claude-opus-5");
+    expect(transcript(controller)).toContain("saved as your default — /fake/user.json");
     expect(transcript(controller)).not.toContain("this session only");
     await controller.close();
   });
 
-  test("Ctrl+G writes the default to the user's file, and the search says a project's own wins", async () => {
+  test("a sent /model <ref> is the same pick", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/model fast");
+    await until(() => workspace.saved.length === 1, "the default to be written");
+
+    expect(workspace.builds[1]?.model).toBe("fast");
+    expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "fast", layer: "user" });
+    await controller.close();
+  });
+
+  test("Ctrl+S switches for this session and writes nothing", async () => {
     const workspace = await fakeDeps({ models: catalog });
     const controller = await createController(workspace.deps, OPTIONS);
 
     controller.edit({ draft: "/model opus", cursor: 11 });
     await until(() => controller.store.get().overlay !== undefined, "the search to open");
-    // Nothing detects a project that sets its own default; the search says so instead.
-    expect(controller.store.get().overlay?.title).toContain("a project's own wins");
-    controller.saveDefaultModel("user");
+    controller.pickForSession();
 
-    await until(() => workspace.builds.length === 2, "the switch");
-    expect(workspace.saved).toEqual([
-      { path: "defaultModel", value: "openrouter:anthropic/claude-opus-5", layer: "user" },
-    ]);
+    await until(() => transcript(controller).includes("this session only"), "the switch");
+    expect(workspace.builds[1]?.model).toBe("openrouter:anthropic/claude-opus-5");
+    expect(workspace.saved).toEqual([]);
+    expect(controller.store.get().draft).toBe("");
+    await controller.close();
+  });
+
+  /** A save that changes nothing here is the one worth a line (§5.9.1). */
+  test("a project that pins its own model is said, not hidden", async () => {
+    const workspace = await fakeDeps({ settingsAbove: { defaultModel: "local:pinned" } });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/model fast");
+    await until(() => transcript(controller).includes("new sessions here"), "the notice");
+
+    expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "fast", layer: "user" });
+    expect(transcript(controller)).toContain("says local:pinned");
+    await controller.close();
+  });
+
+  test("a model that cannot be built never becomes the default", async () => {
+    const workspace = await fakeDeps({ unusable: ["gone:model"] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/model gone:model");
+    await until(() => transcript(controller).includes("Unknown provider"), "the refusal");
+
+    expect(workspace.saved).toEqual([]);
+    expect(workspace.builds).toHaveLength(1);
+    await controller.close();
+  });
+
+  test("with nowhere to write, the pick still holds for the session, and says so", async () => {
+    const workspace = await fakeDeps({ settings: false });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/model fast");
+    await until(() => transcript(controller).includes("this session only"), "the switch");
+
+    expect(workspace.builds[1]?.model).toBe("fast");
+    expect(transcript(controller)).toContain("nothing here can write settings");
     await controller.close();
   });
 
@@ -260,5 +301,91 @@ describe("a resumed session", () => {
     expect(workspace.builds[0]?.effort).toBeUndefined();
     expect(transcript(controller)).toContain("this session ran on gone:model");
     await controller.close();
+  });
+
+  test("--model wins over what the session ran on, and is not written down", async () => {
+    const workspace = await fakeDeps({
+      model: "fast",
+      resumeModel: () => ({ model: "slow", effort: "low" }),
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    expect(workspace.builds[0]?.model).toBe("fast");
+    expect(workspace.builds[0]?.effort).toBeUndefined();
+    expect(workspace.saved).toEqual([]);
+    await controller.close();
+  });
+});
+
+/**
+ * No model is a state of the front end, not a failed start: the search that
+ * fixes it is on this side of the door, and exiting with "No model selected"
+ * meant nobody ever reached it (§5.9.1).
+ */
+describe("starting without a model", () => {
+  const unconfigured = new AgentError("model/not-configured", "No model selected.");
+
+  test("the front end starts and opens the search", async () => {
+    const workspace = await fakeDeps({ defaultFails: unconfigured, models: catalog });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    expect(transcript(controller)).toContain("no model selected yet");
+    expect(controller.store.get().draft).toBe("/model ");
+    expect(controller.store.get().overlay?.kind).toBe("models");
+
+    // The first pick goes the ordinary road: switched, then kept.
+    controller.acceptOrSubmit();
+    await until(() => workspace.saved.length === 1, "the default to be written");
+    expect(workspace.builds[0]?.model).toBe("fast");
+    expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "fast", layer: "user" });
+    await controller.close();
+  });
+
+  test("a prompt sent before a model is picked is answered, not swallowed", async () => {
+    const workspace = await fakeDeps({ defaultFails: unconfigured });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("hello");
+    await until(() => transcript(controller).includes("type /model"), "the answer");
+
+    expect(workspace.builds).toHaveLength(0);
+    expect(controller.store.get().status).toBe("idle");
+    await controller.close();
+  });
+
+  test("a default that names nothing here opens the search too, and says what was wrong", async () => {
+    const workspace = await fakeDeps({
+      defaultFails: new AgentError("model/unknown-alias", 'Ambiguous model "quick".'),
+      models: catalog,
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    expect(transcript(controller)).toContain('Ambiguous model "quick".');
+    expect(controller.store.get().overlay?.kind).toBe("models");
+    await controller.close();
+  });
+
+  test("with nothing to list, the line says how to finish it", async () => {
+    const workspace = await fakeDeps({ defaultFails: unconfigured, modelProfiles: [] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    expect(controller.store.get().overlay).toBeUndefined();
+    expect(transcript(controller)).toContain("provider:model");
+    await controller.close();
+  });
+
+  /** A flag is somebody's answer, so a wrong one is theirs to correct. */
+  test("a --model that cannot be built is still a failed start", async () => {
+    const workspace = await fakeDeps({ model: "gone:model", unusable: ["gone:model"] });
+
+    expect(createController(workspace.deps, OPTIONS)).rejects.toThrow("Unknown provider");
+  });
+
+  test("any other failure still ends the start with its own message", async () => {
+    const workspace = await fakeDeps({
+      defaultFails: new AgentError("config/missing-api-key", 'Provider "main" has no API key.'),
+    });
+
+    expect(createController(workspace.deps, OPTIONS)).rejects.toThrow("has no API key");
   });
 });

@@ -56,6 +56,8 @@ interface HarnessOptions {
   fullscreen?: boolean;
   /** What `$EDITOR` should be while the command runs. */
   editor?: string;
+  /** `--model`, as the dispatcher would hand it over. */
+  model?: string;
 }
 
 async function harness(
@@ -109,6 +111,7 @@ async function harness(
         yolo: false,
         auto: false,
         continueSession: false,
+        ...(options.model === undefined ? {} : { model: options.model }),
         stdin: terminal.stdin,
         stdout: terminal.stdout,
       }),
@@ -335,6 +338,96 @@ describe("wraith chat", () => {
     const models = active.provider.requests.map((request) => request.model);
     expect(models).toContain("test-model");
     expect(models).toContain("other-model");
+  }, 30_000);
+
+  /**
+   * Where a pick is kept, asserted on the files: the user's own, never the
+   * project's. A default written into one repository was the bug — every other
+   * directory then started with "No model selected" (§5.9.1). And the project
+   * here pins its own model, so the save changes nothing in this directory:
+   * that has to be said, or it reads as "the setting did not save".
+   */
+  test("/model keeps the pick in the user's file, and says when the project's own outranks it", async () => {
+    active = await harness([{ text: "unused" }]);
+    const chat = active.start();
+    const team = join(active.workspace, ".wraith", "config.json");
+    const before = readFileSync(team, "utf8");
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("/model quick", RETURN);
+    await until(
+      () => active?.screen().includes("saved as your default") === true,
+      "the screen to name the file it wrote",
+    );
+
+    expect(JSON.parse(readFileSync(join(active.home, "config.json"), "utf8"))).toMatchObject({
+      defaultModel: "quick",
+    });
+    expect(readFileSync(team, "utf8")).toBe(before);
+    expect(existsSync(join(active.workspace, ".wraith", "config.local.json"))).toBe(false);
+    expect(active.screen()).toContain("says local:test-model");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+  }, 30_000);
+
+  /**
+   * The flag was parsed and dropped, so `chat --model x` answered "No model
+   * selected … or pass --model". Asserted on the request: a label on screen
+   * would pass just as well with the default model behind it.
+   */
+  test("--model starts the chat on that model and writes nothing down", async () => {
+    active = await harness([{ text: "from the other one" }], { model: "quick" });
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("hello", RETURN);
+    await until(() => active?.screen().includes("from the other one") === true, "the answer");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    expect(active.provider.requests.map((request) => request.model)).toContain("other-model");
+    expect(active.provider.requests.map((request) => request.model)).not.toContain("test-model");
+    expect(existsSync(join(active.home, "config.json"))).toBe(false);
+  }, 30_000);
+
+  /**
+   * No `defaultModel` anywhere used to end the command before a frame was
+   * drawn, with the search that fixes it on the far side of the exit. Driven to
+   * the end — a model named, kept, and answering — because "the front end
+   * started" would pass for one that then could not be used.
+   */
+  test("with no model configured the chat starts, takes one, and carries on", async () => {
+    active = await harness([{ text: "picked and answered" }], {
+      config: { defaultModel: undefined, models: {} },
+    });
+    const chat = active.start();
+
+    await until(
+      () => active?.screen().includes("no model selected yet") === true,
+      "the front end to start without a model",
+    );
+    // `/model ` is already on the line; with no catalog there is nothing to
+    // list, so the reference is finished by hand.
+    await active.press("local:other-model", RETURN);
+    await until(
+      () => active?.screen().includes("saved as your default") === true,
+      "the pick to be kept",
+    );
+
+    await active.press("hello", RETURN);
+    await until(() => active?.screen().includes("picked and answered") === true, "the answer");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    expect(JSON.parse(readFileSync(join(active.home, "config.json"), "utf8"))).toMatchObject({
+      defaultModel: "local:other-model",
+    });
+    expect(active.provider.requests.map((request) => request.model)).toContain("other-model");
   }, 30_000);
 
   /**

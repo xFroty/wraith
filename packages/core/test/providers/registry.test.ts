@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { APP_NAME, PROJECT_DIR_NAME } from "../../src/app";
+import { APP_NAME } from "../../src/app";
 import { type ConfigInput, configSchema, INHERIT_MODEL } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
 import { capabilitiesFromTable } from "../../src/providers/capabilities";
@@ -186,9 +186,11 @@ describe("model reference resolution", () => {
       expect(isAgentError(error)).toBe(true);
       if (!isAgentError(error)) return;
       expect(error.code).toBe("model/not-configured");
-      // The message spells the command and the config file, both from APP_NAME.
-      expect(error.message).toContain(`${APP_NAME} models`);
-      expect(error.message).toContain(PROJECT_DIR_NAME);
+      // Commands that can be pasted: a configured provider, and the user's own
+      // file — a default written into one project leaves every other without one.
+      expect(error.message).toContain("--model main:<model>");
+      expect(error.message).toContain(`${APP_NAME} config set --user defaultModel main:<model>`);
+      expect(error.message).toContain(`${APP_NAME} models remote main`);
     }
   });
 

@@ -37,7 +37,7 @@ import {
 import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
-import type { ModelOption, SettingChange, SettingLayer, TuiBuild, TuiDeps } from "./deps";
+import type { ModelOption, SettingChange, TuiBuild, TuiDeps } from "./deps";
 import { glyphsFor } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
@@ -180,10 +180,10 @@ export interface Controller {
   /** `Enter`: takes the row, or sends the line when it would add nothing. */
   acceptOrSubmit(): void;
   /**
-   * `Ctrl+S` in the `/model` search: the highlighted model becomes this
-   * project's default. `Ctrl+G` passes `"user"`: every project's.
+   * `Ctrl+S` in the `/model` search: the highlighted model for this session
+   * only. `Enter` is the one that also saves it as the default (§5.9.1).
    */
-  saveDefaultModel(layer?: SettingLayer): void;
+  pickForSession(): void;
   closeOverlay(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
@@ -218,8 +218,8 @@ export async function createController(
 
   let build: TuiBuild | undefined;
   let abort: AbortController | undefined;
-  /** What `/model` chose, replayed into every later build (`Shift+Tab` too). */
-  let modelOverride: string | undefined;
+  /** What `--model` or `/model` chose, replayed into every later build (`Shift+Tab` too). */
+  let modelOverride: string | undefined = deps.model;
   /** What `/effort` chose, the same way; absent is the profile's (§5.9.1). */
   let effortOverride: ReasoningEffort | undefined;
   /**
@@ -697,7 +697,11 @@ export async function createController(
 
   const runTurn = async (prompt: string): Promise<void> => {
     const active = build;
-    if (active === undefined) return;
+    if (active === undefined) {
+      // Said, not swallowed: the prompt is in the history under `↑`.
+      fail("no model selected — type /model to pick one, then send this again");
+      return;
+    }
 
     const session = store.get().session;
     // Asked before the turn, because after it there is a user message either
@@ -930,7 +934,7 @@ export async function createController(
       ...(deps.modelProfiles.length === 0
         ? []
         : [theme.dim("profiles:"), ...deps.modelProfiles.map((profile) => `  ${profile}`)]),
-      theme.dim("type /model and a few letters to search the catalog; Ctrl+S on a row makes it this project's default, Ctrl+G every project's"),
+      theme.dim("type /model and a few letters to search the catalog; Enter on a row switches and saves it as your default, Ctrl+S switches for this session only"),
     ];
   };
 
@@ -964,19 +968,45 @@ export async function createController(
     }
   };
 
+  /**
+   * The half of a pick that outlives the session: the user's own file, never
+   * the project's (§8.3.1, rule 5). `defaultModel`, not `models.default` — the
+   * second is a profile that happens to be called "default".
+   */
+  const keepDefault = async (ref: string): Promise<void> => {
+    const settings = deps.settings;
+    if (settings === undefined) {
+      say([theme.dim("this session only — nothing here can write settings")]);
+      return;
+    }
+    try {
+      const file = await settings.save({ path: "defaultModel", value: ref, layer: "user" });
+      say([theme.dim(`saved as your default — ${file}`)]);
+      // Asked of the merged config: a project's file or the environment sits
+      // above the user's, and a save that changes nothing here must say so.
+      const inForce = (await settings.values(["defaultModel"]))["defaultModel"];
+      if (inForce !== ref) {
+        say([
+          theme.warning(
+            `a setting above it (this project's config, or the environment) says ${String(inForce)} — new sessions here start on that`,
+          ),
+        ]);
+      }
+    } catch (error) {
+      say([theme.warning(`this session only — ${problem(error)}`)]);
+    }
+  };
+
+  /** `Enter` in the search and a sent `/model <ref>`: the switch, then the default. */
   const setModel = async (ref: string): Promise<void> => {
     if (ref === "") {
       say(modelLines());
       return;
     }
-    // The history and the transcript stay; only the model changed. Writing
-    // this to the config file would turn one experiment into the project's
-    // default, which is somebody else's decision (§8.3.1, rule 5) — asked for,
-    // it is `Ctrl+S` on the row. `defaultModel`, not `models.default`: the
-    // second is a profile that happens to be called "default".
-    if (await switchModel(ref)) {
-      say([theme.dim(`this session only — Ctrl+S in /model, or ${APP_NAME} config set defaultModel ${ref}, keeps it`)]);
-    }
+    // The history and the transcript stay; only the model changed. Saved after
+    // the switch, so a model that cannot be built never becomes the default.
+    const current = build !== undefined && store.get().model.ref === ref;
+    if (current || (await switchModel(ref))) await keepDefault(ref);
   };
 
   const effortLines = (): string[] => {
@@ -1016,21 +1046,6 @@ export async function createController(
       ]);
     } catch (error) {
       effortOverride = previous;
-      fail(problem(error));
-    }
-  };
-
-  /** `Ctrl+S` / `Ctrl+G`: the asked-for write of `defaultModel` (§8.3.1, rule 5), then the switch. */
-  const saveDefaultModel = async (ref: string, layer: SettingLayer = "project"): Promise<void> => {
-    if (deps.settings === undefined) {
-      say([theme.dim(`nothing here can write settings — ${APP_NAME} config set defaultModel ${ref}`)]);
-      return;
-    }
-    try {
-      const file = await deps.settings.save({ path: "defaultModel", value: ref, layer });
-      say([theme.success(`defaultModel → ${ref}`), theme.dim(`written to ${file}`)]);
-      if (store.get().model.ref !== ref) await switchModel(ref);
-    } catch (error) {
       fail(problem(error));
     }
   };
@@ -1857,9 +1872,8 @@ export async function createController(
           index: 0,
           modal: false,
           span,
-          // Said rather than detected: a project that sets its own default
-          // outranks the user's file by design, and reading the layers apart
-          // at save time is not worth it (§5.9.1).
+          // The two keys differ only in what they leave behind, so the list
+          // says which is which (§5.9.1).
           ...(span.kind === "models" ? { title: theme.dim(MODEL_KEYS) } : {}),
         },
       });
@@ -1989,16 +2003,48 @@ export async function createController(
     }
   };
 
-  // `--continue` and `--session` carry on with what the session ran on (§5.9.1).
-  const resumeNotice = await rebuildFor(deps.session);
+  // `--continue` and `--session` carry on with what the session ran on, unless
+  // `--model` named one (§5.9.1).
+  let resumeNotice: string | undefined;
+  /** Why there is no agent yet, when the reason is one the search can fix. */
+  let unselected: string | undefined;
+  try {
+    if (deps.model === undefined) resumeNotice = await rebuildFor(deps.session);
+    else await rebuild();
+  } catch (error) {
+    // No model, or a default that names nothing here, is a state of the front
+    // end, not a failed start: the search is on this side of the door. A model
+    // asked for by flag is not ours to replace.
+    const fixable =
+      deps.model === undefined &&
+      isAgentError(error) &&
+      (error.code === "model/not-configured" || error.code === "model/unknown-alias");
+    if (!fixable) throw error;
+    unselected =
+      error.code === "model/not-configured"
+        ? "no model selected yet — pick one below"
+        : `${error.message} Pick one below.`;
+  }
 
   say([
     theme.dim(`${deps.version}  ${deps.cwd}`),
-    theme.dim(`session ${deps.session.id}  ·  ${store.get().model.ref}  ·  /help for commands`),
+    theme.dim(
+      `session ${deps.session.id}  ·  ${build === undefined ? "no model" : store.get().model.ref}  ·  /help for commands`,
+    ),
     ...deps.notices.map((notice) => theme.warning(notice)),
     ...(resumeNotice === undefined ? [] : [theme.warning(resumeNotice)]),
+    ...(unselected === undefined ? [] : [theme.warning(unselected)]),
     "",
   ]);
+  if (unselected !== undefined) {
+    // `/model ` typed for them: the same search, so a first pick is not a special road.
+    const draft = "/model ";
+    store.update({ draft, cursor: draft.length });
+    refreshCompletion(draft, draft.length);
+    if (store.get().overlay === undefined) {
+      say([theme.dim("nothing to list — finish the line as provider:model, or /provider adds a provider")]);
+    }
+  }
   // A resumed conversation is shown with the same formatter `sessions show`
   // uses, so the history reads the same wherever it is printed (§8.1).
   if (deps.session.messages.length > 0) {
@@ -2089,6 +2135,12 @@ export async function createController(
 
       if (overlay?.span !== undefined && row !== undefined) {
         const applied = applyCompletion(state.draft, overlay.span, row.value);
+        // The model search is a picker: `Enter` takes the row and acts, since
+        // its title promises exactly that. `Tab` is the key that only completes.
+        if (overlay.kind === "models") {
+          submitLine(applied.draft);
+          return;
+        }
         // A completion that adds nothing is a line somebody has finished typing.
         if (applied.draft.trim() !== state.draft.trim()) {
           store.update({ overlay: undefined, ...applied, historyIndex: undefined });
@@ -2100,14 +2152,16 @@ export async function createController(
       submitLine(state.draft);
     },
 
-    saveDefaultModel(layer) {
+    pickForSession() {
       const overlay = store.get().overlay;
       if (overlay?.kind !== "models") return;
       const row = selectedRow(overlay.rows, overlay.index);
       if (row === undefined) return;
       // The line was a command being written, and this answers it.
       store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
-      void saveDefaultModel(row.value, layer);
+      void switchModel(row.value).then((switched) => {
+        if (switched) say([theme.dim("this session only — your default is unchanged")]);
+      });
     },
 
     typeEntry(value) {

@@ -59,6 +59,8 @@ export interface ChatOptions extends Scope {
   continueSession: boolean;
   /** Continue this session; it has to exist. */
   sessionId?: string;
+  /** Start on this model instead of the default or the session's own. Never saved. */
+  model?: string;
   /**
    * Streams to draw on and read keys from. Absent means the real terminal,
    * which is every invocation `main.ts` makes.
@@ -142,6 +144,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     nativeSelectKey: nativeSelectKey(),
     session: opened.session,
     store: workspace.store,
+    ...(options.model === undefined ? {} : { model: options.model }),
     permission: modes.initial,
     modes: modes.reachable,
 

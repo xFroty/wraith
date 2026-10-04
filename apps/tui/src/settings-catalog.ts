@@ -93,7 +93,7 @@ export const SETTINGS: readonly SettingDef[] = [
     label: "default model",
     section: "session",
     // `layer` and `applies` are never read for this row: it opens the `/model`
-    // search, where Ctrl+S and Ctrl+G choose the layer (§5.9.1).
+    // search, whose Enter writes the user's file (§5.9.1).
     layer: "user",
     choices: [],
     applies: "now",

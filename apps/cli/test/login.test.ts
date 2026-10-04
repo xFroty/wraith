@@ -143,7 +143,8 @@ describe("login", () => {
     const written = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { providers: Record<string, unknown> };
     expect(output).toContain('Added the provider "codex" (openai-codex)');
     expect(output).toContain("Signed in to codex");
-    expect(output).toContain("--model codex:<model>");
+    // `--user`: a default kept in one repository leaves every other without a model.
+    expect(output).toContain("config set --user defaultModel codex:<model>");
     // Without this, the first provider written would make the schema's default vanish.
     expect(written.providers).toEqual({ openrouter: { type: "openrouter" }, codex: { type: "openai-codex" } });
   });

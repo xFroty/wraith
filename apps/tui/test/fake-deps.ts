@@ -4,6 +4,7 @@ import {
   createMemorySessionStore,
   describeTools,
   defaultCompactionPolicy,
+  type AgentError,
   type ApprovalDecidedBy,
   type ApprovalDecision,
   type ApprovalHandler,
@@ -84,6 +85,11 @@ export interface FakeDepsOptions {
   /** What the config files say before anything is written from the screen. */
   settingValues?: Record<string, unknown>;
   /**
+   * Values a layer above the written one holds — a project's file over the
+   * user's — so a write lands and the merged answer still says something else.
+   */
+  settingsAbove?: Record<string, unknown>;
+  /**
    * How the fake clipboard answers. Absent means a confirmed native write;
    * `false` means a host with no clipboard at all.
    */
@@ -98,6 +104,13 @@ export interface FakeDepsOptions {
   resumeModel?: TuiDeps["resumeModel"];
   /** Models a build refuses, the way one whose provider left the config does. */
   unusable?: readonly string[];
+  /** `--model`: what to start on, over the default and a resumed session's. */
+  model?: string;
+  /**
+   * What a build that names no model throws — a host with no `defaultModel`
+   * fails the way the registry does, with `model/not-configured`.
+   */
+  defaultFails?: AgentError;
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -235,6 +248,9 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     if (request.model !== undefined && options.unusable?.includes(request.model) === true) {
       throw new Error(`Unknown provider in "${request.model}".`);
     }
+    if (request.model === undefined && options.defaultFails !== undefined) {
+      throw options.defaultFails;
+    }
     const index = builds.length;
     builds.push(request);
 
@@ -289,6 +305,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     nativeSelectKey: "Shift",
     session,
     store,
+    ...(options.model === undefined ? {} : { model: options.model }),
     permission: options.permission ?? "ask",
     modes: options.modes ?? ["ask", "auto"],
     buildAgent,
@@ -323,8 +340,10 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
               Object.fromEntries(
                 wanted.map((path) => [
                   path,
-                  // Last write wins, exactly as re-reading the files would.
-                  saved.findLast((entry) => entry.path === path)?.value ??
+                  // Last write wins, exactly as re-reading the files would —
+                  // unless a layer above says otherwise.
+                  options.settingsAbove?.[path] ??
+                    saved.findLast((entry) => entry.path === path)?.value ??
                     options.settingValues?.[path],
                 ]),
               ),

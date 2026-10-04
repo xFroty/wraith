@@ -766,10 +766,16 @@ wraith sessions                                 # title, model and spend per row
 One setting at a time, without opening an editor:
 
 ```bash
-wraith config set defaultModel openrouter:openai/gpt-5
+wraith config set defaultModel openrouter:openai/gpt-5           # this project only
+wraith config set --user defaultModel openrouter:openai/gpt-5    # every project
 wraith config set permissions.classifier.enabled true    # a boolean, not "true"
 wraith config set defaultModel --unset
 ```
+
+A model belongs in the `--user` form unless one repository really needs its own:
+kept per project, every other directory starts with none. `/model` in
+`wraith chat` writes the same user-level key when a row is taken with `Enter`
+(`Ctrl+S` switches for the session only), and `--model` never writes anything.
 
 The value is parsed as JSON and falls back to a plain string, so `true` is a
 boolean and `3` is a number — the alternative writes `"true"` into the file and

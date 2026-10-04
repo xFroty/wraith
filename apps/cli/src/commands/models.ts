@@ -1,4 +1,10 @@
-import { APP_NAME, PROJECT_DIR_NAME, createProviderRegistry, loadConfig } from "@wraith-ai/core";
+import {
+  APP_NAME,
+  PROJECT_DIR_NAME,
+  createProviderRegistry,
+  loadConfig,
+  type CatalogModel,
+} from "@wraith-ai/core";
 import { capabilityCachePath, loadCapabilities } from "../capabilities";
 import { providerEnv, type Scope } from "../trust";
 
@@ -68,27 +74,53 @@ export async function modelsRefresh(scope: Scope): Promise<string> {
   ].join("\n");
 }
 
-export async function modelsRemote(scope: Scope, providerName?: string): Promise<string> {
-  const loaded = loadConfig(scope);
-  const { config } = loaded;
-  const registry = createProviderRegistry(config, providerEnv(loaded));
+/** A per-token rate times a million is a float with a tail; nobody reads past four places. */
+const rate = (price: number): string => String(Number(price.toFixed(4)));
 
-  const name = providerName ?? registry.providerNames()[0];
-  if (name === undefined) return "No providers configured.";
+function priceOf(model: CatalogModel): string {
+  const { inputPricePerMillion: input, outputPricePerMillion: output } = model;
+  if (input === undefined) return "";
+  // OpenRouter marks a router this way: what it costs depends on where it sends you.
+  if (input < 0 || (output ?? 0) < 0) return "  price varies";
+  return `  $${rate(input)}/${output === undefined ? "?" : rate(output)} per 1M`;
+}
 
-  const models = await registry.listModels(name);
-  if (models.length === 0) return `${name}: no models reported.`;
+/**
+ * `others` are named last, where a long list leaves the eye: with no provider
+ * asked for, the first one answers, and the rest would otherwise go unmentioned.
+ */
+export function formatRemoteModels(
+  name: string,
+  models: readonly CatalogModel[],
+  others: readonly string[] = [],
+): string {
+  const also =
+    others.length === 0
+      ? []
+      : ["", `also configured: ${others.join(", ")} — ${APP_NAME} models remote <provider>`];
+
+  if (models.length === 0) return [`${name}: no models reported.`, ...also].join("\n");
 
   return [
     `${name}: ${models.length} models`,
     ...models.map((model) => {
       const context =
         model.contextLength === undefined ? "" : `  ctx=${model.contextLength.toLocaleString()}`;
-      const price =
-        model.inputPricePerMillion === undefined
-          ? ""
-          : `  $${model.inputPricePerMillion}/${model.outputPricePerMillion ?? "?"} per 1M`;
-      return `  ${model.id}${context}${price}`;
+      return `  ${model.id}${context}${priceOf(model)}`;
     }),
+    ...also,
   ].join("\n");
+}
+
+export async function modelsRemote(scope: Scope, providerName?: string): Promise<string> {
+  const loaded = loadConfig(scope);
+  const { config } = loaded;
+  const registry = createProviderRegistry(config, providerEnv(loaded));
+
+  const names = registry.providerNames();
+  const name = providerName ?? names[0];
+  if (name === undefined) return "No providers configured.";
+
+  const others = providerName === undefined ? names.filter((other) => other !== name) : [];
+  return formatRemoteModels(name, await registry.listModels(name), others);
 }

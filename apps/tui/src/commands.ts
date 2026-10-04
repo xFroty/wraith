@@ -23,7 +23,7 @@ export interface CommandSpec {
 export const COMMANDS: readonly CommandSpec[] = [
   { name: "help", summary: "list these commands" },
   { name: "new", summary: "start a fresh session, keeping this one on disk" },
-  { name: "model", args: "[ref]", summary: "switch model for this session; type to search the catalog" },
+  { name: "model", args: "[ref]", summary: "switch model and keep it as your default; type to search the catalog" },
   { name: "effort", args: "[level|default]", summary: "how hard the model thinks, for this session" },
   { name: "compact", args: "[note]", summary: "summarize the older history now; a note says what to keep" },
   { name: "context", summary: "how full the context window is" },
@@ -74,8 +74,7 @@ export function helpLines(theme: Theme): string[] {
     `  ${"Esc".padEnd(width)}  ${theme.dim("cancel the turn in progress")}`,
     `  ${"Shift+Tab".padEnd(width)}  ${theme.dim("ask → auto → yolo")}`,
     `  ${"Tab".padEnd(width)}  ${theme.dim("take the highlighted command or path")}`,
-    `  ${"Ctrl+S".padEnd(width)}  ${theme.dim("in /model: make the highlighted model this project's default")}`,
-    `  ${"Ctrl+G".padEnd(width)}  ${theme.dim("in /model: make it every project's default; a project's own still wins")}`,
+    `  ${"Ctrl+S".padEnd(width)}  ${theme.dim("in /model: switch for this session only; Enter also saves it as your default")}`,
     `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts, or a menu")}`,
     `  ${"PgUp PgDn".padEnd(width)}  ${theme.dim("scroll the fullscreen transcript")}`,
     `  ${"Ctrl+O".padEnd(width)}  ${theme.dim("read the transcript: search, scrollback, $EDITOR")}`,

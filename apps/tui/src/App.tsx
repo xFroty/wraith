@@ -646,10 +646,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       if (key.upArrow || key.downArrow) return void controller.moveOverlay(key.upArrow ? -1 : 1);
       if (key.tab && !key.shift) return void controller.acceptOverlay();
       if (key.ctrl && input === "s" && overlay.kind === "models") {
-        return void controller.saveDefaultModel();
-      }
-      if (key.ctrl && input === "g" && overlay.kind === "models") {
-        return void controller.saveDefaultModel("user");
+        return void controller.pickForSession();
       }
 
       if (owner.kind === "picker") {
