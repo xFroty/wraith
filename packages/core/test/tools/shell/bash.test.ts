@@ -342,17 +342,56 @@ describe("output too big to return", () => {
     const result = await run({ command: "seq 1 20000" });
 
     expect(result.truncated).toBe(true);
-    expect(result.stdout.startsWith("1\n2\n3\n")).toBe(true);
     expect(result.outputPath).toBeDefined();
 
     const saved = readFileSync(result.outputPath ?? "", "utf8").split("\n");
-    // From the first byte to the last, not just the part after the cut.
+    // From the first byte to the last, not just the part on either side of the cut.
     expect(saved[0]).toBe("1");
     expect(saved[19_999]).toBe("20000");
 
     expect(result.notice).toContain(result.outputPath ?? "nothing");
     expect(result.notice).toContain("read_file");
     expect(bashTool.describeResult(result)).toContain("truncated, saved to a file");
+  });
+
+  /**
+   * Both pi and opencode return the end of shell output, and for the reason
+   * this command stands for: the first 64 KB of a build log say nothing about
+   * why it failed. Returning the head, the model needed a second call to learn it.
+   */
+  test("what comes back is the end, where a failing command says why", async () => {
+    const result = (await bashTool.execute(
+      { command: "seq 1 20000; echo 'ERROR: build failed at step 9'; exit 1" },
+      keeping,
+    )) as Kept & { exitCode: number };
+
+    expect(result.exitCode).toBe(1);
+    expect(result.truncated).toBe(true);
+    expect(result.stdout.endsWith("20000\nERROR: build failed at step 9\n")).toBe(true);
+    expect(result.stdout.startsWith("1\n2\n")).toBe(false);
+  });
+
+  /** A cut inside a line would show "2773" where the output said "12773". */
+  test("the end starts on a whole line", async () => {
+    const lines = (await run({ command: "seq 1 20000" })).stdout.trimEnd().split("\n");
+
+    // Consecutive numbers ending at 20000: true only if the first one is whole.
+    expect(Number(lines[0]) + lines.length - 1).toBe(20_000);
+    expect(lines.length).toBeGreaterThan(10_000);
+  });
+
+  /**
+   * `read_file` gives 2000 characters of a line and no way past them, so for
+   * a JSON response on one line the file tools alone are a dead end (§M7.7).
+   */
+  test("one very long line comes back as its end, and the notice names the shell", async () => {
+    const result = await run({ command: "head -c 200000 /dev/zero | tr '\\0' 'x'; printf END" });
+
+    expect(result.truncated).toBe(true);
+    expect(result.stdout.endsWith("xxxEND")).toBe(true);
+    expect(result.stdout.length).toBe(64 * 1024);
+    expect(result.notice).toContain("tail -c");
+    expect(result.notice).toContain("jq");
   });
 
   test("keeps stderr in the same file as stdout", async () => {
@@ -408,6 +447,65 @@ describe("output limits", () => {
     expect(result.stdout).toHaveLength(100);
     expect(all.startsWith(result.stdout)).toBe(true);
     expect(all.trimEnd().split("\n")).toHaveLength(2000);
+  });
+
+  describe("keeping the end", () => {
+    const tail = (command: string, maxOutputBytes: number) =>
+      runProcess({
+        command: workingBash,
+        args: ["-c", command],
+        cwd: dir.path,
+        timeoutMs: 10_000,
+        maxOutputBytes,
+        keep: "tail",
+      });
+
+    test("returns the last bytes rather than the first", async () => {
+      const result = await tail("seq 1 2000", 100);
+
+      expect(result.truncated).toBe(true);
+      expect(result.stdout.endsWith("1999\n2000\n")).toBe(true);
+      expect(result.stdout.length).toBeLessThanOrEqual(100);
+    });
+
+    test("drops the line the cut landed in", async () => {
+      const lines = (await tail("seq 1 2000", 100)).stdout.trimEnd().split("\n");
+      expect(Number(lines[0]) + lines.length - 1).toBe(2000);
+    });
+
+    /** 101 bytes of two-byte characters: the cut lands in the middle of one. */
+    test("never starts in the middle of a character", async () => {
+      const result = await tail("printf '\\305\\274%.0s' $(seq 1 200)", 101);
+
+      expect(result.truncated).toBe(true);
+      expect(result.stdout).toMatch(/^ż+$/);
+      expect(result.stdout).toHaveLength(50);
+    });
+
+    test("a line already whole at the cut is kept", async () => {
+      // Ten bytes a line, so a limit of thirty cuts exactly on a line start.
+      const result = await tail("printf '%s\\n' aaaaaaaaa bbbbbbbbb ccccccccc ddddddddd", 30);
+      expect(result.stdout).toBe("bbbbbbbbb\nccccccccc\nddddddddd\n");
+    });
+
+    test("output that fits is returned whole and not called cut", async () => {
+      const result = await tail("echo small", 1_024);
+
+      expect(result.stdout).toBe("small\n");
+      expect(result.truncated).toBe(false);
+    });
+
+    /** ripgrep's JSON is parsed from the start, so the default must not move. */
+    test("is something a caller asks for; the default is still the start", async () => {
+      const result = await runProcess({
+        command: workingBash,
+        args: ["-c", "seq 1 2000"],
+        cwd: dir.path,
+        timeoutMs: 10_000,
+        maxOutputBytes: 100,
+      });
+      expect(result.stdout.startsWith("1\n2\n3\n")).toBe(true);
+    });
   });
 
   test("a command that fits never touches the overflow", async () => {

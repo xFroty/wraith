@@ -716,7 +716,8 @@ will not tell you.
     matches one; a write to a `"read"` root is denied even in `yolo`; a write to
     a `"write"` root needs no approval. Open nothing and nothing changes.
 58. **Give the registry a `resultsDir` and output too big to return is saved
-    instead of lost.** `bash` returns at most 64 KB per stream. With a
+    instead of lost.** `bash` returns at most 64 KB per stream — the end of it,
+    because that is where a failing command says why. With a
     `resultsDir` the whole output goes to a file there and the result carries
     `outputPath` and a `notice` naming it, so the model can `read_file` or `grep`
     the rest. The directory has to be inside `cwd` or a root, or the registry

@@ -69,15 +69,17 @@ const CAP = formatBytes(OUTPUT_LIMIT_BYTES);
 function cutNotice(saved: SpilledFile | undefined): string {
   if (saved === undefined) {
     return (
-      `Output was cut at ${CAP} per stream and the rest was not kept. ` +
+      `Only the last ${CAP} of each stream is shown; what came before was not kept. ` +
       "Narrow the command, or redirect its output to a file and read that."
     );
   }
-  const capped = saved.capped ? " The file itself stops there; the command wrote more." : "";
+  const capped = saved.capped ? " The file stops at that size; the command wrote more." : "";
+  // read_file cuts a line at 2000 characters, so a one-line output needs the shell.
   return (
-    `Output was cut at ${CAP} per stream. The full output (stdout and stderr, ` +
+    `Only the last ${CAP} of each stream is shown. The full output (stdout and stderr, ` +
     `${formatBytes(saved.bytes)}) is saved at ${saved.path} — read it with read_file ` +
-    `(offset, limit) or search it with grep.${capped}`
+    "(offset, limit) or search it with grep; for very long lines use bash on it " +
+    `(head -c, tail -c, cut, jq).${capped}`
   );
 }
 
@@ -89,8 +91,8 @@ export function createBashTool(options: BashToolOptions = {}) {
     "bash on every platform, including Windows, so write POSIX syntax: " +
     "`/dev/null` not `NUL`, `$VAR` not `%VAR%`, forward slashes. " +
     "There is no stdin: a command that expects input " +
-    "will fail rather than wait. Output is capped — when it is cut, `notice` " +
-    "says where the rest is — and long-running commands " +
+    "will fail rather than wait. Output is capped — past the cap you get its " +
+    "end, and `notice` says where the rest is — and long-running commands " +
     "are killed. Prefer the file tools over shell equivalents — they are safer " +
     "and their output is structured.",
   danger: "exec",
@@ -128,6 +130,8 @@ export function createBashTool(options: BashToolOptions = {}) {
         signal: context.signal,
         timeoutMs: input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: OUTPUT_LIMIT_BYTES,
+        // The end, not the start: a failing build says why on its last lines.
+        keep: "tail",
         install: INSTALL_HINT,
         ...(spill === undefined ? {} : { overflow: spill }),
       });
