@@ -82,7 +82,7 @@ describe("a turn", () => {
   });
 
   /** What was said stands apart from what was done, the way Claude Code spaces a turn. */
-  test("the model's words get a dot and a blank row either side, tool lines neither", async () => {
+  test("the model's words and each call get a dot, with a blank row between the two kinds", async () => {
     const workspace = await fakeDeps({
       steps: [
         { text: "Checking.", toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
@@ -98,7 +98,7 @@ describe("a turn", () => {
 
     const text = controller.store.get().transcript.map((line) => stripAnsi(line.text));
     const said = text.indexOf("● Checking.");
-    const call = text.findIndex((line) => line.startsWith("probe("));
+    const call = text.findIndex((line) => line.startsWith("● probe("));
     const answer = text.indexOf("● All done.");
 
     expect(said).toBeGreaterThan(-1);
@@ -106,7 +106,9 @@ describe("a turn", () => {
     expect(text[call - 1]).toBe("");
     expect(answer).toBeGreaterThan(call);
     expect(text[answer - 1]).toBe("");
-    expect(text.filter((line) => line.startsWith("●"))).toHaveLength(2);
+    expect(text.filter((line) => line.startsWith("●"))).toHaveLength(3);
+    // The mark is not what was done, so a selection starts after it (§8.3.5).
+    expect(controller.store.get().transcript[call]?.lead).toBe(2);
     await controller.close();
   });
 
@@ -163,16 +165,23 @@ describe("a turn", () => {
     // the moment worth asserting: the second call is in the live tail and
     // nowhere in the transcript, and that is what keeps the transcript in order.
     await until(() => controller.store.get().approval !== undefined, "the approval card");
-    expect(controller.store.get().pending.some((line) => line.text.includes("(queued)"))).toBe(true);
+    expect(controller.store.get().pending.map((line) => line.text)).toEqual([
+      '● probe({"n":2}) (queued)',
+    ]);
     expect(transcript(controller)).not.toContain("(queued)");
 
     controller.approveRest();
     await idle(controller);
 
-    const rows = transcript(controller)
-      .split("\n")
-      .filter((line) => line.includes("probe") || line.trim() === "ok");
-    expect(rows).toEqual(['probe({"n":1})', "  ok", 'probe({"n":2})', "  ok"]);
+    // Back to back: the dots are what separates one call from the next.
+    const lines = transcript(controller).split("\n");
+    const first = lines.indexOf('● probe({"n":1})');
+    expect(lines.slice(first, first + 4)).toEqual([
+      '● probe({"n":1})',
+      "  ok",
+      '● probe({"n":2})',
+      "  ok",
+    ]);
     expect(controller.store.get().pending).toEqual([]);
     await controller.close();
   });
@@ -958,13 +967,14 @@ describe("the other commands", () => {
     expect(lines.join("\n")).not.toContain("let me think");
 
     // What the stream *does* write stays: a resumed prompt wears the same
-    // marker a fresh one does (step 9), and a call reads as it did live — its
-    // answer indented under it, both wearing the tool accent, no blank between.
+    // marker a fresh one does (step 9), and a call reads as it did live — a dot,
+    // its answer indented under it, both wearing the tool accent, no blank between.
     expect(lines.join("\n")).toContain("❯ look around");
     expect(lines).not.toContain("user");
     const transcriptLines = controller.store.get().transcript;
-    const call = transcriptLines.findIndex((line) => stripAnsi(line.text) === 'list_dir({"path":"."})');
+    const call = transcriptLines.findIndex((line) => stripAnsi(line.text) === '● list_dir({"path":"."})');
     expect(call).toBeGreaterThan(-1);
+    expect(transcriptLines[call]?.lead).toBe(2);
     expect(stripAnsi(transcriptLines[call + 1]?.text ?? "")).toBe("  {}");
     expect(transcriptLines[call]?.role).toBe("tool");
     expect(transcriptLines[call + 1]?.role).toBe("tool");

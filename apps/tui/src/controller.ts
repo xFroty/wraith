@@ -29,6 +29,7 @@ import {
   type MarkdownLine,
   messageBody,
   pairToolResults,
+  stripAnsi,
   timestamp,
   type Theme,
   type Verdict,
@@ -407,9 +408,8 @@ export async function createController(
 
   /**
    * The model's words as the frame shows them: a dot on the first line of a
-   * block, the rest indented under it — tool lines get neither, so what was
-   * said stands apart from what was done. The marks are not selectable. A
-   * table becomes a line per row, which the frame fits when it draws (§8.1).
+   * block, the rest indented under it. The marks are not selectable. A table
+   * becomes a line per row, which the frame fits when it draws (§8.1).
    */
   const proseRows = (lines: readonly MarkdownLine[], opensBlock: boolean): TranscriptLine[] =>
     lines
@@ -422,6 +422,27 @@ export async function createController(
         const lead = index === 0 && opensBlock ? `${glyphsFor(deps.glyphs).message} ` : "  ";
         return { text: `${lead}${text}`, role: "assistant" as const, lead: lead.length, ...table };
       });
+
+  /**
+   * Tool lines with the same dot on every call. A call starts at the margin and
+   * what came back arrives indented under it, so only the call needs marking.
+   */
+  const toolRows = (lines: readonly string[]): TranscriptLine[] => {
+    const mark = `${glyphsFor(deps.glyphs).message} `;
+    return lines.map((text) =>
+      /^\S/.test(stripAnsi(text))
+        ? { text: `${mark}${text}`, role: "tool" as const, lead: mark.length }
+        : { text, role: "tool" as const },
+    );
+  };
+
+  /** Settled tool lines, spaced by the rule everything else is. */
+  const sayTools = (lines: readonly string[]): void => {
+    if (lines.length === 0) return;
+    const transcript = store.get().transcript;
+    const added = spaced(transcript[transcript.length - 1], toolRows(lines));
+    store.update({ transcript: [...transcript, ...added] });
+  };
 
   /**
    * One write to the clipboard, and the hint that says how it went.
@@ -531,7 +552,7 @@ export async function createController(
             if (drawn.length > 0) push(proseRows(drawn, true));
           } else {
             const drawn = formatMessage(run.message, options);
-            if (drawn.length > 0) push(tag(drawn, run.role));
+            if (drawn.length > 0) push(toolRows(drawn));
           }
         }
       }
@@ -752,14 +773,14 @@ export async function createController(
       if (open.length === queued.length && open.every((line, at) => line === queued[at])) return;
       queued = [...open];
       const transcript = store.get().transcript;
-      store.update({ pending: spaced(transcript[transcript.length - 1], tag(queued, "tool")) });
+      store.update({ pending: spaced(transcript[transcript.length - 1], toolRows(queued)) });
     };
 
     /** Whatever the queue is still holding when a turn ends some other way. */
     const flushTools = (): void => {
       const abandoned = toolStream.flush();
       queued = [];
-      if (abandoned.length > 0) say(abandoned, "tool");
+      sayTools(abandoned);
     };
 
     try {
@@ -823,7 +844,7 @@ export async function createController(
         const tools = toolStream.push(event);
         if (tools.committed.length > 0) {
           flushInline();
-          say(tools.committed, "tool");
+          sayTools(tools.committed);
         }
         showQueue(tools.open);
         if (!tools.passthrough) {
