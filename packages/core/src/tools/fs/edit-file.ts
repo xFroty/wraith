@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
-import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { displayPath, resolveInWorkspace } from "../../paths";
 import { lineEndingOf, withLineEnding } from "./line-endings";
 
 /**
@@ -32,16 +32,16 @@ export const editFileTool = defineTool({
   describe: (input) => input.path,
   preview: async (input, context) => {
     if (input.old_string === input.new_string) return undefined;
-    const absolute = resolveInWorkspace(context.cwd, input.path);
+    const absolute = resolveInWorkspace(context, input.path, "write");
     const before = await readFile(absolute, "utf8");
     return {
-      path: workspaceRelative(context.cwd, absolute),
+      path: displayPath(context.cwd, absolute),
       before,
       after: applyEdit(before, input).after,
     };
   },
   execute: async (input, context) => {
-    const absolute = resolveInWorkspace(context.cwd, input.path);
+    const absolute = resolveInWorkspace(context, input.path, "write");
 
     if (input.old_string === input.new_string) {
       throw new AgentError("tool/invalid-input", "old_string and new_string are identical.", {
@@ -59,7 +59,7 @@ export const editFileTool = defineTool({
     const { after, replacements } = applyEdit(before, input);
     await writeFile(absolute, after, "utf8");
 
-    const path = workspaceRelative(context.cwd, absolute);
+    const path = displayPath(context.cwd, absolute);
     context.showChange({ path, before, after });
     return { path, replacements };
   },

@@ -1,6 +1,7 @@
 import type { ZodType } from "zod";
 import { AgentError } from "../errors";
 import type { Logger } from "../logger";
+import type { ExtraRoot } from "../paths";
 import type { FileEdit } from "./change";
 
 /**
@@ -44,6 +45,8 @@ export interface ToolContext {
    * the context on every edit.
    */
   showChange(edit: FileEdit): void;
+  /** Directories outside the workspace the file tools may use; absent means none (§5.18). */
+  roots?: readonly ExtraRoot[];
 }
 
 export interface AgentToolDefinition<TInput, TOutput> {

@@ -14,6 +14,8 @@ export interface ToolContextOptions {
   runId?: string;
   /** Receives what a write reports for the screen; ignored when absent. */
   showChange?: ToolContext["showChange"];
+  /** Directories outside `cwd` the tool may use. */
+  roots?: NonNullable<ToolContext["roots"]>;
 }
 
 export function toolContext(options: ToolContextOptions): ToolContext {
@@ -29,5 +31,6 @@ export function toolContext(options: ToolContextOptions): ToolContext {
     sessionId: options.sessionId ?? "session-test",
     runId: options.runId ?? "run-test",
     showChange: options.showChange ?? (() => {}),
+    ...(options.roots === undefined ? {} : { roots: options.roots }),
   };
 }

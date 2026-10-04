@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
-import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { displayPath, resolveInWorkspace } from "../../paths";
 import { lineEndingOf, withLineEnding } from "./line-endings";
 
 /** Above this the old file is not read just to draw a diff of it. */
@@ -25,17 +25,17 @@ export const writeFileTool = defineTool({
   // stream, and a tool that puts a file body there puts it in both (§5.4).
   describe: (input) => input.path,
   preview: async (input, context) => {
-    const absolute = resolveInWorkspace(context.cwd, input.path);
+    const absolute = resolveInWorkspace(context, input.path, "write");
     const previous = await previousOf(absolute);
     if (previous.text === undefined) return undefined;
     return {
-      path: workspaceRelative(context.cwd, absolute),
+      path: displayPath(context.cwd, absolute),
       before: previous.text,
       after: contentFor(input.content, previous),
     };
   },
   execute: async (input, context) => {
-    const absolute = resolveInWorkspace(context.cwd, input.path);
+    const absolute = resolveInWorkspace(context, input.path, "write");
     const previous = await previousOf(absolute);
     const content = contentFor(input.content, previous);
 
@@ -47,7 +47,7 @@ export const writeFileTool = defineTool({
       });
     });
 
-    const path = workspaceRelative(context.cwd, absolute);
+    const path = displayPath(context.cwd, absolute);
     if (previous.text !== undefined) {
       context.showChange({ path, before: previous.text, after: content });
     }

@@ -80,7 +80,7 @@ export function createBashTool(options: BashToolOptions = {}) {
   }),
   describe: (input) => input.command,
   execute: async (input, context) => {
-    const cwd = resolveInWorkspace(context.cwd, pathOrRoot(input.cwd));
+    const cwd = resolveInWorkspace(context, pathOrRoot(input.cwd));
 
     const run = (command: string) =>
       runProcess({

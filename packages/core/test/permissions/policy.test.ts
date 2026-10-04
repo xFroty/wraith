@@ -221,3 +221,95 @@ describe("rules", () => {
     expect(verdict.reason).toContain("bash");
   });
 });
+
+/** §5.18 — a scratch directory that takes writes, and a results directory that does not. */
+describe("roots outside the workspace", () => {
+  const scratch = resolve("/tmp/scratch");
+  const results = resolve("/data/results");
+  const roots = [
+    { path: scratch, access: "write" as const },
+    { path: results, access: "read" as const },
+  ];
+
+  const rooted = (config: Partial<PermissionPolicyConfig> = {}) =>
+    createPermissionPolicy({ mode: "ask", rules: [], ...config }, { cwd, roots });
+
+  const read = (path: string) => query({ toolName: "read_file", danger: "read", claim: { paths: [path] } });
+  const write = (path: string) => query({ claim: { paths: [path] } });
+
+  test("reading from either needs no approval", () => {
+    expect(rooted().decide(read(resolve(scratch, "a.txt"))).decision).toBe("allow");
+    expect(rooted().decide(read(resolve(results, "bash-1.txt"))).decision).toBe("allow");
+  });
+
+  test("writing to the one that takes writes needs no approval either", () => {
+    const verdict = rooted().decide(write(resolve(scratch, "a.txt")));
+    expect(verdict.decision).toBe("allow");
+    expect(verdict.reason).toContain("scratch");
+  });
+
+  test("writing to the read-only one is refused, and yolo does not change that", () => {
+    const target = write(resolve(results, "bash-1.txt"));
+
+    expect(rooted().decide(target).decision).toBe("deny");
+    expect(rooted().decide(target).reason).toContain("read-only");
+    expect(rooted({ mode: "yolo" }).decide(target).decision).toBe("deny");
+  });
+
+  /**
+   * Rules are written for the workspace. `**` reaching a root would make a
+   * project's deny forbid scratch space, and its allow open the results.
+   */
+  test("a path rule never reaches a root, in either direction", () => {
+    const denying = rooted({ rules: [{ path: "**", decision: "deny" }] });
+    expect(denying.decide(write(resolve(scratch, "a.txt"))).decision).toBe("allow");
+    expect(denying.decide(read(resolve(results, "bash-1.txt"))).decision).toBe("allow");
+
+    const allowing = rooted({ rules: [{ path: "**", decision: "allow" }] });
+    expect(allowing.decide(write(resolve(results, "bash-1.txt"))).decision).toBe("deny");
+  });
+
+  test("a rule about the whole tool still applies there", () => {
+    const policy = rooted({ rules: [{ tool: "write_file", decision: "deny" }] });
+    expect(policy.decide(write(resolve(scratch, "a.txt"))).decision).toBe("deny");
+  });
+
+  test("mode deny still refuses", () => {
+    expect(rooted({ mode: "deny" }).decide(write(resolve(scratch, "a.txt"))).decision).toBe("deny");
+    expect(rooted({ mode: "deny" }).decide(read(resolve(scratch, "a.txt"))).decision).toBe("deny");
+  });
+
+  test("the shell is judged by its command, whatever directory it runs in", () => {
+    const bash = (command: string) =>
+      query({ toolName: "bash", danger: "exec", claim: { command, paths: [scratch] } });
+
+    expect(rooted().decide(bash("git clone https://example.com/x")).decision).toBe("ask");
+    expect(
+      rooted({ rules: [{ tool: "bash", command: "git *", decision: "allow" }] }).decide(
+        bash("git status"),
+      ).decision,
+    ).toBe("allow");
+  });
+
+  /** One call claiming both: the workspace half is judged exactly as it would be alone. */
+  test("a call touching the workspace too is asked about as a workspace write", () => {
+    const both = query({ claim: { paths: ["src/a.ts", resolve(scratch, "a.txt")] } });
+
+    expect(rooted().decide(both).decision).toBe("ask");
+    expect(rooted({ workspaceWrites: "allow" }).decide(both).decision).toBe("allow");
+  });
+
+  test("anywhere else is still outside", () => {
+    const verdict = rooted({ mode: "yolo" }).decide(write(resolve("/elsewhere/a.txt")));
+    expect(verdict.decision).toBe("deny");
+    expect(verdict.reason).toContain("outside the workspace");
+  });
+
+  test("a relative path that happens to land in a root is still outside", () => {
+    expect(rooted().decide(write("../tmp/scratch/a.txt")).decision).toBe("deny");
+  });
+
+  test("a policy told about no roots refuses them", () => {
+    expect(policyOf().decide(read(resolve(scratch, "a.txt"))).decision).toBe("deny");
+  });
+});

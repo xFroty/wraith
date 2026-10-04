@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
-import { pathOrRoot, resolveInWorkspace, workspaceRelative } from "../../paths";
+import { displayPath, pathOrRoot, resolveInWorkspace } from "../../paths";
 
 const MAX_ENTRIES = 500;
 
@@ -26,7 +26,7 @@ export const listDirTool = defineTool({
   // Deliberately left as the one built-in proving that fallback works (§5.4).
   execute: async (input, context) => {
     const path = pathOrRoot(input.path);
-    const base = resolveInWorkspace(context.cwd, path);
+    const base = resolveInWorkspace(context, path);
     const depth = input.depth ?? 1;
 
     const info = await stat(base).catch((cause: unknown) => {
@@ -56,7 +56,7 @@ export const listDirTool = defineTool({
         const full = join(directory, entry.name);
         const isDirectory = entry.isDirectory();
         entries.push({
-          path: workspaceRelative(context.cwd, full),
+          path: displayPath(context.cwd,full),
           type: isDirectory ? "directory" : entry.isFile() ? "file" : "other",
         });
         if (isDirectory && !NOISY_DIRECTORIES.has(entry.name)) await visit(full, level + 1);
@@ -66,7 +66,7 @@ export const listDirTool = defineTool({
     await visit(base, 1);
 
     return {
-      path: workspaceRelative(context.cwd, base),
+      path: displayPath(context.cwd,base),
       entries,
       truncated,
     };

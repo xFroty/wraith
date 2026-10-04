@@ -8,6 +8,7 @@ import type {
 import { AgentError, serializeError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
 import { noopLogger, type Logger } from "../logger";
+import type { ExtraRoot } from "../paths";
 import { matchPattern } from "../permissions/match";
 import {
   resolveApproval,
@@ -41,8 +42,14 @@ export interface ToolRegistryEntry {
 
 export interface ToolRegistryOptions {
   sources: readonly ToolSource[];
-  /** Workspace root. Tools cannot touch anything outside it. */
+  /** Workspace root. Tools cannot touch anything outside it, except `roots`. */
   cwd: string;
+  /**
+   * Directories outside the workspace the file tools may use (§5.18). The
+   * policy needs the same list: one that lacks it refuses, which is the safe
+   * way for the two to disagree.
+   */
+  roots?: readonly ExtraRoot[];
   policy: PermissionPolicy;
   /** Missing handler means an "ask" verdict resolves to a refusal. */
   approval?: ApprovalHandler;
@@ -242,6 +249,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     sessionId: context.sessionId,
     runId: context.runId,
     showChange,
+    ...(options.roots === undefined ? {} : { roots: options.roots }),
   });
 
   return {

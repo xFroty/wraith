@@ -353,11 +353,15 @@ export {
 } from "./tools/bin";
 
 export {
+  displayPath,
+  extraRootOf,
   isInsideWorkspace,
   pathOrRoot,
   resolveInWorkspace,
   toPosix,
   workspaceRelative,
+  type ExtraRoot,
+  type PathScope,
 } from "./paths";
 
 export { createPermissionPolicy, type PolicyOptions } from "./permissions/policy";

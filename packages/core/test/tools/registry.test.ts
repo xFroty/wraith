@@ -353,6 +353,25 @@ describe("an approval", () => {
 });
 
 describe("running the tool", () => {
+  /** §5.18 — the registry is the only way a host's roots reach a tool. */
+  test("the roots a host opened travel in the tool's context", async () => {
+    const telling = defineTool({
+      name: "telling",
+      description: "Reports the roots it was given.",
+      danger: "read",
+      inputSchema: z.object({}),
+      execute: async (_input, context) => ({ roots: context.roots ?? "none" }),
+    });
+    const roots = [{ path: "/tmp/scratch", access: "write" as const }];
+    const sources = [source("builtin", [telling])];
+
+    const opened = await registryWith({ sources, roots });
+    expect((await opened.execute(call("telling", {}), runContext)).output).toEqual({ roots });
+
+    const closed = await registryWith({ sources });
+    expect((await closed.execute(call("telling", {}), runContext)).output).toEqual({ roots: "none" });
+  });
+
   test("an AgentError keeps its code on the way to the model", async () => {
     const failing = defineTool({
       name: "failing",

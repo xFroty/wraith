@@ -4,7 +4,7 @@ import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
-import { resolveInWorkspace, workspaceRelative } from "../../paths";
+import { displayPath, resolveInWorkspace } from "../../paths";
 
 /**
  * Reading is where a coding agent spends most of its calls, so the limits are
@@ -50,7 +50,7 @@ export const readFileTool = defineTool({
     return `${input.path}, lines ${String(from)}-${String(from + input.limit - 1)}`;
   },
   execute: async (input, context) => {
-    const absolute = resolveInWorkspace(context.cwd, input.path);
+    const absolute = resolveInWorkspace(context, input.path);
     const handle = await open(absolute, "r").catch((cause: unknown) => {
       throw new AgentError("tool/failed", `Cannot read "${input.path}": ${reason(cause)}`, {
         cause,
@@ -103,7 +103,7 @@ export const readFileTool = defineTool({
         : undefined;
 
       return {
-        path: workspaceRelative(context.cwd, absolute),
+        path: displayPath(context.cwd, absolute),
         content: slice.lines.map((line, index) => `${String(startLine + index)}\t${line}`).join("\n"),
         startLine,
         lineCount: slice.lines.length,

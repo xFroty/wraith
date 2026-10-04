@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AgentError, isAgentError } from "../../errors";
 import { runProcess, type ProcessResult } from "../bin";
 import { defineTool } from "../define";
-import { pathOrRoot, resolveInWorkspace, workspaceRelative } from "../../paths";
+import { displayPath, pathOrRoot, resolveInWorkspace } from "../../paths";
 import {
   RIPGREP_COMMAND,
   resolveRipgrep,
@@ -93,7 +93,7 @@ export function createGrepTool(options: GrepToolOptions = {}) {
     },
     execute: async (input, context) => {
       const searchPath = pathOrRoot(input.path);
-      resolveInWorkspace(context.cwd, searchPath);
+      resolveInWorkspace(context, searchPath);
       const limit = input.limit ?? DEFAULT_LIMIT;
 
       // Without --no-require-git, ripgrep ignores .gitignore outside a git repo,
@@ -151,7 +151,7 @@ export function createGrepTool(options: GrepToolOptions = {}) {
         pattern: input.pattern,
         matches: parsed.matches.map((match) => ({
           ...match,
-          path: workspaceRelative(context.cwd, match.path),
+          path: displayPath(context.cwd, match.path),
         })),
         matchCount: parsed.matches.length,
         truncated: parsed.truncated || result.truncated,

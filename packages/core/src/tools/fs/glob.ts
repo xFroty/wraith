@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { couldMatchInside, matchGlob } from "../../glob";
 import { defineTool } from "../define";
-import { pathOrRoot, resolveInWorkspace, toPosix, workspaceRelative } from "../../paths";
+import { displayPath, pathOrRoot, resolveInWorkspace } from "../../paths";
 import { NOISY_DIRECTORIES } from "./list-dir";
 
 /**
@@ -34,7 +34,7 @@ export const globTool = defineTool({
   resources: (input) => ({ paths: [pathOrRoot(input.path)] }),
   describe: (input) => input.pattern,
   execute: async (input, context) => {
-    const base = resolveInWorkspace(context.cwd, pathOrRoot(input.path));
+    const base = resolveInWorkspace(context, pathOrRoot(input.path));
     const limit = input.limit ?? DEFAULT_LIMIT;
     const found: string[] = [];
     let truncated = false;
@@ -59,7 +59,7 @@ export const globTool = defineTool({
           truncated = true;
           return;
         }
-        found.push(workspaceRelative(context.cwd, join(directory, entry.name)));
+        found.push(displayPath(context.cwd, join(directory, entry.name)));
       }
     };
 
@@ -67,7 +67,7 @@ export const globTool = defineTool({
 
     return {
       pattern: input.pattern,
-      base: toPosix(workspaceRelative(context.cwd, base)),
+      base: displayPath(context.cwd, base),
       files: found,
       truncated,
     };
