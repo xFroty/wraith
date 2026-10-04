@@ -53,11 +53,15 @@ function resolve(layer: SettingLayer): ConfigLayer | undefined {
  * The workspace read the config files once, at startup, and `buildAgent` reads
  * its settings out of that copy — so without this a setting written from the
  * screen would still be the old one at the next `/model`, and the row promising
- * otherwise would be lying. Providers and the catalog are *not* rebuilt here:
- * they were composed from the config too, and a screen claiming to change them
- * would be the same lie one floor down.
+ * otherwise would be lying. The same goes for a key and a provider entry: the
+ * host's `reload` makes the registry again, and `reloadCatalog` the catalog,
+ * so what `/provider` writes works without a restart (§5.9.1).
  */
-export function settingsWriter(paths: AppPaths, reload: () => Config): SettingsWriter {
+export function settingsWriter(
+  paths: AppPaths,
+  reload: () => Config,
+  reloadCatalog: () => Promise<void> = async () => undefined,
+): SettingsWriter {
   return {
     values: async (wanted) => {
       const config = reload();
@@ -71,12 +75,16 @@ export function settingsWriter(paths: AppPaths, reload: () => Config): SettingsW
         value: change.value,
         ...(target === undefined ? {} : { layer: target }),
       });
-      reload();
+      // A provider that was not there before has no table in the catalog yet.
+      if (change.path.startsWith("providers.")) await reloadCatalog();
+      else reload();
       return file;
     },
 
     async saveKey(provider, key) {
       await storeKey(paths.userCredentials, provider, key);
+      // The registry read its keys when it was made, so it is made again.
+      reload();
       // Always the user's own file, never the project's: a key inside the
       // workspace is a key one `read_file` from the transcript (§5.14).
       return paths.userCredentials;

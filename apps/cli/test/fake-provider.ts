@@ -67,6 +67,8 @@ export interface FakeProvider {
   baseURL: string;
   /** Bodies received, in order, for asserting on what the CLI actually sent. */
   requests: Record<string, unknown>[];
+  /** The `Authorization` header of each request, in the same order. */
+  authorizations: string[];
   close(): Promise<void>;
 }
 
@@ -152,6 +154,7 @@ export async function startFakeProvider(
   options: FakeProviderOptions = {},
 ): Promise<FakeProvider> {
   const requests: Record<string, unknown>[] = [];
+  const authorizations: string[] = [];
   let turn = 0;
   let answer = 0;
 
@@ -162,6 +165,7 @@ export async function startFakeProvider(
       const body = Buffer.concat(chunks).toString("utf8");
       const parsed = body === "" ? {} : (JSON.parse(body) as Record<string, unknown>);
       requests.push(parsed);
+      authorizations.push(request.headers.authorization ?? "");
 
       if (parsed.stream !== true) {
         const answers = options.answers ?? ["allow"];
@@ -191,6 +195,7 @@ export async function startFakeProvider(
   return {
     baseURL: `http://127.0.0.1:${String(port)}/v1`,
     requests,
+    authorizations,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());

@@ -1,4 +1,5 @@
 import {
+  AgentError,
   CORE_VERSION,
   describeTools,
   explicitEffort,
@@ -14,6 +15,8 @@ import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { type CliIO, writeLine } from "../io";
 import { modelOptions } from "../model-options";
+import { fileCredentialStore } from "../oauth-store";
+import { providerStatus } from "../provider-status";
 import { settingsWriter } from "../settings";
 import type { Scope } from "../trust";
 import {
@@ -24,6 +27,7 @@ import {
   underWsl,
 } from "../terminal";
 import { doctor } from "./doctor";
+import { addSignInProvider, openBrowser, startSignIn } from "./login";
 import { toolsList } from "./tools";
 
 /**
@@ -216,7 +220,39 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     // Resolved once, here: whether `$EDITOR` wants the terminal decides whether
     // the front end stands down for it, and that is the host's question (§4).
     editor: editorHandle(workspace.config.tui.suspendOnEdit),
-    settings: settingsWriter(workspace.paths, () => workspace.reload()),
+    settings: settingsWriter(
+      workspace.paths,
+      () => workspace.reload(),
+      () => workspace.reloadCatalog(),
+    ),
+    providers: (only) =>
+      providerStatus(
+        workspace.config,
+        workspace.registry,
+        fileCredentialStore(workspace.paths.userOAuthDir),
+        only,
+      ),
+    // The browser and the port are this side's (§4); the front end shows the
+    // address and waits. Same sign-in as `wraith login`, with one more caller.
+    signIn: async (provider) => {
+      const scope = { cwd: options.cwd, project: options.project };
+      if ((await addSignInProvider(scope, provider)) !== undefined) await workspace.reloadCatalog();
+
+      const method = await workspace.registry.oauthMethod(provider);
+      if (method === undefined) {
+        throw new AgentError("config/invalid", `"${provider}" takes an API key, not a sign-in.`);
+      }
+      const signIn = await startSignIn(provider, method, workspace.paths.userOAuthDir);
+      openBrowser(signIn.url);
+      return {
+        url: signIn.url,
+        listening: signIn.listening,
+        // Made again so the status the provider screen reads next is today's.
+        done: signIn.done.then(() => void workspace.reload()),
+        paste: signIn.paste,
+        cancel: signIn.cancel,
+      };
+    },
     // OSC 52 goes to the same stream the frame is drawn on: it moves no cursor,
     // so it can sit between two frames without disturbing either.
     clipboard: createClipboard(

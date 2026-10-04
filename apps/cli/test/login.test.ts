@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isAgentError, type OAuthMethod } from "@wraith-ai/core";
-import { login as signIn, logout as signOut } from "../src/commands/login";
+import { login as signIn, logout as signOut, startSignIn } from "../src/commands/login";
 import { type CliIO, captureIO } from "../src/io";
 
 /**
@@ -130,6 +130,25 @@ describe("login", () => {
 
     expect(method.answers).toHaveLength(1);
     expect(method.answers[0]).toContain("code=real");
+  });
+
+  /** The chat's provider screen cancels with `Esc`; a listener left behind would refuse the next try. */
+  test("a cancelled sign-in stores nothing and frees the port", async () => {
+    const port = await freePort();
+    const oauthDir = join(home, "oauth");
+
+    const first = await startSignIn("codex", stubMethod(port), oauthDir);
+    expect(first.listening).toBe(true);
+    first.cancel();
+
+    const error = await first.done.catch((e: unknown) => e);
+    expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
+    expect(existsSync(join(oauthDir, "codex.json"))).toBe(false);
+
+    const second = await startSignIn("codex", stubMethod(port), oauthDir);
+    expect(second.listening).toBe(true);
+    second.cancel();
+    await second.done.catch(() => undefined);
   });
 
   test("on a fresh install, login codex adds the provider and keeps the default one", async () => {

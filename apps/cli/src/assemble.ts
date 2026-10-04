@@ -88,11 +88,34 @@ export interface Workspace {
    *
    * The workspace read them once, and `buildAgent` takes its settings from that
    * copy — so a setting changed from a front end would still be the old one at
-   * the next build without this. Only `config` is refreshed: the registry, the
-   * catalog and the store were composed from it too, and pretending otherwise
-   * would move the same staleness one floor down where it is harder to see.
+   * the next build without this. The registry is made again with it: it reads
+   * keys and the provider list when it is created, so a key stored a moment ago
+   * reaches nothing until there is a new one (§5.9.1). Read `workspace.registry`
+   * where it is used; a copy kept in a variable is the old one.
+   *
+   * The store is left alone on purpose: it holds the session that has not
+   * reached the disk yet (§5.7).
    */
   reload(): Config;
+  /**
+   * The catalog again, for a provider the config did not name before: the cache
+   * is cut to the providers known when it was fetched. Goes to the network once
+   * when that cut is stale, time-boxed like every refresh.
+   */
+  reloadCatalog(): Promise<void>;
+}
+
+type Loaded = ReturnType<typeof loadConfig>;
+
+/** How long a newly added provider's model list is worth waiting for. */
+const CATALOG_WAIT_MS = 3_000;
+
+/** The one place a registry is made, at start and on every reload. */
+function registryFor(loaded: Loaded, capabilities: ModelCapabilities): ProviderRegistry {
+  return createProviderRegistry(loaded.config, providerEnv(loaded), {
+    capabilities,
+    credentials: fileCredentialStore(loaded.paths.userOAuthDir),
+  });
 }
 
 export async function openWorkspace(scope: Scope): Promise<Workspace> {
@@ -106,15 +129,30 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     paths,
     capabilities,
     catalog,
-    registry: createProviderRegistry(config, providerEnv(loaded), {
-      capabilities,
-      credentials: fileCredentialStore(paths.userOAuthDir),
-    }),
+    registry: registryFor(loaded, capabilities),
     store: openSessionStore(config, paths),
     notices: surprisingKeySources(loaded),
     reload: () => {
-      workspace.config = loadConfig(scope).config;
+      const again = loadConfig(scope);
+      workspace.config = again.config;
+      workspace.registry = registryFor(again, workspace.capabilities);
       return workspace.config;
+    },
+    reloadCatalog: async () => {
+      const again = loadConfig(scope);
+      const next = await loadCapabilities(again.config, again.paths.cacheDir);
+      if (next.catalog?.isStale() === true) {
+        // Waited for, but briefly: the model list opens right after, and an
+        // empty one reads as broken. A slower fetch still lands in this object.
+        await Promise.race([
+          next.catalog.refresh().catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, CATALOG_WAIT_MS)),
+        ]);
+      }
+      workspace.config = again.config;
+      workspace.capabilities = next.capabilities;
+      workspace.catalog = next.catalog;
+      workspace.registry = registryFor(again, next.capabilities);
     },
   };
 

@@ -193,6 +193,32 @@ export interface SettingsHandle {
   saveKey(provider: string, key: string): Promise<string>;
 }
 
+/** One provider, as the "connect a provider" list shows it (§5.9.1). */
+export interface ProviderStatus {
+  name: string;
+  type: string;
+  /** Signs in with a browser instead of taking a key (§5.17). */
+  signsIn: boolean;
+  /** Whether it can answer now. The host decides: it knows keys and sign-ins. */
+  ready: boolean;
+  /** False for a sign-in the config does not name yet; choosing it adds it. */
+  configured: boolean;
+}
+
+/**
+ * A sign-in under way. The browser, the port and the token are the host's (§4);
+ * this side shows the address and offers somewhere to paste one.
+ */
+export interface SignInHandle {
+  url: string;
+  /** False when nothing could listen for the browser: only a pasted address finishes it. */
+  listening: boolean;
+  /** Settles once the sign-in is stored and usable; fails with why it was not. */
+  done: Promise<void>;
+  paste(address: string): void;
+  cancel(): void;
+}
+
 export interface EditorHandle {
   /**
    * Whether opening it needs the terminal to itself.
@@ -337,6 +363,18 @@ export interface TuiDeps {
   editor?: EditorHandle;
   /** Reading and writing the config files, for `/config` and the card (§8.2.3). */
   settings?: SettingsHandle;
+  /**
+   * Which providers have what they need to answer — a key, a stored sign-in,
+   * or nothing to need. Asked at a start, about the model's own provider
+   * (`only`), and for every provider when the provider screen opens. Absent
+   * means the host cannot say, and the front end goes straight to the models.
+   */
+  providers?(only?: string): Promise<readonly ProviderStatus[]>;
+  /**
+   * Starts a browser sign-in for a provider, adding it to the config when it
+   * is not there yet. Absent means a terminal has to do it (`wraith login`).
+   */
+  signIn?(provider: string): Promise<SignInHandle>;
   /** Where a selection and `/copy` go. Absent means the hint says so instead. */
   clipboard?: ClipboardHandle;
   /** Anything surprising about where the API key came from (§5.14). */

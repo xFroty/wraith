@@ -381,11 +381,11 @@ describe("starting without a model", () => {
     expect(createController(workspace.deps, OPTIONS)).rejects.toThrow("Unknown provider");
   });
 
-  test("any other failure still ends the start with its own message", async () => {
+  test("a failure nothing here can fix still ends the start with its own message", async () => {
     const workspace = await fakeDeps({
-      defaultFails: new AgentError("config/missing-api-key", 'Provider "main" has no API key.'),
+      defaultFails: new AgentError("provider/unknown", 'Unknown provider "gone".'),
     });
 
-    expect(createController(workspace.deps, OPTIONS)).rejects.toThrow("has no API key");
+    expect(createController(workspace.deps, OPTIONS)).rejects.toThrow("Unknown provider");
   });
 });

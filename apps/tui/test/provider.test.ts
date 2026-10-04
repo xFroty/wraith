@@ -115,7 +115,8 @@ describe("the provider screen", () => {
 
     const after = controller.store.get();
     expect(after.entry).toBeUndefined();
-    expect(after.draft).toBe("");
+    // The line is now the search for the new provider's models, and still no key.
+    expect(after.draft).not.toContain(SECRET);
     expect(after.history).not.toContain(SECRET);
     expect(transcript(controller)).not.toContain(SECRET);
 
@@ -154,7 +155,10 @@ describe("the provider screen", () => {
 
     await until(() => workspace.saved.length === 1, "the entry to be written");
     expect(workspace.keys).toEqual([]);
-    expect(transcript(controller)).toContain("next time wraith starts");
+    // Written and in force: the next thing on screen is that provider's models,
+    // not a line about the next start (§5.9.1).
+    await until(() => controller.store.get().draft === "/model or:", "the model search");
+    expect(transcript(controller)).not.toContain("next time");
 
     await controller.close();
   });

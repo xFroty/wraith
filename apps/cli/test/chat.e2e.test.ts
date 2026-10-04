@@ -29,6 +29,7 @@ import { startFakeProvider, type FakeProvider, type ScriptedTurn } from "./fake-
 
 const RETURN = "\r";
 const ETX = String.fromCharCode(3);
+const ESC = String.fromCharCode(27);
 const SHIFT_TAB = `${String.fromCharCode(27)}[Z`;
 
 interface Harness {
@@ -58,6 +59,13 @@ interface HarnessOptions {
   editor?: string;
   /** `--model`, as the dispatcher would hand it over. */
   model?: string;
+  /**
+   * The whole config, built from the fake's address — for a test whose
+   * provider is not the harness's own.
+   */
+  configFor?: (baseURL: string) => Record<string, unknown>;
+  /** `false` leaves `LOCAL_API_KEY` unset: a provider nobody has given a key. */
+  key?: false;
 }
 
 async function harness(
@@ -74,15 +82,17 @@ async function harness(
   mkdirSync(join(workspace, ".wraith"), { recursive: true });
   writeFileSync(
     join(workspace, ".wraith", "config.json"),
-    JSON.stringify({
-      providers: { local: { type: "openai-compatible", baseURL: provider.baseURL } },
-      defaultModel: "local:test-model",
-      models: { quick: { model: "local:other-model" } },
-      // Off: the catalog is a network call and this test is about the chat.
-      capabilities: { source: "off" },
-      compaction: { enabled: false },
-      ...options.config,
-    }),
+    JSON.stringify(
+      options.configFor?.(provider.baseURL) ?? {
+        providers: { local: { type: "openai-compatible", baseURL: provider.baseURL } },
+        defaultModel: "local:test-model",
+        models: { quick: { model: "local:other-model" } },
+        // Off: the catalog is a network call and this test is about the chat.
+        capabilities: { source: "off" },
+        compaction: { enabled: false },
+        ...options.config,
+      },
+    ),
     "utf8",
   );
 
@@ -90,7 +100,8 @@ async function harness(
   const previousKey = process.env.LOCAL_API_KEY;
   const previousEditor = process.env.EDITOR;
   process.env.WRAITH_HOME = home;
-  process.env.LOCAL_API_KEY = "not-checked";
+  if (options.key === false) delete process.env.LOCAL_API_KEY;
+  else process.env.LOCAL_API_KEY = "not-checked";
   if (options.editor !== undefined) process.env.EDITOR = options.editor;
 
   const terminal = fakeTerminal({ columns: 100, rows: 30 });
@@ -428,6 +439,99 @@ describe("wraith chat", () => {
       defaultModel: "local:other-model",
     });
     expect(active.provider.requests.map((request) => request.model)).toContain("other-model");
+  }, 30_000);
+
+  /**
+   * A fresh install, driven to its first answer in one process (§5.9.1).
+   *
+   * Each step of this used to stop short: a model picked and an error about a
+   * key, a key stored and "takes effect the next time wraith starts". So the
+   * assertion that matters is the last one — the request arrived **with the
+   * key typed into the screen** — and it is on the header rather than on the
+   * answer, because an answer would arrive just the same from a provider that
+   * never needed one. The registry reads keys when it is made; this passes
+   * only if the host made a new one after the key was stored.
+   */
+  test("with nothing connected: a provider, its key, a model, and an answer — no restart", async () => {
+    active = await harness([{ text: "connected and answered" }], {
+      key: false,
+      configFor: (baseURL) => ({
+        // The type that refuses to work without a key.
+        providers: { local: { type: "openrouter", baseURL } },
+        capabilities: { source: "off" },
+        compaction: { enabled: false },
+      }),
+    });
+    const chat = active.start();
+
+    await until(
+      () => active?.screen().includes("no provider is connected yet") === true,
+      "the front end to start with nothing connected",
+    );
+    await until(() => active?.frame().includes("needs an API key") === true, "the provider list");
+    // A sign-in nobody added yet is offered beside the configured one.
+    expect(active.frame()).toContain("codex");
+
+    await active.press(RETURN);
+    await until(() => active?.frame().includes("key for local") === true, "the key field");
+    await active.press("sk-typed-into-the-screen", RETURN);
+    await until(() => active?.screen().includes("key for local stored") === true, "the key to be stored");
+
+    // No catalog in this test, so the model is finished by hand after `local:`.
+    await until(() => active?.frame().includes("/model local:") === true, "the model search");
+    await active.press("test-model", RETURN);
+    await until(() => active?.screen().includes("saved as your default") === true, "the pick to be kept");
+
+    await active.press("hello", RETURN);
+    await until(() => active?.screen().includes("connected and answered") === true, "the answer");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    expect(active.provider.authorizations).toContain("Bearer sk-typed-into-the-screen");
+    expect(active.screen()).not.toContain("sk-typed-into-the-screen");
+    expect(active.screen()).not.toContain("next time");
+    expect(JSON.parse(readFileSync(join(active.home, "config.json"), "utf8"))).toMatchObject({
+      defaultModel: "local:test-model",
+    });
+  }, 30_000);
+
+  /**
+   * What the owner of the repository ran into by hand: signed out, with a
+   * default model still pointing at that provider. The build succeeds — a
+   * sign-in is read when a request is made — so the start looked ordinary and
+   * the first message came back `config/not-signed-in`. Through the real
+   * assembly, because the question "can this model's provider answer" is put
+   * to the real registry and the real sign-in directory.
+   */
+  test("a default model on a provider nobody is signed in to opens the provider list", async () => {
+    active = await harness([{ text: "unused" }], {
+      key: false,
+      configFor: () => ({
+        providers: { codex: { type: "openai-codex" } },
+        defaultModel: "codex:gpt-test",
+        capabilities: { source: "off" },
+        compaction: { enabled: false },
+      }),
+    });
+    const chat = active.start();
+
+    await until(
+      () => active?.screen().includes("codex is not signed in") === true,
+      "the start to notice the missing sign-in",
+    );
+    await until(
+      () => active?.frame().includes("sign in with the browser") === true,
+      "the provider list",
+    );
+    // Nothing was sent to find this out.
+    expect(active.provider.requests).toHaveLength(0);
+
+    await active.press(ESC);
+    await until(() => active?.frame().includes("connect a provider") === false, "the list to close");
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
   }, 30_000);
 
   /**

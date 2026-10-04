@@ -1,10 +1,10 @@
 import {
+  AgentError,
   createAgent,
   createCompactor,
   createMemorySessionStore,
   describeTools,
   defaultCompactionPolicy,
-  type AgentError,
   type ApprovalDecidedBy,
   type ApprovalDecision,
   type ApprovalHandler,
@@ -27,7 +27,14 @@ import {
   stubToolRunner,
   type ScriptedStep,
 } from "@wraith-ai/testing";
-import type { BuildRequest, CopyReceipt, ModelOption, TuiBuild, TuiDeps } from "../src/deps";
+import type {
+  BuildRequest,
+  CopyReceipt,
+  ModelOption,
+  ProviderStatus,
+  TuiBuild,
+  TuiDeps,
+} from "../src/deps";
 import type { ApprovalMode } from "../src/state";
 
 /**
@@ -108,9 +115,21 @@ export interface FakeDepsOptions {
   model?: string;
   /**
    * What a build that names no model throws — a host with no `defaultModel`
-   * fails the way the registry does, with `model/not-configured`.
+   * fails the way the registry does, with `model/not-configured`. A
+   * `config/missing-api-key` stops being thrown once that provider has a key.
    */
   defaultFails?: AgentError;
+  /** What the host says about each provider. Absent means a host that cannot say. */
+  providers?: readonly ProviderStatus[];
+  /**
+   * Providers whose models cannot be built until a key is stored for them —
+   * the registry's `config/missing-api-key`, for refs written `provider:model`.
+   */
+  keyless?: readonly string[];
+  /** A browser sign-in the test drives. Absent means only a terminal can sign in. */
+  signIn?: TuiDeps["signIn"];
+  /** What every turn fails with — a request refused before the model said a word. */
+  turnFails?: AgentError;
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -248,14 +267,35 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     if (request.model !== undefined && options.unusable?.includes(request.model) === true) {
       throw new Error(`Unknown provider in "${request.model}".`);
     }
+    const hasKey = (provider: unknown): boolean => keys.some((entry) => entry.provider === provider);
     if (request.model === undefined && options.defaultFails !== undefined) {
-      throw options.defaultFails;
+      const failure = options.defaultFails;
+      const keyed = failure.code === "config/missing-api-key" && hasKey(failure.details["provider"]);
+      if (!keyed) throw failure;
+    }
+    const provider = request.model?.split(":")[0];
+    if (provider !== undefined && options.keyless?.includes(provider) === true && !hasKey(provider)) {
+      throw new AgentError("config/missing-api-key", `Provider "${provider}" has no API key.`, {
+        details: { provider },
+      });
     }
     const index = builds.length;
     builds.push(request);
 
+    // Refused at the request, which is where a missing sign-in is found out.
+    const failure = options.turnFails;
+    const model =
+      failure === undefined
+        ? scripted.model
+        : {
+            ...(scripted.model as object),
+            doStream: async () => {
+              throw failure;
+            },
+          };
+
     const agent = createAgent({
-      model: scripted.model as never,
+      model: model as never,
       modelId: request.model ?? "vendor/model",
       providerName: "stub",
       tools: runnerFor(request),
@@ -313,6 +353,19 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     modelProfiles: options.modelProfiles ?? ["default", "fast"],
     ...(options.models === undefined ? {} : { models: () => options.models ?? [] }),
     ...(options.resumeModel === undefined ? {} : { resumeModel: options.resumeModel }),
+    ...(options.providers === undefined
+      ? {}
+      : {
+          // A key stored a moment ago reads as connected, as the host's own answer would.
+          providers: async (only?: string) =>
+            (options.providers ?? [])
+              .filter((provider) => only === undefined || provider.name === only)
+              .map((provider) => ({
+                ...provider,
+                ready: provider.ready || keys.some((entry) => entry.provider === provider.name),
+              })),
+        }),
+    ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
     notices: [],
     ...(options.clipboard === false
       ? {}

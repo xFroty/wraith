@@ -37,7 +37,14 @@ import {
 import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank } from "./completion";
-import type { ModelOption, SettingChange, TuiBuild, TuiDeps } from "./deps";
+import type {
+  ModelOption,
+  ProviderStatus,
+  SettingChange,
+  SignInHandle,
+  TuiBuild,
+  TuiDeps,
+} from "./deps";
 import { glyphsFor } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
@@ -862,6 +869,14 @@ export async function createController(
           flushInline();
           say(rendered.lines, "tool");
         }
+        // A sign-in that ended while we were running: the fix is one command away.
+        if (
+          event.type === "error" &&
+          event.error.code === "config/not-signed-in" &&
+          deps.signIn !== undefined
+        ) {
+          say([theme.dim("/provider signs in from here")]);
+        }
 
         step = await stream.next();
       }
@@ -951,7 +966,12 @@ export async function createController(
       : [theme.warning(`the catalog does not list ${effort} for this model — it is sent anyway`)];
   };
 
-  const switchModel = async (ref: string): Promise<boolean> => {
+  /**
+   * `again` is the same pick, taken up once its provider has a key: a model
+   * chosen from a provider nobody connected leads to the key, not to an error
+   * and a second try (§5.9.1).
+   */
+  const switchModel = async (ref: string, again: () => void): Promise<boolean> => {
     if (busy("/model")) return false;
 
     const previous = modelOverride;
@@ -963,8 +983,21 @@ export async function createController(
       return true;
     } catch (error) {
       modelOverride = previous;
-      fail(problem(error));
+      const provider = keylessProvider(error);
+      if (provider === undefined) {
+        fail(problem(error));
+        return false;
+      }
+      say([theme.warning(`${provider} has no API key yet`)]);
+      connect({ name: provider, signsIn: false }, again);
       return false;
+    }
+  };
+
+  /** `Ctrl+S` in the search: the switch, and nothing kept. */
+  const useForSession = async (ref: string): Promise<void> => {
+    if (await switchModel(ref, () => void useForSession(ref))) {
+      say([theme.dim("this session only — your default is unchanged")]);
     }
   };
 
@@ -1006,7 +1039,7 @@ export async function createController(
     // The history and the transcript stay; only the model changed. Saved after
     // the switch, so a model that cannot be built never becomes the default.
     const current = build !== undefined && store.get().model.ref === ref;
-    if (current || (await switchModel(ref))) await keepDefault(ref);
+    if (current || (await switchModel(ref, () => void setModel(ref)))) await keepDefault(ref);
   };
 
   const effortLines = (): string[] => {
@@ -1473,7 +1506,14 @@ export async function createController(
   }
 
   let flow:
-    | { steps: readonly EntryStep[]; at: number; answers: Record<string, string>; done: (answers: Record<string, string>) => Promise<void> }
+    | {
+        steps: readonly EntryStep[];
+        at: number;
+        answers: Record<string, string>;
+        done: (answers: Record<string, string>) => Promise<void>;
+        /** What `Esc` has to stop besides the field — a sign-in still listening. */
+        cancelled?: (() => void) | undefined;
+      }
     | undefined;
 
   const showStep = (): void => {
@@ -1495,8 +1535,9 @@ export async function createController(
   const askAll = (
     steps: readonly EntryStep[],
     done: (answers: Record<string, string>) => Promise<void>,
+    cancelled?: () => void,
   ): void => {
-    flow = { steps, at: 0, answers: {}, done };
+    flow = { steps, at: 0, answers: {}, done, cancelled };
     showStep();
   };
 
@@ -1505,39 +1546,55 @@ export async function createController(
     store.update({ entry: undefined });
   };
 
-  /** Types that sign in instead of taking a key (§5.17); the browser flow lives in `login`. */
+  /** Types that sign in instead of taking a key (§5.17). */
   const signsIn = (type: string | undefined): boolean =>
     type !== undefined && builtinOAuthMethods[type] !== undefined;
-  let signInProviders = new Set<string>();
+  /** What the provider screen last listed, so a taken row knows how it connects. */
+  let listed: readonly ProviderStatus[] = [];
+
+  /** The providers and whether each can answer — or just the config's list, from a host that cannot say. */
+  const listProviders = async (): Promise<readonly ProviderStatus[]> => {
+    if (deps.providers !== undefined) return deps.providers();
+    const values = (await deps.settings?.values(["providers"])) ?? {};
+    const providers = (values["providers"] ?? {}) as Record<string, { type?: string }>;
+    return Object.entries(providers).map(([name, entry]) => ({
+      name,
+      type: entry.type ?? "?",
+      signsIn: signsIn(entry.type),
+      ready: false,
+      configured: true,
+    }));
+  };
+
+  const providerHint = (provider: ProviderStatus): string => {
+    if (provider.ready) return "connected";
+    if (provider.signsIn) {
+      return deps.signIn === undefined
+        ? `signs in: ${APP_NAME} login ${provider.name}`
+        : "sign in with the browser";
+    }
+    return deps.providers === undefined ? "set its API key" : "needs an API key";
+  };
 
   /** The provider screen: the ones that exist, and the way to add another. */
-  const openProviders = async (): Promise<void> => {
-    const settings = deps.settings;
-    if (settings === undefined) {
+  const openProviders = async (title = theme.label("providers")): Promise<void> => {
+    if (deps.settings === undefined) {
       say([theme.dim("no config file is reachable from here")]);
       return;
     }
 
     try {
-      const values = await settings.values(["providers"]);
-      const providers = (values["providers"] ?? {}) as Record<string, { type?: string }>;
-      const rows: SelectRow<string>[] = Object.entries(providers).map(([name, entry]) => ({
-        value: name,
-        label: name,
-        hint: theme.dim(
-          `${entry.type ?? "?"}  ·  ${signsIn(entry.type) ? `signs in: ${APP_NAME} login ${name}` : "set its API key"}`,
-        ),
+      listed = await listProviders();
+      const rows: SelectRow<string>[] = listed.map((provider) => ({
+        value: provider.name,
+        label: provider.name,
+        hint: theme.dim(`${provider.type}  ·  ${providerHint(provider)}`),
       }));
-      signInProviders = new Set(
-        Object.entries(providers)
-          .filter(([, entry]) => signsIn(entry.type))
-          .map(([name]) => name),
-      );
 
       store.update({
         overlay: {
           kind: "providers",
-          title: theme.label("providers"),
+          title,
           rows: [...rows, { value: "", label: "add a provider…" }],
           index: 0,
           modal: true,
@@ -1546,6 +1603,118 @@ export async function createController(
     } catch (error) {
       fail(problem(error));
     }
+  };
+
+  /** The model search narrowed to one provider — where a new connection leads. */
+  const searchModels = (name: string): void => {
+    const draft = `/model ${name}:`;
+    store.update({ overlay: undefined, draft, cursor: draft.length, historyIndex: undefined });
+    refreshCompletion(draft, draft.length);
+    if (store.get().overlay === undefined) {
+      say([theme.dim(`nothing to list for ${name} yet — finish the line as ${name}:model`)]);
+    }
+  };
+
+  /**
+   * Where a connection leads: that provider's models — unless the model in use
+   * is already one of them, and then there is nothing left to choose. Built
+   * again either way, because a key just replaced lives in the new registry.
+   */
+  const afterConnect = (name: string) => (): void => {
+    if (build === undefined || store.get().model.provider !== name) {
+      searchModels(name);
+      return;
+    }
+    store.update({ overlay: undefined });
+    void rebuild().then(
+      () => say([theme.success(`${name} is connected — carry on`)]),
+      (error: unknown) => fail(problem(error)),
+    );
+  };
+
+  /**
+   * A browser sign-in, waited for here (§5.9.1). The field stays up the whole
+   * time: it is where an address is pasted when the browser cannot come back by
+   * itself, and the only thing on screen `Esc` can cancel.
+   */
+  const signInTo = async (name: string, then: () => void): Promise<void> => {
+    store.update({ overlay: undefined });
+    if (deps.signIn === undefined) {
+      say([theme.dim(`sign in from a terminal: ${APP_NAME} login ${name}`)]);
+      return;
+    }
+
+    let handle: SignInHandle;
+    try {
+      handle = await deps.signIn(name);
+    } catch (error) {
+      fail(problem(error));
+      return;
+    }
+
+    say([
+      theme.dim(
+        handle.listening
+          ? "the browser should open — if it does not, open this page:"
+          : "nothing could listen for the browser — open this page and paste where it ends up:",
+      ),
+      handle.url,
+    ]);
+
+    let stopped = false;
+    askAll(
+      [
+        {
+          field: "address",
+          title: `sign in to ${name}`,
+          label: handle.listening
+            ? "waiting for the browser — or paste the address it ended up on:"
+            : "paste the address the browser ended up on:",
+        },
+      ],
+      async (answers) => handle.paste(answers["address"] ?? ""),
+      () => {
+        stopped = true;
+        handle.cancel();
+      },
+    );
+    const waiting = flow;
+
+    try {
+      await handle.done;
+    } catch (error) {
+      if (flow === waiting) endFlow();
+      if (!stopped) fail(problem(error));
+      return;
+    }
+    // Still open when the browser came back by itself.
+    if (flow === waiting) endFlow();
+    say([theme.success(`signed in to ${name}`)]);
+    then();
+  };
+
+  /**
+   * Gets a provider to where it can answer, then carries on: to the model list
+   * from the provider screen, or back to the pick that was waiting on a key.
+   */
+  const connect = (provider: { name: string; signsIn: boolean }, then: () => void): void => {
+    if (provider.signsIn) {
+      void signInTo(provider.name, then);
+      return;
+    }
+    askAll(
+      [{ field: "key", title: `key for ${provider.name}`, label: "paste it:", secret: true }],
+      async (answers) => {
+        if (await writeProvider(provider.name, {}, answers["key"] ?? "")) then();
+      },
+    );
+  };
+
+  /** The provider a build failed on for want of a key, when that is why it failed. */
+  const keylessProvider = (error: unknown): string | undefined => {
+    if (!isAgentError(error) || error.code !== "config/missing-api-key") return undefined;
+    const provider = error.details["provider"];
+    return typeof provider === "string" && deps.settings !== undefined ? provider : undefined;
   };
 
   const openProviderTypes = (): void => {
@@ -1572,21 +1741,11 @@ export async function createController(
     });
   };
 
-  /** Only the key, for a provider the config already names. */
-  const askProviderKey = (name: string): void => {
-    askAll(
-      [{ field: "key", title: `key for ${name}`, label: "paste it:", secret: true }],
-      async (answers) => {
-        await writeProvider(name, {}, answers["key"] ?? "");
-      },
-    );
-  };
-
   const askNewProvider = (type: string): void => {
     const steps: EntryStep[] = [
       { field: "name", title: `add a ${type} provider`, label: "call it:" },
     ];
-    // A sign-in type has a fixed address and no key; the browser flow needs a terminal.
+    // A sign-in type has a fixed address and no key.
     if (!signsIn(type)) {
       if (type !== "openrouter") {
         steps.push({ field: "baseURL", title: `add a ${type} provider`, label: "base URL:" });
@@ -1606,12 +1765,14 @@ export async function createController(
         say([theme.warning("no name, so nothing was written")]);
         return;
       }
-      await writeProvider(
+      const written = await writeProvider(
         name,
         { type, ...(answers["baseURL"] ? { baseURL: answers["baseURL"].trim() } : {}) },
         answers["key"] ?? "",
       );
-      if (signsIn(type)) say([theme.dim(`sign in from a terminal: ${APP_NAME} login ${name}`)]);
+      if (!written) return;
+      if (signsIn(type)) void signInTo(name, afterConnect(name));
+      else afterConnect(name)();
     });
   };
 
@@ -1626,9 +1787,9 @@ export async function createController(
     name: string,
     fields: Record<string, unknown>,
     key: string,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const settings = deps.settings;
-    if (settings === undefined) return;
+    if (settings === undefined) return false;
 
     try {
       for (const [field, value] of Object.entries(fields)) {
@@ -1645,12 +1806,12 @@ export async function createController(
         say([theme.success(`key for ${name} stored`), theme.dim(`written to ${file}`)]);
       }
 
-      // The registry was composed from the config at startup, so nothing short
-      // of a restart routes through a provider that did not exist then. Saying
-      // so beats a provider that is in the file and unreachable by `/model`.
-      say([theme.dim("takes effect the next time wraith starts")]);
+      // In force already: the host makes its registry again on every write
+      // here, so nothing waits for a restart (§5.9.1).
+      return true;
     } catch (error) {
       fail(problem(error));
+      return false;
     }
   };
 
@@ -2003,27 +2164,76 @@ export async function createController(
     }
   };
 
-  // `--continue` and `--session` carry on with what the session ran on, unless
-  // `--model` named one (§5.9.1).
+  /** What a start builds: what the session ran on, unless `--model` named one (§5.9.1). */
+  const firstBuild = async (): Promise<string | undefined> => {
+    if (deps.model === undefined) return rebuildFor(deps.session);
+    await rebuild();
+    return undefined;
+  };
+
+  /**
+   * Leads a start that has no agent to one (§5.9.1): the key its model's
+   * provider lacks, a provider when none can answer, else a model.
+   */
+  const setUp = async (reason: unknown): Promise<void> => {
+    const keyless = keylessProvider(reason);
+    if (keyless !== undefined) {
+      say([theme.warning(`${keyless} has no API key yet`)]);
+      connect({ name: keyless, signsIn: false }, () => {
+        void firstBuild().then(
+          () => {
+            const model = store.get().model;
+            say([theme.success(`model → ${model.provider}:${model.id}`)]);
+          },
+          (error: unknown) => fail(problem(error)),
+        );
+      });
+      return;
+    }
+
+    const providers =
+      deps.settings === undefined ? undefined : await deps.providers?.().catch(() => undefined);
+    if (providers !== undefined && !providers.some((provider) => provider.ready)) {
+      say([
+        theme.warning("no provider is connected yet — choose one to connect"),
+        theme.dim("/provider opens this list again"),
+      ]);
+      await openProviders(theme.label("connect a provider"));
+      return;
+    }
+
+    say([
+      theme.warning(
+        isAgentError(reason) && reason.code === "model/unknown-alias"
+          ? `${reason.message} Pick one below.`
+          : "no model selected yet — pick one below",
+      ),
+    ]);
+    // `/model ` typed for them: the same search, so a first pick is not a special road.
+    const draft = "/model ";
+    store.update({ draft, cursor: draft.length });
+    refreshCompletion(draft, draft.length);
+    if (store.get().overlay === undefined) {
+      say([theme.dim("nothing to list — finish the line as provider:model, or /provider adds a provider")]);
+    }
+  };
+
   let resumeNotice: string | undefined;
-  /** Why there is no agent yet, when the reason is one the search can fix. */
-  let unselected: string | undefined;
+  /** Why there is no agent yet, when it is something this front end can fix. */
+  let unstarted: unknown;
   try {
-    if (deps.model === undefined) resumeNotice = await rebuildFor(deps.session);
-    else await rebuild();
+    resumeNotice = await firstBuild();
   } catch (error) {
-    // No model, or a default that names nothing here, is a state of the front
-    // end, not a failed start: the search is on this side of the door. A model
-    // asked for by flag is not ours to replace.
-    const fixable =
+    // No model, a default that names nothing here, a provider with no key:
+    // states of the front end, not failed starts — what fixes each is on this
+    // side of the door. A model asked for by flag is not ours to replace,
+    // though the key it lacks is still ours to ask for.
+    const unselected =
       deps.model === undefined &&
       isAgentError(error) &&
       (error.code === "model/not-configured" || error.code === "model/unknown-alias");
-    if (!fixable) throw error;
-    unselected =
-      error.code === "model/not-configured"
-        ? "no model selected yet — pick one below"
-        : `${error.message} Pick one below.`;
+    if (!unselected && keylessProvider(error) === undefined) throw error;
+    unstarted = error;
   }
 
   say([
@@ -2033,16 +2243,28 @@ export async function createController(
     ),
     ...deps.notices.map((notice) => theme.warning(notice)),
     ...(resumeNotice === undefined ? [] : [theme.warning(resumeNotice)]),
-    ...(unselected === undefined ? [] : [theme.warning(unselected)]),
     "",
   ]);
-  if (unselected !== undefined) {
-    // `/model ` typed for them: the same search, so a first pick is not a special road.
-    const draft = "/model ";
-    store.update({ draft, cursor: draft.length });
-    refreshCompletion(draft, draft.length);
-    if (store.get().overlay === undefined) {
-      say([theme.dim("nothing to list — finish the line as provider:model, or /provider adds a provider")]);
+  if (unstarted !== undefined) await setUp(unstarted);
+  else {
+    // A build proves nothing about a sign-in: the token is read when a request
+    // is made, so a model can be in place with nobody signed in behind it —
+    // and the first prompt would be what found out (§5.9.1).
+    const name = store.get().model.provider;
+    const status =
+      deps.settings === undefined
+        ? undefined
+        : (await deps.providers?.(name).catch(() => undefined))?.find(
+            (provider) => provider.name === name,
+          );
+    if (status !== undefined && !status.ready) {
+      say([
+        theme.warning(
+          `${name} is not ${status.signsIn ? "signed in" : "connected"} — choose how to connect`,
+        ),
+        theme.dim("/provider opens this list again"),
+      ]);
+      await openProviders(theme.label("connect a provider"));
     }
   }
   // A resumed conversation is shown with the same formatter `sessions show`
@@ -2103,11 +2325,13 @@ export async function createController(
 
       if (overlay.kind === "providers") {
         // The empty value is the "add one" row; a provider never has that name.
-        if (row.value === "") openProviderTypes();
-        else if (signInProviders.has(row.value)) {
-          store.update({ overlay: undefined });
-          say([theme.dim(`${row.value} takes no key — sign in from a terminal: ${APP_NAME} login ${row.value}`)]);
-        } else askProviderKey(row.value);
+        if (row.value === "") {
+          openProviderTypes();
+          return;
+        }
+        const name = row.value;
+        const provider = listed.find((entry) => entry.name === name);
+        connect({ name, signsIn: provider?.signsIn === true }, afterConnect(name));
         return;
       }
 
@@ -2159,9 +2383,7 @@ export async function createController(
       if (row === undefined) return;
       // The line was a command being written, and this answers it.
       store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
-      void switchModel(row.value).then((switched) => {
-        if (switched) say([theme.dim("this session only — your default is unchanged")]);
-      });
+      void useForSession(row.value);
     },
 
     typeEntry(value) {
@@ -2197,6 +2419,7 @@ export async function createController(
     },
 
     cancelEntry() {
+      flow?.cancelled?.();
       endFlow();
       say([theme.dim("cancelled — nothing was written")]);
     },

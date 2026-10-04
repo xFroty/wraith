@@ -7,6 +7,7 @@ import {
   createProviderRegistry,
   loadConfig,
   type LoginAttempt,
+  type OAuthMethod,
   type OAuthMethodLoader,
   setConfigValue,
 } from "@wraith-ai/core";
@@ -25,7 +26,7 @@ import { providerEnv, type Scope } from "../trust";
 const WAIT_MS = 10 * 60_000;
 
 /** Short names that stand for a sign-in type, so `login codex` works on a fresh install. */
-const SIGN_IN_ALIASES: Record<string, string> = { codex: "openai-codex" };
+export const SIGN_IN_ALIASES: Record<string, string> = { codex: "openai-codex" };
 
 const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>${APP_NAME}</title>
 <body style="font-family:system-ui;margin:4rem auto;max-width:32rem">
@@ -41,7 +42,7 @@ export interface LoginOptions {
 const never = new Promise<never>(() => undefined);
 
 /** Without a shell, so the `&` in the URL reaches the browser instead of cmd.exe. */
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const [command, args] =
     process.platform === "win32"
       ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
@@ -88,45 +89,91 @@ function listen(redirect: LoginAttempt["redirect"]): Promise<Callback | undefine
   });
 }
 
-async function awaitRedirect(attempt: LoginAttempt, io: CliIO, options: LoginOptions): Promise<string> {
+/**
+ * One sign-in under way: the page, and the two ways its answer can arrive.
+ *
+ * Shared by `wraith login` and the chat's provider screen, which differ only in
+ * where the address is shown and where a pasted one is typed (§5.9.1).
+ */
+export interface SignIn {
+  url: string;
+  /** Where the browser comes back to, and whether anything could listen there. */
+  port: number;
+  listening: boolean;
+  /** Settles once the sign-in is stored; fails with why it was not. */
+  done: Promise<void>;
+  /**
+   * The address the browser ended up on. Over SSH, or with the port taken, it
+   * lands on an error page whose address still carries the code.
+   */
+  paste(address: string): void;
+  cancel(): void;
+}
+
+export async function startSignIn(provider: string, method: OAuthMethod, oauthDir: string): Promise<SignIn> {
+  const attempt: LoginAttempt = await method.begin();
   const callback = await listen(attempt.redirect);
-  if (callback === undefined && !io.interactive) {
-    throw new AgentError(
-      "config/not-signed-in",
-      `Port ${String(attempt.redirect.port)} is taken and there is no terminal to paste the answer into.`,
+
+  let paste: (address: string) => void = () => undefined;
+  const pasted = new Promise<string>((resolve) => {
+    paste = resolve;
+  });
+
+  let cancel: () => void = () => undefined;
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(new AgentError("config/not-signed-in", "Signing in was cancelled."));
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new AgentError("config/not-signed-in", "Timed out waiting for the browser.")),
+      WAIT_MS,
     );
-  }
+  });
 
-  try {
-    writeLine(io.err, `Open this page to sign in:\n\n  ${attempt.url}\n`);
-    (options.openBrowser ?? openBrowser)(attempt.url);
-
-    // Over SSH, or with the port taken, the browser lands on an error page whose
-    // address still carries the code — pasting it finishes the same way.
-    const question =
-      callback === undefined
-        ? `Port ${String(attempt.redirect.port)} is taken. Paste the address the browser ended up on: `
-        : "Waiting for the browser… or paste the address it ended up on: ";
-    const pasted = io.interactive
-      ? io.readLine(question).then((line) => (line === undefined || line.trim() === "" ? never : line))
-      : never;
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new AgentError("config/not-signed-in", "Timed out waiting for the browser.")),
-        WAIT_MS,
-      );
-    });
-
-    try {
-      return await Promise.race([callback?.url ?? never, pasted, timeout]);
-    } finally {
+  const done = Promise.race([callback?.url ?? never, pasted, timeout, cancelled])
+    .then((redirected) => attempt.complete(redirected))
+    .then(async (credential) => {
+      await fileCredentialStore(oauthDir).modify(provider, async () => credential);
+    })
+    .finally(() => {
       clearTimeout(timer);
-    }
-  } finally {
-    callback?.close();
-  }
+      callback?.close();
+    });
+  // Whoever awaits `done` still sees the failure; this only keeps a cancel
+  // nobody is awaiting yet from counting as unhandled.
+  done.catch(() => undefined);
+
+  return {
+    url: attempt.url,
+    port: attempt.redirect.port,
+    listening: callback !== undefined,
+    done,
+    paste,
+    cancel,
+  };
+}
+
+/**
+ * Adds a sign-in provider the config does not name yet, so `login codex` — and
+ * the chat's "codex" row — work on a fresh install. Answers with what it wrote.
+ */
+export async function addSignInProvider(
+  scope: Scope,
+  provider: string,
+  options: LoginOptions = {},
+): Promise<{ type: string; file: string } | undefined> {
+  const loaded = loadConfig(scope);
+  if (loaded.config.providers[provider] !== undefined) return undefined;
+
+  const methods = { ...builtinOAuthMethods, ...options.oauthMethods };
+  const type = methods[provider] !== undefined ? provider : SIGN_IN_ALIASES[provider];
+  if (type === undefined) return undefined;
+
+  // The user's own file: a sign-in is personal and global, like the token it leads to.
+  const file = await setConfigValue(loaded.paths, { layer: "user", path: `providers.${provider}.type`, value: type });
+  return { type, file };
 }
 
 export async function login(
@@ -135,20 +182,14 @@ export async function login(
   scope: Scope,
   options: LoginOptions = {},
 ): Promise<string> {
-  let loaded = loadConfig(scope);
   const notes: string[] = [];
 
-  if (provider !== undefined && provider !== "" && loaded.config.providers[provider] === undefined) {
-    const methods = { ...builtinOAuthMethods, ...options.oauthMethods };
-    const type = methods[provider] !== undefined ? provider : SIGN_IN_ALIASES[provider];
-    if (type !== undefined) {
-      // The user's own file: a sign-in is personal and global, like the token it leads to.
-      const file = await setConfigValue(loaded.paths, { layer: "user", path: `providers.${provider}.type`, value: type });
-      notes.push(`Added the provider "${provider}" (${type}) to ${file}.`);
-      loaded = loadConfig(scope);
-    }
+  if (provider !== undefined && provider !== "") {
+    const added = await addSignInProvider(scope, provider, options);
+    if (added !== undefined) notes.push(`Added the provider "${provider}" (${added.type}) to ${added.file}.`);
   }
 
+  const loaded = loadConfig(scope);
   const { config, paths } = loaded;
   const registry = createProviderRegistry(
     config,
@@ -168,9 +209,30 @@ export async function login(
     return `"${provider}" takes an API key, not a sign-in. Run "${APP_NAME} key set ${provider}".`;
   }
 
-  const attempt = await method.begin();
-  const credential = await attempt.complete(await awaitRedirect(attempt, io, options));
-  await fileCredentialStore(paths.userOAuthDir).modify(provider, async () => credential);
+  const signIn = await startSignIn(provider, method, paths.userOAuthDir);
+  if (!signIn.listening && !io.interactive) {
+    signIn.cancel();
+    throw new AgentError(
+      "config/not-signed-in",
+      `Port ${String(signIn.port)} is taken and there is no terminal to paste the answer into.`,
+    );
+  }
+
+  writeLine(io.err, `Open this page to sign in:\n\n  ${signIn.url}\n`);
+  (options.openBrowser ?? openBrowser)(signIn.url);
+
+  if (io.interactive) {
+    const question = signIn.listening
+      ? "Waiting for the browser… or paste the address it ended up on: "
+      : `Port ${String(signIn.port)} is taken. Paste the address the browser ended up on: `;
+    void io
+      .readLine(question)
+      .then((line) => {
+        if (line !== undefined && line.trim() !== "") signIn.paste(line);
+      })
+      .catch(() => undefined);
+  }
+  await signIn.done;
 
   notes.push(`Signed in to ${provider}. The sign-in is kept in ${paths.userOAuthDir}.`);
   // A hint rather than a change: which model to run by default is not this command's call.

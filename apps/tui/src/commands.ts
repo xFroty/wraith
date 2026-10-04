@@ -32,7 +32,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "yolo", summary: "approve everything, where the session allows it" },
   { name: "config", summary: "change a setting, and say which file it went to" },
   { name: "classifier", summary: "how the model in the approving seat behaves" },
-  { name: "provider", summary: "add a provider, or store its API key" },
+  { name: "provider", summary: "connect a provider — its API key or sign-in — then pick a model" },
   { name: "tools", summary: "what the model sees, and what the policy says" },
   { name: "doctor", summary: "what works here: ripgrep, bash, keys, catalog" },
   { name: "resume", args: "[id]", summary: "pick up another session in this project" },
