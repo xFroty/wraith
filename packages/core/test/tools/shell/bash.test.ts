@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { makeTempDir, toolContext } from "@wraith-ai/testing";
 import { isAgentError } from "../../../src/errors";
 import { runProcess, stopRunningProcesses } from "../../../src/tools/bin";
@@ -318,7 +318,113 @@ describe("bash", () => {
   });
 });
 
+/**
+ * §5.18 — until M7.7 everything past the cap was gone. `seq 1 20000` writes
+ * about 109 KB, comfortably over the 64 KB a stream may return.
+ */
+describe("output too big to return", () => {
+  const results = makeTempDir("wraith-bash-results-");
+  afterAll(() => results.cleanup());
+
+  const resultsDir = results.file("tool-results");
+  const keeping = toolContext({ cwd: dir.path, resultsDir });
+
+  interface Kept {
+    stdout: string;
+    truncated: boolean;
+    outputPath?: string;
+    notice?: string;
+  }
+  const run = async (input: unknown, using = keeping) =>
+    (await bashTool.execute(input, using)) as Kept;
+
+  test("is saved whole, and the result says where", async () => {
+    const result = await run({ command: "seq 1 20000" });
+
+    expect(result.truncated).toBe(true);
+    expect(result.stdout.startsWith("1\n2\n3\n")).toBe(true);
+    expect(result.outputPath).toBeDefined();
+
+    const saved = readFileSync(result.outputPath ?? "", "utf8").split("\n");
+    // From the first byte to the last, not just the part after the cut.
+    expect(saved[0]).toBe("1");
+    expect(saved[19_999]).toBe("20000");
+
+    expect(result.notice).toContain(result.outputPath ?? "nothing");
+    expect(result.notice).toContain("read_file");
+    expect(bashTool.describeResult(result)).toContain("truncated, saved to a file");
+  });
+
+  test("keeps stderr in the same file as stdout", async () => {
+    const result = await run({ command: "seq 1 20000; echo broke >&2" });
+    expect(readFileSync(result.outputPath ?? "", "utf8")).toContain("broke");
+  });
+
+  test("a command that fits leaves no file and no notice", async () => {
+    const before = existsSync(resultsDir) ? readdirSync(resultsDir).length : 0;
+    const result = await run({ command: "echo small" });
+
+    expect(result.truncated).toBe(false);
+    expect(result.outputPath).toBeUndefined();
+    expect(result.notice).toBeUndefined();
+    expect(existsSync(resultsDir) ? readdirSync(resultsDir).length : 0).toBe(before);
+  });
+
+  /** A host that gave nowhere to keep it: the model is told the rest is gone, not left guessing. */
+  test("without a results directory it is cut in place, and says so", async () => {
+    const result = await run({ command: "seq 1 20000" }, context);
+
+    expect(result.truncated).toBe(true);
+    expect(result.outputPath).toBeUndefined();
+    expect(result.notice).toContain("was not kept");
+    expect(bashTool.describeResult(result)).not.toContain("saved");
+  });
+
+  test("a command killed for running long still leaves what it wrote", async () => {
+    const failure = await bashTool
+      .execute({ command: "seq 1 20000; sleep 5", timeout_ms: 1_500 }, keeping)
+      .catch((error: unknown) => error);
+
+    expect(isAgentError(failure) && failure.code).toBe("tool/timeout");
+    expect(isAgentError(failure) && failure.message).toContain("is saved at");
+  }, 15_000);
+});
+
 describe("output limits", () => {
+  /** A copy that started at the cut would be missing exactly the part the model saw. */
+  test("past the cap, everything goes to the overflow from the first byte", async () => {
+    const chunks: Buffer[] = [];
+    const result = await runProcess({
+      command: workingBash,
+      args: ["-c", "seq 1 2000"],
+      cwd: dir.path,
+      timeoutMs: 10_000,
+      maxOutputBytes: 100,
+      overflow: { write: (chunk) => chunks.push(chunk) },
+    });
+
+    const all = Buffer.concat(chunks).toString("utf8");
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).toHaveLength(100);
+    expect(all.startsWith(result.stdout)).toBe(true);
+    expect(all.trimEnd().split("\n")).toHaveLength(2000);
+  });
+
+  test("a command that fits never touches the overflow", async () => {
+    let written = 0;
+    const result = await runProcess({
+      command: workingBash,
+      args: ["-c", "echo small; echo also >&2"],
+      cwd: dir.path,
+      timeoutMs: 10_000,
+      maxOutputBytes: 1_024,
+      overflow: { write: () => (written += 1) },
+    });
+
+    expect(result.truncated).toBe(false);
+    expect(written).toBe(0);
+  });
+
   test("stop at the cap and say that they did", async () => {
     const result = await runProcess({
       command: "echo hello-world",

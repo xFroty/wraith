@@ -41,6 +41,7 @@ import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { surprisingKeySources } from "./key-notice";
 import { fileCredentialStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
+import { sessionRoots } from "./roots";
 import { openSessionStore } from "./store";
 import { builtinToolOptions } from "./tool-options";
 import { providerEnv, type Scope } from "./trust";
@@ -216,17 +217,20 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
    * one job of narrowing the space of questions and can never widen the space
    * of actions, whatever the mode says.
    */
+  // Bound to the session, like the model: `/new` is a new log and new results.
+  const { roots, resultsDir } = sessionRoots(config, paths, options.session.id);
+
   const configured = createLayeredPolicy(
     config.permissions,
     () => options.permissions?.(),
-    { cwd },
+    { cwd, roots },
   );
 
   // `--yolo` drops the rules along with the mode, as it always has: it means
   // "skip the check", not "check against a friendlier table". A config file
   // saying the same thing is not a flag — its rules are written down, and a
   // `deny` written down means never — so that spelling keeps them.
-  const bare = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
+  const bare = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd, roots });
   const unchecked = (): PermissionPolicy =>
     config.permissions.mode === "yolo" ? configured : bare;
 
@@ -316,6 +320,8 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
   const tools = await createToolRegistry({
     sources: [builtinToolSource(await builtinToolOptions(config, paths))],
     cwd,
+    roots,
+    ...(resultsDir === undefined ? {} : { resultsDir }),
     policy,
     ...(approval === undefined ? {} : { approval }),
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),

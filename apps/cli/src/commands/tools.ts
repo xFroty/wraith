@@ -19,6 +19,7 @@ import {
 import { loadCapabilities } from "../capabilities";
 import { fileCredentialStore } from "../oauth-store";
 import { trustBoundary } from "../prompt";
+import { sessionRoots, type SessionRoots } from "../roots";
 import { openSessionStore } from "../store";
 import { builtinToolOptions } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
@@ -55,11 +56,16 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const permissions: PermissionPolicyInput = options.yolo
     ? { mode: "yolo", rules: [] }
     : config.permissions;
-  const policy = createPermissionPolicy(permissions, { cwd: options.cwd });
+  // With `--session`, a call lands where that session's own would (§5.18).
+  const { roots, resultsDir }: SessionRoots =
+    options.sessionId === undefined ? { roots: [] } : sessionRoots(config, paths, options.sessionId);
+  const policy = createPermissionPolicy(permissions, { cwd: options.cwd, roots });
 
   const registry = await createToolRegistry({
     sources: [builtinToolSource(await builtinToolOptions(config, paths))],
     cwd: options.cwd,
+    roots,
+    ...(resultsDir === undefined ? {} : { resultsDir }),
     policy,
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
     deny: config.tools.deny,

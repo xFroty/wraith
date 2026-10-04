@@ -16,6 +16,8 @@ export interface ToolContextOptions {
   showChange?: ToolContext["showChange"];
   /** Directories outside `cwd` the tool may use. */
   roots?: NonNullable<ToolContext["roots"]>;
+  /** Where an oversized result is saved; without it the tool cuts in place. */
+  resultsDir?: string;
 }
 
 export function toolContext(options: ToolContextOptions): ToolContext {
@@ -32,5 +34,6 @@ export function toolContext(options: ToolContextOptions): ToolContext {
     runId: options.runId ?? "run-test",
     showChange: options.showChange ?? (() => {}),
     ...(options.roots === undefined ? {} : { roots: options.roots }),
+    ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
   };
 }

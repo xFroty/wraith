@@ -34,12 +34,18 @@ interface Harness {
   /** What this session has changed, replaced wholesale like the real state. */
   set(overrides: SessionPermissions): void;
   /** Runs a tool through the policy; answers who was asked and what happened. */
-  call(toolName: string, input: unknown): Promise<{ asked: boolean; failed: boolean }>;
+  call(
+    toolName: string,
+    input: unknown,
+  ): Promise<{ asked: boolean; failed: boolean; output?: unknown; error?: string }>;
   dir: string;
   cleanup(): Promise<void>;
 }
 
-async function harness(permissions: Record<string, unknown> = {}): Promise<Harness> {
+async function harness(
+  permissions: Record<string, unknown> = {},
+  config: Record<string, unknown> = {},
+): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), "wraith-assemble-"));
   const home = mkdtempSync(join(tmpdir(), "wraith-assemble-home-"));
   mkdirSync(join(dir, ".wraith"), { recursive: true });
@@ -52,6 +58,7 @@ async function harness(permissions: Record<string, unknown> = {}): Promise<Harne
       capabilities: { source: "off" },
       compaction: { enabled: false },
       permissions,
+      ...config,
     }),
     "utf8",
   );
@@ -89,7 +96,12 @@ async function harness(permissions: Record<string, unknown> = {}): Promise<Harne
         { toolCallId: `c-${toolName}`, toolName, input },
         { signal: new AbortController().signal, sessionId: "s1", runId: "r1" },
       );
-      return { asked, failed: outcome.error !== undefined };
+      return {
+        asked,
+        failed: outcome.error !== undefined,
+        output: outcome.output,
+        ...(outcome.error === undefined ? {} : { error: outcome.error.message }),
+      };
     },
     async cleanup() {
       await build.close();
@@ -167,6 +179,56 @@ describe("session permissions", () => {
     });
     expect(outcome.asked).toBe(false);
     expect(outcome.failed).toBe(false);
+  });
+});
+
+/**
+ * §5.18, through the assembled agent: the policy and the registry are built
+ * here from the same roots, and that agreement is the thing under test.
+ */
+describe("a result too big to return", () => {
+  const open: Harness[] = [];
+  afterEach(async () => {
+    for (const instance of open.splice(0)) await instance.cleanup();
+  });
+
+  const seqAllowed = { rules: [{ command: "seq*", decision: "allow" }] };
+  interface BashResult {
+    truncated: boolean;
+    outputPath?: string;
+    notice?: string;
+  }
+
+  test("is kept beside the session's log, readable and not writable", async () => {
+    const harnessed = await harness(seqAllowed);
+    open.push(harnessed);
+
+    const ran = await harnessed.call("bash", { command: "seq 1 20000" });
+    const result = ran.output as BashResult;
+
+    expect(result.truncated).toBe(true);
+    // `s1` is the session this agent was built for.
+    expect(result.outputPath).toContain("/sessions/s1/tool-results/bash-");
+
+    const read = await harnessed.call("read_file", { path: result.outputPath, offset: 20_000 });
+    expect(read.asked).toBe(false);
+    expect((read.output as { content: string }).content).toBe("20000\t20000");
+
+    // Refused by the policy outright: nobody is asked whether to edit a saved result.
+    const write = await harnessed.call("write_file", { path: result.outputPath, content: "x" });
+    expect(write.asked).toBe(false);
+    expect(write.error).toContain("read-only");
+  });
+
+  test("a store with no directory has nowhere to keep it, and says the rest is gone", async () => {
+    const harnessed = await harness(seqAllowed, { session: { store: "memory" } });
+    open.push(harnessed);
+
+    const result = (await harnessed.call("bash", { command: "seq 1 20000" })).output as BashResult;
+
+    expect(result.truncated).toBe(true);
+    expect(result.outputPath).toBeUndefined();
+    expect(result.notice).toContain("was not kept");
   });
 });
 

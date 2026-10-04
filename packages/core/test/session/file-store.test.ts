@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { type TempDir, makeTempDir } from "@wraith-ai/testing";
 import { userMessage } from "../../src/agent/messages";
 import { isAgentError } from "../../src/errors";
-import { createFileSessionStore } from "../../src/session/file-store";
+import { createFileSessionStore, sessionSideDir } from "../../src/session/file-store";
 import { SESSION_FORMAT_VERSION } from "../../src/session/format";
 
 /**
@@ -253,6 +254,35 @@ describe("a session nobody has written in", () => {
         (error: unknown) => error,
       );
     expect(isAgentError(failure) && failure.code).toBe("session/not-found");
+  });
+
+  /** §5.18 — the log names these files, so they go when it goes. */
+  test("deleting a session takes what was kept beside its log", async () => {
+    const { dir, open } = store();
+    const sessions = open();
+    const created = await sessions.create({ messages: [userMessage("hello")] });
+    const other = await sessions.create({ messages: [userMessage("other")] });
+
+    const kept = join(sessionSideDir(dir, created.id), "tool-results", "bash-1.txt");
+    const untouched = join(sessionSideDir(dir, other.id), "tool-results", "bash-2.txt");
+    for (const file of [kept, untouched]) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "saved output", "utf8");
+    }
+
+    // A directory beside the logs is not a session.
+    expect((await sessions.list()).map((summary) => summary.id).sort()).toEqual([created.id, other.id]);
+
+    expect(await sessions.delete(created.id)).toBe(true);
+    expect(existsSync(sessionSideDir(dir, created.id))).toBe(false);
+    expect(existsSync(untouched)).toBe(true);
+  });
+
+  test("the directory beside a log cannot be steered out of the store", () => {
+    const { dir } = store();
+    for (const id of ["..", "a/b", "a\\b", ""]) {
+      expect(() => sessionSideDir(dir, id)).toThrow();
+    }
   });
 
   test("hands out copies, so a caller cannot rewrite what is still to be written", async () => {

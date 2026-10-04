@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeTrust } from "../src/trust";
@@ -238,6 +246,56 @@ describe("wraith run", () => {
     const shown = await active.run(["sessions", "show", sessionId]);
     expect(shown.stdout).toContain("+ new line");
   });
+
+  /**
+   * §5.18, the whole way: what the model was told, what is on disk, what the
+   * log says, and what a later process can still do with it. Each of those is
+   * a different layer, and a field in one is not a field in the next.
+   */
+  test("output too big to return outlives the process that produced it", async () => {
+    active = await harness([
+      { toolCall: { name: "bash", arguments: { command: "seq 1 20000" } } },
+      { text: "counted" },
+      { text: "still there" },
+    ]);
+
+    const first = await active.run(["run", "count", "--yolo"]);
+    expect(first.stdout).toContain("truncated, saved to a file");
+    const sessionId = /session (\S+)/.exec(first.stderr)?.[1] ?? "";
+
+    // What the model got back with the cut output.
+    const told = JSON.stringify(active.provider.requests.at(1)?.messages);
+    expect(told).toContain(`/sessions/${sessionId}/tool-results/bash-`);
+    expect(told).toContain("read_file");
+
+    // Beside the log, whole.
+    const sessions = join(active.home, "projects", readdirSync(join(active.home, "projects"))[0] ?? "", "sessions");
+    const kept = join(sessions, sessionId, "tool-results");
+    const saved = join(kept, readdirSync(kept)[0] ?? "");
+    expect(existsSync(join(sessions, `${sessionId}.jsonl`))).toBe(true);
+    expect(readFileSync(saved, "utf8").trimEnd().split("\n")).toHaveLength(20_000);
+
+    // The log describes the result the same way the live run did.
+    const shown = await active.run(["sessions", "show", sessionId]);
+    expect(shown.stdout).toContain("saved to a file");
+
+    // A later process reads it, through the same policy.
+    const read = await active.run([
+      "tools",
+      "call",
+      "read_file",
+      JSON.stringify({ path: saved, offset: 20_000 }),
+      "--session",
+      sessionId,
+    ]);
+    expect(read.stdout).toContain("20000\\t20000");
+
+    // And a resumed conversation still carries the path.
+    await active.run(["run", "and now?", "--session", sessionId]);
+    expect(JSON.stringify(active.provider.requests.at(-1)?.messages)).toContain(
+      `/sessions/${sessionId}/tool-results/bash-`,
+    );
+  }, 60_000);
 
   test("a fresh run does not pick up the previous session", async () => {
     active = await harness([{ text: "first" }, { text: "second" }]);

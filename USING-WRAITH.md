@@ -376,9 +376,12 @@ will not tell you.
    route. Do not turn a refusal into a thrown error; it would end the run.
 6. **Never hard-code a model id.** Catalogues change weekly. Models come from
    configuration profiles, resolved by name.
-7. **Every path a tool touches goes through `resolveInWorkspace(cwd, path)`.** It
-   is what keeps the agent inside its workspace, and the policy denies anything
-   outside it regardless of the rules.
+7. **Every path a tool touches goes through `resolveInWorkspace(context, path)`.**
+   It is what keeps the agent inside its workspace, and the policy denies
+   anything outside it regardless of the rules. Pass the tool's context, not
+   `context.cwd`: the context also carries the roots a host opened (rule 57), and
+   a tool that passes the bare directory refuses them. A tool that writes passes
+   `"write"` as the third argument. Report paths with `displayPath(cwd, path)`.
 8. **Branch on `AgentError.code`, never on the message.** Codes are stable and
    tested; messages are free to change.
 9. **The core never writes to a terminal.** No `console.*`, no colours, no
@@ -704,6 +707,39 @@ will not tell you.
     and everything under it, but a host that leaves without aborting — a quit
     command mid-turn, a second Ctrl+C — leaves it running, and on Windows a
     child outlives its parent. One call before `process.exit`.
+57. **A directory outside `cwd` is opened by the host, to the policy and to the
+    registry alike.** Pass the same `roots` — `{ path, access: "read" | "write" }`,
+    absolute — to `createPermissionPolicy(config, { cwd, roots })` and to
+    `createToolRegistry({ cwd, roots, … })`. Leave one of them out and the call
+    is refused, by the policy or by the tool, which is the safe way for the two
+    to disagree. Only an absolute path reaches a root; a rule with `path` never
+    matches one; a write to a `"read"` root is denied even in `yolo`; a write to
+    a `"write"` root needs no approval. Open nothing and nothing changes.
+58. **Give the registry a `resultsDir` and output too big to return is saved
+    instead of lost.** `bash` returns at most 64 KB per stream. With a
+    `resultsDir` the whole output goes to a file there and the result carries
+    `outputPath` and a `notice` naming it, so the model can `read_file` or `grep`
+    the rest. The directory has to be inside `cwd` or a root, or the registry
+    throws `config/invalid` — files would be saved that nothing could read back.
+    If your sessions outlive the process, so must this directory: the stored
+    tool result keeps the path. With the file store, put it under
+    `sessionSideDir(dir, sessionId)`, which `delete` removes with the log.
+    In a tool of your own, `openSpill(context, "my_tool")` hands you the file to
+    write to, or `undefined` when the host gave no directory.
+
+    ```ts
+    const resultsDir = join(sessionSideDir(sessionsDir, session.id), "tool-results");
+    const roots = [{ path: resultsDir, access: "read" as const }];
+
+    const policy = createPermissionPolicy(config.permissions, { cwd, roots });
+    const tools = await createToolRegistry({
+      sources: [builtinToolSource()],
+      cwd,
+      roots,
+      resultsDir,
+      policy,
+    });
+    ```
 
 ---
 

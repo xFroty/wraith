@@ -372,6 +372,44 @@ describe("running the tool", () => {
     expect((await closed.execute(call("telling", {}), runContext)).output).toEqual({ roots: "none" });
   });
 
+  test("so does the directory for results too big to return", async () => {
+    const telling = defineTool({
+      name: "telling",
+      description: "Reports where it would keep a big result.",
+      danger: "read",
+      inputSchema: z.object({}),
+      execute: async (_input, context) => ({ resultsDir: context.resultsDir ?? "none" }),
+    });
+    const sources = [source("builtin", [telling])];
+    const resultsDir = "/data/session-1/tool-results";
+
+    const keeping = await registryWith({
+      sources,
+      roots: [{ path: resultsDir, access: "read" }],
+      resultsDir,
+    });
+    expect((await keeping.execute(call("telling", {}), runContext)).output).toEqual({ resultsDir });
+
+    const cutting = await registryWith({ sources });
+    expect((await cutting.execute(call("telling", {}), runContext)).output).toEqual({
+      resultsDir: "none",
+    });
+  });
+
+  /**
+   * The one mismatch that would look like it works: files get saved, the model
+   * is handed their path, and every attempt to read one is refused.
+   */
+  test("a results directory no tool could read back is refused when the registry is built", async () => {
+    const failure = await registryWith({ resultsDir: "/data/session-1/tool-results" }).catch(
+      (error: unknown) => error,
+    );
+    expect(isAgentError(failure) && failure.code).toBe("config/invalid");
+
+    // Inside the workspace is readable too, so it is fine without a root.
+    await expect(registryWith({ resultsDir: "/workspace/.results" })).resolves.toBeDefined();
+  });
+
   test("an AgentError keeps its code on the way to the model", async () => {
     const failing = defineTool({
       name: "failing",

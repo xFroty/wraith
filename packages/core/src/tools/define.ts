@@ -47,6 +47,8 @@ export interface ToolContext {
   showChange(edit: FileEdit): void;
   /** Directories outside the workspace the file tools may use; absent means none (§5.18). */
   roots?: readonly ExtraRoot[];
+  /** Where a result too big to return is kept; absent means it is cut in place (§5.18). */
+  resultsDir?: string;
 }
 
 export interface AgentToolDefinition<TInput, TOutput> {

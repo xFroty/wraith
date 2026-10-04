@@ -33,6 +33,12 @@ export interface RunProcessOptions {
   shell?: boolean;
   /** Named in the error when the program is missing. */
   install?: string;
+  /**
+   * Takes everything the process wrote — from the first byte, both streams in
+   * arrival order — once either one passes `maxOutputBytes` (§5.18). A command
+   * that fits never reaches it.
+   */
+  overflow?: { write(chunk: Buffer): void };
 }
 
 export interface ProcessResult {
@@ -152,8 +158,26 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       stop();
     }, options.timeoutMs);
 
-    child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+    // Held back until a stream overflows: at most the two limits, and the only
+    // way the saved copy can start at the first byte.
+    let held: Buffer[] | undefined = [];
+    const take = (buffer: OutputBuffer, chunk: Buffer): void => {
+      buffer.push(chunk);
+      const overflow = options.overflow;
+      if (overflow === undefined) return;
+
+      if (held === undefined) {
+        overflow.write(chunk);
+        return;
+      }
+      held.push(chunk);
+      if (!buffer.truncated) return;
+      for (const earlier of held) overflow.write(earlier);
+      held = undefined;
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => take(stdout, chunk));
+    child.stderr?.on("data", (chunk: Buffer) => take(stderr, chunk));
 
     child.on("error", (error: Error & { code?: string }) => {
       detach();

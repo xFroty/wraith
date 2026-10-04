@@ -8,7 +8,7 @@ import type {
 import { AgentError, serializeError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
 import { noopLogger, type Logger } from "../logger";
-import type { ExtraRoot } from "../paths";
+import { extraRootOf, isInsideWorkspace, type ExtraRoot } from "../paths";
 import { matchPattern } from "../permissions/match";
 import {
   resolveApproval,
@@ -50,6 +50,11 @@ export interface ToolRegistryOptions {
    * way for the two to disagree.
    */
   roots?: readonly ExtraRoot[];
+  /**
+   * Where a tool keeps a result too big to return. Must sit inside the
+   * workspace or a root, or nothing saved there could be read back (§5.18).
+   */
+  resultsDir?: string;
   policy: PermissionPolicy;
   /** Missing handler means an "ask" verdict resolves to a refusal. */
   approval?: ApprovalHandler;
@@ -86,6 +91,19 @@ function concurrencySafe(tool: AgentTool): boolean {
 export async function createToolRegistry(options: ToolRegistryOptions): Promise<ToolRegistry> {
   const logger = options.logger ?? noopLogger;
   const newId = options.newId ?? defaultIdGenerator();
+
+  // The one way these two can disagree and still look like they work.
+  if (
+    options.resultsDir !== undefined &&
+    !isInsideWorkspace(options.cwd, options.resultsDir) &&
+    extraRootOf(options, options.resultsDir) === undefined
+  ) {
+    throw new AgentError(
+      "config/invalid",
+      `The results directory "${options.resultsDir}" is inside neither the workspace nor a root, so a saved result could not be read back.`,
+      { details: { resultsDir: options.resultsDir } },
+    );
+  }
 
   const tools = new Map<string, ToolRegistryEntry>();
   for (const source of options.sources) {
@@ -250,6 +268,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     runId: context.runId,
     showChange,
     ...(options.roots === undefined ? {} : { roots: options.roots }),
+    ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
   });
 
   return {

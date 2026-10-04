@@ -353,6 +353,15 @@ export {
 } from "./tools/bin";
 
 export {
+  SPILL_LIMIT_BYTES,
+  formatBytes,
+  openSpill,
+  type Spill,
+  type SpillOptions,
+  type SpilledFile,
+} from "./tools/spill";
+
+export {
   displayPath,
   extraRootOf,
   isInsideWorkspace,
@@ -435,6 +444,7 @@ export {
 
 export {
   createFileSessionStore,
+  sessionSideDir,
   type FileSessionStoreOptions,
 } from "./session/file-store";
 

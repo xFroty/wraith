@@ -4,6 +4,7 @@ import { runProcess } from "../bin";
 import { defineTool } from "../define";
 import { findBash } from "./find-bash";
 import { pathOrRoot, resolveInWorkspace } from "../../paths";
+import { formatBytes, openSpill, type SpilledFile } from "../spill";
 
 /**
  * A bash command, with the interactive parts removed.
@@ -49,6 +50,37 @@ export interface BashToolOptions {
   platform?: NodeJS.Platform;
 }
 
+interface BashOutput {
+  command: string;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  durationMs: number;
+  /** The whole output, both streams, when it was cut and there was somewhere to keep it. */
+  outputPath?: string;
+  /** Present when the output was cut: where the rest is, or that it is gone. */
+  notice?: string;
+}
+
+const CAP = formatBytes(OUTPUT_LIMIT_BYTES);
+
+/** Says where the rest went, because a model told nothing reasons about half an output. */
+function cutNotice(saved: SpilledFile | undefined): string {
+  if (saved === undefined) {
+    return (
+      `Output was cut at ${CAP} per stream and the rest was not kept. ` +
+      "Narrow the command, or redirect its output to a file and read that."
+    );
+  }
+  const capped = saved.capped ? " The file itself stops there; the command wrote more." : "";
+  return (
+    `Output was cut at ${CAP} per stream. The full output (stdout and stderr, ` +
+    `${formatBytes(saved.bytes)}) is saved at ${saved.path} — read it with read_file ` +
+    `(offset, limit) or search it with grep.${capped}`
+  );
+}
+
 export function createBashTool(options: BashToolOptions = {}) {
   return defineTool({
   name: "bash",
@@ -57,7 +89,8 @@ export function createBashTool(options: BashToolOptions = {}) {
     "bash on every platform, including Windows, so write POSIX syntax: " +
     "`/dev/null` not `NUL`, `$VAR` not `%VAR%`, forward slashes. " +
     "There is no stdin: a command that expects input " +
-    "will fail rather than wait. Output is capped and long-running commands " +
+    "will fail rather than wait. Output is capped — when it is cut, `notice` " +
+    "says where the rest is — and long-running commands " +
     "are killed. Prefer the file tools over shell equivalents — they are safer " +
     "and their output is structured.",
   danger: "exec",
@@ -79,8 +112,9 @@ export function createBashTool(options: BashToolOptions = {}) {
     paths: input.cwd === undefined || input.cwd.trim() === "" ? [] : [input.cwd],
   }),
   describe: (input) => input.command,
-  execute: async (input, context) => {
+  execute: async (input, context): Promise<BashOutput> => {
     const cwd = resolveInWorkspace(context, pathOrRoot(input.cwd));
+    const spill = openSpill(context, "bash");
 
     const run = (command: string) =>
       runProcess({
@@ -95,6 +129,7 @@ export function createBashTool(options: BashToolOptions = {}) {
         timeoutMs: input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: OUTPUT_LIMIT_BYTES,
         install: INSTALL_HINT,
+        ...(spill === undefined ? {} : { overflow: spill }),
       });
 
     // Git before PATH on Windows: wherever WSL is enabled, `bash` on PATH is its
@@ -103,17 +138,25 @@ export function createBashTool(options: BashToolOptions = {}) {
       options.bashPath === undefined && (options.platform ?? process.platform) === "win32"
         ? await (options.find ?? findBash)()
         : null;
-    const result = await run(options.bashPath ?? fromGit ?? options.shell ?? "bash");
+    let saved: SpilledFile | undefined;
+    let result;
+    try {
+      result = await run(options.bashPath ?? fromGit ?? options.shell ?? "bash");
+    } finally {
+      // Closed on every road out: a cancelled run would otherwise keep the file open.
+      saved = spill?.close();
+    }
 
     if (result.timedOut) {
+      const kept = saved === undefined ? "" : ` What it wrote until then is saved at ${saved.path}.`;
       throw new AgentError(
         "tool/timeout",
-        `The command was killed after ${String(input.timeout_ms ?? DEFAULT_TIMEOUT_MS)} ms.`,
+        `The command was killed after ${String(input.timeout_ms ?? DEFAULT_TIMEOUT_MS)} ms.${kept}`,
         { details: { command: input.command } },
       );
     }
 
-    return {
+    const output: BashOutput = {
       command: input.command,
       exitCode: result.code,
       stdout: result.stdout,
@@ -121,11 +164,15 @@ export function createBashTool(options: BashToolOptions = {}) {
       truncated: result.truncated,
       durationMs: result.durationMs,
     };
+    if (saved !== undefined) output.outputPath = saved.path;
+    if (result.truncated) output.notice = cutNotice(saved);
+    return output;
   },
   describeResult: (output) => {
     const status = output.exitCode === 0 ? "ok" : `exit ${String(output.exitCode)}`;
     const lines = output.stdout === "" ? 0 : output.stdout.split("\n").length;
-    return `${status}, ${String(lines)} lines${output.truncated ? ", truncated" : ""}`;
+    const cut = output.truncated ? ", truncated" : "";
+    return `${status}, ${String(lines)} lines${cut}${output.outputPath === undefined ? "" : ", saved to a file"}`;
   },
   });
 }

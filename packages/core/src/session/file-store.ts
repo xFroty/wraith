@@ -102,6 +102,15 @@ function assertSafeId(id: string): void {
   }
 }
 
+/**
+ * Where a session keeps files beside its log — saved tool results, for one
+ * (§5.18). One function, so a host and `delete` cannot disagree about it.
+ */
+export function sessionSideDir(dir: string, id: string): string {
+  assertSafeId(id);
+  return join(dir, id);
+}
+
 interface TailScan {
   size: number;
   /** Byte offset just past the last complete line. */
@@ -364,6 +373,8 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
       try {
         await rm(pathFor(id));
         cursors.delete(id);
+        // What the log points at goes with it; left behind, nothing would ever find it.
+        await rm(sessionSideDir(options.dir, id), { recursive: true, force: true });
         return true;
       } catch (error) {
         if (isMissing(error)) return false;
