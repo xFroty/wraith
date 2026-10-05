@@ -17,6 +17,7 @@ import { type CliIO, writeLine } from "../io";
 import { modelOptions } from "../model-options";
 import { fileCredentialStore } from "../oauth-store";
 import { providerStatus } from "../provider-status";
+import { sweepScratch } from "../roots";
 import { settingsWriter } from "../settings";
 import type { Scope } from "../trust";
 import {
@@ -99,6 +100,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   // Started once the conversation is committed, so a stale catalog costs
   // nobody a wait.
   refreshInBackground(workspace.catalog);
+  void sweepScratch();
 
   // Where the session starts and what `Shift+Tab` may reach — both settled here
   // and never widened afterwards, which is the whole of the `yolo` rule: the

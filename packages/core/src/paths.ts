@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AgentError } from "./errors";
 
 /**
@@ -34,10 +34,26 @@ export function pathOrRoot(path: string | undefined): string {
   return path === undefined || path.trim() === "" ? "." : path;
 }
 
+/**
+ * A drive path as a POSIX shell on Windows prints it — `/c/Users/x` from Git
+ * Bash, `/mnt/c/…`, `/cygdrive/c/…` — as the path it names. `pwd` hands the
+ * model that spelling, and its next `read_file` arrives with it (§5.18).
+ */
+export function fromShellPath(path: string, windows: boolean = sep === "\\"): string {
+  if (!windows) return path;
+  const match = /^\/(?:(?:mnt|cygdrive)\/)?([A-Za-z])(?=\/|$)/.exec(path);
+  if (match?.[1] === undefined) return path;
+  return `${match[1].toUpperCase()}:${path.slice(match[0].length) || "/"}`;
+}
+
+function absoluteFrom(cwd: string, path: string): string {
+  const native = fromShellPath(path);
+  return isAbsolute(native) ? resolve(native) : resolve(cwd, native);
+}
+
 /** Workspace-relative posix spelling, used for rules, claims and display. */
 export function workspaceRelative(cwd: string, path: string): string {
-  const absolute = isAbsolute(path) ? resolve(path) : resolve(cwd, path);
-  const result = relative(resolve(cwd), absolute);
+  const result = relative(resolve(cwd), absoluteFrom(cwd, path));
   return result === "" ? "." : toPosix(result);
 }
 
@@ -52,6 +68,12 @@ export interface ExtraRoot {
   path: string;
   /** `write` includes reading. */
   access: "read" | "write";
+  /**
+   * The same directory as the shell spells it, when no rule can derive that:
+   * Git Bash shows the Windows temp directory as `/tmp`. A path under the alias
+   * means this root.
+   */
+  alias?: string;
 }
 
 /** Where a tool may act. A `ToolContext` is one, and so are `PolicyOptions`. */
@@ -61,14 +83,33 @@ export interface PathScope {
 }
 
 /**
- * The extra root holding this path, if one does.
+ * The extra root holding this path, and the path as the disk knows it.
  *
  * Absolute paths only: a relative one always means the workspace, so `../x`
  * cannot wander into a root by accident of where the two directories sit.
  */
+function placeInRoot(
+  scope: PathScope,
+  path: string,
+): { root: ExtraRoot; absolute: string } | undefined {
+  const spelled = toPosix(path);
+
+  for (const root of scope.roots ?? []) {
+    const { alias } = root;
+    const native =
+      alias !== undefined && (spelled === alias || spelled.startsWith(`${alias}/`))
+        ? join(root.path, spelled.slice(alias.length))
+        : fromShellPath(path);
+    // Checked after the alias is undone, so `<alias>/../x` is still an escape.
+    if (isAbsolute(native) && isInsideWorkspace(root.path, native)) {
+      return { root, absolute: resolve(native) };
+    }
+  }
+  return undefined;
+}
+
 export function extraRootOf(scope: PathScope, path: string): ExtraRoot | undefined {
-  if (!isAbsolute(path)) return undefined;
-  return scope.roots?.find((root) => isInsideWorkspace(root.path, path));
+  return placeInRoot(scope, path)?.root;
 }
 
 /**
@@ -82,24 +123,22 @@ export function resolveInWorkspace(
 ): string {
   const where: PathScope = typeof scope === "string" ? { cwd: scope } : scope;
 
-  if (isInsideWorkspace(where.cwd, path)) {
-    return isAbsolute(path) ? resolve(path) : resolve(where.cwd, path);
-  }
+  if (isInsideWorkspace(where.cwd, path)) return absoluteFrom(where.cwd, path);
 
-  const root = extraRootOf(where, path);
-  if (root === undefined) {
+  const placed = placeInRoot(where, path);
+  if (placed === undefined) {
     throw new AgentError(
       "tool/path-escape",
       `Path "${path}" is outside the workspace and cannot be used.`,
       { details: { path, cwd: toPosix(where.cwd) } },
     );
   }
-  if (access === "write" && root.access === "read") {
+  if (access === "write" && placed.root.access === "read") {
     throw new AgentError("tool/path-escape", `Path "${path}" is read-only and cannot be written.`, {
-      details: { path, root: toPosix(root.path) },
+      details: { path, root: toPosix(placed.root.path) },
     });
   }
-  return resolve(path);
+  return placed.absolute;
 }
 
 /**
@@ -109,7 +148,5 @@ export function resolveInWorkspace(
  * in bash, where a backslash is an escape (§5.18).
  */
 export function displayPath(cwd: string, path: string): string {
-  return isInsideWorkspace(cwd, path)
-    ? workspaceRelative(cwd, path)
-    : toPosix(isAbsolute(path) ? resolve(path) : resolve(cwd, path));
+  return isInsideWorkspace(cwd, path) ? workspaceRelative(cwd, path) : toPosix(absoluteFrom(cwd, path));
 }

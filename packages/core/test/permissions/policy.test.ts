@@ -312,4 +312,15 @@ describe("roots outside the workspace", () => {
   test("a policy told about no roots refuses them", () => {
     expect(policyOf().decide(read(resolve(scratch, "a.txt"))).decision).toBe("deny");
   });
+
+  /** The tools undo the shell's spelling; a policy that did not would refuse what they accept. */
+  test("a root named the way the shell spells it is judged as that root", () => {
+    const aliased = createPermissionPolicy(
+      { mode: "ask", rules: [] },
+      { cwd, roots: [{ path: scratch, access: "write", alias: "/tmp/app/scratch" }] },
+    );
+
+    expect(aliased.decide(write("/tmp/app/scratch/a.txt")).decision).toBe("allow");
+    expect(aliased.decide(write("/tmp/app/scratch/../a.txt")).decision).toBe("deny");
+  });
 });

@@ -4,6 +4,7 @@ import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
 import { type CliIO, writeLine } from "../io";
 import { createRenderer } from "../render";
+import { sweepScratch } from "../roots";
 import type { Scope } from "../trust";
 
 /**
@@ -112,6 +113,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
 
   // Started once the run is committed, so a stale catalog costs nobody a wait.
   refreshInBackground(workspace.catalog);
+  void sweepScratch();
 
   try {
     const stream = run(built.agent, { session, prompt }, { signal: controller.signal });

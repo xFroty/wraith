@@ -35,13 +35,14 @@ import {
   type SessionPermissions,
   type SessionStore,
   type ToolRegistry,
+  type ToolRunner,
 } from "@wraith-ai/core";
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { surprisingKeySources } from "./key-notice";
 import { fileCredentialStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
-import { sessionRoots } from "./roots";
+import { dropEmptyScratchpad, sessionRoots, touchScratchpad } from "./roots";
 import { openSessionStore } from "./store";
 import { builtinToolOptions } from "./tool-options";
 import { providerEnv, type Scope } from "./trust";
@@ -255,8 +256,10 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
    * one job of narrowing the space of questions and can never widen the space
    * of actions, whatever the mode says.
    */
-  // Bound to the session, like the model: `/new` is a new log and new results.
-  const { roots, resultsDir } = sessionRoots(config, paths, options.session.id);
+  // Bound to the session, like the model: `/new` is a new log, new results and
+  // a new scratch directory.
+  const outside = sessionRoots(config, paths, options.session.id);
+  const { roots, resultsDir, scratchpad } = outside;
 
   const configured = createLayeredPolicy(
     config.permissions,
@@ -321,7 +324,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         // rather than in the core, which may not read the disk (§4).
         environment:
           classifierConfig.environment.trim() === ""
-            ? await trustBoundary(paths, cwd)
+            ? await trustBoundary(paths, cwd, outside)
             : classifierConfig.environment,
         blockRules: classifierConfig.blockRules,
         allowExceptions: classifierConfig.allowExceptions,
@@ -401,10 +404,21 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
           policy: contextPolicy,
         });
 
+  // The scratch directory is made when a tool first runs, not here: a chat
+  // opened and left without a word must leave nothing behind (§5.18).
+  const runner: ToolRunner = {
+    modelTools: tools.modelTools,
+    preflight: (call) => tools.preflight(call),
+    execute: (call, context) => {
+      touchScratchpad(scratchpad);
+      return tools.execute(call, context);
+    },
+  };
+
   const pricing = pricesFor(config, resolved);
   const agent = agentForModel(resolved, {
-    system: await loadSystemPrompt(paths, cwd, resolved.modelId),
-    tools,
+    system: await loadSystemPrompt(paths, cwd, resolved.modelId, outside),
+    tools: runner,
     maxSteps: options.maxSteps ?? config.limits.maxSteps,
     // Prices and window travel with the agent so the bill and the context meter
     // reach a front end that has no catalog of its own (§5.16).
@@ -422,7 +436,10 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     contextPolicy,
     tools,
     ...(classifierProblem === undefined ? {} : { classifierProblem }),
-    close: () => tools.close(),
+    close: async () => {
+      await tools.close();
+      dropEmptyScratchpad(scratchpad);
+    },
   };
 }
 

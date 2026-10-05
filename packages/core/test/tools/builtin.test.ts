@@ -128,6 +128,23 @@ describe("the built-in tools and the roots a host opened", () => {
     expect(readFileSync(scratch.file("from-bash.txt"), "utf8").trim()).toBe("made");
   });
 
+  /**
+   * What `pwd` printed is what the model sends next. Taken from the real shell
+   * rather than written here: which spelling it prints is the shell's business.
+   */
+  test("the path bash prints for a root works in the file tools", async () => {
+    const printed = String((await run("bash", { command: "pwd", cwd: scratch.path })).stdout).trim();
+    // Git Bash mounts the Windows temp directory at `/tmp`; no rule derives that.
+    const aliased = toolContext({
+      cwd: workspace.path,
+      roots: [{ path: scratch.path, access: "write", alias: printed }],
+    });
+
+    const output = await run("read_file", { path: `${printed}/notes/a.txt` }, aliased);
+    expect(output.content).toBe("1\talpha needle\n2\tbravo");
+    expect(output.path).toBe(toPosix(scratch.file("notes/a.txt")));
+  });
+
   test("the workspace itself is reported as it always was", async () => {
     expect((await run("read_file", { path: "src/a.ts" })).path).toBe("src/a.ts");
   });

@@ -19,7 +19,12 @@ import {
 import { loadCapabilities } from "../capabilities";
 import { fileCredentialStore } from "../oauth-store";
 import { trustBoundary } from "../prompt";
-import { sessionRoots, type SessionRoots } from "../roots";
+import {
+  dropEmptyScratchpad,
+  sessionRoots,
+  touchScratchpad,
+  type SessionRoots,
+} from "../roots";
 import { openSessionStore } from "../store";
 import { builtinToolOptions } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
@@ -48,6 +53,8 @@ interface Assembled {
   config: Config;
   paths: AppPaths;
   loaded: LoadedConfig;
+  /** What `--session` opened outside the workspace; absent without one. */
+  outside?: SessionRoots;
 }
 
 async function assemble(options: ToolsOptions): Promise<Assembled> {
@@ -57,21 +64,30 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
     ? { mode: "yolo", rules: [] }
     : config.permissions;
   // With `--session`, a call lands where that session's own would (§5.18).
-  const { roots, resultsDir }: SessionRoots =
-    options.sessionId === undefined ? { roots: [] } : sessionRoots(config, paths, options.sessionId);
+  const outside =
+    options.sessionId === undefined ? undefined : sessionRoots(config, paths, options.sessionId);
+  const roots = outside?.roots ?? [];
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd, roots });
 
   const registry = await createToolRegistry({
     sources: [builtinToolSource(await builtinToolOptions(config, paths))],
     cwd: options.cwd,
     roots,
-    ...(resultsDir === undefined ? {} : { resultsDir }),
+    ...(outside?.resultsDir === undefined ? {} : { resultsDir: outside.resultsDir }),
     policy,
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
     deny: config.tools.deny,
   });
 
-  return { registry, policy, permissions, config, paths, loaded };
+  return {
+    registry,
+    policy,
+    permissions,
+    config,
+    paths,
+    loaded,
+    ...(outside === undefined ? {} : { outside }),
+  };
 }
 
 export async function toolsList(options: ToolsOptions): Promise<string> {
@@ -145,10 +161,15 @@ export async function toolsCall(
   const assembled = await assemble(options);
   if (options.explain === true) return explainCall(name, parsed, options, assembled);
 
+  // As in a run: there when the tool starts, gone again if nothing was put in it.
+  const scratchpad = assembled.outside?.scratchpad;
+  if (scratchpad !== undefined) touchScratchpad(scratchpad);
+
   const outcome = await assembled.registry.execute(
     { toolCallId: "cli-1", toolName: name, input: parsed },
     { signal: new AbortController().signal, sessionId: "cli", runId: "cli" },
   );
+  if (scratchpad !== undefined) dropEmptyScratchpad(scratchpad);
 
   if (outcome.error !== undefined) {
     return { output: `${outcome.error.code}: ${outcome.error.message}`, failed: true };
@@ -210,7 +231,7 @@ async function explainCall(
       onUnsure: classifier.onUnsure,
       environment:
         classifier.environment.trim() === ""
-          ? await trustBoundary(assembled.paths, options.cwd)
+          ? await trustBoundary(assembled.paths, options.cwd, assembled.outside)
           : classifier.environment,
       blockRules: classifier.blockRules,
       allowExceptions: classifier.allowExceptions,

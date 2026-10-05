@@ -11,7 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAppPaths, TOOL_POLICY_GUIDANCE } from "@wraith-ai/core";
-import { environmentBlock, loadSystemPrompt } from "../src/prompt";
+import { environmentBlock, loadSystemPrompt, trustBoundary } from "../src/prompt";
+import type { SessionRoots } from "../src/roots";
 
 /**
  * L1 — what the model is told before it does anything.
@@ -139,6 +140,86 @@ describe("the environment block", () => {
     const block = await environmentBlock(pathsFor(root), root);
     expect(block).toContain("src/");
     expect(block).not.toContain("node_modules");
+  });
+});
+
+/** §5.18 — the two directories outside the workspace that are still ours. */
+describe("what the session owns outside the workspace", () => {
+  const outside = (session: string, alias?: string): SessionRoots => {
+    const scratchpad = join(tmpdir(), "wraith", "project", session, "scratchpad");
+    const resultsDir = join(tmpdir(), "home", "sessions", session, "tool-results");
+    return {
+      roots: [
+        { path: scratchpad, access: "write", ...(alias === undefined ? {} : { alias }) },
+        { path: resultsDir, access: "read" },
+      ],
+      scratchpad,
+      resultsDir,
+    };
+  };
+
+  test("the model is told where its scratch directory is, with slashes bash can take", async () => {
+    const root = workspace();
+    const session = outside("s1");
+
+    const block = await environmentBlock(pathsFor(root), root, undefined, session);
+
+    expect(block).toContain(`Scratch directory: ${session.scratchpad.replaceAll("\\", "/")}`);
+    expect(block).not.toContain("bash prints it as");
+  });
+
+  /**
+   * The path names the session, so it is the one line that differs between two
+   * sessions of a project. Anywhere but last, it would cut the prefix a
+   * provider can reuse from one session to the next (§5.12).
+   */
+  test("that is the last thing in the block, and all that differs between sessions", async () => {
+    const root = workspace();
+    const paths = pathsFor(root);
+
+    const bare = await environmentBlock(paths, root);
+    const first = await environmentBlock(paths, root, undefined, outside("s1"));
+    const second = await environmentBlock(paths, root, undefined, outside("s2"));
+
+    expect(first.startsWith(bare)).toBe(true);
+    expect(second.startsWith(bare)).toBe(true);
+    expect(first).not.toBe(second);
+  });
+
+  test("the name bash prints is given too, when it is not the same one", async () => {
+    const root = workspace();
+    const block = await environmentBlock(
+      pathsFor(root),
+      root,
+      undefined,
+      outside("s1", "/tmp/wraith/project/s1/scratchpad"),
+    );
+
+    expect(block).toContain("bash prints it as /tmp/wraith/project/s1/scratchpad");
+  });
+
+  /**
+   * Unnamed, both would be "every other directory" to the classifier, and a
+   * command writing to the scratch directory would read as leaving the boundary.
+   */
+  test("the classifier is told both are inside the boundary", async () => {
+    const root = workspace();
+    const session = outside("s1", "/tmp/wraith/project/s1/scratchpad");
+
+    const boundary = await trustBoundary(pathsFor(root), root, session);
+    const [inside] = boundary.split("Outside it:");
+
+    expect(inside).toContain(session.scratchpad.replaceAll("\\", "/"));
+    expect(inside).toContain("/tmp/wraith/project/s1/scratchpad in bash");
+    expect(inside).toContain((session.resultsDir ?? "").replaceAll("\\", "/"));
+  });
+
+  test("with no session there is nothing to add to the boundary", async () => {
+    const root = workspace();
+    const boundary = await trustBoundary(pathsFor(root), root);
+
+    expect(boundary).not.toContain("scratch");
+    expect(boundary).toContain("Outside it: every other directory");
   });
 });
 

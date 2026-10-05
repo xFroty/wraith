@@ -297,6 +297,68 @@ describe("wraith run", () => {
     );
   }, 60_000);
 
+  /**
+   * §5.18, the scratch directory through real processes: what the model is
+   * told, what is on disk before and after, the name bash gives the place, and
+   * who else is let into it.
+   */
+  test("a session's scratch directory is named, made on use, and its own", async () => {
+    active = await harness([
+      { toolCall: { name: "list_dir", arguments: { path: "." } } },
+      { text: "looked" },
+      { text: "back again" },
+    ]);
+    const { run } = active;
+
+    const first = await run(["run", "look around"]);
+    const sessionId = /session (\S+)/.exec(first.stderr)?.[1] ?? "";
+    const slug = readdirSync(join(active.home, "projects"))[0] ?? "";
+    expect(slug).not.toBe("");
+
+    // What the model was told, off the system prompt of the first request.
+    const told = JSON.stringify(active.provider.requests.at(0)?.messages);
+    const scratchpad = /Scratch directory: (\S+?\/scratchpad)/.exec(told)?.[1] ?? "";
+    expect(scratchpad.endsWith(`/wraith/${slug}/${sessionId}/scratchpad`)).toBe(true);
+
+    const call = (name: string, input: unknown, session: string, ...flags: string[]) =>
+      run(["tools", "call", name, JSON.stringify(input), "--session", session, ...flags]);
+
+    try {
+      // A tool ran and put nothing there, so the run left no directory behind.
+      expect(existsSync(scratchpad)).toBe(false);
+
+      // No `--yolo` and nobody to ask: the policy lets this write through.
+      const wrote = await call("write_file", { path: `${scratchpad}/note.txt`, content: "kept\n" }, sessionId);
+      expect(wrote.code).toBe(0);
+      expect(readFileSync(join(scratchpad, "note.txt"), "utf8")).toBe("kept\n");
+
+      // bash runs there, and its own spelling of the place works in a file tool.
+      const ran = await call("bash", { command: "pwd", cwd: scratchpad }, sessionId, "--yolo");
+      const printed = (JSON.parse(ran.stdout) as { stdout: string }).stdout.trim();
+      const read = await call("read_file", { path: `${printed}/note.txt` }, sessionId);
+      expect(read.stdout).toContain("kept");
+
+      // A resumed conversation is told the same place.
+      await run(["run", "and now?", "--session", sessionId]);
+      expect(JSON.stringify(active.provider.requests.at(-1)?.messages)).toContain(
+        `Scratch directory: ${scratchpad}`,
+      );
+
+      // Another session is not let into it, `--yolo` or not.
+      const theirs = await call(
+        "read_file",
+        { path: `${scratchpad}/note.txt` },
+        "20260101-000000-other1",
+        "--yolo",
+      );
+      expect(theirs.code).not.toBe(0);
+      expect(theirs.stdout + theirs.stderr).toContain("outside the workspace");
+    } finally {
+      // The real temp directory, under this fixture's own slug.
+      rmSync(join(tmpdir(), "wraith", slug), { recursive: true, force: true });
+    }
+  }, 60_000);
+
   test("a fresh run does not pick up the previous session", async () => {
     active = await harness([{ text: "first" }, { text: "second" }]);
 

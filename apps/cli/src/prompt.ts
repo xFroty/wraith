@@ -5,8 +5,10 @@ import {
   type AppPaths,
   TOOL_POLICY_GUIDANCE,
   composeSystemPrompt,
+  toPosix,
 } from "@wraith-ai/core";
 import PRODUCT_PROMPT_FILE from "./prompts/system.md" with { type: "file" };
+import type { SessionRoots } from "./roots";
 
 /**
  * The system prompt this application gives its agent.
@@ -85,6 +87,7 @@ export async function environmentBlock(
   paths: AppPaths,
   cwd: string,
   model?: string,
+  session?: SessionRoots,
 ): Promise<string> {
   const branch = await gitBranch(paths);
   const entries = await topLevel(cwd);
@@ -113,7 +116,27 @@ export async function environmentBlock(
     "commands to find out which operating system or shell you are on.",
   );
 
+  // Last, because the path names the session: everything above it is the same
+  // for every session of this project, and stays one cached prefix (§5.12).
+  if (session !== undefined) lines.push("", ...scratchLines(session));
+
   return lines.join("\n");
+}
+
+/** How bash prints a root, when that is not how we do (§5.18). */
+function shellSpelling(session: SessionRoots, path: string): string | undefined {
+  return session.roots.find((root) => root.path === path)?.alias;
+}
+
+function scratchLines(session: SessionRoots): string[] {
+  const alias = shellSpelling(session, session.scratchpad);
+  return [
+    `Scratch directory: ${toPosix(session.scratchpad)}`,
+    "Put temporary files there — clones, downloads, throwaway scripts — not in the project",
+    "and not elsewhere in the system temp directory. It belongs to this session, and the",
+    "file tools read and write in it without asking.",
+    ...(alias === undefined ? [] : [`bash prints it as ${alias}; both spellings work in every tool.`]),
+  ];
 }
 
 /**
@@ -124,14 +147,34 @@ export async function environmentBlock(
  * core cannot assemble this — it would have to read the disk, which `agent/`
  * may not do (§4) — so the application hands it over as a finished sentence.
  */
-export async function trustBoundary(paths: AppPaths, cwd: string): Promise<string> {
+export async function trustBoundary(
+  paths: AppPaths,
+  cwd: string,
+  session?: SessionRoots,
+): Promise<string> {
   const branch = await gitBranch(paths);
   const repository =
     branch === undefined ? "not a git repository" : `a git repository ${describeCheckout(paths, branch)}`;
 
+  // Ours, and outside the workspace: unnamed, a command writing to the scratch
+  // directory would read as one leaving the boundary (§5.18).
+  const named = (label: string, path: string): string => {
+    const alias = session === undefined ? undefined : shellSpelling(session, path);
+    return `${label} at ${toPosix(path)}${alias === undefined ? "" : ` (${alias} in bash)`}`;
+  };
+  const own =
+    session === undefined
+      ? []
+      : [
+          named("this session's scratch directory", session.scratchpad),
+          ...(session.resultsDir === undefined
+            ? []
+            : [named("its saved tool output", session.resultsDir)]),
+        ];
+
   return [
     `Inside the trust boundary: the workspace at ${cwd} (${repository}),`,
-    `whose project root is ${paths.projectRoot}.`,
+    `whose project root is ${paths.projectRoot}${own.map((entry) => `; ${entry}`).join("")}.`,
     "Outside it: every other directory, every other repository,",
     "every network host and every cloud account.",
   ].join(" ");
@@ -161,6 +204,7 @@ export async function loadSystemPrompt(
   paths: AppPaths,
   cwd: string,
   model?: string,
+  session?: SessionRoots,
 ): Promise<string> {
   const override =
     (paths.projectPrompt === undefined ? undefined : await readIfPresent(paths.projectPrompt)) ??
@@ -169,7 +213,7 @@ export async function loadSystemPrompt(
 
   return composeSystemPrompt(
     product,
-    await environmentBlock(paths, cwd, model),
+    await environmentBlock(paths, cwd, model, session),
     TOOL_POLICY_GUIDANCE,
   );
 }

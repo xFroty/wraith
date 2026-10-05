@@ -741,6 +741,25 @@ will not tell you.
       policy,
     });
     ```
+59. **On Windows the shell prints paths its own way, and the model sends them
+    back.** `pwd` under Git Bash says `/c/Users/me/x`; the file tools and the
+    policy read that as `C:/Users/me/x`, and there is nothing for you to do. The
+    one spelling nobody can derive is the temp directory, which Git Bash mounts
+    at `/tmp`. A root there needs `alias` — the name the shell gives it — or the
+    path `pwd` just printed is refused as outside the workspace. And make the
+    directory before a tool runs: `bash` with `cwd` in a directory that is not
+    there fails, and the core creates none.
+
+    ```ts
+    const scratch = join(tmpdir(), "my-app", session.id);
+    mkdirSync(scratch, { recursive: true });
+
+    const roots = [{
+      path: scratch,
+      access: "write" as const,
+      ...(process.platform === "win32" ? { alias: `/tmp/my-app/${session.id}` } : {}),
+    }];
+    ```
 
 ---
 

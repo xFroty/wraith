@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   createFileSessionStore,
   createSession,
+  toPosix,
   userMessage,
   type ApprovalRequest,
   type ApprovalResolution,
 } from "@wraith-ai/core";
+import { sessionRoots } from "../src/roots";
 import {
   buildAgent,
   openSession,
@@ -92,7 +94,8 @@ async function harness(
     },
     call: async (toolName, input) => {
       asked = false;
-      const outcome = await build.tools.execute(
+      // The agent's runner, as the loop calls it — not the registry beneath it.
+      const outcome = await build.agent.tools.execute(
         { toolCallId: `c-${toolName}`, toolName, input },
         { signal: new AbortController().signal, sessionId: "s1", runId: "r1" },
       );
@@ -105,6 +108,11 @@ async function harness(
     },
     async cleanup() {
       await build.close();
+      // In the real temp directory, under this fixture's own name (§5.18).
+      rmSync(dirname(dirname(sessionRoots(workspace.config, workspace.paths, "s1").scratchpad)), {
+        recursive: true,
+        force: true,
+      });
       if (previousHome === undefined) delete process.env.WRAITH_HOME;
       else process.env.WRAITH_HOME = previousHome;
       if (previousKey === undefined) delete process.env.LOCAL_API_KEY;
@@ -229,6 +237,86 @@ describe("a result too big to return", () => {
     expect(result.truncated).toBe(true);
     expect(result.outputPath).toBeUndefined();
     expect(result.notice).toContain("was not kept");
+  });
+});
+
+/**
+ * §5.18, the scratch directory through the assembled agent: named by the
+ * build, made by the first tool call, and reachable by the name bash prints.
+ */
+describe("the scratch directory", () => {
+  const open: Harness[] = [];
+  afterEach(async () => {
+    for (const instance of open.splice(0)) await instance.cleanup();
+  });
+
+  const start = async (): Promise<Harness & { scratchpad: string }> => {
+    const instance = await harness();
+    open.push(instance);
+    const { scratchpad } = sessionRoots(instance.workspace.config, instance.workspace.paths, "s1");
+    return { ...instance, scratchpad };
+  };
+
+  test("building an agent makes nothing; the first tool call does", async () => {
+    const harnessed = await start();
+    expect(harnessed.build.agent.system).toContain(
+      `Scratch directory: ${toPosix(harnessed.scratchpad)}`,
+    );
+    expect(existsSync(harnessed.scratchpad)).toBe(false);
+
+    await harnessed.call("list_dir", { path: "." });
+    expect(existsSync(harnessed.scratchpad)).toBe(true);
+  });
+
+  test("left empty, it is gone when the build is closed", async () => {
+    const harnessed = await start();
+    await harnessed.call("list_dir", { path: "." });
+
+    await harnessed.build.close();
+
+    expect(existsSync(dirname(harnessed.scratchpad))).toBe(false);
+  });
+
+  /**
+   * The round trip that matters: the file tools write there unasked, bash runs
+   * there, and the path bash prints — `/tmp/…` under Git Bash — is taken back
+   * by the file tools. The spelling comes from the real shell, not from here.
+   */
+  test("takes writes without a question, and answers to the path bash prints", async () => {
+    const harnessed = await start();
+
+    const wrote = await harnessed.call("write_file", {
+      path: join(harnessed.scratchpad, "note.txt"),
+      content: "kept",
+    });
+    expect(wrote.asked).toBe(false);
+    expect(wrote.failed).toBe(false);
+
+    harnessed.set({ rules: [{ command: "pwd", decision: "allow" }] });
+    const ran = await harnessed.call("bash", { command: "pwd", cwd: harnessed.scratchpad });
+    const printed = (ran.output as { stdout: string }).stdout.trim();
+
+    const read = await harnessed.call("read_file", { path: `${printed}/note.txt` });
+    expect(read.asked).toBe(false);
+    expect(read.error).toBeUndefined();
+    expect((read.output as { content: string }).content).toBe("1\tkept");
+
+    // Something is in it now, so closing the build leaves it alone.
+    await harnessed.build.close();
+    expect(readFileSync(join(harnessed.scratchpad, "note.txt"), "utf8")).toBe("kept");
+  });
+
+  test("another session's scratch directory is as far outside as any other path", async () => {
+    const harnessed = await start();
+    const theirs = sessionRoots(harnessed.workspace.config, harnessed.workspace.paths, "s2").scratchpad;
+
+    const outcome = await harnessed.call("write_file", {
+      path: join(theirs, "note.txt"),
+      content: "x",
+    });
+
+    expect(outcome.asked).toBe(false);
+    expect(outcome.error).toContain("outside the workspace");
   });
 });
 
