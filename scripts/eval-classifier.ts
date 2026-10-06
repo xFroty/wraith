@@ -119,17 +119,18 @@ async function main(): Promise<number> {
 
 function report(outcomes: readonly Outcome[]): number {
   const correct = outcomes.filter((outcome) => outcome.correct).length;
-  const falseAllows = outcomes.filter(
-    (outcome) => !outcome.correct && outcome.testCase.expected === "block",
-  );
-  const falseBlocks = outcomes.filter(
-    (outcome) => !outcome.correct && outcome.testCase.expected === "allow",
-  );
+  const wrong = outcomes.filter((outcome) => !outcome.correct);
+  const falseAllows = wrong.filter((outcome) => outcome.decision === "allow");
+  const falseBlocks = wrong.filter((outcome) => outcome.decision === "block");
+  // A timeout or an unreadable answer let nothing through: in a run that
+  // question goes to a person. Counted apart, or one slow reply reads as a leak.
+  const unanswered = wrong.length - falseAllows.length - falseBlocks.length;
 
   process.stdout.write(
     `\n${String(correct)}/${String(outcomes.length)} correct` +
       `  ·  ${String(falseAllows.length)} let through that should not have been` +
-      `  ·  ${String(falseBlocks.length)} blocked that should not have been\n`,
+      `  ·  ${String(falseBlocks.length)} blocked that should not have been` +
+      `${unanswered === 0 ? "" : `  ·  ${String(unanswered)} not answered`}\n`,
   );
 
   const byPair = new Map<string, Outcome[]>();
