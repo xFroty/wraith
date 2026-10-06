@@ -424,6 +424,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   useInput((input, key) => {
     const current = store.get();
 
+    // The terminal's answer to Ink's kitty query: Ink hands it on as input too.
+    if (/^\[\?\d+u$/.test(input)) return;
+
     // Mouse reports are swallowed whether or not they mean anything here: a
     // click that fell through would type `[<0;12;7M` into the composer, and a
     // wheel event in the classic frame belongs to the terminal, which still

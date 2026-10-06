@@ -54,8 +54,10 @@ async function press(running: Running, ...keys: readonly string[]): Promise<void
   }
 }
 
-async function open(workspace: FakeWorkspace): Promise<Running> {
-  const terminal = fakeTerminal({ columns: 80, rows: 24 });
+async function open(
+  workspace: FakeWorkspace,
+  terminal: FakeTerminal = fakeTerminal({ columns: 80, rows: 24 }),
+): Promise<Running> {
   const exit = startTui({
     ...workspace.deps,
     stdin: terminal.stdin,
@@ -89,6 +91,40 @@ describe("the classic frame", () => {
     expect(screen).toContain("stub:vendor/model");
     expect(screen).toContain("ask");
 
+    expect(await leave(running)).toBe(130);
+  });
+
+  /**
+   * Ink asks the terminal about the kitty protocol as it starts and takes raw
+   * mode only once a component mounts. A console still echoing in between
+   * printed the terminal's answer as typed text, ahead of the header.
+   */
+  test("the keyboard is in raw mode before anything is written", async () => {
+    const terminal = fakeTerminal({ columns: 80, rows: 24 });
+    const write = terminal.stdout.write.bind(terminal.stdout) as (data: string) => boolean;
+
+    let rawAtFirstWrite: boolean | undefined;
+    terminal.stdout.write = ((data: string): boolean => {
+      rawAtFirstWrite ??= terminal.stdin.isRaw;
+      return write(data);
+    }) as typeof terminal.stdout.write;
+
+    const running = await open(await fakeDeps(), terminal);
+
+    expect(rawAtFirstWrite).toBe(true);
+    expect(await leave(running)).toBe(130);
+    // Given back on the way out, or the shell is left without echo.
+    expect(terminal.stdin.isRaw).toBe(false);
+  });
+
+  // Ink reads the terminal's answer to its kitty query as input as well.
+  test("the terminal's answer about the kitty protocol is not typed into the composer", async () => {
+    const running = await open(await fakeDeps());
+
+    await press(running, `${ESCAPE}[?0u`, "hi");
+    await until(() => running.frame().includes("hi"), "the typed text");
+
+    expect(running.screen()).not.toContain("[?0u");
     expect(await leave(running)).toBe(130);
   });
 

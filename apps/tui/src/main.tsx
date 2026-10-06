@@ -48,7 +48,12 @@ export async function startTui(deps: TuiDeps): Promise<number> {
     store.update({ frameReady: mode === "classic" ? true : undefined, viewportRows: undefined });
     const watching = watchReady(store, mode, deps.onFrameReady);
 
-    await draw(deps, controller, mode);
+    const releaseInput = holdRawMode(deps);
+    try {
+      await draw(deps, controller, mode);
+    } finally {
+      releaseInput();
+    }
     watching();
 
     // The same gap the frame switch uses, for the same reason: neither writing
@@ -69,6 +74,19 @@ export async function startTui(deps: TuiDeps): Promise<number> {
   await controller.close();
 
   return store.get().exitCode ?? 0;
+}
+
+// Ink asks the terminal about the kitty protocol before it takes raw mode, and
+// a console still echoing prints the answer: `^[[?0u` ahead of the header.
+function holdRawMode(deps: TuiDeps): () => void {
+  const stdin = deps.stdin ?? process.stdin;
+  if (!stdin.isTTY || stdin.isRaw) return () => {};
+
+  stdin.setRawMode(true);
+  // Ink turns it off on its way out; this is for a start that threw.
+  return () => {
+    if (stdin.isRaw) stdin.setRawMode(false);
+  };
 }
 
 /**
