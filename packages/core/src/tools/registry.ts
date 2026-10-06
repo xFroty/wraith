@@ -163,6 +163,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     entry: ToolRegistryEntry,
     call: ToolCall,
     claim: ResourceClaim,
+    verdict: PermissionVerdict,
     context: ToolRunContext,
     publish: (payload: AgentEventPayload) => void,
   ): Promise<ApprovalOutcome> => {
@@ -209,6 +210,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
               claim,
               summary,
               ...(change === undefined ? {} : { change }),
+              ...(verdict.rule === undefined ? {} : { rule: verdict.rule }),
             },
             {
               sessionId: context.sessionId,
@@ -337,7 +339,9 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         }
 
         if (verdict.decision === "ask") {
-          const outcome = await oneAtATime(() => askFor(entry, call, claim, context, publish));
+          const outcome = await oneAtATime(() =>
+            askFor(entry, call, claim, verdict, context, publish),
+          );
 
           if (outcome.decision === "denied") {
             return failure(

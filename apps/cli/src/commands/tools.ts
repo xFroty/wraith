@@ -127,6 +127,7 @@ export async function toolsList(options: ToolsOptions): Promise<string> {
         rule.tool === undefined ? "" : `tool=${rule.tool}`,
         rule.path === undefined ? "" : `path=${rule.path}`,
         rule.command === undefined ? "" : `command=${rule.command}`,
+        rule.domain === undefined ? "" : `domain=${rule.domain}`,
       ].filter((part) => part !== "");
       lines.push(`  ${rule.decision.padEnd(6)} ${parts.join(" ") || "(everything)"}`);
     }

@@ -357,6 +357,24 @@ describe("agent CLI", () => {
       expect(stdout).toContain("web search: off (web.search.enabled)");
     });
 
+    test("a rule for a host is listed with its domain, and lets that host through", async () => {
+      writeFileSync(
+        userConfig,
+        JSON.stringify({
+          permissions: { rules: [{ tool: "web_fetch", domain: "localhost", decision: "allow" }] },
+        }),
+        "utf8",
+      );
+      const listed = await runAgent(["tools"]);
+      // No --yolo: the rule is what lets it reach the tool, which refuses localhost itself.
+      const called = await runAgent(["tools", "call", "web_fetch", '{"url":"http://localhost:9/"}']);
+      rmSync(userConfig, { force: true });
+
+      expect(listed.stdout).toMatch(/allow\s+tool=web_fetch domain=localhost/);
+      expect(called.stderr).toContain("tool/failed");
+      expect(called.stderr).not.toContain("tool/denied");
+    });
+
     /** `mode: ask` stops for `network` as it does for a write (§5.6). */
     test("a fetch is asked about, and refused when nobody can answer", async () => {
       const { stderr, code } = await runAgent(["tools", "call", "web_fetch", '{"url":"https://docs.test/"}']);

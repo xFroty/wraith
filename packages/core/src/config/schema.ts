@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DANGER_LEVELS } from "../tools/define";
+import { DANGER_LEVELS, type DangerLevel } from "../tools/define";
 
 /**
  * The single source of truth for everything configurable. Defaults live here
@@ -28,14 +28,35 @@ export const permissionModeSchema = z.enum(["ask", "yolo", "deny"]);
 
 export const permissionDecisionSchema = z.enum(["allow", "ask", "deny"]);
 
+/**
+ * A host for a rule: one name, `*.name` for its subdomains at any depth but not
+ * the name itself, or `*` for every host. A star anywhere else is refused —
+ * `example.*` would match a domain anybody can register (§7.4).
+ */
+const domainPatternSchema = z
+  .string()
+  .regex(
+    /^(?:\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?)$/i,
+    'must be a host name, "*.name" for its subdomains, or "*"',
+  );
+
 export const permissionRuleSchema = z.object({
   tool: z.string().optional(),
   path: z.string().optional(),
   command: z.string().optional(),
+  /** The host of the address a call claims. Never matched against the address as text. */
+  domain: domainPatternSchema.optional(),
   decision: permissionDecisionSchema,
 });
 
 export const dangerLevelSchema = z.enum(DANGER_LEVELS);
+
+/**
+ * What the classifier settles unless told otherwise; anything else goes to a
+ * person. One list for the config default and for a classifier built by hand,
+ * because two copies of it had already been written (§5.13).
+ */
+export const DEFAULT_CLASSIFIER_DECIDES: readonly DangerLevel[] = ["write", "exec", "network"];
 
 /**
  * Whether writing inside the workspace needs approval.
@@ -61,7 +82,7 @@ export const classifierSchema = z.object({
   /** Profile name, "provider:model", or `INHERIT_MODEL` for the run's own. */
   model: z.string().min(1).default(INHERIT_MODEL),
   /** Which danger levels it may settle. The rest go to a human regardless. */
-  decides: z.array(dangerLevelSchema).default(["write", "exec"]),
+  decides: z.array(dangerLevelSchema).default([...DEFAULT_CLASSIFIER_DECIDES]),
   /** What a timeout, a provider error or an unparseable answer means. */
   onUnsure: z.enum(["ask", "deny"]).default("ask"),
   escalateAfter: z

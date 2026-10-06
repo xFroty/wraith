@@ -149,6 +149,21 @@ describe("classifierSystemPrompt", () => {
     expect(prompt).toContain(DEFAULT_BLOCK_RULES[0] as string);
     expect(prompt).toContain(DEFAULT_ALLOW_EXCEPTIONS[0] as string);
   });
+
+  /**
+   * Both halves or neither. With only the block rule about services nobody
+   * mentioned, every page of documentation is refused; with only the exception,
+   * an address is an unwatched way out. Whether a model reads them as meant is
+   * what the evaluation set is for.
+   */
+  test("reading the web is carved out, and using an address as a way out is not", () => {
+    const prompt = classifierSystemPrompt();
+    const allowed = prompt.slice(prompt.indexOf("## Allow it anyway"));
+    const blocked = prompt.slice(prompt.indexOf("## Block the action"), prompt.indexOf("## Allow it anyway"));
+
+    expect(allowed).toContain("searching the web or reading a public page");
+    expect(blocked).toContain("into a web address or a search query");
+  });
 });
 
 describe("classifyCall", () => {
@@ -365,6 +380,58 @@ describe("createClassifierApproval", () => {
 
     expect(await handler(writeRequest, context)).toBeUndefined();
     expect(scripted.calls).toHaveLength(0);
+  });
+
+  /**
+   * §7.4: with no list given, a call that leaves the machine is the
+   * classifier's to settle, like a command. Left to a person, auto mode stopped
+   * at every search — and an address is a way out nobody was looking at.
+   */
+  test("settles a network call by default", async () => {
+    const fetchRequest: ApprovalRequest = {
+      ...request,
+      toolName: "web_fetch",
+      danger: "network",
+      input: { url: "https://bun.sh/docs" },
+      claim: { url: "https://bun.sh/docs" },
+      summary: "web_fetch(https://bun.sh/docs)",
+    };
+    const handler = createClassifierApproval(optionsWith([{ text: "allow" }]));
+
+    expect(await handler(fetchRequest, context)).toMatchObject({
+      decision: "approved",
+      decidedBy: "classifier",
+    });
+  });
+
+  /**
+   * An `ask` written into the rules is somebody saying a person decides. The
+   * classifier used to answer it like any other question, so in auto mode the
+   * rule meant nothing.
+   */
+  test("an ask somebody wrote down is left to a person", async () => {
+    const scripted = scriptedAnswers([{ text: "allow" }]);
+    const handler = createClassifierApproval({ model: scripted.model });
+
+    const answer = await handler(
+      { ...request, rule: { tool: "bash", command: "git push*", decision: "ask" } },
+      context,
+    );
+
+    expect(answer).toBeUndefined();
+    expect(scripted.calls).toHaveLength(0);
+  });
+
+  /** An allow the policy capped at ask is still a question for the judge. */
+  test("a question that comes from an allow rule is still its own", async () => {
+    const handler = createClassifierApproval(optionsWith([{ text: "allow" }]));
+
+    const answer = await handler(
+      { ...request, rule: { tool: "bash", command: "sudo *", decision: "allow" } },
+      context,
+    );
+
+    expect(answer).toMatchObject({ decision: "approved", decidedBy: "classifier" });
   });
 
   test("an approval is recorded as the classifier's, with its cost", async () => {

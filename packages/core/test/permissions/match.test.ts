@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { describeRule, matchPattern, ruleMatches } from "../../src/permissions/match";
+import { describeRule, hostOf, matchPattern, ruleMatches } from "../../src/permissions/match";
 import type { PermissionRule } from "../../src/permissions/types";
 
 /** L1 — rule matching decides what an agent may touch. */
@@ -58,10 +58,92 @@ describe("ruleMatches", () => {
   });
 });
 
+/**
+ * §7.4: a rule for a host. Compared with the host an address *names* — the text
+ * of an address is the one thing an attacker gets to write.
+ */
+describe("a rule for a domain", () => {
+  const fetching = (url: string | undefined) => ({
+    toolName: "web_fetch",
+    paths: [],
+    ...(url === undefined ? {} : { url }),
+  });
+  const allow = (domain: string): PermissionRule => ({ domain, decision: "allow" });
+
+  test("matches the host, whatever the path, port or scheme", () => {
+    expect(ruleMatches(allow("docs.rs"), fetching("https://docs.rs/tokio/latest"))).toBe(true);
+    expect(ruleMatches(allow("docs.rs"), fetching("http://docs.rs:8443/?q=1"))).toBe(true);
+    expect(ruleMatches(allow("docs.rs"), fetching("https://crates.io/"))).toBe(false);
+  });
+
+  test("ignores case, and a trailing dot on either side", () => {
+    expect(ruleMatches(allow("Docs.RS"), fetching("https://DOCS.rs/"))).toBe(true);
+    expect(ruleMatches(allow("docs.rs."), fetching("https://docs.rs/"))).toBe(true);
+    expect(ruleMatches(allow("docs.rs"), fetching("https://docs.rs./"))).toBe(true);
+  });
+
+  /** Each of these reads as docs.rs to a person and goes somewhere else. */
+  test.each([
+    "https://docs.rs@evil.com/",
+    "https://evil.com/docs.rs",
+    "https://evil.com/?next=https://docs.rs/",
+    "https://docs.rs.evil.com/",
+    "https://notdocs.rs/",
+  ])("%s is not docs.rs", (url) => {
+    expect(ruleMatches(allow("docs.rs"), fetching(url))).toBe(false);
+  });
+
+  test("*.name is every subdomain, at any depth, and not the name itself", () => {
+    const rule = allow("*.example.com");
+    expect(ruleMatches(rule, fetching("https://api.example.com/"))).toBe(true);
+    expect(ruleMatches(rule, fetching("https://a.b.example.com/"))).toBe(true);
+    expect(ruleMatches(rule, fetching("https://example.com/"))).toBe(false);
+    expect(ruleMatches(rule, fetching("https://badexample.com/"))).toBe(false);
+  });
+
+  test("* is every host", () => {
+    expect(ruleMatches(allow("*"), fetching("https://anything.test/"))).toBe(true);
+  });
+
+  /** Otherwise an allow for a host would let through a search, which names none. */
+  test("only a call that claims an address can match", () => {
+    expect(ruleMatches(allow("*"), fetching(undefined))).toBe(false);
+    expect(ruleMatches({ domain: "*", decision: "deny" }, fetching(undefined))).toBe(false);
+  });
+
+  test("an address no host can be read out of matches nothing", () => {
+    expect(ruleMatches(allow("*"), fetching("docs.rs/tokio"))).toBe(false);
+    expect(ruleMatches(allow("*"), fetching("file:///etc/passwd"))).toBe(false);
+  });
+
+  test("the tool still has to match too", () => {
+    const rule: PermissionRule = { tool: "web_fetch", domain: "docs.rs", decision: "allow" };
+    expect(ruleMatches(rule, fetching("https://docs.rs/"))).toBe(true);
+    expect(ruleMatches(rule, { ...fetching("https://docs.rs/"), toolName: "other_tool" })).toBe(false);
+  });
+});
+
+describe("hostOf", () => {
+  test("is the host as a rule compares it", () => {
+    expect(hostOf("https://Docs.RS./tokio")).toBe("docs.rs");
+    expect(hostOf("https://user:pw@evil.com:8443/x")).toBe("evil.com");
+    // The parser has already turned these into the address they mean.
+    expect(hostOf("http://2130706433/")).toBe("127.0.0.1");
+  });
+
+  test("is nothing for what is not a web address", () => {
+    expect(hostOf("docs.rs")).toBeUndefined();
+    expect(hostOf("file:///etc/passwd")).toBeUndefined();
+  });
+});
+
 describe("describeRule", () => {
   test("names the criteria so a refusal can be explained", () => {
     expect(describeRule({ tool: "bash", command: "rm *", decision: "deny" })).toBe(
       "rule tool bash + command rm *",
+    );
+    expect(describeRule({ tool: "web_fetch", domain: "docs.rs", decision: "allow" })).toBe(
+      "rule tool web_fetch + domain docs.rs",
     );
     expect(describeRule({ decision: "deny" })).toBe("the catch-all rule");
   });

@@ -575,6 +575,79 @@ describe("wraith run — the network tools", () => {
     const shown = await active.run(["sessions", "show", id]);
     expect(shown.stdout).toContain("web_fetch(http://localhost:9/status)");
   });
+
+  /**
+   * Stage 6. Every call below is to localhost, which the tool refuses by itself:
+   * a `tool-error` saying so is the proof that the question was answered "yes"
+   * and the tool ran, with nothing leaving the machine.
+   */
+  describe("who answers for a network call", () => {
+    interface Event {
+      type: string;
+      decision?: string;
+      decidedBy?: string;
+      error?: { message: string };
+    }
+
+    const eventsOf = (stdout: string): Event[] =>
+      stdout
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line) as Event);
+
+    const localStatus: readonly ScriptedTurn[] = [
+      { toolCall: { name: "web_fetch", arguments: { url: "http://localhost:9/status" } } },
+      { text: "understood" },
+    ];
+
+    const rule = (decision: "allow" | "ask") => ({
+      permissions: { rules: [{ tool: "web_fetch", domain: "localhost", decision }] },
+    });
+
+    test("--auto hands it to the classifier, not to a person", async () => {
+      active = await harness(localStatus, { answers: ["allow"] });
+
+      const { stdout } = await active.run(["run", "check the server", "--auto", "--json"]);
+      const events = eventsOf(stdout);
+
+      expect(events.find((event) => event.type === "tool-approval-resolved")).toMatchObject({
+        decision: "approved",
+        decidedBy: "classifier",
+      });
+      expect(events.find((event) => event.type === "tool-error")?.error?.message).toContain(
+        "use bash with curl",
+      );
+    });
+
+    test("a rule allowing the host means no question at all", async () => {
+      active = await harness(localStatus, { config: rule("allow") });
+
+      const { stdout } = await active.run(["run", "check the server", "--json"]);
+      const events = eventsOf(stdout);
+
+      expect(events.map((event) => event.type)).not.toContain("tool-approval-request");
+      expect(events.find((event) => event.type === "tool-error")?.error?.message).toContain(
+        "use bash with curl",
+      );
+    });
+
+    /**
+     * An `ask` somebody wrote is a person's to answer in every mode. With nobody
+     * at the terminal that is a refusal, and the judge is never consulted — it
+     * used to answer this like any other question.
+     */
+    test("an ask rule keeps the classifier out, even with --auto", async () => {
+      active = await harness(localStatus, { answers: ["allow"], config: rule("ask") });
+
+      const { stdout } = await active.run(["run", "check the server", "--auto", "--json"]);
+
+      expect(
+        eventsOf(stdout).find((event) => event.type === "tool-approval-resolved"),
+      ).toMatchObject({ decision: "denied", decidedBy: "unattended" });
+      // Only the conversation reached the provider: the judge asks without a stream.
+      expect(active.provider.requests.every((body) => body.stream === true)).toBe(true);
+    });
+  });
 });
 
 /**

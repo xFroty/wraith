@@ -55,6 +55,31 @@ describe("loadConfig precedence", () => {
     ).toBe(false);
   });
 
+  /** §7.4: one list, read by the config default and by a classifier built by hand. */
+  test("the classifier settles writes, commands and network calls unless told otherwise", () => {
+    expect(load().config.permissions.classifier.decides).toEqual(["write", "exec", "network"]);
+  });
+
+  test("a rule may name a host, its subdomains, or every host — and no other pattern", () => {
+    const rules = (domain: string) => ({
+      overrides: { permissions: { rules: [{ tool: "web_fetch", domain, decision: "allow" as const }] } },
+    });
+
+    for (const domain of ["docs.rs", "*.example.com", "*", "localhost", "Docs.RS."]) {
+      expect(load(rules(domain)).config.permissions.rules[0]?.domain).toBe(domain);
+    }
+
+    // `example.*` would match a domain anybody can register.
+    for (const domain of ["example.*", "*example.com", "docs.*.rs", "https://docs.rs", "docs.rs/tokio", ""]) {
+      try {
+        load(rules(domain));
+        throw new Error(`expected "${domain}" to be refused`);
+      } catch (error) {
+        expect(isAgentError(error) && error.code).toBe("config/invalid");
+      }
+    }
+  });
+
   test("compaction and the capability catalog are on by default", () => {
     const { config } = load();
     expect(config.session.store).toBe("file");

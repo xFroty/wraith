@@ -525,9 +525,10 @@ will not tell you.
     setting.** Use `permissions.workspaceWrites: "allow"`; writing outside the
     workspace stays denied and no rule can lift that. `classifier.decides` does
     something different — it says which danger levels the classifier may
-    *settle*, and anything you take off that list goes to a human instead of
-    going through. Setting `decides: ["exec"]` alone turns every edit into a
-    prompt rather than into a free pass.
+    *settle* (`write`, `exec` and `network` by default), and anything you take
+    off that list goes to a human instead of going through. Setting
+    `decides: ["exec"]` alone turns every edit into a prompt rather than into a
+    free pass.
 35. **Give a side mechanism its own model reference and its own cache key.**
     `resolveAuxiliaryModel(providers, { ref, inheritFrom, cacheKey })` covers
     both the classifier and the compactor: `"inherit"` means the run's own
@@ -806,6 +807,28 @@ will not tell you.
     passes its own `exaApiKey` or its own `search`. Pass `exaKeyHint` too — what
     a user of *your* application runs to store a key — or the message about the
     free quota running out can only say that a key would help.
+63. **A rule can name a host: `{ tool: "web_fetch", domain: "docs.rs", decision:
+    "allow" }`.** It is compared with the host the address *names*, never with
+    the address as text — `https://docs.rs@evil.com/` is `evil.com` — in lower
+    case and without a trailing dot. `*.example.com` is every subdomain at any
+    depth and not `example.com` itself; `*` is every host; a star anywhere else
+    is refused when the config loads. Only a call that claims an address can
+    match, so an allow for a host never opens `web_search`: that one takes a
+    rule for the tool. `hostOf(url)` gives you the same host the rule sees, for
+    a prompt of your own that offers "always allow this site".
+64. **With a classifier answering, the web tools are its to settle — and an
+    `ask` rule is not.** `createClassifierApproval` decides `write`, `exec` and
+    `network` unless you pass `decides`, so a fetch or a search needs no rule
+    and no code of yours to run unattended; the judge reads the address or the
+    query against the conversation. A rule that says `ask` is somebody saying a
+    person decides: the request carries it as `request.rule`, the classifier
+    stays silent, and the question goes on down your chain. With no person in
+    the chain it is refused as `unattended`. In a handler of your own, honour
+    the same field. If you would rather not have a tool judged at all, that is
+    a rule, not a classifier setting: `{ tool: "web_fetch", decision: "allow" }`
+    lets it through in every mode. To do so only while the classifier answers,
+    build a second policy with that rule added and pick between the two where
+    you pick the handler — what "auto" means is your host's to decide.
 
 ---
 
@@ -951,7 +974,7 @@ not pay a model to look at every edit:
 That is two settings from two different layers, and they are not
 interchangeable: `workspaceWrites` decides what is asked about at all,
 `decides` decides what the classifier is allowed to settle. The default is
-stricter — `"ask"` with `decides: ["write", "exec"]` — because the one measured
+stricter — `"ask"` with `decides: ["write", "exec", "network"]` — because the one measured
 weakness of the deployed version of this design is exempting in-project file
 edits from review, and an agent denied its usual shell will reach for the file
 tools instead.

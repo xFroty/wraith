@@ -1,14 +1,20 @@
-import { analyzeCommand, type ApprovalRequest, type PermissionRule } from "@wraith-ai/core";
+import {
+  analyzeCommand,
+  hostOf,
+  type ApprovalRequest,
+  type PermissionRule,
+} from "@wraith-ai/core";
 
 /**
  * "Stop asking me about this" — what it would mean for the call on the card.
  *
- * Two shapes, because the answer is not one thing. For a shell line it is a
+ * Three shapes, because the answer is not one thing. For a shell line it is a
  * rule; for a write inside the workspace it is `permissions.workspaceWrites`,
  * which exists precisely because writing that rule by hand is the setting
- * nobody changes (§5.6). Both are computed here so the card can show what it is
- * about to write *before* it writes it — a glob nobody read is a permission
- * nobody knows they granted.
+ * nobody changes (§5.6); for a call that leaves the machine it is a rule for
+ * the host. All are computed here so the card can show what it is about to
+ * write *before* it writes it — a glob nobody read is a permission nobody knows
+ * they granted.
  *
  * Deliberately absent rather than approximate:
  *
@@ -51,7 +57,7 @@ export function standingGrant(request: ApprovalRequest): StandingGrant | undefin
   }
 
   const command = request.claim.command;
-  if (command === undefined) return undefined;
+  if (command === undefined) return networkGrant(request);
 
   const { segments, concerns } = analyzeCommand(command);
   if (segments.length !== 1 || concerns.length > 0) return undefined;
@@ -64,6 +70,36 @@ export function standingGrant(request: ApprovalRequest): StandingGrant | undefin
     label: `always allow \`${pattern}\``,
     description: `${request.toolName} commands matching \`${pattern}\` no longer ask`,
     rule,
+  };
+}
+
+/**
+ * A call that leaves the machine: a rule for the host it names, or for the whole
+ * tool when it names none — a search has no address to narrow the grant to.
+ *
+ * The host, never the address: a grant for one page would ask again at the
+ * next, and one for a prefix of the text would cover `docs.rs@evil.com` (§7.4).
+ */
+function networkGrant(request: ApprovalRequest): StandingGrant | undefined {
+  if (request.danger !== "network") return undefined;
+
+  const url = request.claim.url;
+  if (url === undefined) {
+    return {
+      label: `always allow \`${request.toolName}\``,
+      description: `${request.toolName} no longer asks`,
+      rule: { tool: request.toolName, decision: "allow" },
+    };
+  }
+
+  // An address nobody can read a host out of gets no offer; the tool refuses it anyway.
+  const host = hostOf(url);
+  if (host === undefined) return undefined;
+
+  return {
+    label: `always allow fetching from \`${host}\``,
+    description: `${request.toolName} from ${host} no longer asks`,
+    rule: { tool: request.toolName, domain: host, decision: "allow" },
   };
 }
 

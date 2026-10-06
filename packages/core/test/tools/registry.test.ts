@@ -6,8 +6,10 @@ import type { ToolRunContext } from "../../src/agent/tools";
 import { createPermissionPolicy } from "../../src/permissions/policy";
 import type {
   ApprovalDecision,
+  ApprovalRequest,
   PermissionPolicy,
   PermissionPolicyConfig,
+  PermissionRule,
 } from "../../src/permissions/types";
 import { defineTool, type AgentTool } from "../../src/tools/define";
 import { createToolRegistry, type ToolRegistryOptions } from "../../src/tools/registry";
@@ -231,6 +233,27 @@ describe("an approval", () => {
     const outcome = await registry.execute(call("note"), runContext);
 
     expect(outcome.error?.code).toBe("tool/denied");
+  });
+
+  /**
+   * The handler has to be able to tell "somebody wrote that a person decides
+   * this" from the policy's own default, or a model answers both (§5.13).
+   */
+  test("the question says which rule asked it, and nothing when none did", async () => {
+    const rules: (PermissionRule | undefined)[] = [];
+    const remember = async (request: ApprovalRequest): Promise<ApprovalDecision> => {
+      rules.push(request.rule);
+      return "approved";
+    };
+
+    const byDefault = await registryWith({ approval: remember });
+    await byDefault.execute(call("note"), runContext);
+
+    const asked: PermissionRule = { tool: "note", decision: "ask" };
+    const byRule = await registryWith({ approval: remember }, { rules: [asked] });
+    await byRule.execute(call("note"), runContext);
+
+    expect(rules).toEqual([undefined, asked]);
   });
 
   test("a bare decision is recorded as the user's", async () => {

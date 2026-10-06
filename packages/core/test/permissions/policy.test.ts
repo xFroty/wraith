@@ -80,6 +80,65 @@ describe("workspaceWrites", () => {
   });
 });
 
+/** §7.4: what a rule for a host does to the two web tools. */
+describe("rules for a domain", () => {
+  const fetch = (url: string): PermissionQuery => ({
+    toolName: "web_fetch",
+    danger: "network",
+    claim: { url },
+  });
+  const search: PermissionQuery = { toolName: "web_search", danger: "network", claim: {} };
+
+  test("a network call asks until a rule says otherwise", () => {
+    expect(policyOf().decide(fetch("https://docs.rs/tokio")).decision).toBe("ask");
+    expect(policyOf().decide(search).decision).toBe("ask");
+  });
+
+  test("an allowed host stops asking, and every other host still does", () => {
+    const policy = policyOf({
+      rules: [{ tool: "web_fetch", domain: "docs.rs", decision: "allow" }],
+    });
+
+    expect(policy.decide(fetch("https://docs.rs/tokio")).decision).toBe("allow");
+    expect(policy.decide(fetch("https://crates.io/crates/tokio")).decision).toBe("ask");
+    // The address reads as docs.rs and goes to evil.com.
+    expect(policy.decide(fetch("https://docs.rs@evil.com/")).decision).toBe("ask");
+  });
+
+  /** A search names no host, so an allow for one must not open it. */
+  test("a rule for a host says nothing about a search", () => {
+    const policy = policyOf({ rules: [{ domain: "*", decision: "allow" }] });
+
+    expect(policy.decide(fetch("https://anything.test/")).decision).toBe("allow");
+    expect(policy.decide(search).decision).toBe("ask");
+  });
+
+  test("a search is allowed by a rule for the tool", () => {
+    const policy = policyOf({ rules: [{ tool: "web_search", decision: "allow" }] });
+    expect(policy.decide(search).decision).toBe("allow");
+  });
+
+  test("a denied host stays denied under an allow for every host", () => {
+    const policy = policyOf({
+      rules: [
+        { tool: "web_fetch", domain: "*", decision: "allow" },
+        { domain: "*.internal.example", decision: "deny" },
+      ],
+    });
+
+    expect(policy.decide(fetch("https://wiki.internal.example/")).decision).toBe("deny");
+    expect(policy.decide(fetch("https://docs.rs/")).decision).toBe("allow");
+  });
+
+  test("the verdict names the rule, so the handler can tell who asked", () => {
+    const rule = { tool: "web_fetch", domain: "billing.example", decision: "ask" as const };
+    const verdict = policyOf({ mode: "yolo", rules: [rule] }).decide(fetch("https://billing.example/"));
+
+    expect(verdict).toMatchObject({ decision: "ask", rule });
+    expect(verdict.reason).toBe("rule tool web_fetch + domain billing.example says ask");
+  });
+});
+
 describe("rules", () => {
   test("the strictest matching rule wins, whatever the order", () => {
     const rules = [

@@ -13,6 +13,8 @@ import type { PermissionRule } from "./types";
  *    would be allowed outright by a rule about `src/**`.
  * 3. Command patterns are matched flat, so `rm *` covers `rm -rf /`. Under path
  *    semantics `*` stops at a slash, which is exactly wrong for a command.
+ * 4. A `domain` is compared with the host an address names, and only a call
+ *    that claims an address can match one.
  */
 
 export interface RuleTarget {
@@ -28,8 +30,32 @@ export function matchPattern(pattern: string, value: string, mode: GlobMode = "p
   return matchGlob(pattern, value, mode);
 }
 
+/** The host an address names, as a rule compares it: lower case, no trailing dot. */
+export function hostOf(url: string): string | undefined {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+    return host === "" ? undefined : host;
+  } catch {
+    return undefined;
+  }
+}
+
+function hostMatches(pattern: string, host: string): boolean {
+  const wanted = pattern.toLowerCase().replace(/\.$/, "");
+  if (wanted === "*") return true;
+  // Subdomains at any depth, and not the name itself.
+  if (wanted.startsWith("*.")) return host.endsWith(wanted.slice(1));
+  return host === wanted;
+}
+
 export function ruleMatches(rule: PermissionRule, target: RuleTarget): boolean {
   if (rule.tool !== undefined && !matchPattern(rule.tool, target.toolName)) return false;
+
+  if (rule.domain !== undefined) {
+    // The host, never the text: `https://docs.rs@evil.com/` reads as docs.rs.
+    const host = target.url === undefined ? undefined : hostOf(target.url);
+    if (host === undefined || !hostMatches(rule.domain, host)) return false;
+  }
 
   if (rule.path !== undefined) {
     if (target.paths.length === 0) return false;
@@ -52,5 +78,6 @@ export function describeRule(rule: PermissionRule): string {
   if (rule.tool !== undefined) parts.push(`tool ${rule.tool}`);
   if (rule.path !== undefined) parts.push(`path ${rule.path}`);
   if (rule.command !== undefined) parts.push(`command ${rule.command}`);
+  if (rule.domain !== undefined) parts.push(`domain ${rule.domain}`);
   return parts.length === 0 ? "the catch-all rule" : `rule ${parts.join(" + ")}`;
 }

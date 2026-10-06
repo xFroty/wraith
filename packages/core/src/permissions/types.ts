@@ -69,6 +69,11 @@ export interface ApprovalRequest {
   summary: string;
   /** What the call would change on disk, when the tool can say before it runs (§8.1). */
   change?: FileChange;
+  /**
+   * The rule the question comes from, when one matched. An `ask` somebody wrote
+   * down means a person answers, so a handler that is not one stays out (§5.13).
+   */
+  rule?: PermissionRule;
 }
 
 /**

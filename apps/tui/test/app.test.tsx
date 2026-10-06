@@ -195,6 +195,40 @@ describe("the classic frame", () => {
     expect(await leave(running)).toBe(130);
   });
 
+  /**
+   * The same row for a call that leaves the machine (§7.4): what it grants is
+   * the host, read out of the address, and the row says which before it is
+   * pressed.
+   */
+  test("for a fetch the always row grants the host, not the page", async () => {
+    const running = await open(
+      await fakeDeps({
+        steps: [
+          { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+          { text: "all done" },
+        ],
+        danger: "network",
+        claim: { url: "https://docs.rs/tokio/latest/tokio/" },
+      }),
+    );
+
+    await press(running, "go", RETURN);
+    await until(
+      () => running.frame().includes("always allow fetching from `docs.rs`"),
+      "the row to name the host it would allow",
+    );
+
+    await press(running, "3");
+    await until(() => running.screen().includes("all done"), "the turn to finish");
+
+    const rule = { tool: "probe", domain: "docs.rs", decision: "allow" as const };
+    expect(running.workspace.builds[0]?.permissions()?.rules).toEqual([rule]);
+    expect(running.workspace.addedRules).toEqual([rule]);
+    expect(running.workspace.executed).toEqual(["probe"]);
+
+    expect(await leave(running)).toBe(130);
+  });
+
   /** Nowhere to write it down is not a reason to refuse what it can do. */
   test("without a settings file the grant still holds for the session, and says so", async () => {
     const running = await open(

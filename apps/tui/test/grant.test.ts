@@ -76,6 +76,41 @@ describe("standing grants", () => {
       standingGrant(request({ toolName: "write_file", danger: "write", claim: {} })),
     ).toBeUndefined();
   });
+
+  /** §7.4: for a call that leaves the machine the grant is for the host, not the page. */
+  describe("a network call", () => {
+    const fetching = (url: string) =>
+      request({ toolName: "web_fetch", danger: "network", claim: { url } });
+
+    test("a fetch is granted for its host, so the next page does not ask again", () => {
+      const grant = standingGrant(fetching("https://docs.rs/tokio/latest/tokio/"));
+
+      expect(grant?.rule).toEqual({ tool: "web_fetch", domain: "docs.rs", decision: "allow" });
+      expect(grant?.label).toBe("always allow fetching from `docs.rs`");
+      expect(grant?.description).toBe("web_fetch from docs.rs no longer asks");
+    });
+
+    /** The row has to name where the call really goes, or it grants what nobody read. */
+    test("the host is the one the address goes to, not the one it shows", () => {
+      expect(standingGrant(fetching("https://docs.rs@evil.com/"))?.rule?.domain).toBe("evil.com");
+      expect(standingGrant(fetching("https://DOCS.rs./x"))?.rule?.domain).toBe("docs.rs");
+    });
+
+    test("no offer for an address no host can be read out of", () => {
+      expect(standingGrant(fetching("docs.rs/tokio"))).toBeUndefined();
+    });
+
+    test("a search names no host, so the grant is for the tool", () => {
+      const grant = standingGrant(request({ toolName: "web_search", danger: "network", claim: {} }));
+
+      expect(grant?.rule).toEqual({ tool: "web_search", decision: "allow" });
+      expect(grant?.label).toBe("always allow `web_search`");
+    });
+
+    test("a tool that is not a network one and claims nothing still gets no offer", () => {
+      expect(standingGrant(request({ toolName: "mcp__x__run", danger: "exec", claim: {} }))).toBeUndefined();
+    });
+  });
 });
 
 describe("the card row", () => {
@@ -97,6 +132,22 @@ describe("the card row", () => {
     });
 
     expect(rows.map((row) => row.value)).toEqual(["once", "turn", "refuse"]);
+  });
+
+  test("is there for a fetch, naming the host", () => {
+    const rows = approvalRows({
+      ...options,
+      approval: {
+        request: request({
+          toolName: "web_fetch",
+          danger: "network",
+          claim: { url: "https://docs.rs/tokio" },
+        }),
+      },
+    });
+
+    expect(rows.map((row) => row.value)).toEqual(["once", "turn", "always", "refuse"]);
+    expect(rows.find((row) => row.value === "always")?.label).toContain("docs.rs");
   });
 
   test("never sits under the cursor, which opens on the least committing row", () => {

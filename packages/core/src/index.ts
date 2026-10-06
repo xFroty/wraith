@@ -55,6 +55,7 @@ export {
   defaultApiKeyEnv,
   maskSecret,
   modelPricingSchema,
+  DEFAULT_CLASSIFIER_DECIDES,
   INHERIT_MODEL,
   SERVICE_KEY_ENV,
   type ServiceName,
@@ -397,7 +398,13 @@ export {
 export { createPermissionPolicy, type PolicyOptions } from "./permissions/policy";
 export { createLayeredPolicy, type SessionPermissions } from "./permissions/layered";
 
-export { describeRule, matchPattern, ruleMatches, type RuleTarget } from "./permissions/match";
+export {
+  describeRule,
+  hostOf,
+  matchPattern,
+  ruleMatches,
+  type RuleTarget,
+} from "./permissions/match";
 
 export { analyzeCommand, type CommandAnalysis } from "./permissions/command";
 

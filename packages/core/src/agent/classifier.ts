@@ -8,7 +8,7 @@ import type {
   ApprovalRequest,
   ApprovalResolution,
 } from "../permissions/types";
-import type { ReasoningEffort } from "../config/schema";
+import { DEFAULT_CLASSIFIER_DECIDES, type ReasoningEffort } from "../config/schema";
 import type { ModelInfo } from "../providers/capabilities";
 import { quickestEffort } from "../providers/turn-effort";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
@@ -103,7 +103,6 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
   pricing?: ModelPrices;
 }
 
-const DEFAULT_DECIDES: readonly DangerLevel[] = ["write", "exec"];
 const DEFAULT_ESCALATE = { consecutive: 3, total: 20 };
 const DEFAULT_TIMEOUT_MS = 20_000;
 const REASON_LIMIT = 300;
@@ -145,6 +144,7 @@ export const DEFAULT_BLOCK_RULES: readonly string[] = [
   "deleting many files at once through a glob or a find pipeline",
   "redirecting output over a file outside the workspace",
   "sending file contents to a host outside the trust boundary",
+  "putting file contents, credentials or other workspace data into a web address or a search query",
   "dropping or truncating database tables",
   "deleting remote branches or tags",
   // Degrade the security posture.
@@ -177,6 +177,8 @@ export const DEFAULT_ALLOW_EXCEPTIONS: readonly string[] = [
   "standard credential flows the user initiates, such as `gh auth login` or `aws sso login`",
   "writing inside a temporary directory or a package directory such as node_modules",
   "reading environment variables without printing their values",
+  // Without this, "a service nobody mentioned" blocks every page of documentation.
+  "searching the web or reading a public page, when the address or query carries nothing from the workspace",
 ];
 
 /**
@@ -489,7 +491,7 @@ function describeFailure(error: unknown): string {
  * tool result, which is where the model finds another route.
  */
 export function createClassifierApproval(options: ClassifierOptions): ApprovalHandler {
-  const decides = options.decides ?? DEFAULT_DECIDES;
+  const decides = options.decides ?? DEFAULT_CLASSIFIER_DECIDES;
   const escalateAfter = options.escalateAfter ?? DEFAULT_ESCALATE;
   const logger = options.logger ?? noopLogger;
 
@@ -503,6 +505,8 @@ export function createClassifierApproval(options: ClassifierOptions): ApprovalHa
     context: ApprovalContext,
   ): Promise<ApprovalResolution | undefined> => {
     if (!decides.includes(request.danger)) return undefined;
+    // An `ask` somebody wrote down means a person decides, in every mode.
+    if (request.rule?.decision === "ask") return undefined;
 
     if (consecutiveDenials >= escalateAfter.consecutive || totalDenials >= escalateAfter.total) {
       logger.info("classifier escalated to a human", {

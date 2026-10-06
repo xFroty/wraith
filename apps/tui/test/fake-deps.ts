@@ -10,6 +10,7 @@ import {
   type ApprovalHandler,
   type ApprovalRequest,
   type CompactionPolicy,
+  type DangerLevel,
   type PermissionRule,
   type ResourceClaim,
   type Session,
@@ -87,6 +88,8 @@ export interface FakeDepsOptions {
    * card offer a standing grant (`grant.ts`).
    */
   claim?: ResourceClaim;
+  /** What the call being approved declares itself to be; a command unless said otherwise. */
+  danger?: DangerLevel;
   /** Absent means a host with nowhere to write settings, like `--no-config`. */
   settings?: false;
   /** What the config files say before anything is written from the screen. */
@@ -198,7 +201,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
           toolCallId: call.toolCallId,
           toolName: call.toolName,
           input: call.input,
-          danger: "exec",
+          danger: options.danger ?? "exec",
           claim: options.claim ?? {},
           summary: `${call.toolName} would run`,
         };
