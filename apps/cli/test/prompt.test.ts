@@ -186,16 +186,18 @@ describe("what the session owns outside the workspace", () => {
     expect(first).not.toBe(second);
   });
 
-  test("the name bash prints is given too, when it is not the same one", async () => {
+  /**
+   * Named, the alias got used where nothing translates it: a model wrote it
+   * into `python -c`, and python read `/tmp` as a folder at the drive root.
+   */
+  test("the name bash prints is kept from the agent, even when the root has one", async () => {
     const root = workspace();
-    const block = await environmentBlock(
-      pathsFor(root),
-      root,
-      undefined,
-      outside("s1", "/tmp/wraith/project/s1/scratchpad"),
-    );
+    const session = outside("s1", "/tmp/wraith/project/s1/scratchpad");
 
-    expect(block).toContain("bash prints it as /tmp/wraith/project/s1/scratchpad");
+    const block = await environmentBlock(pathsFor(root), root, undefined, session);
+
+    expect(block).toContain(`Scratch directory: ${session.scratchpad.replaceAll("\\", "/")}`);
+    expect(block).not.toContain("/tmp/wraith/project/s1/scratchpad");
   });
 
   /**

@@ -128,14 +128,14 @@ function shellSpelling(session: SessionRoots, path: string): string | undefined 
   return session.roots.find((root) => root.path === path)?.alias;
 }
 
+// One spelling only. Told the name bash prints, the model put that one inside
+// python code, where nothing translates it; the tools take it unannounced (§5.18).
 function scratchLines(session: SessionRoots): string[] {
-  const alias = shellSpelling(session, session.scratchpad);
   return [
     `Scratch directory: ${toPosix(session.scratchpad)}`,
     "Put temporary files there — clones, downloads, throwaway scripts — not in the project",
     "and not elsewhere in the system temp directory. It belongs to this session, and the",
     "file tools read and write in it without asking.",
-    ...(alias === undefined ? [] : [`bash prints it as ${alias}; both spellings work in every tool.`]),
   ];
 }
 
