@@ -110,10 +110,10 @@ async function build(
  * use it as a polite refusal (rule 31 in USING-WRAITH.md).
  */
 async function ask(request: ApprovalRequest): Promise<ApprovalResolution> {
-  // The mode is read here, when the question arrives — not captured when this
-  // handler was composed. That is the whole of rule (5).
-  if (mode === "yolo") return { decision: "approved", reason: "permission mode is yolo" };
-
+  // Nothing here looks at the mode: `yolo` is the policy's to enforce, and a
+  // handler that says yes on its behalf signs every call as a person's
+  // approval. With a classifier as a third mode the handler does read it —
+  // examples/approval-modes.ts.
   process.stdout.write(`\n? ${request.summary} (${request.danger})\n`);
   return request.danger === "read" || request.danger === "safe"
     ? { decision: "approved", reason: "reads only" }

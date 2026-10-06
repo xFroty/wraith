@@ -20,8 +20,8 @@ a library. It has no opinion about your terminal, your server or your UI.
 - multi-provider — providers are declared in configuration, never in code
 - a tool loop you own — tools reach the model without an `execute` function, so
   execution, approval and history stay on your side
-- a permission policy — allow / ask / deny, with rules on tool names, path globs
-  and command globs
+- a permission policy — allow / ask / deny, with rules on tool names, path globs,
+  command globs and web hosts
 - an event stream — `AsyncGenerator<AgentEvent, RunResult>`, every event plain
   JSON, so the same run drives a terminal, an SSE endpoint or a log file
 
@@ -607,8 +607,10 @@ will not tell you.
     `resolve` + `createToolRegistry` + `agentForModel`, and the old registry has
     to be closed or every switch leaks one. Build the new one *before* closing
     the old, or a model name the registry rejects leaves you with no agent and a
-    live conversation. The same is true of changing the permission mode: the
-    policy is made at assembly.
+    live conversation. Changing the permission mode must *not* go this way: a
+    rebuild closes the registry the running turn is using. Compose the policy
+    and the handler once and have them read the mode per call (section 6,
+    rule 5; `examples/approval-modes.ts`).
 45. **Streamed prose is finished in blocks, never in tokens.** `text-delta` has
     no line boundaries and markdown has no meaning until a block closes, so
     rendering deltas directly shows raw `**` and half-open fences.
@@ -816,6 +818,9 @@ will not tell you.
     match, so an allow for a host never opens `web_search`: that one takes a
     rule for the tool. `hostOf(url)` gives you the same host the rule sees, for
     a prompt of your own that offers "always allow this site".
+    `examples/web-and-roots.ts` is rules 57 to 63 in one compiled file: both
+    web tools, a results directory beside the session's log, a scratch
+    directory in temp with its alias, a host rule, and the search key.
 64. **With a classifier answering, the web tools are its to settle — and an
     `ask` rule is not.** `createClassifierApproval` decides `write`, `exec` and
     `network` unless you pass `decides`, so a fetch or a search needs no rule
@@ -829,6 +834,20 @@ will not tell you.
     lets it through in every mode. To do so only while the classifier answers,
     build a second policy with that rule added and pick between the two where
     you pick the handler — what "auto" means is your host's to decide.
+65. **There is no mode switch in the core; `ask` | `auto` | `yolo` is a dozen
+    lines of yours.** "Auto" means a different thing in every agent, so the
+    core gives you the parts — `createLayeredPolicy`, `chainApproval`,
+    `createClassifierApproval` — and `examples/approval-modes.ts` puts them
+    together the way our CLI does. Three things in it compile and pass when
+    done the other way. Read the mode when a call needs deciding, in the policy
+    and in the handler alike; a captured value needs a second registry to
+    change. Build the classifier once, for every mode that can be *reached*,
+    not on each switch: it counts its own refusals to know when to hand over to
+    a person, and a new one starts from zero. And make `yolo` a policy that is
+    reachable only when it was asked for at launch — a handler that approves
+    everything lets the same calls through and signs each as a person's
+    approval, and a keystroke that arrives at it is a blanket approval nobody
+    decided on.
 
 ---
 
@@ -843,6 +862,7 @@ process — so everything above still applies. Complete example:
 ```bash
 wraith key set openrouter                       # asks for the key, echoes nothing
 wraith key list                                 # which source wins, never the key
+wraith key set exa                              # optional: lifts web search off the free quota
 wraith login codex                              # sign in with ChatGPT; adds the provider if missing
 wraith logout codex                             # forget that sign-in
 wraith run "add a test for parseArgs" --json
@@ -931,7 +951,7 @@ root — that keeps working, which is exactly the problem: the file sits inside
 the workspace the agent reads without asking.
 
 The reason it exists is that "the binary starts" is true on a machine where two
-of the seven tools are dead. Without git there is no bash on Windows; without a
+of the nine tools are dead. Without git there is no bash on Windows; without a
 key nothing runs; and both failures are silent until the model trips over them.
 
 ### Letting a model answer instead of a person
@@ -940,7 +960,8 @@ In the library it is two lines — `createClassifierApproval({ model })`, then
 pass it as `approval` to the registry; everything else has a default.
 `examples/minimal-approval.ts` is exactly that and nothing more;
 `examples/custom-approval.ts` adds a chain, a handler of your own and a cheaper
-model for the judge.
+model for the judge; `examples/approval-modes.ts` makes it one of three modes a
+user can switch between while the agent works (rule 65).
 
 From the CLI it is a flag. `--auto` puts the classifier in front of the human
 for one run; `enabled: true` in config does the same without the flag. What it changes is who answers, never
@@ -1025,7 +1046,8 @@ attached, and our own TUI is that file with a frame around it.
    question arrives — can switch modes while the agent is working. A host that
    bakes the mode in has to build a second agent to change it, and building the
    second one closes the tool registry the running turn is using. The seam costs
-   one thunk instead of one boolean.
+   one thunk instead of one boolean. `examples/approval-modes.ts` is that seam
+   with all three modes on it.
 
    A permission granted from the question itself — "always allow this command"
    — is the same problem, and
