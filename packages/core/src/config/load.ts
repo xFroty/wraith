@@ -7,6 +7,8 @@ import { type AppPaths, type EntryKind, resolveAppPaths } from "./paths";
 import {
   type Config,
   type ConfigInput,
+  SERVICE_KEY_ENV,
+  type ServiceName,
   configSchema,
   credentialsSchema,
   defaultApiKeyEnv,
@@ -79,7 +81,13 @@ export interface LoadedConfig {
    */
   strandedCredentials: string[];
   /**
-   * Provider key variables declared by a `.env` inside the project.
+   * Stored keys for services that are not providers (`SERVICE_KEY_ENV`). The
+   * host hands one to the tool that needs it, after the variable that wins over
+   * it — a provider's key travels in `config.providers` for the same reason.
+   */
+  serviceKeys: Partial<Record<ServiceName, string>>;
+  /**
+   * Key variables declared by a `.env` inside the project — providers' and services'.
    *
    * Reported because `process.env` cannot tell the two apart: a key exported in
    * a shell and a key sitting in a file the agent reads without asking look
@@ -476,12 +484,17 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const credentials = readCredentials(paths.userCredentials, readFile);
   const credentialProviders: string[] = [];
   const strandedCredentials: string[] = [];
+  const serviceKeys: Partial<Record<ServiceName, string>> = {};
   const providers: Config["providers"] = { ...parsed.data.providers };
 
   for (const [name, entry] of Object.entries(credentials)) {
+    const service = Object.hasOwn(SERVICE_KEY_ENV, name);
+    if (service) serviceKeys[name as ServiceName] = entry.apiKey;
+
     const provider = providers[name];
     if (provider === undefined) {
-      strandedCredentials.push(name);
+      // A service's key is in use without a provider entry, so it is not stranded.
+      if (!service) strandedCredentials.push(name);
       continue;
     }
     // Beats an inline key: the stored one is personal, the config file is shared
@@ -492,9 +505,12 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
 
   if (credentialProviders.length > 0) origins.push("credentials");
 
-  const keyVariables = Object.entries(providers).map(
-    ([name, provider]) => provider.apiKeyEnv ?? defaultApiKeyEnv(name),
-  );
+  const keyVariables = [
+    ...Object.entries(providers).map(
+      ([name, provider]) => provider.apiKeyEnv ?? defaultApiKeyEnv(name),
+    ),
+    ...Object.values(SERVICE_KEY_ENV),
+  ];
 
   return {
     config: { ...parsed.data, providers },
@@ -505,6 +521,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     configFiles,
     credentialProviders,
     strandedCredentials,
+    serviceKeys,
     workspaceEnvKeys: [
       ...new Set(
         envFilesAt([options.cwd ?? process.cwd(), paths.projectRoot], options.platform ?? process.platform).flatMap(

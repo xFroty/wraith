@@ -515,6 +515,69 @@ describe("wraith run", () => {
 });
 
 /**
+ * L5 for the network tools (§7.4): what the model is offered and what it is
+ * told, through the real process. Nothing here reaches the network — every call
+ * is refused before it runs, by the policy or by the tool itself.
+ */
+describe("wraith run — the network tools", () => {
+  const offered = (provider: FakeProvider): string[] =>
+    ((provider.requests.at(0)?.tools ?? []) as { function?: { name?: string } }[]).map(
+      (tool) => tool.function?.name ?? "",
+    );
+
+  test("the model is offered both, and a setting takes search away", async () => {
+    active = await harness([{ text: "ok" }]);
+    await active.run(["run", "hello"]);
+    expect(offered(active.provider)).toEqual(expect.arrayContaining(["web_fetch", "web_search"]));
+    await active.cleanup();
+
+    active = await harness([{ text: "ok" }], { config: { web: { search: { enabled: false } } } });
+    await active.run(["run", "hello"]);
+    expect(offered(active.provider)).toContain("web_fetch");
+    expect(offered(active.provider)).not.toContain("web_search");
+  });
+
+  test("a fetch is a question about that address, and nobody answering refuses it", async () => {
+    active = await harness([
+      { toolCall: { name: "web_fetch", arguments: { url: "https://docs.test/guide" } } },
+      { text: "understood" },
+    ]);
+
+    const { stdout } = await active.run(["run", "read the docs", "--json"]);
+    const events = stdout
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as { type: string; danger?: string; summary?: string; decidedBy?: string });
+
+    const asked = events.find((event) => event.type === "tool-approval-request");
+    expect(asked?.danger).toBe("network");
+    expect(asked?.summary).toBe("web_fetch(https://docs.test/guide)");
+    expect(events.find((event) => event.type === "tool-approval-resolved")?.decidedBy).toBe("unattended");
+    expect(events.map((event) => event.type)).not.toContain("tool-result");
+  });
+
+  /**
+   * Three layers in one run: the tool's own refusal, the words the model gets
+   * for it, and the stored call read back by a process that has no registry.
+   */
+  test("the tool's own refusal reaches the model in words, and the call reads as a call afterwards", async () => {
+    active = await harness([
+      { toolCall: { name: "web_fetch", arguments: { url: "http://localhost:9/status" } } },
+      { text: "I will use curl" },
+    ]);
+
+    const { stdout, stderr } = await active.run(["run", "check the server", "--yolo"]);
+
+    expect(stdout).toContain("web_fetch(http://localhost:9/status)");
+    expect(JSON.stringify(active.provider.requests.at(1))).toContain("use bash with curl");
+
+    const id = /session (\S+)/.exec(stderr)?.[1] ?? "";
+    const shown = await active.run(["sessions", "show", id]);
+    expect(shown.stdout).toContain("web_fetch(http://localhost:9/status)");
+  });
+});
+
+/**
  * L5 for the classifier: the real SDK asking a real HTTP endpoint, in a spawned
  * process with no terminal. The judge answers over the same connection as the
  * conversation, which is the arrangement that would break first — it is a

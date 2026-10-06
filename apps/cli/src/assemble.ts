@@ -1,7 +1,6 @@
 import {
   AgentError,
   agentForModel,
-  builtinToolSource,
   chainApproval,
   checkoutMeta,
   createClassifierApproval,
@@ -36,6 +35,7 @@ import {
   type SessionStore,
   type ToolRegistry,
   type ToolRunner,
+  type WebToolOptions,
 } from "@wraith-ai/core";
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
@@ -44,7 +44,7 @@ import { fileCredentialStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
 import { dropEmptyScratchpad, sessionRoots, touchScratchpad } from "./roots";
 import { openSessionStore } from "./store";
-import { builtinToolOptions } from "./tool-options";
+import { toolSources, webToolOptions } from "./tool-options";
 import { providerEnv, type Scope } from "./trust";
 
 /**
@@ -84,6 +84,8 @@ export interface Workspace {
    * puts them somewhere quite different from the CLI.
    */
   notices: string[];
+  /** What the web tools are built with: whether search is on, and its key (§7.4). */
+  web: WebToolOptions;
   /**
    * Reads the config files again and answers with what they say now (§8.2.3).
    *
@@ -133,10 +135,12 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     registry: registryFor(loaded, capabilities),
     store: openSessionStore(config, paths),
     notices: surprisingKeySources(loaded),
+    web: webToolOptions(loaded),
     reload: () => {
       const again = loadConfig(scope);
       workspace.config = again.config;
       workspace.registry = registryFor(again, workspace.capabilities);
+      workspace.web = webToolOptions(again);
       return workspace.config;
     },
     reloadCatalog: async () => {
@@ -154,6 +158,7 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
       workspace.capabilities = next.capabilities;
       workspace.catalog = next.catalog;
       workspace.registry = registryFor(again, next.capabilities);
+      workspace.web = webToolOptions(again);
     },
   };
 
@@ -359,7 +364,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
             : (options.human?.(request, context) ?? Promise.resolve(undefined));
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource(await builtinToolOptions(config, paths))],
+    sources: await toolSources(config, paths, workspace.web),
     cwd,
     roots,
     ...(resultsDir === undefined ? {} : { resultsDir }),

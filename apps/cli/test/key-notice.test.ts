@@ -9,6 +9,7 @@ import { surprisingKeySources } from "../src/key-notice";
  */
 
 const previousKey = process.env.OPENROUTER_API_KEY;
+const previousSearchKey = process.env.EXA_API_KEY;
 
 function loaded(overrides: Partial<LoadedConfig> = {}): LoadedConfig {
   return {
@@ -20,6 +21,7 @@ function loaded(overrides: Partial<LoadedConfig> = {}): LoadedConfig {
     configFiles: [],
     credentialProviders: [],
     strandedCredentials: [],
+    serviceKeys: {},
     workspaceEnvKeys: [],
     ...overrides,
   };
@@ -27,11 +29,14 @@ function loaded(overrides: Partial<LoadedConfig> = {}): LoadedConfig {
 
 beforeEach(() => {
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.EXA_API_KEY;
 });
 
 afterEach(() => {
   if (previousKey === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = previousKey;
+  if (previousSearchKey === undefined) delete process.env.EXA_API_KEY;
+  else process.env.EXA_API_KEY = previousSearchKey;
 });
 
 describe("surprisingKeySources", () => {
@@ -84,5 +89,37 @@ describe("surprisingKeySources", () => {
       }),
     );
     expect(notes.join("\n")).not.toContain("sk-must-not-appear");
+  });
+
+  /** Web search's key is nobody's provider, and surprises in the same two ways (§7.4). */
+  describe("the web search key", () => {
+    test("exported in the shell, with no competitor, says nothing", () => {
+      process.env.EXA_API_KEY = "exa-from-shell";
+      expect(surprisingKeySources(loaded())).toEqual([]);
+    });
+
+    test("from a .env in the workspace, the file is named", () => {
+      process.env.EXA_API_KEY = "exa-in-workspace";
+      const notes = surprisingKeySources(loaded({ workspaceEnvKeys: ["EXA_API_KEY"] }));
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toContain("using EXA_API_KEY from /work/project/.env");
+      expect(notes[0]).not.toContain("exa-in-workspace");
+    });
+
+    test("overruling a stored one, it says the stored one is ignored", () => {
+      process.env.EXA_API_KEY = "exa-from-shell";
+      const notes = surprisingKeySources(loaded({ serviceKeys: { exa: "exa-stored" } }));
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toContain("the key stored for exa is being ignored");
+      expect(notes[0]).not.toContain("exa-stored");
+    });
+
+    test("with search switched off there is nothing to say about a key nobody uses", () => {
+      process.env.EXA_API_KEY = "exa-in-workspace";
+      const off = configSchema.parse({ web: { search: { enabled: false } } });
+      expect(
+        surprisingKeySources(loaded({ config: off, workspaceEnvKeys: ["EXA_API_KEY"] })),
+      ).toEqual([]);
+    });
   });
 });

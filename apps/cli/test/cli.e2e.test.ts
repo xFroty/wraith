@@ -275,6 +275,110 @@ describe("agent CLI", () => {
     });
   });
 
+  /**
+   * Search is not a provider, so its key has a row of its own — and "no key" is
+   * not a fault there, because the tool runs without one (§7.4).
+   */
+  describe("the web search key", () => {
+    const credentialsFile = join(home, "credentials.json");
+    const noKeys = { OPENROUTER_API_KEY: undefined, EXA_API_KEY: undefined };
+    const searchRow = (stdout: string): string =>
+      stdout.split("\n").find((line) => /^\s+\S?\s*exa\s/.test(line)) ?? "";
+
+    test("with no key, key list says search still works and what lifts the quota", async () => {
+      rmSync(credentialsFile, { force: true });
+      const { stdout, code } = await runAgent(["key", "list"], { env: noKeys });
+      expect(code).toBe(0);
+      expect(stdout).toContain("web search — works without a key");
+      expect(searchRow(stdout)).toContain('"wraith key set exa" lifts the free quota');
+    });
+
+    /** It used to be listed as "stored for providers that are not configured, so unused". */
+    test("a stored one is in use, not stranded", async () => {
+      writeFileSync(credentialsFile, JSON.stringify({ exa: { apiKey: "exa-stored-value" } }), "utf8");
+      const { stdout } = await runAgent(["key", "list"], { env: noKeys });
+      expect(searchRow(stdout)).toContain("credentials.json");
+      expect(stdout).not.toContain("not configured, so unused");
+      expect(stdout).not.toContain("exa-stored-value");
+    });
+
+    test("the environment beats the stored one, as it does for a provider", async () => {
+      writeFileSync(credentialsFile, JSON.stringify({ exa: { apiKey: "exa-stored-value" } }), "utf8");
+      const { stdout } = await runAgent(["key", "list"], {
+        env: { ...noKeys, EXA_API_KEY: "exa-env-value" },
+      });
+      expect(searchRow(stdout)).toContain("EXA_API_KEY");
+      expect(stdout).not.toContain("exa-env-value");
+      rmSync(credentialsFile, { force: true });
+    });
+
+    test("one in a .env inside the workspace is called out like any other", async () => {
+      const dotenv = join(workspace, ".env");
+      writeFileSync(dotenv, "EXA_API_KEY=exa-in-workspace\n", "utf8");
+      const { stdout } = await runAgent(["key", "list"], {
+        env: { ...noKeys, EXA_API_KEY: "exa-in-workspace" },
+      });
+      expect(searchRow(stdout)).toContain("from .env in this project");
+      expect(stdout).toContain("Warning");
+      expect(stdout).toContain("EXA_API_KEY");
+      expect(stdout).not.toContain("exa-in-workspace");
+      rmSync(dotenv, { force: true });
+    });
+
+    test("doctor has a row for search, and it is never a failure", async () => {
+      const { stdout } = await runAgent(["doctor"], {
+        env: { OPENROUTER_API_KEY: "sk-doctor-value", EXA_API_KEY: undefined },
+      });
+      const row = stdout.split("\n").find((line) => line.includes("web search")) ?? "";
+      expect(row).toContain("✓");
+      expect(row).toContain("Exa, no key");
+      expect(stdout).not.toMatch(/missing:.*web search/);
+    });
+  });
+
+  describe("the network tools", () => {
+    const userConfig = join(home, "config.json");
+
+    test("tools lists them from a source of their own, and says where search asks", async () => {
+      const { stdout, code } = await runAgent(["tools"], { env: { EXA_API_KEY: undefined } });
+      expect(code).toBe(0);
+      expect(stdout).toMatch(/web_fetch\s+network\s+ask\s+web/);
+      expect(stdout).toMatch(/web_search\s+network\s+ask\s+web/);
+      expect(stdout).toContain("web search: Exa, no key");
+    });
+
+    test("web.search.enabled takes search away and leaves fetch", async () => {
+      writeFileSync(userConfig, JSON.stringify({ web: { search: { enabled: false } } }), "utf8");
+      const { stdout } = await runAgent(["tools"]);
+      rmSync(userConfig, { force: true });
+
+      expect(stdout).toContain("web_fetch");
+      expect(stdout).not.toMatch(/web_search\s+network/);
+      expect(stdout).toContain("web search: off (web.search.enabled)");
+    });
+
+    /** `mode: ask` stops for `network` as it does for a write (§5.6). */
+    test("a fetch is asked about, and refused when nobody can answer", async () => {
+      const { stderr, code } = await runAgent(["tools", "call", "web_fetch", '{"url":"https://docs.test/"}']);
+      expect(code).toBe(1);
+      expect(stderr).toContain("tool/denied");
+    });
+
+    /** No permission mode opens this: the refusal is the tool's own (§7.4). */
+    test("localhost is refused by the tool itself, even with --yolo", async () => {
+      const { stderr, code } = await runAgent([
+        "tools",
+        "call",
+        "web_fetch",
+        '{"url":"http://localhost:9/"}',
+        "--yolo",
+      ]);
+      expect(code).toBe(1);
+      expect(stderr).toContain("tool/failed");
+      expect(stderr).toContain("use bash with curl");
+    });
+  });
+
   test("config path prints every candidate location", async () => {
     const { stdout, code } = await runAgent(["config", "path"]);
     expect(code).toBe(0);

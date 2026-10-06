@@ -149,6 +149,14 @@ export const credentialsSchema = z.record(
 export type Credentials = z.infer<typeof credentialsSchema>;
 
 /**
+ * Keys for services that are not model providers: the name `key set` takes, and
+ * the variable that wins over the stored key (§5.14). Today that is web search.
+ */
+export const SERVICE_KEY_ENV = { exa: "EXA_API_KEY" } as const;
+
+export type ServiceName = keyof typeof SERVICE_KEY_ENV;
+
+/**
  * What this model costs, in USD per million tokens (§5.16.4).
  *
  * The other half of "absent is not zero": a gateway or a private deployment the
@@ -209,6 +217,16 @@ export const configSchema = z.object({
        * without it would be repeating their bug without their resources.
        */
       ripgrepPath: z.string().min(1).optional(),
+    })
+    .prefault({}),
+  /**
+   * The network tools (§7.4). Search has a switch of its own because every
+   * query goes to a third party; `web_fetch` is turned off like any other tool,
+   * through `tools.deny`.
+   */
+  web: z
+    .object({
+      search: z.object({ enabled: z.boolean().default(true) }).prefault({}),
     })
     .prefault({}),
   permissions: z

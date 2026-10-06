@@ -13,6 +13,7 @@ import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
 import { fileCredentialStore } from "../oauth-store";
 import { bundledRipgrep } from "../ripgrep";
+import { describeSearch } from "../tool-options";
 import { providerEnv, type Scope, trustReport } from "../trust";
 
 /**
@@ -129,6 +130,12 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   }
 
   rows.push(
+    {
+      label: "web search",
+      value: describeSearch(loaded),
+      // Never a failure: it runs without a key, and being off is a choice.
+      ok: true,
+    },
     {
       label: "model catalog",
       value:

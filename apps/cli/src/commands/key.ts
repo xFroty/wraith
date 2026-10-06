@@ -1,15 +1,20 @@
 import {
   APP_NAME,
+  SERVICE_KEY_ENV,
   createProviderRegistry,
   loadConfig,
+  type LoadedConfig,
   type ProviderKeyOrigin,
+  type ServiceName,
 } from "@wraith-ai/core";
 import { readCredentials, storeKey, writeCredentials } from "../credentials";
 import type { CliIO } from "../io";
+import { searchKey } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
 
 /**
- * Provider API keys, stored outside the workspace (§5.14).
+ * API keys, stored outside the workspace (§5.14): a provider's, or the one for
+ * web search, which is not a provider and so has no entry in the config.
  *
  * Not `auth login`: nothing here authenticates. The user pastes a key they
  * already have, and the command's whole job is to put it somewhere the agent
@@ -33,12 +38,32 @@ function describeOrigin(name: string, origin: ProviderKeyOrigin, fromCredentials
   }
 }
 
+function isService(name: string): name is ServiceName {
+  return Object.hasOwn(SERVICE_KEY_ENV, name);
+}
+
+/** The search key's row in `key list`: it works without one, so "none" is not a fault. */
+function searchRow(loaded: LoadedConfig, viaFile: boolean): string {
+  const name = "exa".padEnd(16);
+  if (!loaded.config.web.search.enabled) return `    ${name} (off — web.search.enabled)`;
+  const { source } = searchKey(loaded);
+  if (source === "env") {
+    return `  ✓ ${name} ${SERVICE_KEY_ENV.exa}${viaFile ? " (from .env in this project)" : ""}`;
+  }
+  if (source === "stored") return `  ✓ ${name} credentials.json`;
+  return `  · ${name} (no key — "${APP_NAME} key set exa" lifts the free quota)`;
+}
+
 export async function keySet(provider: string | undefined, io: CliIO, scope: Scope): Promise<string> {
   const { config, paths } = loadConfig(scope);
 
   if (provider === undefined || provider === "") {
     const names = Object.keys(config.providers).join(", ");
-    return `Usage: ${APP_NAME} key set <provider>\nConfigured providers: ${names || "(none)"}`;
+    return [
+      `Usage: ${APP_NAME} key set <provider>`,
+      `Configured providers: ${names || "(none)"}`,
+      `Also: ${Object.keys(SERVICE_KEY_ENV).join(", ")} (web search)`,
+    ].join("\n");
   }
 
   if (!io.interactive) {
@@ -56,8 +81,11 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
   await storeKey(paths.userCredentials, provider, trimmed);
 
   const lines = [`Stored the key for ${provider} in ${paths.userCredentials}.`];
+  const service = isService(provider);
 
-  if (config.providers[provider] === undefined) {
+  if (service && !config.web.search.enabled) {
+    lines.push("", "Note: web search is off (web.search.enabled), so this key will not be used yet.");
+  } else if (!service && config.providers[provider] === undefined) {
     lines.push(
       "",
       `Note: "${provider}" is not a configured provider, so this key will not be used yet.`,
@@ -65,7 +93,9 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
     );
   }
 
-  const variable = config.providers[provider]?.apiKeyEnv ?? `${provider.toUpperCase()}_API_KEY`;
+  const variable = service
+    ? SERVICE_KEY_ENV[provider]
+    : (config.providers[provider]?.apiKeyEnv ?? `${provider.toUpperCase()}_API_KEY`);
   if (process.env[variable] !== undefined && process.env[variable] !== "") {
     // The one case where storing a key changes nothing, and the reason
     // `key list` exists at all: the environment still wins (§5.14).
@@ -100,9 +130,19 @@ export function keyList(scope: Scope): string {
     return `  ${mark} ${name.padEnd(16)} ${describeOrigin(name, origin, stored.has(name))}${via}`;
   });
 
+  const searchVariable = SERVICE_KEY_ENV.exa;
+  const searchViaFile =
+    config.web.search.enabled &&
+    searchKey(loaded).source === "env" &&
+    fromWorkspace.has(searchVariable);
+  if (searchViaFile) inWorkspace.push(searchVariable);
+
   const lines = [
     "provider keys — which source wins, never the key itself:",
     ...(rows.length === 0 ? ["  (no providers configured)"] : rows),
+    "",
+    "web search — works without a key, on a free quota per address:",
+    searchRow(loaded, searchViaFile),
     "",
     `stored in: ${paths.userCredentials}`,
   ];

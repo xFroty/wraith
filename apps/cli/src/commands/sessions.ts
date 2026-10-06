@@ -5,6 +5,7 @@ import {
   describeTools,
   loadConfig,
   project,
+  webTools,
 } from "@wraith-ai/core";
 import {
   costLine,
@@ -32,15 +33,17 @@ import type { Scope } from "../trust";
  */
 
 /**
- * The built-in tools, purely as words.
+ * The tools this application ships, purely as words.
  *
  * A stored session has no registry behind it, and building one here would mean
- * resolving ripgrep and bash to print a transcript. The built-ins cover every
- * call this command is likely to show; anything else — an MCP tool, a renamed
- * one — falls back to its raw arguments, which is the honest answer for a call
- * this process cannot identify.
+ * resolving ripgrep and bash to print a transcript. These cover every call this
+ * command is likely to show; anything else — an MCP tool, a renamed one — falls
+ * back to its raw arguments, which is the honest answer for a call this process
+ * cannot identify.
  */
-const storedCallNames = describeTools(builtinTools.map((tool) => ({ name: tool.name, tool })));
+const storedCallNames = describeTools(
+  [...builtinTools, ...webTools].map((tool) => ({ name: tool.name, tool })),
+);
 
 export interface SessionsOptions extends Scope {
   /** Print the record log instead of the conversation. */

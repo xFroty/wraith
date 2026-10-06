@@ -56,6 +56,8 @@ export {
   maskSecret,
   modelPricingSchema,
   INHERIT_MODEL,
+  SERVICE_KEY_ENV,
+  type ServiceName,
   type CacheConfig,
   type Config,
   type ConfigInput,
@@ -307,6 +309,25 @@ export {
   builtinTools,
   type BuiltinToolOptions,
 } from "./tools/builtin";
+
+export {
+  WEB_SOURCE_ID,
+  webToolSource,
+  webTools,
+  type WebToolOptions,
+} from "./tools/web/source";
+
+export { createWebFetchTool, type WebFetchOptions } from "./tools/web/fetch";
+
+export {
+  createWebSearchTool,
+  type WebSearch,
+  type WebSearchResult,
+} from "./tools/web/search";
+
+export { exaSearch, type ExaSearchOptions } from "./tools/web/exa";
+
+export type { HostLookup } from "./tools/web/address";
 
 export { createBashTool, type BashToolOptions } from "./tools/shell/bash";
 

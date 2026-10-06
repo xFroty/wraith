@@ -59,8 +59,8 @@ Commands:
   config init            Write a config file with every setting and its default
   config set <path> <v>  Set one setting; writes your personal layer, not the team's
   doctor                 Report what this environment can actually do; exits 2 if not
-  key set <provider>     Store a provider's API key (asks for it, never echoes)
-  key list               Show where each provider's key comes from, not the key
+  key set <provider>     Store an API key — a provider's, or "exa" for web search
+  key list               Show where each key comes from, not the key
   key rm <provider>      Forget a stored key
   login <provider>       Sign in with a subscription; "login codex" adds the provider if missing
   logout <provider>      Forget that sign-in

@@ -760,6 +760,52 @@ will not tell you.
       ...(process.platform === "win32" ? { alias: `/tmp/my-app/${session.id}` } : {}),
     }];
     ```
+60. **The network tools are a source of their own, and nothing leaves the
+    machine until you add it.** `builtinToolSource()` has neither.
+    `webToolSource()` gives `web_fetch` and `web_search`, both
+    `danger: "network"`, so `mode: "ask"` asks about every call. Search goes to
+    Exa's hosted endpoint by default and needs no key — it runs on a free quota
+    counted per address, and `exaApiKey` lifts that. `search: false` leaves the
+    tool out; a function of your own replaces the backend, and is also how you
+    test without a network.
+
+    ```ts
+    const tools = await createToolRegistry({
+      sources: [
+        builtinToolSource(),
+        webToolSource({
+          // Yours instead of Exa: any function of this shape.
+          search: async (query, { limit, signal }) => {
+            const hits = await mySearch(query, limit, signal);
+            return hits.map((hit) => ({ title: hit.title, url: hit.url, text: hit.snippet }));
+          },
+        }),
+      ],
+      cwd,
+      policy,
+    });
+    ```
+
+    Whatever the backend returns, the tool keeps at most `limit` results
+    (5 by default, 10 at most) and 1500 characters of each.
+61. **`web_fetch` refuses this machine and private networks, and no permission
+    mode opens them.** `localhost`, a host name without a dot, and any address
+    that is or resolves to a loopback, link-local or private one are refused by
+    the tool itself, at every redirect — `yolo` included. It is not a network
+    boundary: while `bash` is allowed the model has `curl`. A redirect to
+    another host is not followed either; the result carries `redirect` and the
+    model decides. A page over 50 KB goes to `resultsDir` like any oversized
+    result (rule 58), and without one it is cut. To test a tool built on it,
+    pass `fetch` and `lookup` to `webToolSource`: the first sends requests where
+    you want them, the second answers for DNS.
+62. **The search key is yours to resolve, like every key.** The core reads no
+    environment (rule 36). A host that calls `loadConfig` gets the stored one as
+    `loaded.serviceKeys.exa` — the entry `{ "exa": { "apiKey": "…" } }` in the
+    credentials file — and puts the variable in front of it itself:
+    `process.env[SERVICE_KEY_ENV.exa] ?? loaded.serviceKeys.exa`. A library
+    passes its own `exaApiKey` or its own `search`. Pass `exaKeyHint` too — what
+    a user of *your* application runs to store a key — or the message about the
+    free quota running out can only say that a key would help.
 
 ---
 
@@ -856,8 +902,8 @@ wraith doctor || echo "something is missing above"
 It is not `config show` with nicer formatting. `config show` prints settings;
 this prints *state*: which bash was found and how, which ripgrep is in play and
 whether it runs, which source each provider's key came from (never the key),
-how old the model catalog is, and which directory is being treated as the
-project. It also warns about a `.env` holding a provider key in the project
+whether web search is on and on whose quota, how old the model catalog is, and
+which directory is being treated as the project. It also warns about a `.env` holding a provider key in the project
 root — that keeps working, which is exactly the problem: the file sits inside
 the workspace the agent reads without asking.
 

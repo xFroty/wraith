@@ -47,6 +47,14 @@ describe("loadConfig precedence", () => {
     expect(configFiles).toEqual([]);
   });
 
+  /** On, and written out: it sends queries to a third party, so it has to be visible (§7.4). */
+  test("web search is on by default, and a config file can turn it off", () => {
+    expect(load().config.web).toEqual({ search: { enabled: true } });
+    expect(
+      load({ readFile: files({ [USER]: { web: { search: { enabled: false } } } }) }).config.web.search.enabled,
+    ).toBe(false);
+  });
+
   test("compaction and the capability catalog are on by default", () => {
     const { config } = load();
     expect(config.session.store).toBe("file");
@@ -260,6 +268,30 @@ describe("credentials.json", () => {
   });
 
   /**
+   * Web search is not a provider, so its key has no entry to attach to (§7.4).
+   * Before it had a place of its own, `key set exa` stored a key that was then
+   * listed as unused.
+   */
+  test("the web search key is handed to the host, and is not a stranded one", () => {
+    const { config, serviceKeys, strandedCredentials, credentialProviders } = load({
+      readFile: files({
+        [CREDENTIALS]: { exa: { apiKey: "exa-secret" }, nowhere: { apiKey: "orphan" } },
+      }),
+    });
+
+    expect(serviceKeys).toEqual({ exa: "exa-secret" });
+    expect(strandedCredentials).toEqual(["nowhere"]);
+    expect(credentialProviders).toEqual([]);
+    // Never in the configuration, which is what gets printed.
+    expect(config.providers.exa).toBeUndefined();
+    expect(JSON.stringify(config)).not.toContain("exa-secret");
+  });
+
+  test("without a stored search key there is none to hand over", () => {
+    expect(load().serviceKeys).toEqual({});
+  });
+
+  /**
    * Unknown fields are dropped rather than rejected, so a newer file stays
    * readable by an older binary — this file will grow fields (expiry, token
    * type) long before every installation updates. What must not happen is a
@@ -359,6 +391,11 @@ describe("keys declared by a .env inside the project", () => {
 
   test("no .env at all reports nothing", () => {
     expect(load().workspaceEnvKeys).toEqual([]);
+  });
+
+  /** A key the agent can read is the same problem whoever the key is for. */
+  test("the web search key's variable is looked for as well", () => {
+    expect(withEnvFile("EXA_API_KEY=exa-secret\n").workspaceEnvKeys).toEqual(["EXA_API_KEY"]);
   });
 
   test("the other files Bun loads count too", () => {

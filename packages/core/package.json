@@ -9,6 +9,7 @@
     "./snapshot": "./src/snapshot/index.ts"
   },
   "devDependencies": {
+    "@types/turndown": "^5.0.6",
     "@wraith-ai/testing": "workspace:*"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
     "@ai-sdk/openai-compatible": "^3.0.35",
     "@openrouter/ai-sdk-provider": "^3.0.0",
     "ai": "^7.0.77",
+    "turndown": "^7.2.4",
     "zod": "^4.4.3"
   }
 }

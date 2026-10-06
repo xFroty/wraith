@@ -1,5 +1,4 @@
 import {
-  builtinToolSource,
   callLine,
   classifyCall,
   createPermissionPolicy,
@@ -26,7 +25,7 @@ import {
   type SessionRoots,
 } from "../roots";
 import { openSessionStore } from "../store";
-import { builtinToolOptions } from "../tool-options";
+import { describeSearch, toolSources, webToolOptions } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
 
 /**
@@ -70,7 +69,7 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd, roots });
 
   const registry = await createToolRegistry({
-    sources: [builtinToolSource(await builtinToolOptions(config, paths))],
+    sources: await toolSources(config, paths, webToolOptions(loaded)),
     cwd: options.cwd,
     roots,
     ...(outside?.resultsDir === undefined ? {} : { resultsDir: outside.resultsDir }),
@@ -91,7 +90,7 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
 }
 
 export async function toolsList(options: ToolsOptions): Promise<string> {
-  const { registry, policy, permissions, config } = await assemble(options);
+  const { registry, policy, permissions, config, loaded } = await assemble(options);
 
   const lines = [`workspace: ${options.cwd}`, "", "  tool         danger    default  source"];
   for (const entry of registry.entries) {
@@ -116,6 +115,8 @@ export async function toolsList(options: ToolsOptions): Promise<string> {
       ? `classifier: on, model ${classifier.model}, decides ${classifier.decides.join(", ")}`
       : `classifier: off (would decide ${classifier.decides.join(", ")} — enable it in config or pass --auto to run)`,
   );
+  // Where a query goes is not in the table either, and it leaves the machine.
+  lines.push(`web search: ${describeSearch(loaded)}`);
 
   if (permissions.rules.length === 0) {
     lines.push("rules: (none)");

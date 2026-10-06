@@ -1,5 +1,6 @@
 import {
   APP_NAME,
+  SERVICE_KEY_ENV,
   createProviderRegistry,
   type LoadedConfig,
 } from "@wraith-ai/core";
@@ -27,21 +28,30 @@ export function surprisingKeySources(loaded: LoadedConfig): string[] {
 
   const lines: string[] = [];
 
+  // Every key that came from the environment: the providers', then web search's.
+  const fromEnv: { name: string; variable: string; stored: boolean }[] = [];
   for (const name of registry.providerNames()) {
     const origin = registry.keyOrigin(name);
     if (origin.source !== "env") continue;
+    fromEnv.push({ name, variable: origin.variable, stored: stored.has(name) });
+  }
+  const search = SERVICE_KEY_ENV.exa;
+  if (config.web.search.enabled && (process.env[search] ?? "") !== "") {
+    fromEnv.push({ name: "exa", variable: search, stored: loaded.serviceKeys.exa !== undefined });
+  }
 
-    if (declaredInWorkspace.has(origin.variable)) {
+  for (const key of fromEnv) {
+    if (declaredInWorkspace.has(key.variable)) {
       lines.push(
-        `note: using ${origin.variable} from ${paths.projectEnvFile} — that file is inside the workspace, where the agent reads without asking.`,
+        `note: using ${key.variable} from ${paths.projectEnvFile} — that file is inside the workspace, where the agent reads without asking.`,
       );
     }
 
     // Somebody ran `key set` and the environment is quietly overruling it. This
     // is the one that reads as "the command did nothing".
-    if (stored.has(name)) {
+    if (key.stored) {
       lines.push(
-        `note: using ${origin.variable}; the key stored for ${name} is being ignored. Run "${APP_NAME} key list" to see every source.`,
+        `note: using ${key.variable}; the key stored for ${key.name} is being ignored. Run "${APP_NAME} key list" to see every source.`,
       );
     }
   }

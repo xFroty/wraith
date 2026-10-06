@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keyRemove as removeKey, keySet as setKey } from "../src/commands/key";
@@ -16,6 +16,7 @@ import { type CliIO, captureIO } from "../src/io";
 let home: string;
 const previousHome = process.env.WRAITH_HOME;
 const previousKey = process.env.OPENROUTER_API_KEY;
+const previousSearchKey = process.env.EXA_API_KEY;
 
 function io(secret: string | undefined) {
   return captureIO({ interactive: true, readSecret: async () => secret });
@@ -31,6 +32,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "wraith-key-"));
   process.env.WRAITH_HOME = home;
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.EXA_API_KEY;
 });
 
 afterEach(() => {
@@ -39,6 +41,8 @@ afterEach(() => {
   else process.env.WRAITH_HOME = previousHome;
   if (previousKey === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = previousKey;
+  if (previousSearchKey === undefined) delete process.env.EXA_API_KEY;
+  else process.env.EXA_API_KEY = previousSearchKey;
 });
 
 describe("key set", () => {
@@ -108,6 +112,35 @@ describe("key set", () => {
   test("without a provider it names the configured ones", async () => {
     const output = await keySet(undefined, io("unused"));
     expect(output).toContain("openrouter");
+    expect(output).toContain("exa (web search)");
+  });
+
+  /**
+   * Web search is not a provider (§7.4). This command used to store its key
+   * and then say the key would not be used, which was true at the time.
+   */
+  test("the web search key is stored like any other, and is not called unused", async () => {
+    const output = await keySet("exa", io("exa-typed-in"));
+
+    expect(JSON.parse(readFileSync(join(home, "credentials.json"), "utf8"))).toEqual({
+      exa: { apiKey: "exa-typed-in" },
+    });
+    expect(output).not.toContain("not a configured provider");
+    expect(output).not.toContain("will not be used");
+    expect(output).not.toContain("exa-typed-in");
+  });
+
+  test("it names the search key's own variable when that one will keep winning", async () => {
+    process.env.EXA_API_KEY = "exa-from-shell";
+    const output = await keySet("exa", io("exa-typed-in"));
+    expect(output).toContain("EXA_API_KEY is set in this environment and takes precedence");
+    expect(output).not.toContain("exa-from-shell");
+  });
+
+  test("with search switched off it says the key will wait", async () => {
+    writeFileSync(join(home, "config.json"), JSON.stringify({ web: { search: { enabled: false } } }), "utf8");
+    const output = await keySet("exa", io("exa-typed-in"));
+    expect(output).toContain("web search is off (web.search.enabled)");
   });
 
   test.skipIf(process.platform === "win32")("the file is not readable by anyone else", async () => {
