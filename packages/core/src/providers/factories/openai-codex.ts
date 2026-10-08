@@ -198,13 +198,11 @@ function minutesUntil(resetsAt: unknown): number | undefined {
  * which it would retry as an ordinary 429, and a refused token, which it would
  * report as a rejected API key there never was.
  */
-async function refusal(response: Response, provider: string, app: AppIdentity): Promise<AgentError | undefined> {
+async function refusal(response: Response, provider: string): Promise<AgentError | undefined> {
   if (response.status === 401) {
-    return new AgentError(
-      "config/not-signed-in",
-      `ChatGPT rejected the sign-in for "${provider}". Run "${app.name} login ${provider}" again.`,
-      { details: { provider, status: 401 } },
-    );
+    return new AgentError("config/not-signed-in", `ChatGPT rejected the sign-in for "${provider}".`, {
+      details: { provider, status: 401 },
+    });
   }
   if (response.status !== 429) return undefined;
 
@@ -248,7 +246,7 @@ function signedInFetch(
       headers.set("originator", app.name);
 
       const response = await globalThis.fetch(input, { ...init, headers });
-      const refused = await refusal(response, provider, app);
+      const refused = await refusal(response, provider);
       if (refused !== undefined) throw refused;
       return response;
     },

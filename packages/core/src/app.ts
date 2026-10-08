@@ -40,7 +40,7 @@ export const PROMPT_FILE_NAME = "prompt.md";
  * by the directory, so making them configurable would be knobs nobody asked for.
  */
 export interface AppIdentity {
-  /** Shown in messages: `Run "<name> models remote"`. */
+  /** What messages call the application. Its commands are never named here. */
   name: string;
   /** Per-project directory, looked for from the working directory upwards. */
   projectDirName: string;

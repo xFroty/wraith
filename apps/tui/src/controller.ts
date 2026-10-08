@@ -601,7 +601,7 @@ export async function createController(
             tag(
               record.error === undefined
                 ? formatFinish(record.reason, usage, theme)
-                : [formatError(record.error, theme)],
+                : [formatError(record.error, theme, deps.hint)],
               "tool",
             ),
           );
@@ -614,12 +614,12 @@ export async function createController(
     return lines;
   };
 
-  const problem = (error: unknown): string =>
-    isAgentError(error)
-      ? `${error.code}: ${error.message}`
-      : error instanceof Error
-        ? error.message
-        : String(error);
+  const problem = (error: unknown): string => {
+    if (!isAgentError(error)) return error instanceof Error ? error.message : String(error);
+    // The core says what is wrong; which command fixes it is the host's to add.
+    const advice = deps.hint?.(error);
+    return `${error.code}: ${error.message}${advice === undefined ? "" : ` ${advice}`}`;
+  };
 
   /**
    * The half of a standing grant that outlives the process.
@@ -757,7 +757,11 @@ export async function createController(
 
     // The card asks and shows the answer, so rendering the approval events as
     // well would say all of it twice — the lesson from M5.
-    const format: FormatOptions = { approvalsPromptedElsewhere: true, tools: active.tools };
+    const format: FormatOptions = {
+      approvalsPromptedElsewhere: true,
+      tools: active.tools,
+      ...(deps.hint === undefined ? {} : { hint: deps.hint }),
+    };
     const toolStream = createToolStream({ ...format, theme });
     /** The queue as it was last drawn, so an unchanged one buys no frame. */
     let queued: readonly string[] = [];

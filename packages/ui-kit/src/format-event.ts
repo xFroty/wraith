@@ -51,7 +51,14 @@ export interface FormatOptions {
    * a call site that forgets this quietly falls back to JSON.
    */
   tools?: ToolDescriber;
+  /**
+   * What to do about an error, in the host's own commands. The core's message
+   * says what is wrong and names none, since every host has different ones.
+   */
+  hint?: ErrorHint;
 }
+
+export type ErrorHint = (error: SerializedError) => string | undefined;
 
 export function formatEvent(
   event: AgentEvent,
@@ -117,7 +124,7 @@ export function formatEvent(
       return { lines: formatFinish(event.reason, event.usage, theme) };
 
     case "error":
-      return { lines: [formatError(event.error, theme)] };
+      return { lines: [formatError(event.error, theme, options.hint)] };
 
     // An unknown event must never break a front end: adding one to the contract
     // is not a breaking change (§5.1).
@@ -147,8 +154,9 @@ export function formatFinish(reason: FinishReason, usage: Usage, theme: Theme): 
   return ["", theme.dim(`${reason}  ${usageLine(usage)}`)];
 }
 
-export function formatError(error: SerializedError, theme: Theme): string {
-  return theme.danger(`${error.code}: ${error.message}`);
+export function formatError(error: SerializedError, theme: Theme, hint?: ErrorHint): string {
+  const advice = hint?.(error);
+  return theme.danger(`${error.code}: ${error.message}${advice === undefined ? "" : ` ${advice}`}`);
 }
 
 export interface Verdict {

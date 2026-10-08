@@ -15,6 +15,7 @@ export {
   formatFinish,
   oneLine,
   usageLine,
+  type ErrorHint,
   type FormatOptions,
   type Rendered,
   type Verdict,

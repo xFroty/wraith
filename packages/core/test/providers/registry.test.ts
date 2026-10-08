@@ -178,7 +178,7 @@ describe("model reference resolution", () => {
     expect((await registry.resolve()).modelId).toBe("vendor/model");
   });
 
-  test("no model anywhere yields an actionable error, not a guess", async () => {
+  test("no model anywhere yields an error a host can act on, not a guess", async () => {
     try {
       await registryFor({ providers: { main: { type: "stub" } } }).resolve();
       throw new Error("expected resolve to throw");
@@ -186,11 +186,11 @@ describe("model reference resolution", () => {
       expect(isAgentError(error)).toBe(true);
       if (!isAgentError(error)) return;
       expect(error.code).toBe("model/not-configured");
-      // Commands that can be pasted: a configured provider, and the user's own
-      // file — a default written into one project leaves every other without one.
-      expect(error.message).toContain("--model main:<model>");
-      expect(error.message).toContain(`${APP_NAME} config set --user defaultModel main:<model>`);
-      expect(error.message).toContain(`${APP_NAME} models remote main`);
+      // No command in the text — those are the host's — and what it needs to
+      // write one of its own in `details`.
+      expect(error.message).not.toContain(APP_NAME);
+      expect(error.message).not.toContain("--model");
+      expect(error.details).toEqual({ profiles: [], providers: ["main"] });
     }
   });
 

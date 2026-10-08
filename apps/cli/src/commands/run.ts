@@ -2,6 +2,7 @@ import { describeTools, run, stopRunningProcesses } from "@wraith-ai/core";
 import { buildForSession, openSession, openWorkspace } from "../assemble";
 import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
+import { hintFor } from "../hints";
 import { type CliIO, writeLine } from "../io";
 import { createRenderer } from "../render";
 import { sweepScratch } from "../roots";
@@ -100,6 +101,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     // What the tools say about themselves, so a call reads as `grep(TODO in
     // src)` rather than as its arguments (§8.1).
     tools: describeTools(built.tools.entries),
+    hint: hintFor,
     progress: io.colour && !options.json,
     // A pipe has no width, and wrapping to a guess would put hard line breaks
     // into a file somebody is going to reflow anyway.

@@ -133,6 +133,8 @@ export interface FakeDepsOptions {
   signIn?: TuiDeps["signIn"];
   /** What every turn fails with — a request refused before the model said a word. */
   turnFails?: AgentError;
+  /** The host's advice for an error. Absent means a host that adds none. */
+  hint?: TuiDeps["hint"];
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
@@ -351,6 +353,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     ...(options.model === undefined ? {} : { model: options.model }),
     permission: options.permission ?? "ask",
     modes: options.modes ?? ["ask", "auto"],
+    ...(options.hint === undefined ? {} : { hint: options.hint }),
     buildAgent,
     newSession: () => store.create({ meta: { source: "chat" } }),
     modelProfiles: options.modelProfiles ?? ["default", "fast"],

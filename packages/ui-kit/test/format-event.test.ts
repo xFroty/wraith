@@ -127,6 +127,23 @@ describe("results and endings", () => {
     expect(rendered.lines?.[0]).toContain("run/aborted");
   });
 
+  /** The core's message names no command; the host's advice follows it on the same line. */
+  test("an error carries the host's advice when it has some", () => {
+    const failed = {
+      type: "error",
+      error: { code: "config/not-signed-in", message: "Not signed in.", details: { provider: "p" } },
+    };
+    const hint = (error: { details: Record<string, unknown> }) =>
+      `Run "app login ${String(error.details["provider"])}".`;
+
+    expect(format(failed, { hint }).lines).toEqual([
+      'config/not-signed-in: Not signed in. Run "app login p".',
+    ]);
+    expect(format(failed, { hint: () => undefined }).lines).toEqual([
+      "config/not-signed-in: Not signed in.",
+    ]);
+  });
+
   test("verbose adds the model and the per-step usage", () => {
     const start = format(
       { type: "run-start", sessionId: "s1", model: "m", provider: "p" },

@@ -238,7 +238,7 @@ export function createProviderRegistry(
   ): Promise<(() => Promise<OAuthCredential>) | undefined> {
     if (options.credentials === undefined) return undefined;
     const method = await loadOAuthMethod(name, type);
-    return method === undefined ? undefined : credentialSource(options.credentials, name, method, { app });
+    return method === undefined ? undefined : credentialSource(options.credentials, name, method);
   }
 
   function splitRef(ref: string): { providerName: string; modelId: string } {
@@ -332,13 +332,11 @@ export function createProviderRegistry(
     async resolve(ref?: string, options: ResolveOptions = {}): Promise<ResolvedModel> {
       const requested = ref ?? config.defaultModel;
       if (requested === undefined || requested === "") {
-        // `--user`, or the default lands in one project's layer and every other
-        // directory is still without a model (§5.9.1).
-        const provider = providerNames[0] ?? "<provider>";
-        const example = `${provider}${PROVIDER_SEPARATOR}<model>`;
+        // What is wrong, and nothing about how to fix it: the commands are the
+        // host's, and it adds them from `details` (§5.15).
         throw new AgentError(
           "model/not-configured",
-          `No model selected. Pass --model ${example}, or keep one for every project: "${app.name} config set --user defaultModel ${example}". "${app.name} chat" opens a list to pick from, and "${app.name} models remote ${provider}" prints what that provider offers.`,
+          "No model selected, and the configuration names no default.",
           { details: { profiles: Object.keys(config.models), providers: providerNames } },
         );
       }

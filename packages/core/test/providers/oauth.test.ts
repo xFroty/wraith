@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { defineApp } from "../../src/app";
 import { isAgentError } from "../../src/errors";
 import {
   credentialSource,
@@ -102,14 +101,15 @@ describe("credentialSource", () => {
     expect(method.calls.map((call) => call.refresh)).toEqual(["refresh-under-lock"]);
   });
 
-  test("no sign-in on file is its own error, naming the command", async () => {
-    const app = defineApp({ name: "forge" });
-    const source = credentialSource(memoryCredentialStore(), "codex", countingMethod(), { app });
+  /** How somebody signs in is the host's to say; the provider rides in `details` for it. */
+  test("no sign-in on file is its own error, and names no command", async () => {
+    const source = credentialSource(memoryCredentialStore(), "codex", countingMethod());
 
     const error = await source().catch((caught: unknown) => caught);
 
     expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
-    expect(error instanceof Error && error.message).toContain('"forge login codex"');
+    expect(isAgentError(error) && error.message).toBe('Provider "codex" is not signed in.');
+    expect(isAgentError(error) && error.details).toEqual({ provider: "codex" });
   });
 
   test("a failed refresh leaves the stored sign-in alone", async () => {

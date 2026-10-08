@@ -241,7 +241,7 @@ describe("setConfigValue", () => {
     expect(() => readFileSync(local, "utf8")).toThrow();
   });
 
-  test("refuses to store a provider key, and says where it belongs", async () => {
+  test("refuses to store a provider key, and says whose it was", async () => {
     const { paths, local } = fixture({ withProjectDir: true });
 
     const failure = await setConfigValue(paths, {
@@ -253,7 +253,11 @@ describe("setConfigValue", () => {
     );
 
     expect(isAgentError(failure) && failure.code).toBe("config/invalid");
-    expect(isAgentError(failure) && failure.message).toContain("key set");
+    // The command that stores a key is the host's; it finds the provider here.
+    expect(isAgentError(failure) && failure.details).toEqual({
+      path: "providers.openrouter.apiKey",
+      keyFor: "openrouter",
+    });
     // The refusal is the point: nothing may write a secret into a file whose
     // whole purpose is being readable and shareable (§5.14).
     expect(() => readFileSync(local, "utf8")).toThrow();

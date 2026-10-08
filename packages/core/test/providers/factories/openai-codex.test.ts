@@ -196,7 +196,8 @@ describe("what the backend refuses", () => {
     const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
 
     expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
-    expect(error instanceof Error && error.message).toContain('"wraith login codex"');
+    expect(isAgentError(error) && error.message).toBe('ChatGPT rejected the sign-in for "codex".');
+    expect(isAgentError(error) && error.details).toEqual({ provider: "codex", status: 401 });
   });
 
   test("no sign-in on file stops before any request", async () => {

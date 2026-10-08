@@ -11,7 +11,7 @@ import type {
   SessionStore,
   ToolDescriber,
 } from "@wraith-ai/core";
-import type { ColourDepth } from "@wraith-ai/ui-kit";
+import type { ColourDepth, ErrorHint } from "@wraith-ai/ui-kit";
 import type { ApprovalMode, FrameMode, GlyphSet } from "./state";
 
 /**
@@ -321,6 +321,11 @@ export interface TuiDeps {
    * a keystroke cannot arrive at it (§8.3.1).
    */
   modes: readonly ApprovalMode[];
+  /**
+   * What to do about an error, in the host's own commands; the core's message
+   * names none. Absent means errors are shown as the core wrote them.
+   */
+  hint?: ErrorHint;
   buildAgent(request: BuildRequest): Promise<TuiBuild>;
   /** A fresh session for `/new`. The CLI owns what `meta.source` says (§8.2.2). */
   newSession(): Promise<Session>;

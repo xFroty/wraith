@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { APP_NAME } from "../app";
 import { AgentError } from "../errors";
 import type { AppPaths } from "./paths";
 import { configSchema } from "./schema";
@@ -160,11 +159,13 @@ export function withValueAt(
  * to put an API key into a file that is meant to be shareable.
  */
 function assertNotASecret(path: string): void {
-  if (/^providers\.[^.]+\.apiKey$/.test(path)) {
-    throw invalid(
-      `Provider keys are not settings. Run "${APP_NAME} key set ${path.split(".")[1] ?? "<provider>"}" instead, which stores it outside the workspace.`,
-      { path },
-    );
+  const provider = /^providers\.([^.]+)\.apiKey$/.exec(path)?.[1];
+  if (provider !== undefined) {
+    // `keyFor` is what a host hangs its own "store it like this" on (§5.15).
+    throw invalid("Provider keys are not settings and are never written to a configuration file.", {
+      path,
+      keyFor: provider,
+    });
   }
 }
 

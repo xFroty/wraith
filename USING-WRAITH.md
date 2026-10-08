@@ -383,7 +383,12 @@ will not tell you.
    a tool that passes the bare directory refuses them. A tool that writes passes
    `"write"` as the third argument. Report paths with `displayPath(cwd, path)`.
 8. **Branch on `AgentError.code`, never on the message.** Codes are stable and
-   tested; messages are free to change.
+   tested; messages are free to change. A message says what is wrong and names
+   no command, because the commands are yours: add "run this to fix it" by code,
+   from `details` (`providers` on `model/not-configured`, `provider` on
+   `config/not-signed-in`, `keyFor` on the `config/invalid` for a key written
+   as a setting). `formatEvent` takes that function as `hint`; ours is
+   `apps/cli/src/hints.ts`.
 9. **The core never writes to a terminal.** No `console.*`, no colours, no
    `process.exit` in `@wraith-ai/core`. Rendering is the host's job.
 10. **Every event is plain JSON, and a renderer must ignore types it does not

@@ -1,4 +1,4 @@
-import { WRAITH, type AppIdentity } from "../app";
+import type { AppIdentity } from "../app";
 import { AgentError } from "../errors";
 
 /**
@@ -66,16 +66,14 @@ export const REFRESH_MARGIN_MS = 5 * 60_000;
 export const REFRESH_TIMEOUT_MS = 15_000;
 
 export interface CredentialSourceOptions {
-  app?: AppIdentity;
   now?: () => number;
 }
 
-export function notSignedIn(provider: string, app: AppIdentity = WRAITH): AgentError {
-  return new AgentError(
-    "config/not-signed-in",
-    `Provider "${provider}" is not signed in. Run "${app.name} login ${provider}".`,
-    { details: { provider } },
-  );
+/** Names no command: how somebody signs in is the host's to say (§5.15). */
+export function notSignedIn(provider: string): AgentError {
+  return new AgentError("config/not-signed-in", `Provider "${provider}" is not signed in.`, {
+    details: { provider },
+  });
 }
 
 /**
@@ -92,7 +90,6 @@ export function credentialSource(
   options: CredentialSourceOptions = {},
 ): () => Promise<OAuthCredential> {
   const now = options.now ?? Date.now;
-  const app = options.app ?? WRAITH;
   const expiresSoon = (credential: OAuthCredential): boolean =>
     now() + REFRESH_MARGIN_MS >= credential.expires;
 
@@ -109,7 +106,7 @@ export function credentialSource(
       return method.refresh(current, AbortSignal.timeout(REFRESH_TIMEOUT_MS));
     });
 
-    if (next === undefined) throw notSignedIn(provider, app);
+    if (next === undefined) throw notSignedIn(provider);
     return next;
   };
 }

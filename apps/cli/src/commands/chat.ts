@@ -13,6 +13,7 @@ import { createClipboard, processRunner } from "../clipboard";
 import { completePath } from "../complete-path";
 import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
+import { hintFor } from "../hints";
 import { type CliIO, writeLine } from "../io";
 import { modelOptions } from "../model-options";
 import { fileCredentialStore } from "../oauth-store";
@@ -153,6 +154,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     ...(options.model === undefined ? {} : { model: options.model }),
     permission: modes.initial,
     modes: modes.reachable,
+    hint: hintFor,
 
     buildAgent: async (request) => {
       const built = await buildAgent(workspace, {

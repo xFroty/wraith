@@ -21,6 +21,7 @@ import {
   type SessionsOptions,
 } from "./commands/sessions";
 import { toolsCall, toolsList, type ToolsOptions } from "./commands/tools";
+import { hintFor } from "./hints";
 import { type CliIO, processIO, writeLine } from "./io";
 import { decideTrust, type Scope, trustCommand } from "./trust";
 
@@ -330,7 +331,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
     return await dispatch(io, { positionals: parsed.positionals, values: parsed.values });
   } catch (error) {
     if (isAgentError(error)) {
-      writeLine(io.err, `${error.code}: ${error.message}`);
+      const advice = hintFor(error);
+      writeLine(io.err, `${error.code}: ${error.message}${advice === undefined ? "" : ` ${advice}`}`);
       return exitCodeFor(error.code);
     }
     throw error;

@@ -212,6 +212,24 @@ describe("a start with a model nobody is signed in behind", () => {
     expect(transcript(controller)).toContain("/provider signs in from here");
     await controller.close();
   });
+
+  /** Which command fixes an error is the host's to say; this side only shows it (§5.15). */
+  test("an error is shown with the host's advice after it", async () => {
+    const workspace = await fakeDeps({
+      turnFails: new AgentError("config/not-signed-in", 'Provider "stub" is not signed in.', {
+        details: { provider: "stub" },
+      }),
+      hint: (error) => `Run "app login ${String(error.details["provider"])}".`,
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("hello");
+    await until(() => transcript(controller).includes("is not signed in"), "the refusal");
+    await until(() => controller.store.get().status === "idle", "the turn to end");
+
+    expect(transcript(controller)).toContain('is not signed in. Run "app login stub".');
+    await controller.close();
+  });
 });
 
 describe("connecting with a key", () => {
