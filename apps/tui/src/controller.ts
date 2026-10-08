@@ -48,7 +48,7 @@ import type {
 import { glyphsFor } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
-import { effortLevels, effortRows, isEffortLevel, MODEL_KEYS, modelRows } from "./model-choices";
+import { effortLevels, effortRows, isEffortLevel, modelRows, PICKER_KEYS } from "./model-choices";
 import { findMatches, stepMatch } from "./search";
 import { moveSelection, selectedRow, type SelectRow } from "./select";
 import { selectedText, selectionRange } from "./selection";
@@ -191,6 +191,8 @@ export interface Controller {
    * only. `Enter` is the one that also saves it as the default (§5.9.1).
    */
   pickForSession(): void;
+  /** The same key in the `/effort` list. */
+  pickEffortForSession(): void;
   closeOverlay(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
@@ -958,7 +960,8 @@ export async function createController(
    * the catalog shapes menus and never refuses (§5.9.1) — but it is said.
    */
   const effortWarning = (): string[] => {
-    const effort = effortOverride;
+    // What the build sends, not what this session chose: a level can come from `defaultEffort`.
+    const effort = store.get().model.effort;
     const listed = build?.efforts;
     if (effort === undefined || effort === "provider-default" || listed === undefined) return [];
     return effortLevels(listed).includes(effort as never)
@@ -1002,23 +1005,24 @@ export async function createController(
   };
 
   /**
-   * The half of a pick that outlives the session: the user's own file, never
-   * the project's (§8.3.1, rule 5). `defaultModel`, not `models.default` — the
-   * second is a profile that happens to be called "default".
+   * The half of a pick that outlives the session, for a model or an effort: the
+   * user's own file, never the project's (§8.3.1, rule 5). `undefined` takes
+   * the key back out. A model goes to `defaultModel`, not `models.default` —
+   * the second is a profile that happens to be called "default".
    */
-  const keepDefault = async (ref: string): Promise<void> => {
+  const keepDefault = async (path: string, value: string | undefined): Promise<void> => {
     const settings = deps.settings;
     if (settings === undefined) {
       say([theme.dim("this session only — nothing here can write settings")]);
       return;
     }
     try {
-      const file = await settings.save({ path: "defaultModel", value: ref, layer: "user" });
-      say([theme.dim(`saved as your default — ${file}`)]);
+      const file = await settings.save({ path, value, layer: "user" });
+      say([theme.dim(`${value === undefined ? "default cleared" : "saved as your default"} — ${file}`)]);
       // Asked of the merged config: a project's file or the environment sits
       // above the user's, and a save that changes nothing here must say so.
-      const inForce = (await settings.values(["defaultModel"]))["defaultModel"];
-      if (inForce !== ref) {
+      const inForce = (await settings.values([path]))[path];
+      if (inForce !== value) {
         say([
           theme.warning(
             `a setting above it (this project's config, or the environment) says ${String(inForce)} — new sessions here start on that`,
@@ -1039,7 +1043,7 @@ export async function createController(
     // The history and the transcript stay; only the model changed. Saved after
     // the switch, so a model that cannot be built never becomes the default.
     const current = build !== undefined && store.get().model.ref === ref;
-    if (current || (await switchModel(ref, () => void setModel(ref)))) await keepDefault(ref);
+    if (current || (await switchModel(ref, () => void setModel(ref)))) await keepDefault("defaultModel", ref);
   };
 
   const effortLines = (): string[] => {
@@ -1056,20 +1060,37 @@ export async function createController(
     ];
   };
 
-  /** `/effort`: for this session, remembered in its log and taken up on resume (§5.9.1). */
+  /** `Enter` in the list and a sent `/effort <level>`: the switch, then the default. */
   const setEffort = async (level: string): Promise<void> => {
+    if (!(await switchEffort(level))) return;
+    await keepDefault("defaultEffort", level === "default" ? undefined : level);
+
+    // A profile's own effort beats the saved default, so the save changes nothing for it.
+    const models = (await deps.settings?.values(["models"]).catch(() => undefined))?.["models"] as
+      | Record<string, { reasoning?: string }>
+      | undefined;
+    const own = models?.[store.get().model.ref]?.reasoning;
+    if (own !== undefined && own !== level) {
+      say([theme.warning(`this profile sets its own effort (${own}) — new sessions on it start on that`)]);
+    }
+  };
+
+  /** The switch alone: this session, remembered in its log and taken up on resume (§5.9.1). */
+  const switchEffort = async (level: string): Promise<boolean> => {
     if (level === "") {
       say(effortLines());
-      return;
+      return false;
     }
     if (level !== "default" && !isEffortLevel(level)) {
       fail(`unknown effort "${level}" — one of ${effortLevels(undefined).join(", ")}, or default`);
-      return;
+      return false;
     }
-    if (busy("/effort")) return;
+    if (busy("/effort")) return false;
 
     const previous = effortOverride;
-    effortOverride = level === "default" ? undefined : level;
+    // Said by name: left undefined, the build would take `defaultEffort` and reset nothing.
+    effortOverride = level === "default" ? "provider-default" : level;
+
     try {
       await rebuild();
       say([
@@ -1077,10 +1098,17 @@ export async function createController(
         ...effortWarning(),
         ...(build?.reasons === false ? [theme.dim("the catalog says this model does not reason")] : []),
       ]);
+      return true;
     } catch (error) {
       effortOverride = previous;
       fail(problem(error));
+      return false;
     }
+  };
+
+  /** `Ctrl+S` in the list: the switch, and nothing kept. */
+  const effortForSession = async (level: string): Promise<void> => {
+    if (await switchEffort(level)) say([theme.dim("this session only — your default is unchanged")]);
   };
 
   const startNewSession = async (): Promise<void> => {
@@ -2035,7 +2063,7 @@ export async function createController(
           span,
           // The two keys differ only in what they leave behind, so the list
           // says which is which (§5.9.1).
-          ...(span.kind === "models" ? { title: theme.dim(MODEL_KEYS) } : {}),
+          ...(span.kind === "models" || span.kind === "efforts" ? { title: theme.dim(PICKER_KEYS) } : {}),
         },
       });
       return;
@@ -2361,7 +2389,7 @@ export async function createController(
         const applied = applyCompletion(state.draft, overlay.span, row.value);
         // The model search is a picker: `Enter` takes the row and acts, since
         // its title promises exactly that. `Tab` is the key that only completes.
-        if (overlay.kind === "models") {
+        if (overlay.kind === "models" || overlay.kind === "efforts") {
           submitLine(applied.draft);
           return;
         }
@@ -2384,6 +2412,15 @@ export async function createController(
       // The line was a command being written, and this answers it.
       store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
       void useForSession(row.value);
+    },
+
+    pickEffortForSession() {
+      const overlay = store.get().overlay;
+      if (overlay?.kind !== "efforts") return;
+      const row = selectedRow(overlay.rows, overlay.index);
+      if (row === undefined) return;
+      store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
+      void effortForSession(row.value);
     },
 
     typeEntry(value) {

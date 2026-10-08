@@ -284,9 +284,20 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     decide: (query) => (options.mode() === "yolo" ? unchecked() : configured).decide(query),
   };
 
+  // Effort, most specific first: this build's, the profile's, then `defaultEffort`
+  // (§5.9.1) — a profile names one model, the default names none.
+  const profile = config.models[options.model ?? config.defaultModel ?? ""];
+  let reasoning = options.reasoning;
+  if (profile?.reasoning !== undefined) {
+    // "default" asked for by name means the profile's own, not the provider's.
+    if (reasoning === "provider-default") reasoning = undefined;
+  } else {
+    reasoning ??= config.defaultEffort;
+  }
+
   const resolved = await workspace.registry.resolve(options.model, {
     cacheKey: options.session.id,
-    ...(options.reasoning === undefined ? {} : { reasoning: options.reasoning }),
+    ...(reasoning === undefined ? {} : { reasoning }),
   });
 
   /**

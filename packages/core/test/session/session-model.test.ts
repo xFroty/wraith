@@ -42,7 +42,17 @@ describe("resumeModel", () => {
 
   test("a provider:model reference is taken as it is", () => {
     const direct = withMeta({ model: "vendor/big", provider: "main", profile: "main:vendor/big" });
-    expect(resumeModel({ models: {} }, direct)).toEqual({ model: "main:vendor/big" });
+    expect(resumeModel({ models: {} }, direct).model).toBe("main:vendor/big");
+  });
+
+  /** Said by name, or a host's own default would be laid over a session that never had one. */
+  test("a session that ran without an effort carries on without one", () => {
+    const ran = { model: "vendor/big", provider: "main", profile: "main:vendor/big" };
+    const without = { model: "main:vendor/big", reasoning: "provider-default" as const };
+
+    expect(resumeModel({ models: {} }, withMeta(ran))).toEqual(without);
+    // Cleared mid-session reads the same as never set.
+    expect(resumeModel({ models: {} }, withMeta({ ...ran, reasoning: null }))).toEqual(without);
   });
 
   test("nothing to resume, nothing chosen", () => {

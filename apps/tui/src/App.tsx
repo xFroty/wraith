@@ -651,6 +651,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       if (key.ctrl && input === "s" && overlay.kind === "models") {
         return void controller.pickForSession();
       }
+      if (key.ctrl && input === "s" && overlay.kind === "efforts") {
+        return void controller.pickEffortForSession();
+      }
 
       if (owner.kind === "picker") {
         if (key.return) return void controller.acceptOverlay();

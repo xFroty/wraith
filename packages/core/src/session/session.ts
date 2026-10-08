@@ -1,5 +1,5 @@
 import type { ModelMessage } from "../agent/messages";
-import type { Config } from "../config/schema";
+import type { Config, ReasoningEffort } from "../config/schema";
 import type { Usage } from "../events/types";
 import { explicitEffort, type ExplicitEffort } from "../providers/turn-effort";
 
@@ -137,7 +137,8 @@ export function sessionModel(session: Session): SessionModel {
 export interface ResumedModel {
   /** A reference `resolve()` takes. */
   model?: string;
-  reasoning?: ExplicitEffort;
+  /** `provider-default` when the session ran without one. */
+  reasoning?: ReasoningEffort;
 }
 
 /**
@@ -156,5 +157,6 @@ export function resumeModel(config: Pick<Config, "models">, session: Session): R
       ? last.profile
       : last.model;
   if (model === undefined) return {};
-  return { model, ...(last.reasoning === undefined ? {} : { reasoning: last.reasoning }) };
+  // No level in the log means it ran without one, so a default set since does not move it.
+  return { model, reasoning: last.reasoning ?? "provider-default" };
 }

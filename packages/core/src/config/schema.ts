@@ -219,6 +219,8 @@ export const configSchema = z.object({
   models: z.record(z.string(), modelProfileInputSchema).prefault({}),
   /** Which profile (or "provider:model") to use when none is named. */
   defaultModel: z.string().optional(),
+  /** The effort for a model whose profile names none. Absent leaves it to the provider. */
+  defaultEffort: reasoningEffortSchema.optional(),
   limits: z
     .object({
       maxSteps: z.number().int().positive().max(1000).default(20),

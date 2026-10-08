@@ -13,9 +13,11 @@ import {
 import { sessionRoots } from "../src/roots";
 import {
   buildAgent,
+  buildForSession,
   openSession,
   openWorkspace,
   type Build,
+  type BuildOptions,
   type SessionPermissions,
   type Workspace,
 } from "../src/assemble";
@@ -317,6 +319,87 @@ describe("the scratch directory", () => {
 
     expect(outcome.asked).toBe(false);
     expect(outcome.error).toContain("outside the workspace");
+  });
+});
+
+/**
+ * Which effort a build ends up with (§5.9.1): this build's, the profile's, then
+ * `defaultEffort`. Asserted on what `resolve()` was left holding, because every
+ * layer above it carries a level whether or not it is the one that wins.
+ */
+describe("the default effort", () => {
+  const open: Harness[] = [];
+  const extra: Build[] = [];
+  afterEach(async () => {
+    for (const build of extra.splice(0)) await build.close();
+    for (const instance of open.splice(0)) await instance.cleanup();
+  });
+
+  const careful = {
+    models: { careful: { model: "local:test-model", reasoning: "high" } },
+    defaultModel: "careful",
+    defaultEffort: "low",
+  };
+
+  const start = async (config: Record<string, unknown>): Promise<Harness> => {
+    const instance = await harness({}, config);
+    open.push(instance);
+    return instance;
+  };
+
+  const options = (session = createSession("s1")): BuildOptions => ({
+    session,
+    mode: () => "ask",
+    modes: ["ask"],
+    permissions: () => ({}),
+  });
+
+  /** Another build of the same workspace, the way `/effort` asks for one. */
+  const again = async (instance: Harness, more: Partial<BuildOptions>): Promise<Build> => {
+    const build = await buildAgent(instance.workspace, { ...options(), ...more });
+    extra.push(build);
+    return build;
+  };
+
+  test("applies where nothing else names one", async () => {
+    const harnessed = await start({ defaultEffort: "low" });
+    expect(harnessed.build.resolved.settings.reasoning).toBe("low");
+  });
+
+  test("sits under a profile's own", async () => {
+    const harnessed = await start(careful);
+    expect(harnessed.build.resolved.settings.reasoning).toBe("high");
+  });
+
+  test("an effort chosen for the build wins over both", async () => {
+    const build = await again(await start(careful), { reasoning: "medium" });
+    expect(build.resolved.settings.reasoning).toBe("medium");
+  });
+
+  /** `/effort default`: undefined would fall back to the config, which is not a reset. */
+  test('"default" asked for by name skips it', async () => {
+    const build = await again(await start({ defaultEffort: "low" }), {
+      reasoning: "provider-default",
+    });
+    expect(build.resolved.settings.reasoning).toBeUndefined();
+  });
+
+  test('"default" on a profile with its own effort is that effort', async () => {
+    const build = await again(await start(careful), { reasoning: "provider-default" });
+    expect(build.resolved.settings.reasoning).toBe("high");
+  });
+
+  /** A resume carries on with what the session ran on, and it ran on none. */
+  test("a resumed session that ran without one does not pick it up", async () => {
+    const harnessed = await start({ defaultEffort: "low" });
+    const ran = createSession("s1", {
+      meta: { provider: "local", model: "test-model", profile: "local:test-model" },
+    });
+
+    const { built } = await buildForSession(harnessed.workspace, options(ran));
+    extra.push(built);
+
+    expect(built.resolved.settings.reasoning).toBeUndefined();
   });
 });
 

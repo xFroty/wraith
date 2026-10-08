@@ -693,7 +693,9 @@ will not tell you.
     history without them costs a cache restart per change.
 54. **A resumed session carries on with what it ran on:
     `resumeModel(config, session)`.** It gives a ref `resolve()` takes and the
-    effort, as a pair. Skip it when you name a model yourself — that model brings
+    effort, as a pair. A session that ran without an effort comes back as
+    `provider-default`, so a default of your own is not laid over it. Skip it
+    when you name a model yourself — that model brings
     its own profile's effort. Do not rebuild the ref from `session.meta`: a
     profile renamed since would resolve as a bare model id on the only provider
     and quietly pick the wrong model.
@@ -848,6 +850,19 @@ will not tell you.
     everything lets the same calls through and signs each as a person's
     approval, and a keystroke that arrives at it is a blanket approval nobody
     decided on.
+66. **`defaultEffort` is a setting your host honours; `resolve()` never reads
+    it.** It is in the schema so a config file can carry it, the way `tui.*`
+    is. Which effort applies when nobody chose one is the host's call — not
+    every host has profiles, or a default at all. Ours puts it under a
+    profile's own effort and over the provider's:
+
+    ```ts
+    const profile = config.models[ref ?? config.defaultModel ?? ""];
+    const reasoning = chosen ?? (profile?.reasoning === undefined ? config.defaultEffort : undefined);
+    const model = await providers.resolve(ref, { cacheKey: session.id, ...(reasoning ? { reasoning } : {}) });
+    ```
+
+    `chosen` is what the user or a resumed session asked for (rules 52, 54).
 
 ---
 

@@ -845,6 +845,15 @@ describe("wraith run — effort", () => {
     expect(streamed()[0]?.reasoning).toEqual({ effort: "high" });
   });
 
+  test("the default effort reaches the request where no profile names one", async () => {
+    active = await harness([{ text: "done" }], onOpenRouter({ defaultEffort: "low" }));
+
+    const { code } = await active.run(["run", "say hi"]);
+
+    expect(code).toBe(0);
+    expect(streamed()[0]?.reasoning).toEqual({ effort: "low" });
+  });
+
   /**
    * The judge's first stage asks for one word and as little thinking as the
    * model takes. On OpenRouter the level used to be dropped on the way, so the

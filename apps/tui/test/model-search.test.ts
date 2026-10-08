@@ -222,19 +222,85 @@ describe("/effort", () => {
     controller.submit("/effort default");
     await until(() => transcript(controller).includes("effort → default"), "the second rebuild");
 
-    expect(workspace.builds[2]?.effort).toBeUndefined();
+    expect(workspace.builds[2]?.effort).toBe("provider-default");
     expect(controller.store.get().model.effort).toBeUndefined();
     await controller.close();
   });
 
-  test("an unknown level is refused before anything is rebuilt", async () => {
+  /** One press, as in `/model`: the list's title says "Enter saves as default". */
+  test("Enter takes the row, switches, and keeps it as the user's default", async () => {
+    const workspace = await fakeDeps({ efforts: ["low", "high"] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.edit({ draft: "/effort hi", cursor: 10 });
+    await until(() => controller.store.get().overlay !== undefined, "the menu to open");
+    expect(controller.store.get().overlay?.title).toContain("Enter saves as default");
+    controller.acceptOrSubmit();
+
+    await until(() => workspace.saved.length === 1, "the default to be written");
+    expect(workspace.builds[1]?.effort).toBe("high");
+    expect(workspace.saved).toEqual([{ path: "defaultEffort", value: "high", layer: "user" }]);
+    expect(controller.store.get().draft).toBe("");
+    expect(transcript(controller)).toContain("saved as your default — /fake/user.json");
+    await controller.close();
+  });
+
+  test("Ctrl+S switches for this session and writes nothing", async () => {
+    const workspace = await fakeDeps({ efforts: ["low", "high"] });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.edit({ draft: "/effort hi", cursor: 10 });
+    await until(() => controller.store.get().overlay !== undefined, "the menu to open");
+    controller.pickEffortForSession();
+
+    await until(() => transcript(controller).includes("this session only"), "the switch");
+    expect(workspace.builds[1]?.effort).toBe("high");
+    expect(workspace.saved).toEqual([]);
+    expect(controller.store.get().draft).toBe("");
+    await controller.close();
+  });
+
+  /** The key goes, rather than a value meaning "none": the file is as it was before the first pick. */
+  test("default takes the saved one back out of the file", async () => {
+    const workspace = await fakeDeps();
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/effort high");
+    await until(() => workspace.saved.length === 1, "the default to be written");
+    controller.submit("/effort default");
+    await until(() => transcript(controller).includes("default cleared"), "the line saying so");
+
+    expect(workspace.saved[1]).toMatchObject({ path: "defaultEffort", layer: "user" });
+    expect(workspace.saved[1]?.value).toBeUndefined();
+    await controller.close();
+  });
+
+  /** The profile's own effort wins over the default, so the save alone would mislead (§5.9.1). */
+  test("a profile with its own effort is said when the default is saved", async () => {
+    const workspace = await fakeDeps({
+      model: "fast",
+      settingValues: { models: { fast: { model: "stub:m", reasoning: "low" } } },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/effort high");
+    await until(() => transcript(controller).includes("sets its own effort"), "the notice");
+
+    expect(transcript(controller)).toContain("sets its own effort (low)");
+    await controller.close();
+  });
+
+  test("an unknown level is refused before anything is rebuilt or saved", async () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);
 
     controller.submit("/effort max");
     await until(() => transcript(controller).includes("unknown effort"), "the refusal");
+    // A save, if one followed the refusal, would land a tick after it.
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(workspace.builds).toHaveLength(1);
+    expect(workspace.saved).toEqual([]);
     await controller.close();
   });
 
