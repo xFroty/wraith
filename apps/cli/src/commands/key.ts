@@ -2,12 +2,12 @@ import {
   APP_NAME,
   SERVICE_KEY_ENV,
   createProviderRegistry,
-  loadConfig,
   type LoadedConfig,
   type ProviderKeyOrigin,
   type ServiceName,
 } from "@wraith-ai/core";
 import { readCredentials, storeKey, writeCredentials } from "../credentials";
+import { loadHostConfig } from "../host-config";
 import type { CliIO } from "../io";
 import { searchKey } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
@@ -55,7 +55,7 @@ function searchRow(loaded: LoadedConfig, viaFile: boolean): string {
 }
 
 export async function keySet(provider: string | undefined, io: CliIO, scope: Scope): Promise<string> {
-  const { config, paths } = loadConfig(scope);
+  const { config, paths } = loadHostConfig(scope);
 
   if (provider === undefined || provider === "") {
     const names = Object.keys(config.providers).join(", ");
@@ -110,7 +110,7 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
 }
 
 export function keyList(scope: Scope): string {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loaded;
   const registry = createProviderRegistry(config, providerEnv(loaded));
   const stored = new Set(credentialProviders);
@@ -169,7 +169,7 @@ export function keyList(scope: Scope): string {
 }
 
 export async function keyRemove(provider: string | undefined, scope: Scope): Promise<string> {
-  const { paths } = loadConfig(scope);
+  const { paths } = loadHostConfig(scope);
 
   if (provider === undefined || provider === "") {
     return `Usage: ${APP_NAME} key rm <provider>`;

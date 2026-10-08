@@ -7,10 +7,10 @@ import {
   describeBash,
   describeRipgrep,
   isDevBuild,
-  loadConfig,
 } from "@wraith-ai/core";
 import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
+import { loadHostConfig } from "../host-config";
 import { fileCredentialStore } from "../oauth-store";
 import { bundledRipgrep } from "../ripgrep";
 import { describeSearch } from "../tool-options";
@@ -69,7 +69,7 @@ function age(fetchedAt: number | undefined): string {
 }
 
 export async function doctor(scope: Scope): Promise<{ output: string; ok: boolean }> {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config, paths, configFiles, workspaceEnvKeys } = loaded;
 
   const registry = createProviderRegistry(config, providerEnv(loaded));

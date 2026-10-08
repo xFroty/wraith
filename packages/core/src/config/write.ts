@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { z } from "zod";
 import { AgentError } from "../errors";
 import type { AppPaths } from "./paths";
-import { configSchema } from "./schema";
+import { configSchema, withHostSettings } from "./schema";
 
 /**
  * Writing one setting, from inside the application (§5.10.2).
@@ -24,6 +25,11 @@ export interface SetConfigValue {
   path: string;
   /** `undefined` removes the key, which is not the same as setting it to null. */
   value: unknown;
+}
+
+export interface SetConfigOptions {
+  /** The extension `loadConfig` was given, or a host's setting is written unchecked (§5.10.4). */
+  extend?: z.ZodObject;
 }
 
 const RENAME_RETRIES = 5;
@@ -196,6 +202,7 @@ async function namesProviders(paths: AppPaths): Promise<boolean> {
 export async function setConfigValue(
   paths: AppPaths,
   change: SetConfigValue,
+  options: SetConfigOptions = {},
 ): Promise<string> {
   assertNotASecret(change.path);
 
@@ -210,7 +217,7 @@ export async function setConfigValue(
   }
   const next = withValueAt(layer, change.path, change.value);
 
-  const parsed = configSchema.safeParse(next);
+  const parsed = withHostSettings(options.extend).safeParse(next);
   if (!parsed.success) {
     const summary = parsed.error.issues
       .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)

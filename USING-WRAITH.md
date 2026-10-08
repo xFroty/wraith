@@ -855,11 +855,25 @@ will not tell you.
     everything lets the same calls through and signs each as a person's
     approval, and a keystroke that arrives at it is a blanket approval nobody
     decided on.
-66. **`defaultEffort` is a setting your host honours; `resolve()` never reads
-    it.** It is in the schema so a config file can carry it, the way `tui.*`
-    is. Which effort applies when nobody chose one is the host's call — not
-    every host has profiles, or a default at all. Ours puts it under a
-    profile's own effort and over the provider's:
+66. **Settings of your own go in the same config files, declared by you:
+    `loadConfig({ extend })`.** The core's schema strips keys it does not know,
+    so a setting you write without declaring it is never read back. Pass a zod
+    object with your keys — the same zod `defineTool` already needs — and they
+    are validated, defaulted and typed beside the core's:
+
+    ```ts
+    const mine = z.object({ ui: z.object({ wide: z.boolean().default(false) }).prefault({}) });
+    const { config } = loadConfig({ project, extend: mine });   // config.ui.wide: boolean
+    await setConfigValue(paths, change, { extend: mine });      // the same one, or the write is unchecked
+    ```
+
+    A key the core already has is refused, not replaced. Wrap the two calls
+    once, as `apps/cli/src/host-config.ts` does, so no read can miss what a
+    write stored.
+67. **`defaultEffort` is one of ours, not the core's; `resolve()` never reads
+    it.** Which effort applies when nobody chose one is the host's call — not
+    every host has profiles, or a default at all. Ours declares the key (rule
+    66) and puts it under a profile's own effort and over the provider's:
 
     ```ts
     const profile = config.models[ref ?? config.defaultModel ?? ""];

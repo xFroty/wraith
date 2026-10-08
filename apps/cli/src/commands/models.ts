@@ -2,10 +2,10 @@ import {
   APP_NAME,
   PROJECT_DIR_NAME,
   createProviderRegistry,
-  loadConfig,
   type CatalogModel,
 } from "@wraith-ai/core";
 import { capabilityCachePath, loadCapabilities } from "../capabilities";
+import { loadHostConfig } from "../host-config";
 import { providerEnv, type Scope } from "../trust";
 
 /**
@@ -14,7 +14,7 @@ import { providerEnv, type Scope } from "../trust";
  */
 
 export function modelsList(scope: Scope): string {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config } = loaded;
   const registry = createProviderRegistry(config, providerEnv(loaded));
 
@@ -47,7 +47,7 @@ export function modelsList(scope: Scope): string {
  * the cache, because a cold start must not wait on a network (§5.9).
  */
 export async function modelsRefresh(scope: Scope): Promise<string> {
-  const { config, paths } = loadConfig(scope);
+  const { config, paths } = loadHostConfig(scope);
   if (config.capabilities.source === "off") {
     return 'Capability catalog is switched off (capabilities.source = "off").';
   }
@@ -113,7 +113,7 @@ export function formatRemoteModels(
 }
 
 export async function modelsRemote(scope: Scope, providerName?: string): Promise<string> {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config } = loaded;
   const registry = createProviderRegistry(config, providerEnv(loaded));
 

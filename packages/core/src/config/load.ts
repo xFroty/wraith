@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import type { z } from "zod";
 import { LOCAL_CONFIG_FILE_NAME, WRAITH, type AppIdentity, envVar } from "../app";
 import { AgentError } from "../errors";
 import { type AppPaths, type EntryKind, resolveAppPaths } from "./paths";
@@ -9,9 +10,9 @@ import {
   type ConfigInput,
   SERVICE_KEY_ENV,
   type ServiceName,
-  configSchema,
   credentialsSchema,
   defaultApiKeyEnv,
+  withHostSettings,
 } from "./schema";
 
 /**
@@ -58,8 +59,8 @@ export interface ProjectInspection {
   variables: { name: string; file: string }[];
 }
 
-export interface LoadedConfig {
-  config: Config;
+export interface LoadedConfig<C extends Config = Config> {
+  config: C;
   paths: AppPaths;
   /** The decision this was loaded under, echoed for whoever prints the result. */
   project: ProjectTrust;
@@ -107,6 +108,11 @@ export interface LoadConfigOptions {
    * `"untrusted"` skips the project's files and the variables its `.env` declares.
    */
   project: ProjectTrust;
+  /**
+   * The host's own settings, validated and defaulted with the core's (§5.10.4).
+   * Give `setConfigValue` the same one, or what it writes is never checked.
+   */
+  extend?: z.ZodObject;
   cwd?: string;
   home?: string;
   platform?: string;
@@ -383,6 +389,15 @@ function fromEnvironment(
   return root;
 }
 
+// Two signatures so that a call without an extension gets `Config` exactly,
+// and one with it gets the host's keys typed.
+export function loadConfig<S extends z.ZodObject>(
+  options: Omit<LoadConfigOptions, "extend" | "overrides"> & {
+    extend: S;
+    overrides?: ConfigInput & z.input<S>;
+  },
+): LoadedConfig<Config & z.infer<S>>;
+export function loadConfig(options: LoadConfigOptions): LoadedConfig;
 export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const env = options.env ?? process.env;
   const readFile = options.readFile ?? defaultReadFile;
@@ -466,7 +481,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     origins.push("overrides");
   }
 
-  const parsed = configSchema.safeParse(merged);
+  const parsed = withHostSettings(options.extend).safeParse(merged);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => ({
       path: issue.path.join("."),
@@ -485,7 +500,9 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const credentialProviders: string[] = [];
   const strandedCredentials: string[] = [];
   const serviceKeys: Partial<Record<ServiceName, string>> = {};
-  const providers: Config["providers"] = { ...parsed.data.providers };
+  // The schema is assembled at run time, so its output type is stated here once.
+  const data = parsed.data as Config;
+  const providers: Config["providers"] = { ...data.providers };
 
   for (const [name, entry] of Object.entries(credentials)) {
     const service = Object.hasOwn(SERVICE_KEY_ENV, name);
@@ -513,7 +530,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   ];
 
   return {
-    config: { ...parsed.data, providers },
+    config: { ...data, providers },
     paths,
     project: options.project,
     ignored,

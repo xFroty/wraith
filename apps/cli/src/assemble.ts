@@ -12,7 +12,6 @@ import {
   createToolRegistry,
   defaultCompactionPolicy,
   inCheckout,
-  loadConfig,
   resolveAuxiliaryModel,
   resolvePrices,
   resumeModel,
@@ -39,6 +38,7 @@ import {
 } from "@wraith-ai/core";
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
+import { loadHostConfig, type HostConfig } from "./host-config";
 import { surprisingKeySources } from "./key-notice";
 import { fileCredentialStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
@@ -71,7 +71,7 @@ import { providerEnv, type Scope } from "./trust";
 export interface Workspace {
   /** Workspace root the tools act in. */
   cwd: string;
-  config: Config;
+  config: HostConfig;
   paths: AppPaths;
   capabilities: ModelCapabilities;
   /** Present when there is a catalog that can be refreshed in the background. */
@@ -99,7 +99,7 @@ export interface Workspace {
    * The store is left alone on purpose: it holds the session that has not
    * reached the disk yet (§5.7).
    */
-  reload(): Config;
+  reload(): HostConfig;
   /**
    * The catalog again, for a provider the config did not name before: the cache
    * is cut to the providers known when it was fetched. Goes to the network once
@@ -108,7 +108,7 @@ export interface Workspace {
   reloadCatalog(): Promise<void>;
 }
 
-type Loaded = ReturnType<typeof loadConfig>;
+type Loaded = ReturnType<typeof loadHostConfig>;
 
 /** How long a newly added provider's model list is worth waiting for. */
 const CATALOG_WAIT_MS = 3_000;
@@ -122,7 +122,7 @@ function registryFor(loaded: Loaded, capabilities: ModelCapabilities): ProviderR
 }
 
 export async function openWorkspace(scope: Scope): Promise<Workspace> {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config, paths } = loaded;
   const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
 
@@ -137,14 +137,14 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     notices: surprisingKeySources(loaded),
     web: webToolOptions(loaded),
     reload: () => {
-      const again = loadConfig(scope);
+      const again = loadHostConfig(scope);
       workspace.config = again.config;
       workspace.registry = registryFor(again, workspace.capabilities);
       workspace.web = webToolOptions(again);
       return workspace.config;
     },
     reloadCatalog: async () => {
-      const again = loadConfig(scope);
+      const again = loadHostConfig(scope);
       const next = await loadCapabilities(again.config, again.paths.cacheDir);
       if (next.catalog?.isStale() === true) {
         // Waited for, but briefly: the model list opens right after, and an

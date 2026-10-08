@@ -1,6 +1,5 @@
 import {
   readConfigLayer,
-  setConfigValue,
   targetFor,
   type AppPaths,
   type Config,
@@ -8,6 +7,7 @@ import {
   type PermissionRule,
 } from "@wraith-ai/core";
 import { storeKey } from "./credentials";
+import { setHostConfigValue } from "./host-config";
 
 /**
  * Writing settings on behalf of a front end (§8.2.3).
@@ -70,7 +70,7 @@ export function settingsWriter(
 
     save: async (change) => {
       const target = resolve(change.layer);
-      const file = await setConfigValue(paths, {
+      const file = await setHostConfigValue(paths, {
         path: change.path,
         value: change.value,
         ...(target === undefined ? {} : { layer: target }),
@@ -113,7 +113,7 @@ export function settingsWriter(
         ? rules
         : [...rules, rule];
 
-      const written = await setConfigValue(paths, {
+      const written = await setHostConfigValue(paths, {
         path: "permissions.rules",
         value: next,
         ...(target === undefined ? {} : { layer: target }),

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { z } from "zod";
 import { isAgentError } from "../../src/errors";
 import {
   type LoadConfigOptions,
@@ -37,6 +38,88 @@ function files(contents: Record<string, unknown>) {
   return (candidate: string) =>
     candidate in contents ? JSON.stringify(contents[candidate]) : null;
 }
+
+/**
+ * §5.10.4 — a host's own settings, in the same files as the core's. Unknown
+ * keys are stripped, so without this a host's setting is written and never
+ * read back; with it the core validates what it never reads.
+ */
+describe("a host's own settings", () => {
+  const host = z.object({
+    ui: z.object({ wide: z.boolean().default(false), rows: z.number().int().default(3) }).prefault({}),
+    nickname: z.string().optional(),
+  });
+  const base = {
+    project: "trusted" as const,
+    cwd: "/work/project",
+    home: "/home/dev",
+    platform: "linux",
+    env: {},
+    hasProjectDir: () => false,
+    entryKind: () => undefined,
+  };
+  const fails = (run: () => unknown): unknown => {
+    try {
+      run();
+      return undefined;
+    } catch (error) {
+      return error;
+    }
+  };
+
+  test("are read from the same files, validated and defaulted with the core's", () => {
+    const { config } = loadConfig({
+      ...base,
+      extend: host,
+      readFile: files({ [USER]: { ui: { wide: true }, limits: { maxSteps: 7 } } }),
+    });
+
+    expect(config.ui).toEqual({ wide: true, rows: 3 });
+    expect(config.nickname).toBeUndefined();
+    expect(config.limits.maxSteps).toBe(7);
+  });
+
+  test("are spelled out when no file mentions them", () => {
+    const { config } = loadConfig({ ...base, extend: host, readFile: () => null });
+    expect(config.ui).toEqual({ wide: false, rows: 3 });
+  });
+
+  test("take overrides like any other setting", () => {
+    const { config } = loadConfig({
+      ...base,
+      extend: host,
+      readFile: () => null,
+      overrides: { ui: { rows: 9 }, limits: { maxSteps: 2 } },
+    });
+    expect(config.ui.rows).toBe(9);
+    expect(config.limits.maxSteps).toBe(2);
+  });
+
+  test("a bad value is refused with its path, as a core setting would be", () => {
+    const error = fails(() =>
+      loadConfig({ ...base, extend: host, readFile: files({ [USER]: { ui: { rows: "many" } } }) }),
+    );
+
+    expect(isAgentError(error) && error.code).toBe("config/invalid");
+    expect(isAgentError(error) && error.message).toContain("ui.rows");
+  });
+
+  /** The reason the extension exists: this is what happened to every host's setting before it. */
+  test("without the extension the key is dropped", () => {
+    const { config } = load({ readFile: files({ [USER]: { ui: { wide: true } } }) });
+    expect("ui" in config).toBe(false);
+  });
+
+  /** A host's `permissions` would be a second policy, so it adds keys and replaces none. */
+  test("cannot redefine a setting of the core's", () => {
+    const error = fails(() =>
+      loadConfig({ ...base, extend: z.object({ permissions: z.string() }), readFile: () => null }),
+    );
+
+    expect(isAgentError(error) && error.code).toBe("config/invalid");
+    expect(isAgentError(error) && error.details).toEqual({ keys: ["permissions"] });
+  });
+});
 
 describe("loadConfig precedence", () => {
   test("falls back to schema defaults", () => {
@@ -93,23 +176,6 @@ describe("loadConfig precedence", () => {
       summaryMaxTokens: 4_096,
     });
     expect(config.capabilities).toEqual({ source: "models.dev", ttlHours: 24 });
-  });
-
-  test("the front end's block is spelled out, so config show can render it", () => {
-    const { config } = load();
-    expect(config.tui).toEqual({
-      mode: "fullscreen",
-      mouse: true,
-      scrollSpeed: 3,
-      suspendOnEdit: "auto",
-      copyOnSelect: true,
-    });
-  });
-
-  test("copying on select can be switched off without touching the mouse", () => {
-    const { config } = load({ overrides: { tui: { copyOnSelect: false } } });
-    expect(config.tui.copyOnSelect).toBe(false);
-    expect(config.tui.mouse).toBe(true);
   });
 
   test("a closed network can switch the catalog off and keep everything else", () => {

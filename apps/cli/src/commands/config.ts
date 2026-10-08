@@ -3,13 +3,12 @@ import { dirname } from "node:path";
 import {
   AgentError,
   APP_NAME,
-  configSchema,
   createProviderRegistry,
   defaultApiKeyEnv,
-  loadConfig,
   redactConfig,
-  setConfigValue,
+  withHostSettings,
 } from "@wraith-ai/core";
+import { hostSettings, loadHostConfig, setHostConfigValue } from "../host-config";
 import { providerEnv, type Scope, trustReport, writeTrust } from "../trust";
 
 /**
@@ -19,7 +18,7 @@ import { providerEnv, type Scope, trustReport, writeTrust } from "../trust";
  */
 
 export function configShow(scope: Scope): string {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config, origins, configFiles, credentialProviders } = loaded;
 
   // The winning source comes from the registry rather than being worked out
@@ -66,7 +65,7 @@ export function configShow(scope: Scope): string {
  * — so those are described instead, in a key the loader ignores (§5.10.1).
  */
 export async function configInit(scope: Scope, force: boolean): Promise<string> {
-  const { paths } = loadConfig(scope);
+  const { paths } = loadHostConfig(scope);
   const target = paths.projectConfig;
   // Started from the home directory: a team file there would be the user's own
   // file, filled with a page of defaults (§M7.6, point 10).
@@ -91,7 +90,7 @@ export async function configInit(scope: Scope, force: boolean): Promise<string> 
       "  session.dir — overrides where this project's sessions are stored",
       "  providers.<name>.apiKeyEnv — which variable holds the key (default <NAME>_API_KEY)",
     ],
-    ...configSchema.parse({}),
+    ...withHostSettings(hostSettings).parse({}),
   };
 
   const body = `${JSON.stringify(contents, null, 2)}\n`;
@@ -151,8 +150,8 @@ export async function configSet(
     return `Nothing to set. Pass a value, or --unset to remove "${path}".`;
   }
 
-  const { paths } = loadConfig({ cwd: options.cwd, project: options.project });
-  const written = await setConfigValue(paths, {
+  const { paths } = loadHostConfig({ cwd: options.cwd, project: options.project });
+  const written = await setHostConfigValue(paths, {
     path,
     value: unset ? undefined : parseValue(raw ?? ""),
     ...(options.user === true ? { layer: "user" as const } : {}),
@@ -181,7 +180,7 @@ export function parseValue(raw: string): unknown {
 }
 
 export function configPath(scope: Scope): string {
-  const { paths, configFiles } = loadConfig(scope);
+  const { paths, configFiles } = loadHostConfig(scope);
 
   return [
     "project:",

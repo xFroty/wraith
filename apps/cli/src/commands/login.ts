@@ -5,12 +5,11 @@ import {
   APP_NAME,
   builtinOAuthMethods,
   createProviderRegistry,
-  loadConfig,
   type LoginAttempt,
   type OAuthMethod,
   type OAuthMethodLoader,
-  setConfigValue,
 } from "@wraith-ai/core";
+import { loadHostConfig, setHostConfigValue } from "../host-config";
 import { type CliIO, writeLine } from "../io";
 import { fileCredentialStore } from "../oauth-store";
 import { providerEnv, type Scope } from "../trust";
@@ -164,7 +163,7 @@ export async function addSignInProvider(
   provider: string,
   options: LoginOptions = {},
 ): Promise<{ type: string; file: string } | undefined> {
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   if (loaded.config.providers[provider] !== undefined) return undefined;
 
   const methods = { ...builtinOAuthMethods, ...options.oauthMethods };
@@ -172,7 +171,7 @@ export async function addSignInProvider(
   if (type === undefined) return undefined;
 
   // The user's own file: a sign-in is personal and global, like the token it leads to.
-  const file = await setConfigValue(loaded.paths, { layer: "user", path: `providers.${provider}.type`, value: type });
+  const file = await setHostConfigValue(loaded.paths, { layer: "user", path: `providers.${provider}.type`, value: type });
   return { type, file };
 }
 
@@ -189,7 +188,7 @@ export async function login(
     if (added !== undefined) notes.push(`Added the provider "${provider}" (${added.type}) to ${added.file}.`);
   }
 
-  const loaded = loadConfig(scope);
+  const loaded = loadHostConfig(scope);
   const { config, paths } = loaded;
   const registry = createProviderRegistry(
     config,
@@ -249,7 +248,7 @@ export async function login(
 export async function logout(provider: string | undefined, scope: Scope): Promise<string> {
   if (provider === undefined || provider === "") return `Usage: ${APP_NAME} logout <provider>`;
 
-  const { paths } = loadConfig(scope);
+  const { paths } = loadHostConfig(scope);
   const store = fileCredentialStore(paths.userOAuthDir);
   if ((await store.read(provider)) === undefined) return `${provider} is not signed in.`;
 

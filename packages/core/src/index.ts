@@ -55,6 +55,8 @@ export {
   defaultApiKeyEnv,
   maskSecret,
   modelPricingSchema,
+  reasoningEffortSchema,
+  withHostSettings,
   DEFAULT_CLASSIFIER_DECIDES,
   INHERIT_MODEL,
   SERVICE_KEY_ENV,
@@ -93,6 +95,7 @@ export {
   targetFor,
   withValueAt,
   type ConfigLayer,
+  type SetConfigOptions,
   type SetConfigValue,
 } from "./config/write";
 

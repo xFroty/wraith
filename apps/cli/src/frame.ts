@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { AppPaths, Config } from "@wraith-ai/core";
+import type { AppPaths } from "@wraith-ai/core";
+import type { HostConfig } from "./host-config";
 
 /**
  * Which frame `wraith chat` opens with, and what to do when it did not open.
@@ -38,7 +39,7 @@ export interface FrameDecision {
 }
 
 export interface FrameRequest {
-  config: Config;
+  config: HostConfig;
   /** `--classic` and `--fullscreen`; both set is a contradiction the CLI rejects. */
   classic: boolean;
   fullscreen: boolean;

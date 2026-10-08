@@ -5,7 +5,6 @@ import {
   describeCall,
   createProviderRegistry,
   createToolRegistry,
-  loadConfig,
   resolveAuxiliaryModel,
   type AppPaths,
   type Config,
@@ -16,6 +15,7 @@ import {
   type ToolRegistry,
 } from "@wraith-ai/core";
 import { loadCapabilities } from "../capabilities";
+import { loadHostConfig } from "../host-config";
 import { fileCredentialStore } from "../oauth-store";
 import { trustBoundary } from "../prompt";
 import {
@@ -57,7 +57,7 @@ interface Assembled {
 }
 
 async function assemble(options: ToolsOptions): Promise<Assembled> {
-  const loaded = loadConfig({ cwd: options.cwd, project: options.project });
+  const loaded = loadHostConfig({ cwd: options.cwd, project: options.project });
   const { config, paths } = loaded;
   const permissions: PermissionPolicyInput = options.yolo
     ? { mode: "yolo", rules: [] }

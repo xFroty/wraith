@@ -10,7 +10,8 @@
   "dependencies": {
     "@wraith-ai/core": "workspace:*",
     "@wraith-ai/tui": "workspace:*",
-    "@wraith-ai/ui-kit": "workspace:*"
+    "@wraith-ai/ui-kit": "workspace:*",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@wraith-ai/testing": "workspace:*"

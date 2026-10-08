@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AgentError } from "../errors";
 import { DANGER_LEVELS, type DangerLevel } from "../tools/define";
 
 /**
@@ -219,8 +220,6 @@ export const configSchema = z.object({
   models: z.record(z.string(), modelProfileInputSchema).prefault({}),
   /** Which profile (or "provider:model") to use when none is named. */
   defaultModel: z.string().optional(),
-  /** The effort for a model whose profile names none. Absent leaves it to the provider. */
-  defaultEffort: reasoningEffortSchema.optional(),
   limits: z
     .object({
       maxSteps: z.number().int().positive().max(1000).default(20),
@@ -294,48 +293,30 @@ export const configSchema = z.object({
     .prefault({}),
   /** On by default: a provider that cannot cache ignores it (§5.12). */
   cache: cacheSchema.prefault({}),
-  /**
-   * Read by the front end and by nothing else (§8.3). It lives in the core
-   * schema anyway because `Config` is inferred from this object and unknown
-   * keys are stripped: a `tui.mode` nobody declared here can be written to the
-   * file and never read back, which is a setting that looks like it works.
-   */
-  tui: z
-    .object({
-      /**
-       * Fullscreen by default. The classic frame is not a lesser mode — it is
-       * the fallback for terminals where the alternate screen fails, and it has
-       * to keep working on its own (§8.3.2).
-       */
-      mode: z.enum(["fullscreen", "classic"]).default("fullscreen"),
-      /**
-       * Mouse reporting takes the terminal's own selection away, and no
-       * protocol offers the wheel without it — so the switch exists from the
-       * first day rather than after the first person over ssh cannot copy
-       * anything (§8.3.3).
-       */
-      mouse: z.boolean().default(true),
-      /** Lines per wheel notch. No terminal says, and it cannot be detected. */
-      scrollSpeed: z.number().int().positive().max(20).default(3),
-      /**
-       * Whether opening the transcript in `$EDITOR` takes the screen away.
-       *
-       * `auto` guesses from the editor's name, because nothing can be asked:
-       * a terminal editor needs the screen and a window editor does not. The
-       * guess is a list, so it is wrong for somebody — hence the override,
-       * from the first day rather than after the first complaint (§8.3.2).
-       */
-      suspendOnEdit: z.enum(["auto", "always", "never"]).default("auto"),
-      /**
-       * Whether releasing a drag copies what it selected (§8.3.5). On, because
-       * `Ctrl+Shift+C` never reaches us in Windows Terminal; switchable, because
-       * inside tmux or Zellij two layers copying on select race each other.
-       */
-      copyOnSelect: z.boolean().default(true),
-    })
-    .prefault({}),
   logLevel: logLevelSchema.default("info"),
 });
+
+/**
+ * The core's schema with a host's own settings beside it (§5.10.4).
+ *
+ * Unknown keys are stripped, so a setting nobody declared can be written to the
+ * file and never read back. A host declares its own here instead of in the
+ * core — and adds keys, never redefines one: its `permissions` would be a
+ * second policy.
+ */
+export function withHostSettings(extend: z.ZodObject | undefined): z.ZodObject {
+  if (extend === undefined) return configSchema;
+
+  const taken = Object.keys(extend.shape).filter((key) => key in configSchema.shape);
+  if (taken.length > 0) {
+    throw new AgentError(
+      "config/invalid",
+      `A host's settings cannot redefine the core's: ${taken.join(", ")}.`,
+      { details: { keys: taken } },
+    );
+  }
+  return configSchema.extend(extend.shape);
+}
 
 export type Config = z.infer<typeof configSchema>;
 export type ConfigInput = z.input<typeof configSchema>;

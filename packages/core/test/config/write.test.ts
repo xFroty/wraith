@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTempDir } from "@wraith-ai/testing";
+import { z } from "zod";
 import { isAgentError } from "../../src/errors";
 import { resolveAppPaths, type AppPaths } from "../../src/config/paths";
 import { setConfigValue, targetFor, withValueAt } from "../../src/config/write";
@@ -239,6 +240,30 @@ describe("setConfigValue", () => {
 
     expect(isAgentError(failure) && failure.code).toBe("config/invalid");
     expect(() => readFileSync(local, "utf8")).toThrow();
+  });
+
+  /**
+   * §5.10.4: a host's setting is checked on the way in only when the write is
+   * given the host's extension — which is why a host wraps this function once.
+   */
+  test("a host's setting is validated with the extension, and written unchecked without it", async () => {
+    const { paths, local, read } = fixture({ withProjectDir: true });
+    const extend = z.object({ ui: z.object({ rows: z.number().int().default(3) }).prefault({}) });
+
+    const refused = await setConfigValue(paths, { path: "ui.rows", value: "many" }, { extend }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(isAgentError(refused) && refused.code).toBe("config/invalid");
+    expect(isAgentError(refused) && refused.message).toContain("ui.rows");
+    expect(() => readFileSync(local, "utf8")).toThrow();
+
+    await setConfigValue(paths, { path: "ui.rows", value: 9 }, { extend });
+    expect(read(local)).toEqual({ ui: { rows: 9 } });
+
+    // Nothing declares `ui` now, so nothing can object to it.
+    await setConfigValue(paths, { path: "ui.rows", value: "many" });
+    expect(read(local)).toEqual({ ui: { rows: "many" } });
   });
 
   test("refuses to store a provider key, and says whose it was", async () => {

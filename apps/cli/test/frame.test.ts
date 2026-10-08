@@ -9,6 +9,7 @@ import {
   recordAttempt,
   recordSuccess,
 } from "../src/frame";
+import { loadHostConfig } from "../src/host-config";
 
 /**
  * Which frame opens, and the counter that stops offering one that never opens.
@@ -21,7 +22,7 @@ import {
  */
 
 function config(mode?: "fullscreen" | "classic") {
-  return loadConfig({
+  return loadHostConfig({
     project: "untrusted",
     cwd: process.cwd(),
     env: {},

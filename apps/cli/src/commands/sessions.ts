@@ -3,7 +3,6 @@ import {
   type SessionRecord,
   builtinTools,
   describeTools,
-  loadConfig,
   project,
   webTools,
 } from "@wraith-ai/core";
@@ -17,6 +16,7 @@ import {
   timestamp,
   usageLine,
 } from "@wraith-ai/ui-kit";
+import { loadHostConfig } from "../host-config";
 import { openSessionStore, sessionDirOf } from "../store";
 import type { Scope } from "../trust";
 
@@ -53,7 +53,7 @@ export interface SessionsOptions extends Scope {
 }
 
 function open(options: SessionsOptions) {
-  const { config, paths } = loadConfig({ cwd: options.cwd, project: options.project });
+  const { config, paths } = loadHostConfig({ cwd: options.cwd, project: options.project });
   return {
     store: openSessionStore(config, paths),
     dir: config.session.store === "memory" ? "(memory)" : sessionDirOf(config, paths),
