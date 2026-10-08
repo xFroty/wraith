@@ -155,6 +155,43 @@ describe("a turn through the Codex backend", () => {
     expect(input.some((item) => item["type"] === "item_reference")).toBe(false);
   });
 
+  /**
+   * One reasoning item arrives as a part per summary, and only the last part
+   * carries the encrypted content. With the ids gone the SDK cannot join them,
+   * so it skipped the others with a warning — on every request, for the rest of
+   * the session, straight onto the terminal.
+   */
+  test("a reasoning item in several parts is replayed once, and without a warning", async () => {
+    const twoParts: ModelMessage[] = [
+      { role: "user", content: "earlier question" },
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: "first summary", providerOptions: { openai: { itemId: "rs_two" } } },
+          {
+            type: "reasoning",
+            text: "second summary",
+            providerOptions: { openai: { itemId: "rs_two", reasoningEncryptedContent: "enc-two" } },
+          },
+          // Thought on another provider, before a switch to this one: nothing here can use it.
+          { type: "reasoning", text: "from elsewhere", providerOptions: { openrouter: { format: "x" } } },
+          { type: "text", text: "earlier answer" },
+        ],
+      },
+      { role: "user", content: "now this" },
+    ];
+    const resolved = await registry().resolve();
+    const result = streamText({ model: resolved.model, messages: twoParts, ...resolved.settings } as StreamOptions);
+    await result.text;
+
+    const input = seen[0]?.body["input"] as Array<Record<string, unknown>>;
+    const reasoning = input.filter((item) => item["type"] === "reasoning");
+
+    expect(reasoning).toHaveLength(1);
+    expect(reasoning[0]?.["encrypted_content"]).toBe("enc-two");
+    expect(await result.warnings).toEqual([]);
+  });
+
   test("generateText is served from the stream the backend insists on", async () => {
     const resolved = await registry().resolve();
     const result = await generateText({ model: resolved.model, prompt: "hi", ...resolved.settings } as GenerateOptions);

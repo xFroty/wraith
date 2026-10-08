@@ -42,14 +42,20 @@ export function codexCacheCallOptions(cache: CacheOptions): ProviderOptionsMap |
  * Item ids point at server-side copies, and with `store: false` there are none.
  * Without the id the SDK sends reasoning as its encrypted content instead,
  * which is what a stateless turn needs.
+ *
+ * Reasoning with no encrypted content goes too. One item arrives as a part per
+ * summary and only the last carries it; the SDK joins them by the id we remove,
+ * so it would skip the rest anyway — with a warning on every request.
  */
 function withoutItemIds(message: PromptMessage): PromptMessage {
   if (message.role === "system") return message;
-  const content = (message.content as Array<{ providerOptions?: ProviderMetadata }>).map((part) => {
+  const parts = message.content as Array<{ type?: string; providerOptions?: ProviderMetadata }>;
+  const content = parts.flatMap((part) => {
     const openai = part.providerOptions?.["openai"];
-    if (openai === undefined || !("itemId" in openai)) return part;
+    if (part.type === "reasoning" && openai?.["reasoningEncryptedContent"] == null) return [];
+    if (openai === undefined || !("itemId" in openai)) return [part];
     const { itemId: _, ...rest } = openai;
-    return { ...part, providerOptions: { ...part.providerOptions, openai: rest } };
+    return [{ ...part, providerOptions: { ...part.providerOptions, openai: rest } }];
   });
   return { ...message, content } as PromptMessage;
 }
