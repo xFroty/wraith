@@ -112,7 +112,7 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
 export function keyList(scope: Scope): string {
   const loaded = loadHostConfig(scope);
   const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loaded;
-  const registry = createProviderRegistry(config, providerEnv(loaded));
+  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
   const stored = new Set(credentialProviders);
   // An environment variable looks the same whether it came from the shell or
   // from a file inside the workspace. Only one of those is a problem, and it is

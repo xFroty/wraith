@@ -72,7 +72,7 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   const loaded = loadHostConfig(scope);
   const { config, paths, configFiles, workspaceEnvKeys } = loaded;
 
-  const registry = createProviderRegistry(config, providerEnv(loaded));
+  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
 
   const frameFailures = await readFailures(paths, CORE_VERSION);
 

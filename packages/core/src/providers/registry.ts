@@ -35,6 +35,12 @@ import {
 export const PROVIDER_SEPARATOR = ":";
 
 export interface ProviderRegistryOptions {
+  /**
+   * How a key is looked up in the environment, where it wins over one in the
+   * config (§5.14). Left out, the registry reads no environment at all — what
+   * a server holding other people's keys wants.
+   */
+  env?: (variable: string) => string | undefined;
   /** Extra loaders, merged over the built-ins. Lets a host add vendors. */
   factories?: Record<string, ProviderFactoryLoader>;
   /** Where capability data comes from. Permissive by default (see M4). */
@@ -133,7 +139,6 @@ export async function resolveAuxiliaryModel(
 
 export function createProviderRegistry(
   config: Config,
-  resolveEnv: (variable: string) => string | undefined,
   options: ProviderRegistryOptions = {},
 ): ProviderRegistry {
   const loaders = { ...builtinProviderFactories, ...options.factories };
@@ -148,9 +153,9 @@ export function createProviderRegistry(
    *
    * Until M6 this was the other way round, which meant `KEY=… wraith run` was
    * silently ignored whenever a key sat in a config file — the one form every
-   * CI and container reaches for. A host with no environment to read passes
-   * `() => undefined` and keeps the config key; that is the multi-tenant case,
-   * and it is why the inline key stays in the order instead of being removed.
+   * CI and container reaches for. A host that passes no `env` keeps the config
+   * key; that is the multi-tenant case, and it is why the inline key stays in
+   * the order instead of being removed.
    */
   for (const [name, providerConfig] of Object.entries(config.providers)) {
     if (oauthLoaders[providerConfig.type] !== undefined) {
@@ -159,7 +164,7 @@ export function createProviderRegistry(
     }
 
     const variable = providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name);
-    const fromEnv = resolveEnv(variable);
+    const fromEnv = options.env?.(variable);
     const fromConfig = providerConfig.apiKey;
 
     const [apiKey, origin]: [string, ProviderKeyOrigin] =

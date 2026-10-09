@@ -16,7 +16,7 @@ import { providerEnv, type Scope } from "../trust";
 export function modelsList(scope: Scope): string {
   const loaded = loadHostConfig(scope);
   const { config } = loaded;
-  const registry = createProviderRegistry(config, providerEnv(loaded));
+  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
 
   const lines: string[] = ["providers:"];
   for (const name of registry.providerNames()) {
@@ -115,7 +115,7 @@ export function formatRemoteModels(
 export async function modelsRemote(scope: Scope, providerName?: string): Promise<string> {
   const loaded = loadHostConfig(scope);
   const { config } = loaded;
-  const registry = createProviderRegistry(config, providerEnv(loaded));
+  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
 
   const names = registry.providerNames();
   const name = providerName ?? names[0];

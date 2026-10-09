@@ -22,7 +22,7 @@ import {
  */
 export function surprisingKeySources(loaded: LoadedConfig): string[] {
   const { config, paths, credentialProviders, workspaceEnvKeys } = loaded;
-  const registry = createProviderRegistry(config, (variable) => process.env[variable]);
+  const registry = createProviderRegistry(config, { env: (variable) => process.env[variable] });
   const stored = new Set(credentialProviders);
   const declaredInWorkspace = new Set(workspaceEnvKeys);
 

@@ -21,9 +21,10 @@ const stubFactory: ProviderFactory = (context) => ({
 function registryFor(
   input: ConfigInput,
   env: Record<string, string> = {},
-  extra: Parameters<typeof createProviderRegistry>[2] = {},
+  extra: Parameters<typeof createProviderRegistry>[1] = {},
 ) {
-  return createProviderRegistry(configSchema.parse(input), (name) => env[name], {
+  return createProviderRegistry(configSchema.parse(input), {
+    env: (name) => env[name],
     factories: { stub: async () => stubFactory },
     ...extra,
   });
@@ -297,13 +298,11 @@ describe("api key resolution", () => {
    * The multi-tenant case, and the reason the inline key stays in the order.
    *
    * A host that reads no environment keeps its own key whatever the operator's
-   * machine has exported — `() => undefined` is the defence, not a placeholder
-   * for a required argument (§5.14).
+   * machine has exported — leaving `env` out is the defence (§5.14).
    */
   test("a host that reads no environment keeps its own key", async () => {
     const registry = createProviderRegistry(
       configSchema.parse({ providers: { main: { type: "stub", apiKey: "tenant-key" } } }),
-      () => undefined,
       { factories: { stub: async () => stubFactory } },
     );
     expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "tenant-key" });

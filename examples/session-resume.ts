@@ -71,7 +71,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
   const session = await openSession(store, sessionId);
 
-  const providers = createProviderRegistry(config, (name) => process.env[name]);
+  const providers = createProviderRegistry(config, { env: (name) => process.env[name] });
   // The session id doubles as the prompt-cache routing hint, which is why the
   // session is opened first: it keeps every request of one conversation on the
   // machine that already holds its cached prefix. A resumed session carries on

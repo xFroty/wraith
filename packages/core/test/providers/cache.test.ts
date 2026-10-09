@@ -36,7 +36,7 @@ function recordingFactory(built: Built[], withCallOptions = false): ProviderFact
 }
 
 function registryFor(input: ConfigInput, built: Built[] = [], withCallOptions = false) {
-  return createProviderRegistry(configSchema.parse(input), () => undefined, {
+  return createProviderRegistry(configSchema.parse(input), {
     factories: { stub: async () => recordingFactory(built, withCallOptions) },
   });
 }

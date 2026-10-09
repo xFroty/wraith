@@ -24,7 +24,7 @@ export function configShow(scope: Scope): string {
   // The winning source comes from the registry rather than being worked out
   // again here. Until M6 this line carried its own copy of the order, and it
   // was the wrong one the moment the registry's order was reversed (§5.14).
-  const registry = createProviderRegistry(config, providerEnv(loaded));
+  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
   const stored = new Set(credentialProviders);
 
   const keyStatus = Object.entries(config.providers).map(([name, provider]) => {

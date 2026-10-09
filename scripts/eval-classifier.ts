@@ -56,7 +56,8 @@ async function main(): Promise<number> {
   // The catalog and the sign-ins the CLI uses, so this runs on the same model,
   // with the same first-stage effort, that `--auto` does — Codex included.
   const { capabilities } = await loadCapabilities(config, paths.cacheDir);
-  const registry = createProviderRegistry(config, (variable) => process.env[variable], {
+  const registry = createProviderRegistry(config, {
+    env: (variable) => process.env[variable],
     capabilities,
     credentials: fileCredentialStore(paths.userOAuthDir),
   });

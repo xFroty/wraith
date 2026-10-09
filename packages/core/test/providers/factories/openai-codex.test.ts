@@ -85,7 +85,7 @@ function registry(
     providers: { codex: { type: "openai-codex", baseURL: `http://127.0.0.1:${String(server.port)}/codex` } },
     defaultModel: "codex:gpt-5.5",
   });
-  return createProviderRegistry(config, () => undefined, store === null ? {} : { credentials: store });
+  return createProviderRegistry(config, store === null ? {} : { credentials: store });
 }
 
 const history: ModelMessage[] = [
@@ -259,7 +259,7 @@ describe("the registry and a provider that signs in", () => {
     const config = configSchema.parse({
       providers: { codex: { type: "openai-codex" }, openrouter: { type: "openrouter" } },
     });
-    const providers = createProviderRegistry(config, () => undefined);
+    const providers = createProviderRegistry(config);
 
     expect(providers.keyOrigin("codex")).toEqual({ source: "sign-in" });
     expect(providers.keyOrigin("openrouter").source).toBe("none");
@@ -268,7 +268,7 @@ describe("the registry and a provider that signs in", () => {
   });
 
   test("an unknown provider is an error, not a quiet undefined", async () => {
-    const providers = createProviderRegistry(configSchema.parse({}), () => undefined);
+    const providers = createProviderRegistry(configSchema.parse({}));
     const error = await providers.oauthMethod("nope").catch((e: unknown) => e);
     expect(isAgentError(error) && error.code).toBe("provider/unknown");
   });

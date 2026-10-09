@@ -190,11 +190,10 @@ export async function login(
 
   const loaded = loadHostConfig(scope);
   const { config, paths } = loaded;
-  const registry = createProviderRegistry(
-    config,
-    providerEnv(loaded),
-    options.oauthMethods === undefined ? {} : { oauthMethods: options.oauthMethods },
-  );
+  const registry = createProviderRegistry(config, {
+    env: providerEnv(loaded),
+    ...(options.oauthMethods === undefined ? {} : { oauthMethods: options.oauthMethods }),
+  });
   const signIns = registry.providerNames().filter((name) => registry.keyOrigin(name).source === "sign-in");
 
   if (provider === undefined || provider === "") {

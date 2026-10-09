@@ -72,7 +72,7 @@ export async function ask(prompt: string): Promise<void> {
   // Your own project, so its settings are welcome — see rule 49 before running on anyone else's.
   const { config } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, (name) => process.env[name]);
+  const providers = createProviderRegistry(config, { env: (name) => process.env[name] });
   const model = await providers.resolve(config.defaultModel); // async — see rule 1
 
   const tools = await createToolRegistry({
@@ -540,16 +540,16 @@ will not tell you.
     model, anything else is an ordinary profile — a local Ollama judging a run
     on OpenRouter is two references, not a special mode. A separate `cacheKey`
     (`classifier:<sessionId>`) keeps the judge's prefix from evicting the run's.
-36. **`() => undefined` as the second argument to `createProviderRegistry` is a
-    decision, not a placeholder.** That argument is the *only* way an API key can
-    reach the registry from the environment, and the environment now wins over a
-    key in the config object. A multi-tenant server that writes
-    `(name) => process.env[name]` to fill the parameter in has arranged for one
+36. **Leave `env` out of `createProviderRegistry` unless the process's
+    environment is yours to spend.** That option is the *only* way an API key can
+    reach the registry from the environment, and the environment wins over a
+    key in the config object. A multi-tenant server that passes
+    `env: (name) => process.env[name]` has arranged for one
     stray `OPENROUTER_API_KEY` on the host — in a Dockerfile, in CI, exported by
     somebody a year ago — to serve every tenant that has no key of its own, on
-    the operator's account, with nothing anywhere reporting it. Pass
-    `() => undefined` and put the tenant's key in
-    `providers.<name>.apiKey`; then the only key in play is the one you meant.
+    the operator's account, with nothing anywhere reporting it. Pass no `env`
+    and put the tenant's key in `providers.<name>.apiKey`; then the only key in
+    play is the one you meant.
 37. **The key resolution order belongs to the registry, not to your code.** It is
     environment, then whatever the config carries. If you need to *show* where a
     key came from — a status line, a doctor command — ask
@@ -1146,7 +1146,7 @@ Each of these compiles, runs, and is wrong.
 **Building an agent with no capabilities and expecting compaction.**
 
 ```ts
-const providers = createProviderRegistry(config, (n) => process.env[n]);
+const providers = createProviderRegistry(config, { env: (n) => process.env[n] });
 // no `capabilities` → every lookup answers null → no contextLimit → no compactor
 ```
 

@@ -115,7 +115,8 @@ const CATALOG_WAIT_MS = 3_000;
 
 /** The one place a registry is made, at start and on every reload. */
 function registryFor(loaded: Loaded, capabilities: ModelCapabilities): ProviderRegistry {
-  return createProviderRegistry(loaded.config, providerEnv(loaded), {
+  return createProviderRegistry(loaded.config, {
+    env: providerEnv(loaded),
     capabilities,
     credentials: fileCredentialStore(loaded.paths.userOAuthDir),
   });

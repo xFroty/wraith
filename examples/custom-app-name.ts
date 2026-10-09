@@ -51,7 +51,8 @@ export async function main(prompt: string): Promise<void> {
   // stored API keys all land under your name rather than ours.
   const { config, paths } = loadConfig({ app: FORGE, cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, (variable) => process.env[variable], {
+  const providers = createProviderRegistry(config, {
+    env: (variable) => process.env[variable],
     // Only branding, but the kind that wastes somebody's afternoon: without it
     // "set defaultModel in .wraith/config.json" sends your user to a file that
     // does not exist in your product.

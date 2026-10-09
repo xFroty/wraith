@@ -69,7 +69,7 @@ export async function main(prompt: string): Promise<void> {
   const { config } = loadConfig({ cwd, project: "trusted" });
 
   // Models are never hard-coded: the profile comes from configuration.
-  const providers = createProviderRegistry(config, (variable) => process.env[variable]);
+  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
   const model = await providers.resolve(config.defaultModel);
 
   const tools = await createToolRegistry({

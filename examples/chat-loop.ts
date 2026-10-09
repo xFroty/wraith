@@ -126,7 +126,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
   // "untrusted" — or asks, as examples/project-trust.ts does.
   const { config, paths } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, (variable) => process.env[variable]);
+  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
   const store: SessionStore = createFileSessionStore({
     dir: config.session.dir ?? paths.projectSessionsDir,
   });

@@ -203,7 +203,8 @@ async function explainCall(
   const { messages, source } = await transcriptFor(options, assembled);
   const classifier = assembled.config.permissions.classifier;
   const { capabilities } = await loadCapabilities(assembled.config, assembled.paths.cacheDir);
-  const providers = createProviderRegistry(assembled.config, providerEnv(assembled.loaded), {
+  const providers = createProviderRegistry(assembled.config, {
+    env: providerEnv(assembled.loaded),
     capabilities,
     credentials: fileCredentialStore(assembled.paths.userOAuthDir),
   });
