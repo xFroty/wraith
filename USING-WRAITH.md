@@ -857,14 +857,15 @@ will not tell you.
     decided on.
 66. **Settings of your own go in the same config files, declared by you:
     `loadConfig({ extend })`.** The core's schema strips keys it does not know,
-    so a setting you write without declaring it is never read back. Pass a zod
-    object with your keys — the same zod `defineTool` already needs — and they
-    are validated, defaulted and typed beside the core's:
+    so a setting you put in a file without declaring it is never read back, and
+    `setConfigValue` refuses to write one. Pass a zod object with your keys —
+    the same zod `defineTool` already needs — and they are validated, defaulted
+    and typed beside the core's:
 
     ```ts
     const mine = z.object({ ui: z.object({ wide: z.boolean().default(false) }).prefault({}) });
     const { config } = loadConfig({ project, extend: mine });   // config.ui.wide: boolean
-    await setConfigValue(paths, change, { extend: mine });      // the same one, or the write is unchecked
+    await setConfigValue(paths, change, { extend: mine });      // the same one, or `ui.wide` is refused as unknown
     ```
 
     A key the core already has is refused, not replaced. Wrap the two calls

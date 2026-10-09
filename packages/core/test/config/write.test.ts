@@ -243,10 +243,49 @@ describe("setConfigValue", () => {
   });
 
   /**
-   * §5.10.4: a host's setting is checked on the way in only when the write is
-   * given the host's extension — which is why a host wraps this function once.
+   * Rule 8. The schema strips a key it does not know and reports success, so
+   * rule 4 alone let `config set defautModel …` write a setting nothing reads.
    */
-  test("a host's setting is validated with the extension, and written unchecked without it", async () => {
+  test("refuses a name the schema does not know, and changes nothing", async () => {
+    const { paths, local } = fixture({ withProjectDir: true });
+
+    for (const path of ["defautModel", "limits.maxStep"]) {
+      const failure = await setConfigValue(paths, { path, value: "okej" }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(isAgentError(failure) && failure.code).toBe("config/invalid");
+      expect(isAgentError(failure) && failure.message).toContain(path);
+    }
+    expect(() => readFileSync(local, "utf8")).toThrow();
+  });
+
+  test("a name the user chose is not a typo", async () => {
+    const { paths, local, read } = fixture({ withProjectDir: true });
+
+    await setConfigValue(paths, { path: "models.cheap", value: "vendor:model" });
+
+    expect(read(local)).toEqual({ models: { cheap: "vendor:model" } });
+  });
+
+  // Only the path being set is checked: a `$comment` must not block every
+  // later write, and an old typo has to be removable.
+  test("leaves alone what is already in the file, and can still remove it", async () => {
+    const { paths, local, read } = fixture({ withProjectDir: true });
+    writeFileSync(local, JSON.stringify({ $comment: "mine", defautModel: "okej" }), "utf8");
+
+    await setConfigValue(paths, { path: "logLevel", value: "debug" });
+    expect(read(local)).toEqual({ $comment: "mine", defautModel: "okej", logLevel: "debug" });
+
+    await setConfigValue(paths, { path: "defautModel", value: undefined });
+    expect(read(local)).toEqual({ $comment: "mine", logLevel: "debug" });
+  });
+
+  /**
+   * §5.10.4: a host's setting exists for a write only when the write is given
+   * the host's extension — which is why a host wraps this function once.
+   */
+  test("a host's setting is validated with the extension, and unknown without it", async () => {
     const { paths, local, read } = fixture({ withProjectDir: true });
     const extend = z.object({ ui: z.object({ rows: z.number().int().default(3) }).prefault({}) });
 
@@ -261,9 +300,13 @@ describe("setConfigValue", () => {
     await setConfigValue(paths, { path: "ui.rows", value: 9 }, { extend });
     expect(read(local)).toEqual({ ui: { rows: 9 } });
 
-    // Nothing declares `ui` now, so nothing can object to it.
-    await setConfigValue(paths, { path: "ui.rows", value: "many" });
-    expect(read(local)).toEqual({ ui: { rows: "many" } });
+    // Nothing declares `ui` now, so it is a name nobody knows.
+    const unknown = await setConfigValue(paths, { path: "ui.rows", value: 3 }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(isAgentError(unknown) && unknown.code).toBe("config/invalid");
+    expect(read(local)).toEqual({ ui: { rows: 9 } });
   });
 
   test("refuses to store a provider key, and says whose it was", async () => {

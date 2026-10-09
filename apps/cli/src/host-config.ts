@@ -64,8 +64,8 @@ export type LoadHostConfigOptions = Omit<LoadConfigOptions, "extend" | "override
 
 /**
  * Every read and every write in this application goes through these two. A
- * write that skipped the extension would land unchecked, and a read that did
- * would strip what the write put there.
+ * write that skipped the extension would be refused as an unknown name, and a
+ * read that did would strip what the write put there.
  */
 export function loadHostConfig(options: LoadHostConfigOptions): LoadedConfig<HostConfig> {
   return loadConfig({ ...options, extend: hostSettings });

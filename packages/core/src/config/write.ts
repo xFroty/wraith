@@ -28,7 +28,7 @@ export interface SetConfigValue {
 }
 
 export interface SetConfigOptions {
-  /** The extension `loadConfig` was given, or a host's setting is written unchecked (§5.10.4). */
+  /** The extension `loadConfig` was given, or a host's setting is refused as unknown (§5.10.4). */
   extend?: z.ZodObject;
 }
 
@@ -36,6 +36,15 @@ const RENAME_RETRIES = 5;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasPath(source: unknown, path: string): boolean {
+  let cursor = source;
+  for (const segment of path.split(".")) {
+    if (!isPlainObject(cursor) || !Object.hasOwn(cursor, segment)) return false;
+    cursor = cursor[segment];
+  }
+  return true;
 }
 
 function invalid(message: string, details: Record<string, unknown> = {}): AgentError {
@@ -226,6 +235,11 @@ export async function setConfigValue(
       path: change.path,
       file: target,
     });
+  }
+  // The schema strips a name it does not know and still says yes, so a typo
+  // would be written and never read back (§5.10.2, rule 8).
+  if (change.value !== undefined && !hasPath(parsed.data, change.path)) {
+    throw invalid(`"${change.path}" is not a setting.`, { path: change.path, file: target });
   }
 
   await mkdir(dirname(target), { recursive: true });
