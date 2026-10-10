@@ -6,19 +6,11 @@ import {
 } from "@wraith-ai/core";
 
 /**
- * The two ways a key source surprises somebody, said once at the start of a run.
+ * The two ways a key source surprises somebody, said once at a run's start.
  *
- * We inform rather than ask (§5.14). Claude Code prompts here, but their reason
- * does not apply to us: there, an API key moves billing off a subscription onto
- * a different account, which the user may not have intended. Every source we
- * have is the same kind of key for the same provider, so the only real problem
- * is not knowing which one won — and that is answered by saying so, not by
- * stopping to ask. Asking would also need somewhere to remember the answer, and
- * a file invented for one bit has no reader.
- *
- * Silence is the normal case on purpose: a key exported in a shell, with no
- * competitor, is exactly what CI does and deserves no output at all. Both lines
- * go to stderr, so `--json` on stdout stays clean.
+ * Informs and never asks, and says which source is in use. Prints nothing for a
+ * key exported in the shell with no stored key to compete with. Both lines go
+ * to stderr, so `--json` on stdout stays clean.
  */
 export function surprisingKeySources(loaded: LoadedConfig): string[] {
   const { config, paths, credentialProviders, workspaceEnvKeys } = loaded;
@@ -47,8 +39,8 @@ export function surprisingKeySources(loaded: LoadedConfig): string[] {
       );
     }
 
-    // Somebody ran `key set` and the environment is quietly overruling it. This
-    // is the one that reads as "the command did nothing".
+    // The environment overrides a stored key, so `key set` looks like it did
+    // nothing.
     if (key.stored) {
       lines.push(
         `note: using ${key.variable}; the key stored for ${key.name} is being ignored. Run "${APP_NAME} key list" to see every source.`,

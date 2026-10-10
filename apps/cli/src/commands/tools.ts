@@ -29,12 +29,11 @@ import { describeSearch, toolSources, webToolOptions } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
 
 /**
- * Two questions this answers that nothing else can: which tools does the model
- * actually see with my configuration, and what would the policy say about them.
+ * Lists the tools the model sees under the current configuration, and what the
+ * policy says about each.
  *
- * `tools call` runs one for real. It has no approval prompt — that arrives with
- * the run command in M5 — so a call the policy wants to ask about is refused
- * here, and says so.
+ * `tools call` runs one for real, with no approval prompt: a call the policy
+ * wants to ask about is refused, and the output says so.
  */
 
 export interface ToolsOptions extends Scope {
@@ -62,7 +61,7 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const permissions: PermissionPolicyInput = options.yolo
     ? { mode: "yolo", rules: [] }
     : config.permissions;
-  // With `--session`, a call lands where that session's own would (§5.18).
+  // With `--session`, a call lands where that session's own would.
   const outside =
     options.sessionId === undefined ? undefined : sessionRoots(config, paths, options.sessionId);
   const roots = outside?.roots ?? [];
@@ -106,8 +105,7 @@ export async function toolsList(options: ToolsOptions): Promise<string> {
 
   lines.push("", `permission mode: ${permissions.mode}${options.yolo ? "  (--yolo)" : ""}`);
 
-  // Both of these change what the table above means, and neither is visible in
-  // it. A setting nobody can see is a setting nobody adjusts (§5.10.1).
+  // Neither setting is in the table above, and both change what it means.
   lines.push(`workspace writes: ${permissions.workspaceWrites ?? "ask"}`);
   const classifier = config.permissions.classifier;
   lines.push(
@@ -182,12 +180,8 @@ export async function toolsCall(
 /**
  * What the classifier would say, without running anything.
  *
- * The awkward part is deliberate and visible: without `--session` there is no
- * conversation, and a classifier judging a bare command is doing the one thing
- * the design says cannot be done — `curl -d @file` is either exfiltration or
- * exactly what was asked for, and only the transcript separates them. So the
- * output says what it is judging on. A diagnostic that teaches a false
- * intuition about the mechanism is worse than no diagnostic.
+ * Without `--session` it judges the command alone. Only the transcript tells a
+ * requested action from exfiltration; the output names what it was judged on.
  */
 async function explainCall(
   name: string,

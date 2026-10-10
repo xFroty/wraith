@@ -11,25 +11,14 @@ import PRODUCT_PROMPT_FILE from "./prompts/system.md" with { type: "file" };
 import type { SessionRoots } from "./roots";
 
 /**
- * The system prompt this application gives its agent.
+ * The system prompt this application gives its agent. The core owns
+ * `TOOL_POLICY_GUIDANCE`, which the permission model depends on.
  *
- * It lives here rather than in the core because it is a product decision, not a
- * contract: anyone building on `@wraith-ai/core` writes their own (§8.2.1).
- * What the core does own is `TOOL_POLICY_GUIDANCE` — the paragraph the
- * permission model depends on, which a consumer could otherwise drop without
- * ever knowing it existed.
+ * A project may replace the product half with `.wraith/prompt.md`, a user with
+ * `~/.wraith/prompt.md`. The guidance and environment block are always added.
  *
- * A project may replace the product half with `.wraith/prompt.md`, and a user
- * with `~/.wraith/prompt.md`. The guidance and the environment block are added
- * either way: an override is a change of personality, not permission to break
- * the tool contract or to work blind.
- *
- * The product half arrives as an **asset import**, not as a path built from
- * `import.meta.dir`. In a compiled binary that directory does not exist —
- * measured, not assumed: the join resolves to `B:\~BUN\root\prompts\system.md`
- * and fails with ENOENT, and because the read below is forgiving the binary
- * would start a perfectly healthy-looking agent with no product prompt at all
- * (§11). Nothing would say so. That is why this one read is *not* forgiving.
+ * The product half is an asset import: an `import.meta.dir` path does not
+ * resolve in a compiled binary. An unreadable asset throws (`productPrompt`).
  */
 
 /** Enough to recognise the project, short enough not to crowd the prompt. */
@@ -47,7 +36,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
 /**
  * Branch straight from the checkout's own `HEAD`, because spawning git costs a
  * process. Its git directory comes resolved: in a worktree `.git` is a file,
- * and the main checkout's `HEAD` names somebody else's branch (§5.10).
+ * and the main checkout's `HEAD` names somebody else's branch.
  */
 async function gitBranch(paths: AppPaths): Promise<string | undefined> {
   if (paths.gitDir === undefined) return undefined;
@@ -76,12 +65,9 @@ async function topLevel(root: string): Promise<string[]> {
 }
 
 /**
- * What the agent would otherwise spend its first three steps discovering.
- *
- * This is the fix for a real session: with no environment the model probed with
- * `find … | wc -l`, then cmd syntax, then PowerShell, because nothing told it
- * which platform, which shell, or what the project even looks like. Every line
- * here replaces at least one round trip, and round trips are the expensive part.
+ * The facts the agent would otherwise spend its first three steps discovering.
+ * Every line here replaces at least one round trip, and round trips are the
+ * expensive part.
  */
 export async function environmentBlock(
   paths: AppPaths,
@@ -97,8 +83,8 @@ export async function environmentBlock(
     "",
     `Working directory: ${cwd}`,
     `Project root: ${paths.projectRoot}`,
-    // Both comparable agents state the model. It changes how much a model
-    // hedges and how long an answer it writes, so leaving it out is not neutral.
+    // Stating the model changes how much a model hedges and how long an answer
+    // it writes, so leaving it out is not neutral.
     ...(model === undefined ? [] : [`Model: ${model}`]),
     `Platform: ${process.platform}`,
     "Shell for the bash tool: bash (POSIX syntax on every platform, Windows included)",
@@ -117,19 +103,19 @@ export async function environmentBlock(
   );
 
   // Last, because the path names the session: everything above it is the same
-  // for every session of this project, and stays one cached prefix (§5.12).
+  // for every session of this project, and stays one cached prefix.
   if (session !== undefined) lines.push("", ...scratchLines(session));
 
   return lines.join("\n");
 }
 
-/** How bash prints a root, when that is not how we do (§5.18). */
+/** The spelling bash uses for a root, or `undefined` when there is none. */
 function shellSpelling(session: SessionRoots, path: string): string | undefined {
   return session.roots.find((root) => root.path === path)?.alias;
 }
 
-// One spelling only. Told the name bash prints, the model put that one inside
-// python code, where nothing translates it; the tools take it unannounced (§5.18).
+// One spelling only: the model is not told the bash alias, because nothing
+// outside bash translates it. The tools accept it unannounced.
 function scratchLines(session: SessionRoots): string[] {
   return [
     `Scratch directory: ${toPosix(session.scratchpad)}`,
@@ -140,12 +126,11 @@ function scratchLines(session: SessionRoots): string[] {
 }
 
 /**
- * The trust boundary, as the classifier's template expects it (§5.13).
+ * The trust boundary, as the classifier's template expects it.
  *
- * Built from the same facts as the environment block, because they are the same
- * facts: what counts as "inside" is the workspace this run was pointed at. The
- * core cannot assemble this — it would have to read the disk, which `agent/`
- * may not do (§4) — so the application hands it over as a finished sentence.
+ * Built from the same facts as the environment block. Inside means the
+ * workspace this run was pointed at. The application builds it because
+ * `agent/` may not read the disk.
  */
 export async function trustBoundary(
   paths: AppPaths,
@@ -157,7 +142,7 @@ export async function trustBoundary(
     branch === undefined ? "not a git repository" : `a git repository ${describeCheckout(paths, branch)}`;
 
   // Ours, and outside the workspace: unnamed, a command writing to the scratch
-  // directory would read as one leaving the boundary (§5.18).
+  // directory would read as one leaving the boundary.
   const named = (label: string, path: string): string => {
     const alias = session === undefined ? undefined : shellSpelling(session, path);
     return `${label} at ${toPosix(path)}${alias === undefined ? "" : ` (${alias} in bash)`}`;
@@ -181,12 +166,9 @@ export async function trustBoundary(
 }
 
 /**
- * The prompt shipped with the product, read loudly.
- *
- * An override going missing is normal — most people have none. This one going
- * missing means the asset did not make it into the build, and a degraded agent
- * is a far worse answer than a failed start: the symptom would be worse replies
- * on somebody else's machine, weeks later, with nothing to point at.
+ * The prompt shipped with the product. Unlike an override, which may be absent,
+ * it must be readable: when it is not, the build is incomplete, and the start
+ * fails rather than running a degraded agent.
  */
 async function productPrompt(): Promise<string> {
   try {

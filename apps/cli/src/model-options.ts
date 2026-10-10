@@ -1,13 +1,12 @@
 import type { Config, ModelCapabilities } from "@wraith-ai/core";
 
 /**
- * What the `/model` search offers (§5.9.1): the profiles, then what the catalog
- * lists for each configured provider.
+ * What the `/model` search offers: the profiles, then what the catalog lists
+ * for each configured provider.
  *
- * Two kinds of row stay out. A `deprecated` model is on its way to refusing
- * requests, and one the catalog says cannot call tools cannot do the work
- * this agent exists for. Neither is blocked — a ref typed by hand still goes
- * through — they are just not offered.
+ * Two kinds of row stay out: a `deprecated` model, which is on its way to
+ * refusing requests, and one the catalog says cannot call tools, which this
+ * agent needs. Neither is blocked; a ref typed by hand still goes through.
  */
 
 export interface ModelOptionRow {

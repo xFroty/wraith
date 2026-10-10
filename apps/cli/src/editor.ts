@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 
 /**
- * Hands a conversation to the user's editor — here rather than in `apps/tui`,
- * which may touch neither the disk nor the environment (§4).
+ * Hands a conversation to the user's editor. It writes to disk and reads the
+ * environment, which `apps/tui` may not do.
  *
- * The question this file exists to answer is not "which editor" but "does it
- * want the terminal": `vim` needs the screen to itself and Notepad does not,
- * and taking the front end down for the second one blanks it for no reason.
+ * It decides whether the editor needs the terminal: `vim` needs the screen to
+ * itself and Notepad does not, and taking the front end down for a windowed
+ * editor blanks it for no reason.
  */
 
 export type SuspendOnEdit = "auto" | "always" | "never";
@@ -21,13 +21,10 @@ export interface EditorHandle {
 }
 
 /**
- * Editors that open a window of their own.
- *
- * A list, because nothing can be asked — there is no portable way to tell a
- * console program from a windowed one before running it. The default for
- * anything not named here is to give up the terminal, and that asymmetry is
- * the point: a terminal editor denied the screen is invisible and unusable,
- * while a window editor given it merely blinks the front end away and back.
+ * Editors that open a window of their own. There is no portable way to tell a
+ * console program from a windowed one before running it, so this list decides.
+ * An editor not named here gives up the terminal: a terminal editor denied the
+ * screen is unusable, while a windowed one given it only blinks the front end.
  */
 const WINDOWED = new Set([
   "notepad",
@@ -117,9 +114,8 @@ export function editorHandle(mode: SuspendOnEdit): EditorHandle {
           // The shell, because `$EDITOR` is a command line and splitting it
           // ourselves would break `code --wait`.
           shell: true,
-          // A windowed editor is handed the file and forgotten: we never read
-          // it back, so waiting would only hold the front end hostage to a
-          // window the user may leave open for an hour.
+          // A windowed editor is not waited on: the file is never read back, so
+          // waiting would hold the front end while the window stays open.
           stdio: needsTerminal ? "inherit" : "ignore",
           windowsHide: !needsTerminal,
         });

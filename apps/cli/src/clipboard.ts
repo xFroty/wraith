@@ -1,26 +1,15 @@
 import { spawn } from "node:child_process";
 
 /**
- * The system clipboard, for the front end's selection and `/copy` (§8.3.5).
+ * The system clipboard, for the front end's selection and `/copy`. It reads the
+ * environment and spawns processes, which `apps/tui` may not do.
  *
- * Here rather than in `apps/tui` because every question it asks is about the
- * environment — are we inside tmux, over ssh, on Wayland — and every answer is
- * a child process; the front end may touch neither (§4).
- *
- * Five rules, each from somebody else's bug tracker:
- *
- *   1. **One write per copy.** Windows Terminal copying through OSC 52 and
- *      PowerShell writing the same text again left the clipboard empty on the
- *      far side of RDP (claude-code#87205). Locally the native tool writes;
- *      OSC 52 is the fallback, not a second opinion.
- *   2. **The route** is tmux's own buffer inside tmux, OSC 52 over ssh, and a
- *      native tool everywhere else.
- *   3. **OSC 52 carries UTF-8 bytes.** Encoding the string's latin1 view turned
- *      Cyrillic into mojibake (claude-code#66098); here it would be Polish.
- *   4. **OSC 52 has a ceiling and no answer.** Codex refuses past 100 KB, and a
- *      terminal never says whether it wrote — so the receipt says "unconfirmed".
- *   5. **A native tool can hang** — WSL with an unreachable X display does
- *      (codex#47518) — so it gets a deadline and the fallback after it.
+ *   1. One write per copy: a second write can leave the clipboard empty over
+ *      RDP. Locally the native tool writes; OSC 52 only falls back.
+ *   2. Route: tmux buffer inside tmux, OSC 52 over ssh, native tool elsewhere.
+ *   3. OSC 52 carries UTF-8 bytes; a latin1 encoding garbles non-ASCII text.
+ *   4. OSC 52 has a size ceiling and gives no answer: `confirmed: false`.
+ *   5. A native tool can hang, so it gets a deadline and then the fallback.
  */
 
 export interface CopyReceipt {
@@ -46,7 +35,7 @@ export interface ClipboardRunner {
   write(sequence: string): void;
 }
 
-/** Codex's ceiling: past it a terminal may choke on the sequence rather than refuse it. */
+/** Past this size a terminal may choke on an OSC 52 sequence rather than refuse it. */
 export const OSC52_MAX_BYTES = 100_000;
 
 /** Long enough for PowerShell to start cold, short enough to fall back while somebody waits. */
@@ -87,9 +76,8 @@ interface NativeTool {
 }
 
 /**
- * `InputEncoding` first, or PowerShell reads our UTF-8 through the console's
- * code page and "zażółć" arrives as something else. The same line opencode and
- * Claude Code run.
+ * `InputEncoding` is set first, or PowerShell reads our UTF-8 through the
+ * console's code page and non-ASCII text arrives as something else.
  */
 const POWERSHELL_COPY =
   "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())";
@@ -130,9 +118,8 @@ export function createClipboard(
     copy: async (text) => {
       const route = copyRoute(environment);
 
-      // `load-buffer -w` keeps a tmux buffer and hands the text on to the
-      // terminal's clipboard itself, so nothing here needs passthrough — unless
-      // the tmux is older than 3.2 and does not know `-w`.
+      // `load-buffer -w` sends the text to the terminal's clipboard, so no
+      // passthrough is needed unless tmux is older than 3.2 and lacks `-w`.
       if (route === "tmux") {
         try {
           await runner.run("tmux", ["load-buffer", "-w", "-"], text);
@@ -164,11 +151,9 @@ export function createClipboard(
 }
 
 /**
- * The real runner.
- *
- * Settles on `exit`, not `close`: `xclip` forks a daemon that keeps serving the
- * selection, and the daemon holds our pipes open for as long as it lives — a
- * copy waiting on `close` would wait until somebody copied something else.
+ * Settles on `exit`, not `close`: `xclip` forks a daemon that holds our pipes
+ * open while it serves the selection, and a copy waiting on `close` would wait
+ * until somebody copied something else.
  */
 export function processRunner(stdout: NodeJS.WriteStream): ClipboardRunner {
   return {
@@ -194,8 +179,8 @@ export function processRunner(stdout: NodeJS.WriteStream): ClipboardRunner {
           else reject(new Error(`${command} exited with ${String(code)}`));
         });
 
-        // A tool that dies before reading its input breaks the pipe; the exit
-        // code says the same thing more usefully.
+        // A tool that dies before reading its input breaks the pipe; its exit
+        // code reports the same failure.
         child.stdin?.on("error", () => {});
         child.stdin?.end(input, "utf8");
       }),

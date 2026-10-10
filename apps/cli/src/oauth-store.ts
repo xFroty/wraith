@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { AgentError, type CredentialStore, type OAuthCredential } from "@wraith-ai/core";
 
 /**
- * Sign-ins on disk, one file per provider (§5.17).
+ * Sign-ins on disk, one file per provider.
  *
- * Apart from `credentials.json` because a token changes while the process
- * runs: that file is read once into `Config` and written without a lock, and
- * either would sooner or later write a spent refresh token back over a live one.
+ * Not in `credentials.json`: a token changes while the process runs, and that
+ * file is read once into `Config` and written without a lock. Either would
+ * sooner or later write a spent refresh token back over a live one.
  * One file per provider, so a refresh of one never rewrites another's entry.
  */
 

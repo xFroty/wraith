@@ -2,7 +2,7 @@ import type { Config, CredentialStore, ProviderRegistry } from "@wraith-ai/core"
 import { SIGN_IN_ALIASES } from "./commands/login";
 
 /**
- * Which providers can answer right now (§5.9.1).
+ * Which providers can answer right now.
  *
  * Asked by the chat when it starts with no model, to tell "pick a model" from
  * "connect something first", and by the provider screen for its rows. Nothing
@@ -12,7 +12,7 @@ import { SIGN_IN_ALIASES } from "./commands/login";
 export interface ProviderStatus {
   name: string;
   type: string;
-  /** Signs in with a browser instead of taking a key (§5.17). */
+  /** Signs in with a browser instead of taking a key. */
   signsIn: boolean;
   /** Whether a request through it would get past credentials. */
   ready: boolean;
@@ -21,9 +21,9 @@ export interface ProviderStatus {
 }
 
 /**
- * Asks the factory instead of listing types here: only it knows whether it
- * works without a key — a local endpoint does, OpenRouter does not. The model
- * id goes nowhere; building the object is what throws.
+ * Asks the factory whether it works without a key: only the factory knows. A
+ * local endpoint does, OpenRouter does not. The model id is not used; building
+ * the object is what throws.
  */
 async function worksWithoutKey(registry: ProviderRegistry, name: string): Promise<boolean> {
   try {

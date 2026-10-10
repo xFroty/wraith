@@ -39,7 +39,7 @@ const COMMANDS = new Set([
   "trust",
 ]);
 
-/** Exit codes are part of the CLI contract (ARCHITECTURE.md §8.2). */
+/** Exit codes are part of the CLI contract. */
 export const EXIT = {
   ok: 0,
   agentError: 1,
@@ -109,8 +109,7 @@ interface Parsed {
 
 /**
  * Commands that answer with a finished string keep doing so — only `run` needs
- * to stream, and making everything stream to earn that would be churn for its
- * own sake. The dispatcher writes what it is given; `run` writes as it goes.
+ * to stream. The dispatcher writes what it is given; `run` writes as it goes.
  */
 async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
   const [command, subcommand, argument, extra] = parsed.positionals;
@@ -129,7 +128,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
   // The answer itself, so it must not be asked first.
   if (command === "trust") return answer(trustCommand(cwd, flag("revoke")));
 
-  // Decided before anything reads the project's files, let alone the network (§5.10.3).
+  // Decided before anything reads the project's files, let alone the network.
   const scope: Scope = { cwd, project: await decideTrust(io, { cwd, once: flag("trust") }) };
 
   const tools: ToolsOptions = {
@@ -167,9 +166,8 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
     }
 
     case "chat": {
-      // Refused here rather than inside the command: the dispatcher already
-      // owns the vocabulary for "the invocation is wrong" (§8.2.4), and a TUI
-      // with nobody at the keyboard is exactly that.
+      // Refused here, not in the command: a wrong invocation is a usage error,
+      // and the dispatcher owns those.
       if (!io.interactive) {
         return answer(
           'No terminal on stdin, so there is nobody to chat with. Use "wraith run" for a pipe.',
@@ -342,10 +340,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 /**
  * Which failures are the caller's to fix.
  *
- * The split matters to whoever wrote the script: a `2` means the invocation or
- * the configuration is wrong and retrying changes nothing, a `1` means the run
- * itself failed and might not next time. Codes not listed here are the second
- * kind, which is the safer default for anything new.
+ * A `2` means the invocation or the configuration is wrong and retrying changes
+ * nothing; a `1` means the run itself failed and might not next time. Codes not
+ * listed here are the second kind, which is the safer default for anything new.
  */
 const USAGE_ERRORS = new Set<AgentErrorCode>([
   "config/invalid",
@@ -364,10 +361,8 @@ function exitCodeFor(code: AgentErrorCode): number {
   return USAGE_ERRORS.has(code) ? EXIT.usageError : EXIT.agentError;
 }
 
-// Not `await` at the top level: `bun build --compile --bytecode` refuses a module
-// with top-level await, so one `await` here would silently cost the binary its
-// faster start. Bun's docs place that limit on bytecode without `--compile`;
-// measured on 1.4.0 it applies to both (§11).
+// No top-level `await`: `bun build --compile --bytecode` refuses such a module,
+// and an `await` would silently cost the binary its faster start.
 if (import.meta.main) {
   void runCli(process.argv.slice(2), processIO()).then((code) => {
     // `/exit` mid-turn leaves without cancelling, and on Windows a child

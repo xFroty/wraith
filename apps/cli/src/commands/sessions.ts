@@ -21,25 +21,16 @@ import { openSessionStore, sessionDirOf } from "../store";
 import type { Scope } from "../trust";
 
 /**
- * Sessions, seen from the outside.
+ * Sessions, seen from the outside: listing, reading and removing them.
  *
- * The point is being able to look: a store whose files nobody ever reads is a
- * store whose bugs nobody ever finds.
- *
- * Every line here is rendered by `ui-kit`, not by this file. The formatters
- * moved there for the TUI's picker, and moving them without repointing this
- * command would have left two implementations of the same output — the exact
- * shape of drift M4.5 spent a milestone on (§8.1).
+ * Every line here is rendered by `ui-kit`, not by this file, and the TUI uses
+ * the same formatters. A second copy here would drift from them.
  */
 
 /**
- * The tools this application ships, purely as words.
- *
- * A stored session has no registry behind it, and building one here would mean
- * resolving ripgrep and bash to print a transcript. These cover every call this
- * command is likely to show; anything else — an MCP tool, a renamed one — falls
- * back to its raw arguments, which is the honest answer for a call this process
- * cannot identify.
+ * Describes the tool calls in stored sessions. A stored session has no
+ * registry, so this covers `builtinTools` and `webTools`; any other name, such
+ * as an MCP tool, shows its raw arguments.
  */
 const storedCallNames = describeTools(
   [...builtinTools, ...webTools].map((tool) => ({ name: tool.name, tool })),
@@ -48,7 +39,7 @@ const storedCallNames = describeTools(
 export interface SessionsOptions extends Scope {
   /** Print the record log instead of the conversation. */
   raw?: boolean;
-  /** Show only sessions started this way — "run" or "chat" (§8.2.2). */
+  /** Show only sessions started this way — "run" or "chat". */
   source?: string;
 }
 
@@ -63,9 +54,8 @@ function open(options: SessionsOptions) {
 /**
  * Everything by default, with a column saying where each session came from.
  *
- * `--continue` filters by kind because a scheduled run must not wander into
- * somebody's conversation, but this command is for looking, and a listing that
- * hides rows is how you end up believing a session was lost (§8.2.2).
+ * Unlike `--continue`, this does not filter by kind: a listing that hides rows
+ * makes a session look lost.
  */
 export async function sessionsList(options: SessionsOptions): Promise<string> {
   const { store, dir } = open(options);
@@ -81,7 +71,7 @@ export async function sessionsList(options: SessionsOptions): Promise<string> {
   }
 
   // Title, model and spend come off the checkpoint, so this reads the first and
-  // last few kilobytes of each file rather than parsing whole histories (§5.7).
+  // last few kilobytes of each file rather than parsing whole histories.
   return [
     `${String(sessions.length)} session(s) in ${dir}`,
     "",
@@ -110,7 +100,7 @@ export async function sessionsShow(
   const approvals = records.filter(
     (record): record is ApprovalRecord => record.type === "approval",
   );
-  // Diffs are not in messages, only beside them, so the listing looks them up (§8.1).
+  // Diffs are not in messages, only beside them, so the listing looks them up.
   const changes = new Map(
     records.flatMap((record) =>
       record.type === "change" ? [[record.toolCallId, record.change] as const] : [],

@@ -15,11 +15,11 @@ import { fileCredentialStore } from "../oauth-store";
 import { providerEnv, type Scope } from "../trust";
 
 /**
- * Signing in with a subscription (§5.17).
+ * Signs in with a subscription. The result is a token that rotates, not a key
+ * the user already has.
  *
- * Not `key set`: here something really is authenticated, and the answer is a
- * token that rotates, not a key somebody already has. The protocol lives in the
- * core; this file owns the browser, the port and the paste.
+ * The protocol is in the core; this file owns the browser, the port and the
+ * paste.
  */
 
 const WAIT_MS = 10 * 60_000;
@@ -54,7 +54,6 @@ export function openBrowser(url: string): void {
     child.on("error", () => undefined);
     child.unref();
   } catch {
-    // Same as above.
   }
 }
 
@@ -82,8 +81,8 @@ function listen(redirect: LoginAttempt["redirect"]): Promise<Callback | undefine
 
   return new Promise((resolve) => {
     server.once("error", () => resolve(undefined));
-    // 127.0.0.1 rather than localhost, as pi does: localhost may resolve to ::1 here
-    // and to 127.0.0.1 in the browser, and then nothing ever arrives.
+    // 127.0.0.1, not localhost: localhost may resolve to ::1 here and to
+    // 127.0.0.1 in the browser, and then nothing ever arrives.
     server.listen(redirect.port, "127.0.0.1", () => resolve({ url, close: () => server.close() }));
   });
 }
@@ -92,7 +91,7 @@ function listen(redirect: LoginAttempt["redirect"]): Promise<Callback | undefine
  * One sign-in under way: the page, and the two ways its answer can arrive.
  *
  * Shared by `wraith login` and the chat's provider screen, which differ only in
- * where the address is shown and where a pasted one is typed (§5.9.1).
+ * where the address is shown and where a pasted one is typed.
  */
 export interface SignIn {
   url: string;
@@ -102,8 +101,8 @@ export interface SignIn {
   /** Settles once the sign-in is stored; fails with why it was not. */
   done: Promise<void>;
   /**
-   * The address the browser ended up on. Over SSH, or with the port taken, it
-   * lands on an error page whose address still carries the code.
+   * The address the browser ended up on. Even an error page's address still
+   * carries the code.
    */
   paste(address: string): void;
   cancel(): void;
@@ -236,7 +235,7 @@ export async function login(
   // A hint rather than a change: which model to run by default is not this command's call.
   if (config.defaultModel === undefined) {
     // `--user`: without it, run inside a repository, the default would be that
-    // repository's alone (§5.9.1).
+    // repository's alone.
     notes.push(
       `Pick a model: "${APP_NAME} chat" opens a list, or keep one with "${APP_NAME} config set --user defaultModel ${provider}:<model>".`,
     );

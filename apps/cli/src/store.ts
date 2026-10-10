@@ -7,10 +7,10 @@ import {
 } from "@wraith-ai/core";
 
 /**
- * Which store the CLI uses, decided here rather than in the core.
+ * Chooses the session store the CLI uses.
  *
  * This is the one place that names the file implementation, so nothing on a
- * portable import path drags a filesystem in behind it (§4).
+ * portable import path drags a filesystem in behind it.
  */
 export function openSessionStore(config: Config, paths: AppPaths): SessionStore {
   if (config.session.store === "memory") return createMemorySessionStore();

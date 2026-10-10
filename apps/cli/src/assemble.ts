@@ -48,24 +48,12 @@ import { toolSources, webToolOptions } from "./tool-options";
 import { providerEnv, type Scope } from "./trust";
 
 /**
- * Putting an agent together, in two halves.
- *
- * `wraith run` needs this once and could have kept it inline — it did, for two
- * milestones. The TUI cannot: `/model` changes the model in the middle of a
- * live session, and the model, the classifier and the compactor are bound to
- * `session.id` through `cacheKey` (§5.12), so switching means assembling them
- * *again* while the process runs. A function that does it once on the way to a
- * renderer has no second call to give.
- *
- * The split is along what changes. A **workspace** is what the disk and the
- * network handed us — config, catalog, provider registry, session store — and
- * it is read once. A **build** is what one turn's settings make of that: the
- * permission policy, the tools, the auxiliary models, the agent. Switching the
- * model, or the permission mode, is a second build against the same workspace.
- *
- * The two also differ in who may call them. `openWorkspace` touches the disk
- * and the network, so it stays here in `apps/cli`; the TUI is handed the
- * builder and can only ask for another agent (§8.3).
+ * Assembles the agent in two halves. A workspace is read once from disk and
+ * network: config, catalog, provider registry, session store. A build turns
+ * turn settings into the permission policy, tools and agent for one session,
+ * bound to it through `cacheKey`; a model or mode change makes another build.
+ * `openWorkspace` touches disk and network, so it stays in `apps/cli`; the
+ * TUI gets only the builder.
  */
 
 export interface Workspace {
@@ -79,31 +67,27 @@ export interface Workspace {
   registry: ProviderRegistry;
   store: SessionStore;
   /**
-   * Anything surprising about where the API key came from (§5.14). Returned as
-   * lines rather than written here: this module has no terminal, and the TUI
-   * puts them somewhere quite different from the CLI.
+   * Anything surprising about where the API key came from, returned as lines:
+   * this module has no terminal to print them to.
    */
   notices: string[];
-  /** What the web tools are built with: whether search is on, and its key (§7.4). */
+  /** What the web tools are built with: whether search is on, and its key. */
   web: WebToolOptions;
   /**
-   * Reads the config files again and answers with what they say now (§8.2.3).
+   * Reads the config files again and returns what they say now. `buildAgent`
+   * takes its settings from the copy read at open, so a change is seen only
+   * after `reload()` runs. The registry is made again too: it reads keys and
+   * the provider list at creation, so a key stored since then reaches nothing
+   * until `reload()` runs. Read `workspace.registry` where it is used; a copy
+   * kept in a variable is the old one.
    *
-   * The workspace read them once, and `buildAgent` takes its settings from that
-   * copy — so a setting changed from a front end would still be the old one at
-   * the next build without this. The registry is made again with it: it reads
-   * keys and the provider list when it is created, so a key stored a moment ago
-   * reaches nothing until there is a new one (§5.9.1). Read `workspace.registry`
-   * where it is used; a copy kept in a variable is the old one.
-   *
-   * The store is left alone on purpose: it holds the session that has not
-   * reached the disk yet (§5.7).
+   * The store is left alone: it holds the session not yet on disk.
    */
   reload(): HostConfig;
   /**
-   * The catalog again, for a provider the config did not name before: the cache
-   * is cut to the providers known when it was fetched. Goes to the network once
-   * when that cut is stale, time-boxed like every refresh.
+   * Reads the catalog again, for a provider the config did not name before. The
+   * cache is cut to the providers known when it was fetched; when that cut is
+   * stale, the network is asked once, time-boxed.
    */
   reloadCatalog(): Promise<void>;
 }
@@ -166,54 +150,43 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
   return workspace;
 }
 
-/** Re-exported so a host wiring this up has one import, not two (§8.2.3). */
+/** Re-exported so a host wiring this up has one import, not two. */
 export type { SessionPermissions };
 
 export interface BuildOptions {
   /**
-   * The session this agent answers in. It has to exist before the model is
-   * resolved: `cacheKey` is the provider's routing hint, and without it every
-   * invocation of a continued conversation lands somewhere that has never seen
-   * its prefix (§5.12).
+   * The session this agent answers in. It must exist before the model is
+   * resolved: its id is the `cacheKey`, the provider's routing hint, and
+   * without it a continued conversation misses the cache.
    */
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */
   model?: string;
-  /** Effort over the profile's, for this build only (§5.9.1). */
+  /** Effort over the profile's, for this build only. */
   reasoning?: ReasoningEffort;
   maxSteps?: number;
   /**
-   * Who answers permission questions — **asked at the moment a call needs
-   * deciding, never captured here** (§8.3.1, rule 6).
-   *
-   * A thunk rather than a value because that is the entire difference between
-   * `Shift+Tab` working during a turn and waiting for the end of one. The
-   * registry asks the policy and the handler per call, so a build that reads
-   * the mode late never has to be replaced; a build that reads it early has to
-   * be, and replacing it closes the tool registry the running turn is using.
+   * Who answers permission questions. Read per call, when the call needs
+   * deciding, and never captured here: that is what lets `Shift+Tab` work
+   * during a turn. A build that captured it would have to be replaced, and
+   * replacing it closes the tool registry the running turn is using.
    */
   mode: () => ApprovalMode;
   /**
-   * Every mode this process can reach, decided at launch (§8.3.1). Read for one
-   * thing only: whether a classifier is worth composing at all.
+   * Every mode this process can reach, decided at launch. Read for one thing
+   * only: whether a classifier is worth composing at all.
    */
   modes: readonly ApprovalMode[];
   /**
-   * Permission settings this session has changed, asked per call like the mode
-   * (§8.2.3).
-   *
-   * A thunk for the reason the mode is one, and then for a second one that
-   * decided it: "allow this command from now on" is answered *on the card, in
-   * the middle of a turn*, and a rule that arrived by rebuilding could not take
-   * effect until the turn ended — so the next call of the very command just
-   * permitted would ask again. A promise a front end cannot keep is worse than
-   * one it never made.
+   * Permission settings this session has changed, asked per call like the mode.
+   * A rule added on the card applies to the next call of that command in the
+   * same turn. A rebuild would apply it only after the turn ended, and that
+   * call would ask again.
    */
   permissions?: () => SessionPermissions;
   /**
-   * The last link of the approval chain. The CLI passes a terminal prompt, the
-   * TUI a card, a server an unresolved promise — the chain is composed here so
-   * that ordering rule lives in one place (§5.13).
+   * The last link of the approval chain. The chain is composed here, so its
+   * ordering lives in one place.
    */
   human?: ApprovalHandler;
 }
@@ -224,19 +197,15 @@ export interface Build {
   /** What the catalog says the model's window is, when it says anything. */
   contextLimit?: number;
   /**
-   * The thresholds compaction works to, composed once here.
-   *
-   * Handed out because a context meter has to measure against the point where
-   * history is taken away, not against the bare window — and a front end that
-   * composed the policy a second time would disagree with the compactor at the
-   * first change to it (§5.16.6).
+   * The thresholds compaction works to, composed once here. A context meter
+   * measures against them, not against the bare window, and a second
+   * composition would disagree with the compactor at the first change to it.
    */
   contextPolicy: CompactionPolicy;
   tools: ToolRegistry;
   /**
    * Why there is no classifier, when `auto` was reachable and one could not be
-   * composed. Present only for a build that does not need it yet — needing it
-   * now throws instead (§M7, session 2, step 4).
+   * composed. Set only when the mode is not `auto`; in `auto` the build throws.
    */
   classifierProblem?: string;
   /**
@@ -250,20 +219,14 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
   const { config, paths, cwd } = workspace;
 
   /**
-   * Two policies, and the live one chosen per call.
-   *
-   * The layering — the file's settings, plus whatever this session has changed,
-   * chosen at the moment a call needs deciding — belongs to the core, because
-   * its merge rule is reversible in silence (§8.2.3). What is left here is the
-   * one decision that is this application's: what `--yolo` means.
-   *
-   * `decide` stays synchronous and deterministic, which is what §5.13 asks of
-   * it. And `yolo` is enforced *here*, by the policy — so the handler keeps its
-   * one job of narrowing the space of questions and can never widen the space
-   * of actions, whatever the mode says.
+   * Two policies, and the live one chosen per call. The layering of file
+   * settings and session changes is the core's; what is left here is what
+   * `--yolo` means. `decide` stays synchronous and deterministic. `yolo` is
+   * enforced here, by the policy, so the approval handler can narrow the
+   * questions and never widen the actions, whatever the mode says.
    */
-  // Bound to the session, like the model: `/new` is a new log, new results and
-  // a new scratch directory.
+  // Per session, like the model: a new session gets new results and a new
+  // scratch directory.
   const outside = sessionRoots(config, paths, options.session.id);
   const { roots, resultsDir, scratchpad } = outside;
 
@@ -273,10 +236,8 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     { cwd, roots },
   );
 
-  // `--yolo` drops the rules along with the mode, as it always has: it means
-  // "skip the check", not "check against a friendlier table". A config file
-  // saying the same thing is not a flag — its rules are written down, and a
-  // `deny` written down means never — so that spelling keeps them.
+  // `--yolo` drops the rules along with the mode: it skips the check. A config
+  // file that sets `yolo` keeps its rules: a `deny` written down means never.
   const bare = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd, roots });
   const unchecked = (): PermissionPolicy =>
     config.permissions.mode === "yolo" ? configured : bare;
@@ -285,8 +246,8 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     decide: (query) => (options.mode() === "yolo" ? unchecked() : configured).decide(query),
   };
 
-  // Effort, most specific first: this build's, the profile's, then `defaultEffort`
-  // (§5.9.1) — a profile names one model, the default names none.
+  // Effort, most specific first: this build's, the profile's, then
+  // `defaultEffort`. A profile names one model; the default names none.
   const profile = config.models[options.model ?? config.defaultModel ?? ""];
   let reasoning = options.reasoning;
   if (profile?.reasoning !== undefined) {
@@ -302,14 +263,10 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
   });
 
   /**
-   * The classifier is composed when `auto` is *reachable*, not when it is
-   * current, and that is two decisions in one line.
-   *
-   * `Shift+Tab` must not leave the next question waiting on a model resolve.
-   * And the escalation counter — three refusals in a row, twenty in total —
-   * lives inside this closure, so a classifier rebuilt on every mode change
-   * would be a counter cleared by two keystrokes, which is not a counter
-   * (§5.13).
+   * The classifier is composed when `auto` is reachable, not when it is
+   * current. `Shift+Tab` must not leave the next question waiting on a model
+   * resolve. The escalation counter (three refusals in a row, twenty in total)
+   * lives in this closure: a classifier rebuilt on a mode change clears it.
    */
   const classifierConfig = config.permissions.classifier;
   let classifier: ApprovalHandler | undefined;
@@ -321,7 +278,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         ref: classifierConfig.model,
         inheritFrom: resolved.ref,
         // Its own prefix, so the judge's prompt and the run's do not evict
-        // one another from the provider's cache (§5.12).
+        // one another from the provider's cache.
         cacheKey: `classifier:${options.session.id}`,
       });
       const classifierPricing = pricesFor(config, classifierModel);
@@ -329,16 +286,16 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
       classifier = createClassifierApproval({
         model: classifierModel.model,
         // Its own prices, not the run's: a cheap judge billed at the
-        // conversation's rate is invisible to every test (§5.16, decision 3).
+        // conversation's rate is invisible to every test.
         ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
         decides: classifierConfig.decides,
         onUnsure: classifierConfig.onUnsure,
         escalateAfter: classifierConfig.escalateAfter,
         // So the first stage thinks as little as this model takes: a bare
-        // `none` was refused by GPT-6.1 Sol, and every question fell to a person.
+        // `none` can be refused, and then every question falls to a person.
         modelInfo: classifierModel.info,
-        // Empty means "use the default", and the default is composed here
-        // rather than in the core, which may not read the disk (§4).
+        // Empty means "use the default", composed here because the core may not
+        // read the disk.
         environment:
           classifierConfig.environment.trim() === ""
             ? await trustBoundary(paths, cwd, outside)
@@ -347,24 +304,20 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         allowExceptions: classifierConfig.allowExceptions,
       });
     } catch (error) {
-      // Fatal only for somebody who needs it now. A session that merely *could*
-      // switch into auto keeps the reason instead and shows it on the card row
-      // that would have used it: an option that silently does nothing is worse
-      // than one that says why it cannot (§5.10.1).
+      // Fatal only when `auto` is the current mode. Otherwise the reason is
+      // kept and shown on the card row that would have used it.
       if (options.mode() === "auto") throw error;
       classifierProblem = error instanceof Error ? error.message : String(error);
     }
   }
 
   /**
-   * Cheapest first, human last — but only while the mode says so.
-   *
-   * The chain is composed once and keeps its rule where it belongs: an answer
-   * ends it, only silence travels on (§5.13). What is read per call is whether
-   * the classifier is in it at all — which is why `permissions.classifier.
-   * enabled` is folded into the *mode* by `approvalModes` rather than consulted
-   * here. Two roads to "a model answers" mean the bar can say `ask` while one
-   * does.
+   * Cheapest first, human last, and only while the mode says so. The chain is
+   * composed once: an answer ends it, and only silence travels on. Whether the
+   * classifier is in it is read per call, which is why
+   * `permissions.classifier.enabled` is folded into the mode by `approvalModes`
+   * rather than consulted here. Two roads to "a model answers" mean the bar can
+   * say `ask` while one does.
    */
   const chained = chainApproval(classifier, options.human);
   const approval: ApprovalHandler | undefined =
@@ -413,8 +366,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     compactionModel === undefined || contextLimit === undefined
       ? undefined
       : createCompactor({
-          // Reads `compaction.model`, which until M5.5 was a knob that
-          // validated, displayed in `config show`, and changed nothing.
+          // Reads `compaction.model`, resolved above.
           model: compactionModel.model,
           ...(compactionPricing === undefined ? {} : { pricing: compactionPricing }),
           contextLimit,
@@ -422,7 +374,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         });
 
   // The scratch directory is made when a tool first runs, not here: a chat
-  // opened and left without a word must leave nothing behind (§5.18).
+  // opened and left without a word must leave nothing behind.
   const runner: ToolRunner = {
     modelTools: tools.modelTools,
     preflight: (call) => tools.preflight(call),
@@ -438,11 +390,11 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     tools: runner,
     maxSteps: options.maxSteps ?? config.limits.maxSteps,
     // Prices and window travel with the agent so the bill and the context meter
-    // reach a front end that has no catalog of its own (§5.16).
+    // reach a front end that has no catalog of its own.
     ...(pricing === undefined ? {} : { pricing }),
     ...(contextLimit === undefined ? {} : { contextLimit }),
-    // No window size means no compactor, deliberately: one that cannot know
-    // when to fire is a feature that looks present and does nothing (§5.11).
+    // No window size means no compactor: one that cannot know when to fire is a
+    // feature that looks present and does nothing.
     ...(compactor === undefined ? {} : { compactor }),
   });
 
@@ -467,7 +419,7 @@ export interface ResumedBuild {
 }
 
 /**
- * A build that carries on with what a resumed session was running (§5.9.1).
+ * A build that carries on with what a resumed session was running.
  *
  * The session's model and effort unless the caller named a model — an
  * explicit `--model` wins. A model that can no longer be used (its provider
@@ -495,10 +447,8 @@ export async function buildForSession(
 /**
  * What a model costs: the profile's own price, else the catalog's.
  *
- * Each model in a build gets its own — the run's, the compactor's, the
- * classifier's — because they can be three different models, and pricing all
- * three at the conversation's rate is a mistake no assertion about "cost
- * greater than zero" can see (§5.16, decision 3).
+ * Each model in a build gets its own, since the run, the compactor and the
+ * classifier can be three different models. One rate for all three is wrong.
  */
 function pricesFor(config: Config, model: ResolvedModel): ModelPrices | undefined {
   return resolvePrices(model.info, config.models[model.ref]?.pricing);
@@ -507,16 +457,13 @@ function pricesFor(config: Config, model: ResolvedModel): ModelPrices | undefine
 /**
  * A name for the session, written by a model, as records ready to append.
  *
- * Returns nothing at all when it is switched off, when there is no model to
- * ask, or when the model said nothing usable — and "nothing" is the right
- * answer in all three cases, because the derived title is already there and
- * this only ever improves on it (§5.7).
+ * Returns no records when titling is switched off, when there is no model to
+ * ask, or when the model gives nothing usable. The derived title stays, and
+ * this only improves on it.
  *
- * **`wraith chat` calls this and `wraith run` does not**, deliberately. `run`
- * creates a fresh session on every invocation by default, so titling there
- * would put an extra model call on every scripted run of a loop that never
- * opens a picker — the kind of per-invocation tax §5.16.4 is about. The derived
- * name still applies to those sessions.
+ * `wraith chat` calls this and `wraith run` does not. `run` creates a fresh
+ * session on every invocation by default, so titling there would add a model
+ * call to every scripted run. The derived name still applies to those sessions.
  */
 export async function titleRecords(
   workspace: Workspace,
@@ -529,8 +476,8 @@ export async function titleRecords(
     model = await resolveAuxiliaryModel(workspace.registry, {
       ref: workspace.config.session.titleModel,
       inheritFrom: input.inheritFrom,
-      // Its own prefix: a two-hundred-token question must not evict the
-      // conversation's prompt from the provider's cache (§5.12).
+      // Its own prefix, so the titling request does not evict the
+      // conversation's prompt from the provider's cache.
       cacheKey: `title:${input.session.id}`,
     });
   } catch {
@@ -546,15 +493,15 @@ export async function titleRecords(
   const suggestion = await titler.suggest(input.messages);
   if (suggestion === undefined) return [];
 
-  // Usage first, and as its own record: the title is an artefact, the tokens
-  // are money, and only `usage` records move the running totals (§5.16.4).
+  // Usage first, as its own record: only `usage` records move the running
+  // totals.
   return [
     { type: "usage", usage: suggestion.usage },
     { type: "title", title: suggestion.title, source: "model" },
   ];
 }
 
-/** Which front end started a session, for `--continue` to filter by (§8.2.2). */
+/** Which front end started a session, for `--continue` to filter by. */
 export type SessionSource = "run" | "chat";
 
 export interface OpenedSession {
@@ -573,7 +520,7 @@ export function sessionMeta(source: SessionSource, place: SessionPlace): Record<
  *
  * `--continue` with nothing to continue creates one and says so instead of
  * failing: the first run of a scheduled job has no predecessor, and an error
- * there would be hostile. Silence would be worse than either (§8.2.2).
+ * there would be hostile.
  */
 export async function openSession(
   store: SessionStore,
@@ -599,10 +546,10 @@ export async function openSession(
   if (options.continueSession) {
     // Newest first, and only this front end's own sessions: a scheduled run
     // that latched onto somebody's interactive conversation would inherit its
-    // history and write turns nobody typed (§8.2.2).
+    // history and write turns nobody typed.
     //
-    // And only this checkout's: worktrees share the directory, and another
-    // one's conversation is about files that are not here (§5.7).
+    // Only this checkout's too: worktrees share the directory, and another
+    // one's conversation is about files that are not here.
     const previous = (await store.list()).find(
       (summary) => summary.source === options.source && inCheckout(summary, options.place),
     );

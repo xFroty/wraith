@@ -3,14 +3,11 @@ import type { Writer } from "./io";
 /**
  * Something to look at while the model thinks.
  *
- * The silence between a step starting and the first token arriving is a whole
- * model round trip — several seconds on a long context. With nothing on screen
- * it reads as a hung approval prompt, which is exactly how a real session was
- * misread. This is the cheapest possible fix and it is stateful, which is why
- * it lives here and not in `ui-kit`.
+ * The wait for the first token can be several seconds on a long context, and an
+ * empty screen then reads as a hung approval prompt.
  *
- * It writes to stderr: stdout carries the run's output and may be redirected to
- * a file, and a file full of spinner frames helps nobody.
+ * It writes to stderr, because stdout carries the run's output and may be
+ * redirected to a file.
  */
 
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];

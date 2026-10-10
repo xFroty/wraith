@@ -15,13 +15,9 @@ import { bundledRipgrep } from "./ripgrep";
 import { providerEnv } from "./trust";
 
 /**
- * How this application tells the core where its two external programs are.
- *
- * It exists because `run` and `tools` both need the answer and neither should
- * own it: the day a third command needs a tool set, the version that forgets
- * the bundled ripgrep is the one that gets copied. The core owns the resolution
- * order (§7.1.1); all that is decided here is what to hand it — the configured
- * paths, the copy compiled into this binary, and where an unpacked one may live.
+ * Tells the core where this application's two external programs are: the
+ * configured paths, the ripgrep compiled into this binary, and the cache
+ * directory an unpacked copy may live in. The core owns the resolution order.
  */
 export async function builtinToolOptions(
   config: Config,
@@ -46,7 +42,7 @@ export interface SearchKey {
   source: "env" | "stored" | "none";
 }
 
-/** The search key, in the order every key here is found: the variable, then the stored one (§5.14). */
+/** The search key, in the order every key here is found: the variable, then the stored one. */
 export function searchKey(loaded: LoadedConfig): SearchKey {
   const fromEnv = providerEnv(loaded)(SERVICE_KEY_ENV.exa);
   if (fromEnv !== undefined && fromEnv !== "") return { key: fromEnv, source: "env" };
@@ -76,8 +72,8 @@ export function describeSearch(loaded: LoadedConfig): string {
 /**
  * Every tool source this application gives an agent.
  *
- * One list for `run`, `chat` and `tools`, for the reason `builtinToolOptions`
- * is one function: a second copy is the one that forgets a source.
+ * `run`, `chat` and `tools` all take the list from here: a second copy would
+ * forget a source.
  */
 export async function toolSources(
   config: Config,

@@ -17,20 +17,13 @@ import { describeSearch } from "../tool-options";
 import { providerEnv, type Scope, trustReport } from "../trust";
 
 /**
- * `wraith doctor` — what works here, before the model finds out (§8.2.5).
+ * `wraith doctor` — what works here, before the model finds out.
  *
- * M6's criterion is "starts on a clean machine without Bun", and that is true
- * and incomplete. The binary carries its own runtime, its prompt and a copy of
- * ripgrep; it does not carry git, and it cannot carry an API key. On a machine
- * missing those, it starts **without a single message** and the first sign of
- * trouble is two of seven tools silently doing nothing.
- *
- * So this command differs from `config show` in three ways. It reports state
- * rather than settings — `config show` says what was written in
- * `tools.bashPath`, this says what was actually found. It never prints a key,
- * only where it came from, using the same code as `key list`. And it exits 2
- * when something is missing, so an install script can ask rather than a person
- * having to read.
+ * The binary carries neither git nor API keys. On a machine missing either, the
+ * first sign is tools silently doing nothing. This reports what was found
+ * rather than what is configured, never prints a key (only where it came
+ * from, using the same code as `key list`), and exits 2 when something is
+ * missing, so an install script can read the exit code.
  */
 
 const LABEL_WIDTH = 16;
@@ -47,15 +40,8 @@ function render(row: Row): string {
 }
 
 /**
- * Whether this process is a compiled binary.
- *
- * The obvious test — does `import.meta.dir` sit in the virtual filesystem —
- * looks right and is wrong: the bundler rewrites it per module, so the entry
- * point sees `B:\~BUN\root` while every module it imported still reports its
- * original source directory. Measured, after `doctor` cheerfully told a real
- * binary it was running from source. `Bun.embeddedFiles` is a runtime value
- * rather than a rewritten literal, and it answers the question this row is
- * actually about: is this thing carrying its own assets.
+ * Whether this process is a compiled binary, read from `Bun.embeddedFiles`.
+ * `import.meta.dir` is rewritten per module by the bundler, so it cannot tell.
  */
 function runningFrom(): string {
   return Bun.embeddedFiles.length > 0 ? "binary" : "from source";
@@ -92,7 +78,7 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
       label: "version",
       value: `${CORE_VERSION} · ${process.platform}-${process.arch} · ${runningFrom()}`,
       // A binary still reporting the dev version means `--define` did nothing,
-      // which is the one way this knob breaks and it breaks silently (§11).
+      // which is the one way this knob breaks and it breaks silently.
       ok: isDevBuild() === (runningFrom() === "from source"),
     },
     { label: "bash", value: describeBash(bash), ok: bash.mode !== "missing" },
@@ -149,7 +135,7 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
                 : `snapshot ${catalog.snapshot} (${String(catalog.snapshotModels)})`,
             ].join(" · "),
       // Never a failure: the catalog is a convenience and its absence costs one
-      // early compaction, not a run (§5.11).
+      // early compaction, not a run.
       ok: true,
     },
     {
@@ -166,24 +152,21 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
         frameFailures === 0
           ? `${config.tui.mode} (tui.mode)`
           : `${config.tui.mode} (tui.mode) · ${String(frameFailures)} failed fullscreen start(s) on ${CORE_VERSION}`,
-      // Never a failure. A terminal that cannot take the screen still runs the
-      // classic frame, and calling that broken would put a red line in front of
-      // somebody whose setup works (§8.3.2).
+      // Never a failure: a terminal that cannot take the screen still runs the
+      // classic frame, and calling that broken would mark a working setup red.
       ok: true,
     },
   );
 
   const lines = [`${APP_NAME} doctor`, "", ...rows.map(render)];
 
-  // Said, not counted: an ignored project setting is the protection working (§5.10.3).
+  // Said, not counted: an ignored project setting is the protection working.
   const ignored = trustReport(loaded).slice(1);
   if (ignored.length > 0) lines.push("", "project settings not applied:", ...ignored);
 
   if (workspaceEnvKeys.length > 0) {
-    // A warning rather than a failure: it works, which is the problem. The
-    // compiled binary loads this file automatically (§11) and it sits inside
-    // the workspace the agent reads without asking — so the key is one
-    // read_file from the model's transcript.
+    // A warning, not a failure: the binary loads this .env, which sits in the
+    // workspace the agent reads without asking, so a key reaches the model.
     lines.push(
       "",
       `warning: a .env file in ${paths.projectRoot} declares ${workspaceEnvKeys.join(", ")}.`,

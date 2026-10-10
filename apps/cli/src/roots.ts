@@ -14,11 +14,11 @@ import {
 import { sessionDirOf } from "./store";
 
 /**
- * What one session may use outside the workspace (§5.18).
+ * What one session may use outside the workspace.
  *
- * Composed once and handed to the policy and to the registry alike: the two
- * have to agree, and a second place computing the same directories is how they
- * stop.
+ * Composed once and handed to both the policy and the registry, which must
+ * agree. A second place computing the same directories would let them
+ * disagree.
  */
 export interface SessionRoots {
   roots: ExtraRoot[];
@@ -35,7 +35,7 @@ export function scratchHome(temp: string = tmpdir()): string {
 
 /**
  * A root, with the name Git Bash gives it when it lies in the temp directory:
- * that is mounted at `/tmp`, so `pwd` there never prints a drive (§5.18).
+ * that is mounted at `/tmp`, so `pwd` there never prints a drive.
  */
 function rootIn(temp: string, path: string, access: ExtraRoot["access"]): ExtraRoot {
   if (process.platform !== "win32" || !isInsideWorkspace(temp, path)) return { path, access };
@@ -48,8 +48,7 @@ export function sessionRoots(
   sessionId: string,
   temp: string = tmpdir(),
 ): SessionRoots {
-  // In temp, not beside the log: nothing in the log names these files, and a
-  // clone left from last month is worth less than the disk it sits on.
+  // In temp, not beside the log: nothing in the log names these files.
   const project = join(scratchHome(temp), basename(paths.projectDataDir));
   const scratchpad = join(sessionSideDir(project, sessionId), "scratchpad");
   const roots = [rootIn(temp, scratchpad, "write")];
@@ -68,7 +67,7 @@ export function sessionRoots(
  *
  * Called before a tool runs rather than when the session opens: `cd` into a
  * directory that is not there costs the model a turn, and a session nobody
- * worked in should leave nothing behind (§5.18).
+ * worked in should leave nothing behind.
  */
 export function touchScratchpad(scratchpad: string, now: Date = new Date()): void {
   try {
@@ -105,9 +104,8 @@ async function directoriesIn(directory: string): Promise<string[]> {
 /**
  * Removes the scratch space of sessions that have not run a tool for a week.
  *
- * Nothing else would: Windows never empties its temp directory, and the newest
- * of these is one `git clone` per conversation (§5.18). Never throws — it runs
- * beside a start nobody should wait for.
+ * Nothing else would: Windows never empties its temp directory. Never throws —
+ * it runs beside a start nobody should wait for.
  */
 export async function sweepScratch(
   home: string = scratchHome(),
@@ -122,7 +120,7 @@ export async function sweepScratch(
         // Held open by somebody; the next start tries again.
       }
     }
-    // Refused while a session is left in it, which is the point.
+    // Refused while a session is left in it.
     await rmdir(project).catch(() => undefined);
   }
 }

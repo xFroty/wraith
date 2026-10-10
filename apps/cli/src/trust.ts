@@ -9,7 +9,7 @@ import {
 } from "@wraith-ai/core";
 import { type CliIO, writeLine } from "./io";
 
-// The question belongs to this host; the core only loads what it is told to (§5.10.3).
+// The question belongs to this host; the core only loads what it is told to.
 
 /** Where a command runs, and whether that project may configure it — decided once, in main. */
 export interface Scope {
@@ -29,7 +29,7 @@ export function trustFilePath(userDir: string): string {
   return join(userDir, TRUST_FILE);
 }
 
-// Exact paths only: gemini-cli let a trusted parent overrule a child marked untrusted (#13125).
+// Exact paths only: a trusted parent never overrules a child marked untrusted.
 function keyFor(root: string): string {
   const full = resolve(root);
   return process.platform === "win32" ? full.toLowerCase() : full;
@@ -83,7 +83,8 @@ export async function decideTrust(io: CliIO, options: TrustOptions): Promise<Pro
   if (inspection.files.length === 0 && inspection.variables.length === 0) return "trusted";
   if (options.once) return "trusted";
 
-  // The repository, not the checkout: a worktree of a trusted repository is not a stranger (§5.10).
+  // The repository, not the checkout: a worktree of a trusted repository is
+  // not a stranger.
   const { userDir, repoRoot } = inspection.paths;
   const stored = readTrust(userDir, repoRoot);
   if (stored !== undefined) return stored;
@@ -130,8 +131,9 @@ export function trustCommand(cwd: string, revoke: boolean): string {
 }
 
 /**
- * Provider keys for the registry. A key a distrusted project's `.env` declared is
- * somebody else's account — one on which our conversation would be visible.
+ * Provider keys for the registry. A key that a distrusted project's `.env`
+ * declares is withheld: it is somebody else's account, one on which our
+ * conversation would be visible.
  */
 export function providerEnv(loaded: LoadedConfig): (variable: string) => string | undefined {
   const refused = loaded.project === "untrusted" ? new Set(loaded.workspaceEnvKeys) : new Set<string>();

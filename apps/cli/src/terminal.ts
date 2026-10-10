@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir, release } from "node:os";
 
 // What the front end may not ask for itself: `apps/tui` reads no environment,
-// so the questions a terminal answers are settled here (§4).
+// so the questions a terminal answers are settled here.
 
 /** The working directory as a person writes it, with `~` for home. */
 export function displayPath(cwd: string, home = homedir()): string {
@@ -30,8 +30,8 @@ export function legacyConsole(env: NodeJS.ProcessEnv = process.env): boolean {
 
 /**
  * The key that makes a drag the terminal's own selection while we hold the
- * mouse (§8.3.5). The two Apple terminals are the exceptions; over ssh the
- * variable rarely travels, and `Shift` is the right guess almost everywhere.
+ * mouse. The two Apple terminals are the exceptions; over ssh the variable
+ * rarely travels, and `Shift` is the right guess almost everywhere.
  */
 export function nativeSelectKey(env: NodeJS.ProcessEnv = process.env): string {
   if (env["TERM_PROGRAM"] === "iTerm.app") return "Option";
@@ -56,12 +56,11 @@ const readTmuxOption: OptionReader = (name) =>
   });
 
 /**
- * A warning when tmux will not pass the mouse on (§8.3.3).
+ * A warning when tmux will not pass the mouse on.
  *
- * Without `set -g mouse on` tmux never forwards a mouse report to us, which
- * looks like a front end with a broken wheel and a selection that never
- * copies. Asked once at startup and only inside tmux; a tmux that cannot be
- * asked says nothing, because a guess here would be a false alarm.
+ * Without `set -g mouse on` tmux never forwards a mouse report to us. Asked
+ * once at startup and only inside tmux; a tmux that cannot be asked says
+ * nothing, because a guess would be a false alarm.
  */
 export async function tmuxMouseNotice(
   env: NodeJS.ProcessEnv = process.env,

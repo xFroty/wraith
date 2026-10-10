@@ -10,12 +10,11 @@ import { storeKey } from "./credentials";
 import { setHostConfigValue } from "./host-config";
 
 /**
- * Writing settings on behalf of a front end (§8.2.3).
+ * Writing settings on behalf of a front end.
  *
- * The front end names a setting and a layer; the disk, the validation and the
- * atomic replace stay here, where they already were. Nothing in this file
- * decides *which* layer — that is a property of the setting, and the screen
- * that offers it is the side that knows.
+ * The front end names a setting and a layer. The disk, the validation and the
+ * atomic replace stay here. Nothing in this file decides which layer a setting
+ * goes to: the front end that offers the setting knows that.
  */
 
 export type SettingLayer = "user" | "project";
@@ -38,24 +37,18 @@ function valueAt(source: unknown, path: string): unknown {
 }
 
 /**
- * `project` means the personal file beside the team's, and the user's own file
- * when this is not a project at all — which is what `targetFor` does with no
- * layer named. Resolved here because whether there is a project is a fact about
- * the disk, and the caller gets the path back rather than having to guess.
+ * `project` resolves to `undefined`, so `targetFor` picks the personal file
+ * beside the team's, or the user's own file when there is no project.
  */
 function resolve(layer: SettingLayer): ConfigLayer | undefined {
   return layer === "user" ? "user" : undefined;
 }
 
 /**
- * `reload` is what makes "applies after a rebuild" true rather than hopeful.
- *
- * The workspace read the config files once, at startup, and `buildAgent` reads
- * its settings out of that copy — so without this a setting written from the
- * screen would still be the old one at the next `/model`, and the row promising
- * otherwise would be lying. The same goes for a key and a provider entry: the
- * host's `reload` makes the registry again, and `reloadCatalog` the catalog,
- * so what `/provider` writes works without a restart (§5.9.1).
+ * `reload` runs after each write: `buildAgent` reads settings from the copy
+ * the workspace took at startup, so without it the next `/model` sees the old
+ * value. A key or provider entry also needs the registry remade (`reload`) and
+ * the catalog remade (`reloadCatalog`), so `/provider` works without a restart.
  */
 export function settingsWriter(
   paths: AppPaths,
@@ -86,15 +79,13 @@ export function settingsWriter(
       // The registry read its keys when it was made, so it is made again.
       reload();
       // Always the user's own file, never the project's: a key inside the
-      // workspace is a key one `read_file` from the transcript (§5.14).
+      // workspace is a key one `read_file` from the transcript.
       return paths.userCredentials;
     },
 
     async addRule(rule, layer) {
-      // Read from the layer, never from the merged config: the merge carries
-      // the team's rules, and writing them back would copy every one of them
-      // into this person's file, where nobody would ever look for them again
-      // (§5.10.2, rule 1).
+      // Read from the layer, never the merged config: writing the merge back
+      // would copy the team's rules into this person's file.
       const target = resolve(layer);
       const file = await readConfigLayer(targetFor(paths, target));
       const permissions = file["permissions"];
@@ -104,10 +95,8 @@ export function settingsWriter(
           : undefined;
       const rules = Array.isArray(existing) ? existing : [];
 
-      // A rule already written down is not written twice. The card can offer
-      // the same grant again — a second call matching the same pattern still
-      // asks while the first grant is only in this session's overrides — and a
-      // file that grows a duplicate on every press is one nobody can read.
+      // A rule already in the file is not written again. The card can offer
+      // the same grant again, and each duplicate would grow the file.
       const encoded = JSON.stringify(rule);
       const next = rules.some((entry) => JSON.stringify(entry) === encoded)
         ? rules

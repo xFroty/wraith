@@ -3,12 +3,8 @@ import { dirname } from "node:path";
 import { credentialsSchema, type Credentials } from "@wraith-ai/core";
 
 /**
- * The credentials file, read and written in one place (§5.14).
- *
- * Its own module rather than a private half of `key set`, because a second
- * caller arrived: the TUI's provider screen puts a key in exactly the same
- * place, and a second copy of "read, merge, write with mode 600" is a second
- * place for the mode to be forgotten.
+ * The credentials file, read and written in one place, where mode 600 is set.
+ * `key set` and the TUI's provider screen both store keys through it.
  */
 
 const FILE_MODE = 0o600;
@@ -32,9 +28,8 @@ export async function writeCredentials(path: string, credentials: Credentials): 
     encoding: "utf8",
     mode: FILE_MODE,
   });
-  // `mode` on writeFile applies to a file being created; an existing one keeps
-  // whatever it had. On Windows this is close to a no-op, and the defence there
-  // is the profile directory's own access control.
+  // `mode` applies only when the file is created; chmod covers an existing one.
+  // On Windows the mode does little; the profile's access control guards it.
   await chmod(path, FILE_MODE).catch(() => undefined);
 }
 

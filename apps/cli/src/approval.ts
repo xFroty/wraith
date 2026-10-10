@@ -11,15 +11,11 @@ import { type CliIO, writeLine } from "./io";
 /**
  * The person at the terminal, as an `ApprovalHandler`.
  *
- * Chosen here rather than wired into the run, because M5.5 puts a classifier in
- * front of this one and the composition has to be a decision made in one place
- * (§8.2.3). A handler is installed only when somebody could actually answer:
- * with no terminal there is nobody to ask, and the core already turns that into
- * a refusal that says so instead of blaming the user.
+ * The handler is installed only when somebody could answer: with no terminal
+ * there is nobody to ask, and the core turns that into a refusal that says so.
  *
- * The prompt goes to stderr on purpose. stdout carries the run's output and may
- * be redirected to a file; a question written there would be invisible to the
- * person expected to answer it.
+ * The prompt goes to stderr: stdout may be redirected to a file, and a question
+ * written there would be invisible to the person answering.
  */
 
 export interface TerminalApproval {
@@ -30,8 +26,7 @@ export interface TerminalApproval {
 export interface TerminalApprovalOptions {
   /**
    * Asks the question and returns the answer. Injectable because the default
-   * needs a real terminal, and "anything that is not a yes is a no" is a rule
-   * that must not be allowed to drift untested.
+   * needs a real terminal.
    */
   question?: (prompt: string) => Promise<string>;
 }
@@ -62,7 +57,7 @@ export function terminalApproval(
     writeLine(io.err, theme.warning(`${request.toolName} wants to run:`));
     writeLine(io.err, `  ${request.summary}`);
     // What will change beats the raw arguments, which for a write are a file
-    // body in JSON (§8.1).
+    // body in JSON.
     if (request.change !== undefined) {
       for (const line of formatChange(request.change, { theme })) writeLine(io.err, `  ${line}`);
     } else {
@@ -76,8 +71,8 @@ export function terminalApproval(
       approveEverything = true;
       return { decision: "approved", reason: "approved for the rest of this run" };
     }
-    // Anything that is not clearly a yes is a no. A permission prompt that
-    // treats a stray keypress as consent is worse than no prompt at all.
+    // Anything that is not clearly a yes is a no, so a stray keypress is not
+    // consent.
     return YES.has(answer)
       ? { decision: "approved" }
       : { decision: "denied", reason: "the user declined at the prompt" };
@@ -93,18 +88,15 @@ export function terminalApproval(
 }
 
 /**
- * Composing handlers is `chainApproval` from the core — every host needs the
- * same loop, and the rule inside it ("an answer ends the chain, silence travels
- * on") is too easy to get backwards to leave in each of them. What stays here
- * is the only part that is this application's decision: who is in the chain,
- * and in what order (see `commands/run.ts`).
+ * Composing handlers is `chainApproval` from the core: an answer ends the
+ * chain, and silence (no answer) passes to the next handler. Who is in the
+ * chain, and in what order, is this application's decision (see
+ * `commands/run.ts`).
  */
 
 /**
- * Who answers a permission question, as the front ends name it (§8.3.1).
- *
- * Its own type rather than the core's `PermissionMode`: that one is a policy
- * setting with a `deny` value, this one says which handler sits in the chain.
+ * Who answers a permission question, as the front ends name it. Not the core's
+ * `PermissionMode`, which has a `deny` value.
  */
 export type ApprovalMode = "ask" | "auto" | "yolo";
 
@@ -112,9 +104,9 @@ export interface ApprovalModes {
   /** Where this process starts. */
   initial: ApprovalMode;
   /**
-   * Every mode this process can reach. Decided at launch and never widened —
-   * which is the whole of the `yolo` rule: it is in the set only when a flag or
-   * the config file put it there, so no keystroke can arrive at it (§8.3.1).
+   * Every mode this process can reach. Decided at launch and never widened:
+   * `yolo` is in the set only when a flag or the config file put it there, so
+   * no keystroke can reach it.
    */
   reachable: readonly ApprovalMode[];
 }
@@ -128,19 +120,14 @@ export interface ApprovalModeOptions {
 
 /**
  * The launch-time half of the permission mode: where we start, and what the
- * keyboard may reach.
- *
- * `classifier.enabled` folds into the *mode* rather than being read again when
- * the chain is composed, and that is deliberate: two roads to "the classifier
- * answers" mean the status bar can say `ask` while a model is deciding, and
- * switching to `ask` would then turn nothing off. The mode is the single truth
- * about who answers (§M7, session 2, step 4).
+ * keyboard may reach. `classifier.enabled` folds into the mode and is not read
+ * again, so the mode is the single truth about who answers. Otherwise the
+ * status bar could say `ask` while a model decides, and switching to `ask`
+ * would turn nothing off.
  */
 export function approvalModes(config: Config, options: ApprovalModeOptions): ApprovalModes {
   // A config file that already says yolo leaves nothing to switch to: `ask` and
-  // `auto` would both run the configured policy, and the configured policy is
-  // the one passing everything. Saying so beats offering a cycle that changes
-  // the label and nothing else.
+  // `auto` would both run the configured policy, which passes everything.
   if (config.permissions.mode === "yolo") return { initial: "yolo", reachable: ["yolo"] };
 
   const initial: ApprovalMode = options.yolo

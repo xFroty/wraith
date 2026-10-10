@@ -12,18 +12,17 @@ import { hostSettings, loadHostConfig, setHostConfigValue } from "../host-config
 import { providerEnv, type Scope, trustReport, writeTrust } from "../trust";
 
 /**
- * `wraith config show` answers "which settings is the agent actually running
- * with" — merged result, which layers contributed, and whether every provider
- * can find its key. Never the key itself.
+ * `wraith config show` answers "which settings the agent runs with" — merged
+ * result, which layers contributed, and whether every provider can find its
+ * key. Never the key itself.
  */
 
 export function configShow(scope: Scope): string {
   const loaded = loadHostConfig(scope);
   const { config, origins, configFiles, credentialProviders } = loaded;
 
-  // The winning source comes from the registry rather than being worked out
-  // again here. Until M6 this line carried its own copy of the order, and it
-  // was the wrong one the moment the registry's order was reversed (§5.14).
+  // The winning source comes from the registry, not a copy of its order here:
+  // a copy goes wrong once the registry's order changes.
   const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
   const stored = new Set(credentialProviders);
 
@@ -57,18 +56,15 @@ export function configShow(scope: Scope): string {
 }
 
 /**
- * Every knob, written out with the value it already has.
- *
- * This is the answer to "how am I supposed to know what I can set". A schema is
- * only discoverable to someone reading the source, and the settings that matter
- * most are exactly the ones `optional()` leaves out of any dump of the defaults
- * — so those are described instead, in a key the loader ignores (§5.10.1).
+ * Every knob, written out with the value it already has. Settings that
+ * `optional()` leaves out of the defaults are described under the `//` key
+ * instead, which the loader ignores.
  */
 export async function configInit(scope: Scope, force: boolean): Promise<string> {
   const { paths } = loadHostConfig(scope);
   const target = paths.projectConfig;
   // Started from the home directory: a team file there would be the user's own
-  // file, filled with a page of defaults (§M7.6, point 10).
+  // file, filled with a page of defaults.
   if (target === undefined) {
     throw new AgentError(
       "config/invalid",
@@ -120,14 +116,7 @@ export interface ConfigSetOptions extends Scope {
   unset?: boolean;
 }
 
-/**
- * `wraith config set <path> <value>` — one setting, from the command line.
- *
- * First consumer of `setConfigValue` (§5.10.2), and deliberately a command
- * rather than a TUI screen: `/model` will depend on the same function, and a
- * mechanism that can only be exercised through Ink is a mechanism whose tests
- * are about Ink.
- */
+/** `wraith config set <path> <value>` — one setting, from the command line. */
 export async function configSet(
   path: string | undefined,
   raw: string | undefined,
@@ -158,7 +147,7 @@ export async function configSet(
   });
 
   // Which file changed, always: writing to the layer the user did not mean is
-  // silent, and reads as "the setting did not save" (§5.10.2, rule 3).
+  // silent, and reads as "the setting did not save".
   return unset
     ? `Removed ${path} from ${written}.`
     : `Set ${path} in ${written}.`;
@@ -168,8 +157,7 @@ export async function configSet(
  * JSON first, plain string when that fails.
  *
  * `true` is a boolean, `"true"` is the word, `3` is a number. Without this the
- * schema rejects the file at the *next* start — long after the command that
- * wrote it is out of sight (§5.16, decision 6).
+ * schema rejects the file at the next start, not when the command runs.
  */
 export function parseValue(raw: string): unknown {
   try {

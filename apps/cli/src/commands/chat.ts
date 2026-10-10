@@ -35,31 +35,25 @@ import { toolsList } from "./tools";
 /**
  * `wraith chat` — the interactive front end.
  *
- * The import is dynamic on purpose: React and Ink are the heaviest thing in the
- * binary, and every non-interactive invocation would pay for them at startup if
- * this module named them at the top (§4, §8.2). The bundler still pulls them in
- * statically, which is what the M6 smoke test checks (§13, risk 6).
- *
- * Everything below the import is assembly. The TUI declares the shape it needs
- * and never reaches for the disk itself, so this is the only place that knows
- * a chat session is called "chat", that a new one is created through the store,
- * and that a model may be named by a profile (§8.3).
+ * The TUI is imported dynamically, so a non-interactive invocation does not
+ * load React and Ink. The bundler still includes them in the binary. The TUI
+ * never reads the disk itself: this file alone knows that a chat session is
+ * named "chat", that new sessions are created through the store, and that a
+ * model may be named by a profile.
  */
 
 export interface ChatOptions extends Scope {
   /**
-   * Session-scoped overrides of `tui.mode`. `--classic` exists because the
-   * frame is the one thing that can fail before there is any way to type
-   * `/tui classic`: a terminal that mishandles the alternate screen needs an
-   * escape hatch on the command line. `--fullscreen` is the other half — it
-   * asks for the frame again after a failed start stopped us offering it, and
-   * such a session is not counted (§8.3.2).
+   * Session-scoped overrides of `tui.mode`. `--classic` is the way out when the
+   * frame fails before `/tui classic` can be typed. `--fullscreen` asks for
+   * the frame again after a failed start stopped us offering it. Such a
+   * session is not counted.
    */
   classic: boolean;
   fullscreen: boolean;
   /** Approve everything without asking anyone, for this session. */
   yolo: boolean;
-  /** Start with the classifier in front of the human (§5.13). */
+  /** Start with the classifier in front of the human. */
   auto: boolean;
   /** Continue the newest `chat` session of this project. */
   continueSession: boolean;
@@ -69,12 +63,8 @@ export interface ChatOptions extends Scope {
   model?: string;
   /**
    * Streams to draw on and read keys from. Absent means the real terminal,
-   * which is every invocation `main.ts` makes.
-   *
-   * The seam exists so an end-to-end test can drive the real command rather
-   * than reassemble its wiring — the same decision as `TuiDeps.stdin`, and for
-   * the same reason: raw mode needs a tty, and a pty is a native dependency we
-   * do not have here (§M7, step 6).
+   * which is every invocation `main.ts` makes. End-to-end tests pass them:
+   * raw mode needs a tty, and a pty is a native dependency we do not have.
    */
   stdin?: NodeJS.ReadStream;
   stdout?: NodeJS.WriteStream;
@@ -94,8 +84,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   });
 
-  // Which session to point at on the way out. `/new` moves it, and a session
-  // nobody can name afterwards is in practice lost (§8.2.2).
+  // Which session to point at on the way out; `/new` moves it. A session
+  // nobody can name afterwards is in practice lost.
   let current: Session = opened.session;
 
   // Started once the conversation is committed, so a stale catalog costs
@@ -103,9 +93,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   refreshInBackground(workspace.catalog);
   void sweepScratch();
 
-  // Where the session starts and what `Shift+Tab` may reach — both settled here
-  // and never widened afterwards, which is the whole of the `yolo` rule: the
-  // flag adds it to the set, so no keystroke can arrive at it (§8.3.1).
+  // Where the session starts and what `Shift+Tab` may reach, settled here and
+  // never widened: a keystroke cannot reach `yolo` unless the flag adds it.
   const modes = approvalModes(workspace.config, {
     yolo: options.yolo,
     auto: options.auto,
@@ -122,9 +111,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   });
   if (frame.counted) await recordAttempt(workspace.paths, CORE_VERSION, failures);
 
-  // The env switch is read here because the core may not (§4), and it exists
-  // because taking the wheel takes the terminal's own selection with it — the
-  // first person working over ssh needs an answer other than "sorry".
+  // The env switch is read here: the core may not read the environment. It
+  // exists because taking the wheel takes the terminal's own selection with it.
   const mouse = workspace.config.tui.mouse && process.env.WRAITH_DISABLE_MOUSE !== "1";
   const tmuxNotice = mouse ? await tmuxMouseNotice() : undefined;
   const stdout = options.stdout ?? process.stdout;
@@ -139,8 +127,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     mode: frame.mode,
     ...(frame.fallback === undefined ? {} : { frameFallback: frame.fallback }),
     onFrameReady: (mode) => {
-      // Proof, not optimism: the counter is cleared by a frame that drew, not
-      // by a process that started (§8.3.2).
+      // The counter is cleared when a frame draws, not when a process starts.
       if (mode === "fullscreen") void recordSuccess(workspace.paths, CORE_VERSION);
     },
     colour: io.colour,
@@ -159,9 +146,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     buildAgent: async (request) => {
       const built = await buildAgent(workspace, {
         session: request.session,
-        // Passed through, not read: the front end is asking us to build an
-        // agent that will consult it later, and reading it here would put the
-        // mode back into the build (§8.3.1, rule 6).
+        // Passed through, not read: the agent consults it later, and reading
+        // it here would put the mode back into the build.
         mode: request.mode,
         modes: request.modes,
         permissions: request.permissions,
@@ -169,9 +155,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         ...(request.effort === undefined ? {} : { reasoning: request.effort }),
         ...(request.human === undefined ? {} : { human: request.human }),
       });
-      // Flattened rather than passed through: `TuiBuild` is the TUI's own
-      // shape, and handing it `ResolvedModel` would make `apps/tui` depend on
-      // a provider type it has no use for (§4).
+      // Flattened, not passed through: `TuiBuild` is the TUI's own shape, and
+      // `ResolvedModel` would make `apps/tui` depend on a provider type.
       return {
         agent: built.agent,
         modelRef: built.resolved.ref,
@@ -180,9 +165,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         contextLimit: built.contextLimit,
         contextPolicy: built.contextPolicy,
         classifierProblem: built.classifierProblem,
-        // Rebuilt with the agent on purpose: `/model` can bring a different set
-        // of tools, and a describer outliving its registry would name calls
-        // after tools this build no longer has (§8.1).
+        // Rebuilt with the agent: `/model` can change the tool set, and a stale
+        // describer would name calls after tools this build lacks.
         tools: describeTools(built.tools.entries),
         effort: explicitEffort(built.resolved.settings.reasoning),
         efforts: built.resolved.info?.reasoningEfforts,
@@ -222,7 +206,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       return text.split("\n");
     },
     // Resolved once, here: whether `$EDITOR` wants the terminal decides whether
-    // the front end stands down for it, and that is the host's question (§4).
+    // the front end stands down for it, and that is the host's question.
     editor: editorHandle(workspace.config.tui.suspendOnEdit),
     settings: settingsWriter(
       workspace.paths,
@@ -236,8 +220,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         fileCredentialStore(workspace.paths.userOAuthDir),
         only,
       ),
-    // The browser and the port are this side's (§4); the front end shows the
-    // address and waits. Same sign-in as `wraith login`, with one more caller.
+    // The browser and the port are this side's; the front end shows the
+    // address and waits. Same sign-in as `wraith login`.
     signIn: async (provider) => {
       const scope = { cwd: options.cwd, project: options.project };
       if ((await addSignInProvider(scope, provider)) !== undefined) await workspace.reloadCatalog();
@@ -268,10 +252,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     ...(options.stdout === undefined ? {} : { stdout: options.stdout }),
   });
 
-  // On stderr, after the frame is gone: the id is what a person types to come
-  // back, and stdout may be redirected somewhere they will not look. Only for a
-  // session that reached the disk — one nobody wrote in never did, and its id
-  // would lead `--session` to "not found" (§5.7).
+  // Printed after the frame is gone, on stderr. Only a session that reached
+  // the disk is named: an unsaved id would lead `--session` to "not found".
   const saved = (await workspace.store.list()).some((summary) => summary.id === current.id);
   if (saved) writeLine(io.err, `session ${current.id}`);
   return code;

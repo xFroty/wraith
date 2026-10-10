@@ -13,16 +13,13 @@ import { searchKey } from "../tool-options";
 import { providerEnv, type Scope } from "../trust";
 
 /**
- * API keys, stored outside the workspace (§5.14): a provider's, or the one for
- * web search, which is not a provider and so has no entry in the config.
+ * API keys, stored outside the workspace: a provider's, or the one for web
+ * search, which is not a provider and so has no entry in the config. Nothing
+ * here authenticates: the user pastes a key they already have.
  *
- * Not `auth login`: nothing here authenticates. The user pastes a key they
- * already have, and the command's whole job is to put it somewhere the agent
- * cannot read on the model's behalf — which `.env` in the project directory is
- * not, because reads inside the workspace need no approval.
- *
- * The key is asked for rather than taken as an argument, so it stays out of the
- * shell history and out of the process list.
+ * Keys stay out of the workspace: a `.env` in the project directory is inside
+ * it, and reads there need no approval. The key is asked for, never taken as an
+ * argument, so it stays out of shell history and the process list.
  */
 
 function describeOrigin(name: string, origin: ProviderKeyOrigin, fromCredentials: boolean): string {
@@ -67,8 +64,8 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
   }
 
   if (!io.interactive) {
-    // Refusing beats reading a key off a pipe: this command exists to keep the
-    // key out of places that record it, and a pipe is usually a script file.
+    // Refuse rather than read a key off a pipe: this command keeps the key
+    // out of places that record it, and a pipe is usually a script file.
     return `No terminal to ask on. Set the key in the environment for this run, or run "${APP_NAME} key set ${provider}" from a terminal.`;
   }
 
@@ -97,8 +94,7 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
     ? SERVICE_KEY_ENV[provider]
     : (config.providers[provider]?.apiKeyEnv ?? `${provider.toUpperCase()}_API_KEY`);
   if (process.env[variable] !== undefined && process.env[variable] !== "") {
-    // The one case where storing a key changes nothing, and the reason
-    // `key list` exists at all: the environment still wins (§5.14).
+    // The environment wins over a stored key: storing one changes nothing.
     lines.push(
       "",
       `Note: ${variable} is set in this environment and takes precedence over the stored key.`,
@@ -114,10 +110,8 @@ export function keyList(scope: Scope): string {
   const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loaded;
   const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
   const stored = new Set(credentialProviders);
-  // An environment variable looks the same whether it came from the shell or
-  // from a file inside the workspace. Only one of those is a problem, and it is
-  // the one nobody notices (§8.2.5). The detection lives in the core so the TUI
-  // and any other host report it from the same place.
+  // An environment variable looks the same from the shell and from a workspace
+  // file; only the second is a problem, and the core detects it for all hosts.
   const fromWorkspace = new Set(workspaceEnvKeys);
   const inWorkspace: string[] = [];
 

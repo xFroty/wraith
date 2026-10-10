@@ -2,8 +2,8 @@ import { readdir } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 
 /**
- * Paths under the workspace matching a prefix, for the TUI's `@` menu — here
- * rather than in `apps/tui`, which may not touch the disk (§4).
+ * Paths under the workspace matching a prefix, for the TUI's `@` menu.
+ * `apps/tui` may not touch the disk.
  */
 
 /** Noise in every repository, and the two directories nobody completes into. */

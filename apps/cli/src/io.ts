@@ -2,13 +2,10 @@ import { createInterface } from "node:readline/promises";
 import type { ColourDepth } from "@wraith-ai/ui-kit";
 
 /**
- * Everything the CLI knows about its own terminal, in one object.
+ * Everything the CLI reads from and writes to its terminal, in one object.
  *
- * It exists so `run` can stream: a command that returns a finished string
- * cannot print a token as it arrives. Passing the streams in rather than
- * reaching for `process` also means a test asserts on what was written instead
- * of capturing a global, and `isTTY` arrives through the same door that
- * decides whether anyone can be asked for approval (§8.2.3, §8.2.4).
+ * Commands take it as a parameter instead of reaching for `process`, so a test
+ * can assert on what was written.
  */
 
 export interface Writer {
@@ -22,18 +19,15 @@ export interface CliIO {
   interactive: boolean;
   /** Whether stdout is a terminal: should output carry colour. */
   colour: boolean;
-  /** How many colours it can show, which decides whether a diff gets backgrounds (§8.1). */
+  /** How many colours it can show, which decides whether a diff gets backgrounds. */
   colourDepth: ColourDepth;
   /** Reads the whole of stdin, for `run` with a piped prompt. */
   readStdin(): Promise<string>;
   /**
-   * Asks for something that must not appear on screen — an API key (§5.14).
+   * Asks for a secret, such as an API key, and reads one line with echo off.
    * Resolves to undefined when the person cancelled with Ctrl+C.
-   *
-   * Separate from `readStdin` because it echoes nothing and reads one line:
-   * a key typed at a prompt stays out of the shell history and out of the
-   * process list, which is the entire reason `key set` does not take it as an
-   * argument.
+   * A key typed here stays out of shell history and the process list, which
+   * is why `key set` takes none as an argument.
    */
   readSecret(prompt: string): Promise<string | undefined>;
   /** Asks on stderr and reads one echoed line. Undefined when stdin closed first. */
@@ -56,9 +50,9 @@ const CTRL_C = "";
 const BACKSPACE = new Set(["", "\b"]);
 
 /**
- * Raw mode rather than readline: readline echoes, and the documented way to
- * suppress that reaches into a private method. Raw mode is public API on both
- * platforms, and this only ever runs with a terminal attached.
+ * Raw mode rather than readline: readline echoes, and suppressing that reaches
+ * into a private method. Raw mode is public API on both platforms, and this
+ * only ever runs with a terminal attached.
  */
 async function readSecretFromTerminal(prompt: string): Promise<string | undefined> {
   const stdin = process.stdin;
@@ -105,7 +99,7 @@ const TRUECOLOR_PROGRAMS = new Set(["iTerm.app", "WezTerm", "vscode", "ghostty"]
 /**
  * The colour depth the environment admits to. Windows counts as truecolor: its
  * console has spoken 24-bit escapes since 2017, and the TUI's prompt band
- * already relies on it.
+ * relies on it.
  */
 export function colourDepthOf(
   env: Record<string, string | undefined>,
@@ -124,7 +118,7 @@ export function processIO(): CliIO {
     out: { write: (text) => void process.stdout.write(text) },
     err: { write: (text) => void process.stderr.write(text) },
     interactive: process.stdin.isTTY === true,
-    // NO_COLOR is a convention worth honouring, and a pipe never wants escapes.
+    // Honours NO_COLOR, and a pipe gets no escapes.
     colour: process.stdout.isTTY === true && process.env.NO_COLOR === undefined,
     colourDepth: colourDepthOf(process.env),
     readStdin: async () => {

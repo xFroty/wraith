@@ -6,16 +6,11 @@ import type { HostConfig } from "./host-config";
 /**
  * Which frame `wraith chat` opens with, and what to do when it did not open.
  *
- * Ink resolves `alternateScreen` against `interactive` and `stdout.isTTY` and,
- * when it refuses, says nothing at all — no error, no return value. So whether
- * the fullscreen frame *can* start is a question to answer before rendering,
- * and whether it *did* is a question only the frame can answer afterwards.
- *
- * The counter is the part worth copying from Claude Code, including the shape
- * of its mistake: they kept re-entering fullscreen after every failed start
- * until v2.1.236, and the fix — count the failures, stop offering, and say
- * nothing until asked — is what `/tui` with no argument answers. An explicit
- * request always tries, and is never counted; theirs is `CLAUDE_CODE_NO_FLICKER=1`.
+ * Ink refuses `alternateScreen` silently, so `decideFrame` answers before
+ * rendering and `recordSuccess` runs once the frame has drawn. Failed starts
+ * are counted per version; after `GIVE_UP_AFTER` of them the classic frame is
+ * used and nothing is said until `/tui` runs with no argument. An explicit
+ * `--fullscreen` always tries and is never counted.
  */
 
 export type FrameMode = "fullscreen" | "classic";
@@ -31,9 +26,8 @@ export interface FrameDecision {
    */
   fallback?: string;
   /**
-   * Whether this start should be counted against the fullscreen frame. False
-   * for a mode the user named outright — punishing somebody for asking again
-   * is how a fallback becomes permanent.
+   * Whether this start counts against the fullscreen frame. False for a mode
+   * the user named, since counting it would make a fallback permanent.
    */
   counted: boolean;
 }
@@ -52,9 +46,8 @@ export interface FrameRequest {
 export function decideFrame(request: FrameRequest): FrameDecision {
   if (request.classic) return { mode: "classic", counted: false };
 
-  // Not a screen, so not a fullscreen frame — and saying so beats letting Ink
-  // ignore the option quietly and leaving somebody to wonder why the viewport
-  // never appears.
+  // Not a screen, so no fullscreen frame. Saying so beats Ink ignoring the
+  // option quietly, which leaves the viewport missing with no explanation.
   if (!request.interactive) {
     return { mode: "classic", counted: false, fallback: "no terminal to take over" };
   }
@@ -75,11 +68,8 @@ export function decideFrame(request: FrameRequest): FrameDecision {
 }
 
 /**
- * Failed starts, per version.
- *
- * Per version because the thing being counted is a bug, and a bug is fixed by
- * an upgrade — a counter that outlived the version that earned it would keep a
- * terminal on the classic frame forever.
+ * Failed starts for one version. An upgrade fixes the bug being counted, and a
+ * counter that outlived it would keep a terminal on the classic frame forever.
  */
 interface StartRecord {
   failures: number;

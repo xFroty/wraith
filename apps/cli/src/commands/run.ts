@@ -11,21 +11,15 @@ import type { Scope } from "../trust";
 /**
  * `wraith run` — one prompt, streamed, then the process ends.
  *
- * This is the command the whole of M5 exists for, and the shape every other
- * front end is a variation of: the loop yields events, something renders them,
- * the host writes the records to a store.
- *
- * What this file is *not* is the place where an agent gets put together. That
- * moved to `../assemble` in M7, because the TUI needs to do it twice in one
- * process and this command needs it once — and a function shaped around "once,
- * on the way to a renderer" has no second call to give (§8.3.1).
+ * The loop yields events, something renders them, and the host writes the
+ * records to a store. Agent assembly lives in `../assemble`.
  */
 
 export interface RunOptions extends Scope {
   prompt?: string;
   json: boolean;
   yolo: boolean;
-  /** Put the classifier in front of the human for this run (§5.13). */
+  /** Put the classifier in front of the human for this run. */
   auto: boolean;
   reasoning: boolean;
   verbose: boolean;
@@ -47,9 +41,8 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   const workspace = await openWorkspace({ cwd: options.cwd, project: options.project });
   for (const line of workspace.notices) writeLine(io.err, line);
 
-  // Nobody at a terminal means nobody to ask. The core turns an "ask" verdict
-  // with no handler into a refusal that says so, which is a better answer than
-  // a prompt written into a pipe where no one will ever see it (§8.2.3).
+  // Nobody at a terminal means nobody to ask. With no handler, the core turns
+  // an "ask" verdict into a refusal that says so.
   const terminal = io.interactive ? terminalApproval(io) : undefined;
 
   // A missing session leaves as `session/not-found`; main maps the code to an
@@ -62,9 +55,8 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   });
   const session = opened.session;
 
-  // Fixed for the life of the process: this command has no keyboard to change
-  // the mode with, so the thunk the builder asks for is a constant one and the
-  // reachable set has exactly one member (§8.3.1, rule 6).
+  // Fixed for the life of the process: no keyboard can change the mode, so
+  // the thunk is constant and the reachable set has exactly one member.
   const modes = approvalModes(workspace.config, {
     yolo: options.yolo,
     auto: options.auto,
@@ -72,7 +64,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   });
 
   // A resumed session carries on with its own model and effort unless
-  // `--model` names another (§5.9.1).
+  // `--model` names another.
   const { built, notice } = await buildForSession(workspace, {
     session,
     mode: () => modes.initial,
@@ -84,8 +76,8 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   if (notice !== undefined) writeLine(io.err, notice);
 
   // The session id has to be discoverable from the first invocation or a script
-  // cannot come back to it. In `--json` it rides on run-start; in text mode it
-  // goes to stderr, so redirecting stdout still yields a clean document.
+  // cannot come back to it. `--json` carries it on run-start; text mode writes
+  // it to stderr, so a redirected stdout stays a clean document.
   if (!options.json) {
     const note = opened.startedFresh && options.continueSession ? " (nothing to continue)" : "";
     writeLine(io.err, `session ${session.id}${note}`);
@@ -99,7 +91,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     // the events too would say both a second time.
     approvalsPromptedElsewhere: terminal !== undefined,
     // What the tools say about themselves, so a call reads as `grep(TODO in
-    // src)` rather than as its arguments (§8.1).
+    // src)` rather than as its arguments.
     tools: describeTools(built.tools.entries),
     hint: hintFor,
     progress: io.colour && !options.json,
@@ -128,7 +120,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     renderer.finish();
 
     // Written after the run rather than during it: the loop produces records
-    // and stores nothing itself, so this is the only place the log grows (§5.7).
+    // and stores nothing itself, so this is the only place the log grows.
     await workspace.store.append(session.id, step.value.records);
 
     return step.value.reason === "aborted" ? 130 : 0;
@@ -141,8 +133,8 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
 
 /**
  * First interrupt cancels the run, so the loop can finish its records and the
- * log closes properly. A second one means the first did not take, and then
- * leaving is more useful than being tidy.
+ * log closes properly. A second one means the first did not take: the process
+ * exits at once, without tidying up.
  */
 function interruptOnce(controller: AbortController, io: CliIO): () => void {
   const onSignal = (): void => {

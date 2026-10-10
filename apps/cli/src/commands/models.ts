@@ -8,10 +8,7 @@ import { capabilityCachePath, loadCapabilities } from "../capabilities";
 import { loadHostConfig } from "../host-config";
 import { providerEnv, type Scope } from "../trust";
 
-/**
- * Two views, because they answer different questions: what did I configure,
- * and what does the provider actually offer today.
- */
+/** Two views: what is configured, and what the provider offers today. */
 
 export function modelsList(scope: Scope): string {
   const loaded = loadHostConfig(scope);
@@ -43,8 +40,8 @@ export function modelsList(scope: Scope): string {
 }
 
 /**
- * The only command that goes to models.dev on purpose. Everything else reads
- * the cache, because a cold start must not wait on a network (§5.9).
+ * The only command that goes to models.dev. Everything else reads the cache,
+ * because a cold start must not wait on a network.
  */
 export async function modelsRefresh(scope: Scope): Promise<string> {
   const { config, paths } = loadHostConfig(scope);

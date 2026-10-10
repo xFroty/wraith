@@ -11,13 +11,12 @@ import {
 import { SNAPSHOT_FETCHED_AT, capabilitySnapshot } from "@wraith-ai/core/snapshot";
 
 /**
- * The disk half of the capability catalog.
+ * The disk half of the capability catalog. The core knows how to fetch and
+ * project models.dev but owns no filesystem, so the cache adapter lives here.
  *
- * The core knows how to fetch and project models.dev but owns no filesystem
- * (§5.10), so the adapter lives here — where a data directory is a sensible
- * thing to have. What the core guarantees is that a missing or damaged cache is
- * a miss and never a failed start; what this file adds is that two processes
- * writing at once cannot leave a third one with half a file.
+ * The core guarantees that a missing or damaged cache is a miss, never a failed
+ * start. This file adds that two processes writing at once cannot leave a third
+ * one with half a file.
  */
 
 const LOCK_SUFFIX = ".lock";
@@ -33,9 +32,8 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 /**
  * Windows fails a rename with EPERM or EBUSY while an antivirus or an indexer
- * still has the target open. It is transient, and a handful of short retries is
- * the difference between a cache that updates and one that mysteriously does
- * not on one developer's machine.
+ * still has the target open. Those codes are transient, so the rename is
+ * retried a few times; any other error is rethrown at once.
  */
 async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
@@ -83,9 +81,8 @@ export function fileCapabilityCache(path: string): CapabilityCache {
         return null;
       }
 
-      // Parsed here as well as in the core, because this is the layer that can
-      // do something about it: a file that will never parse again is deleted
-      // rather than left to fail identically on every future start.
+      // Parsed here as well as in the core. A file that will never parse again
+      // is deleted rather than failing on every start.
       try {
         JSON.parse(text);
         return text;
@@ -129,12 +126,10 @@ export interface CatalogStatus {
 }
 
 /**
- * What `doctor` needs to know about the catalog without loading it (§8.2.5).
- *
- * A stale catalog is not a failure — the whole design says a missing one costs
- * nothing but a compaction that fires early — so this reports an age rather
- * than a verdict. The one thing worth seeing is a cache that has never been
- * written on a machine where the network is blocked.
+ * The catalog's state for `doctor`, read without loading it. A stale catalog is
+ * not a failure, since a missing one costs only an early compaction, so this
+ * reports an age, not a verdict. The one thing worth seeing is a cache
+ * that has never been written on a machine where the network is blocked.
  */
 export async function catalogStatus(cacheDir: string): Promise<CatalogStatus> {
   const path = capabilityCachePath(cacheDir);
@@ -173,8 +168,8 @@ const REFRESH_TIMEOUT_MS = 10_000;
  * A refresh that cannot outlive the run it was started from.
  *
  * `Object.assign` because the runtime's `fetch` carries a `preconnect` the type
- * insists on; a plain arrow function is not assignable, and dropping the extra
- * property would be a silent behaviour change for anything that uses it.
+ * insists on; dropping the extra property would be a silent behaviour
+ * change for anything that uses it.
  */
 const timeBoxedFetch: typeof globalThis.fetch = Object.assign(
   async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) =>
@@ -192,14 +187,13 @@ export async function loadCapabilities(
 ): Promise<CapabilitiesForRun> {
   if (config.capabilities.source === "off") return { capabilities: permissiveCapabilities };
 
-  // The snapshot is handed in rather than reached for: the core does not know
-  // where a catalog comes from, and a host that would rather not carry 289 KB
-  // simply does not pass one (§M6).
+  // The snapshot is handed in, not reached for: the core does not know where a
+  // catalog comes from, and a host may pass none.
   const snapshot = capabilitySnapshot();
 
   const catalog = createModelsDevCapabilities({
     cache: fileCapabilityCache(capabilityCachePath(cacheDir)),
-    // Names with types: Codex's table is `openai` in models.dev (§5.9.1).
+    // Names with types: Codex's table is `openai` in models.dev.
     providers: config.providers,
     ttlMs: config.capabilities.ttlHours * 60 * 60 * 1_000,
     fetchImpl: timeBoxedFetch,
@@ -213,9 +207,9 @@ export async function loadCapabilities(
 /**
  * Freshness is a background job, never a precondition.
  *
- * Started after the run is already under way and its failure is swallowed on
- * purpose: an unreachable models.dev is a reason to keep using yesterday's
- * numbers, not a reason for the agent to stop.
+ * Started after the run is already under way and its failure is swallowed:
+ * an unreachable models.dev is a reason to keep using yesterday's numbers, not
+ * a reason for the agent to stop.
  */
 export function refreshInBackground(catalog: ModelsDevCapabilities | undefined): void {
   if (catalog === undefined || !catalog.isStale()) return;

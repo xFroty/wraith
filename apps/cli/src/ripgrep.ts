@@ -2,25 +2,19 @@ import type { BundledRipgrep } from "@wraith-ai/core";
 import RIPGREP_ASSET from "./vendor/rg" with { type: "file" };
 
 /**
- * The copy of ripgrep compiled into this binary — if there is one (§7.1.1).
+ * The copy of ripgrep compiled into this binary, if there is one.
  *
- * The asset import is static by construction: the bundler has to see a real
- * path at compile time, and a dynamic one is not bundled at all. So the file at
- * `src/vendor/rg` is committed as a placeholder and `scripts/build.ts`
- * overwrites it per target, which is why the build's order is the reverse of
- * the instinctive one — fetch, place, *then* compile.
- *
- * That leaves one question at runtime that a bundler cannot answer: is the
- * thing we were given a real ripgrep, or the placeholder a source checkout
- * still has? Hence the marker. Getting this wrong is silent in the direction
- * that matters — we would hand `spawn` a text file — so it is checked rather
- * than inferred from a build flag.
+ * The asset import must be static: a dynamic path is not bundled at all.
+ * `src/vendor/rg` is committed as a placeholder. `scripts/build.ts` fetches
+ * the real one, places it over that file, then compiles. `RIPGREP_PLACEHOLDER`
+ * tells the two apart; a wrong answer is silent and would hand the placeholder
+ * to `spawn`.
  */
 
 /** The first line of the committed placeholder. Never in a real executable. */
 export const RIPGREP_PLACEHOLDER = "wraith:no-bundled-ripgrep";
 
-/** Injected by `--define` alongside the version, so the name says what it is. */
+/** Injected by `--define` alongside the version. */
 declare const WRAITH_RIPGREP_VERSION: string | undefined;
 
 const VERSION: string =

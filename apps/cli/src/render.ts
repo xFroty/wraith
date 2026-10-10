@@ -12,10 +12,9 @@ import { createSpinner, silentSpinner, type Spinner } from "./spinner";
 /**
  * The event stream, on its way to stdout.
  *
- * Two modes and one rule: `--json` emits the event untouched, one per line, so
- * a consumer parses instead of scraping; text mode goes through `ui-kit`, so
- * whatever the TUI shows later is the same text. Neither mode decides anything
- * about the run — a renderer that filtered events would be a second, invisible
+ * `--json` writes each event untouched, one per line, so a consumer can parse
+ * it. Text mode goes through `ui-kit`, so its text matches what the TUI shows.
+ * Neither mode decides anything about the run: a filter here would be a second
  * contract next to `AgentEvent`.
  */
 
@@ -53,13 +52,10 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
   };
 
   /**
-   * The model's prose goes out a block at a time rather than a token at a time.
-   *
-   * A one-shot command writes to a stream it cannot take back, so the live
-   * typing effect and formatted markdown are exclusive here: showing tokens as
-   * they arrive means showing raw `**` and half-open fences, and a pipe would
-   * carry them too. Blocks it is, with the spinner covering the wait — the TUI
-   * gets both, because a frame it can redraw is exactly what this lacks (§8.1).
+   * The model's prose goes out a block at a time, not a token at a time. A
+   * one-shot command cannot take back what it wrote, so tokens shown as they
+   * arrive would leave raw `**` and half-open fences in the output, pipes
+   * included. The spinner covers the wait.
    */
   const prose = createProseStream({
     theme,
@@ -67,9 +63,8 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
   });
   let proseOpen = false;
 
-  // A call and its result are two events with a step's worth of other events
-  // between them; pairing them is the stream's job, in one place for every
-  // front end rather than once per host (§8.1).
+  // A call and its result are two events with other events between them;
+  // `createToolStream` pairs them for every front end.
   const toolStream = createToolStream({ ...options, theme });
 
   return {
@@ -82,16 +77,14 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
           closeLine();
           for (const line of settled) writeLine(io.out, line);
         }
-        // The paragraph in hand shows nothing until it ends, and the first
-        // token used to switch the spinner off for good — a long one read as a
-        // hang. Not over an open line, which the spinner's `\r` would overwrite.
+        // Nothing shows until the paragraph in hand ends, so the spinner runs,
+        // except over an open line, which the spinner's `\r` would overwrite.
         if (!openLine) spinner.start("writing…");
         return;
       }
 
-      // Anything about to reach the screen erases the animation first, or the
-      // frame is left stranded in the middle of the output. Re-armed after the
-      // write, not before it, so `--verbose`'s own step line is not overwritten.
+      // Stopped before anything is printed, or the frame stays in the output.
+      // Restarted after the write: a `--verbose` step line is not overwritten.
       spinner.stop();
 
       // Whatever comes next is structure, so the paragraph in hand is finished
@@ -103,12 +96,9 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
       }
 
       /**
-       * Tools first, and everything they produce goes out through here.
-       *
-       * `committed` is the only thing stdout can take: a stream nobody can
-       * rewind has to be handed lines whose place is already settled, which is
-       * exactly what the stream holds back for. `open` — the calls still
-       * queued — has nowhere to go in a one-shot command and is dropped.
+       * Only `committed` lines reach stdout: lines whose place is settled. The
+       * calls still queued in `open` have nowhere to go in a one-shot command,
+       * so they are dropped.
        */
       const tools = toolStream.push(event);
       if (tools.committed.length > 0) {

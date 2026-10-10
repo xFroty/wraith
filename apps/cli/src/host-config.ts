@@ -12,7 +12,7 @@ import {
 import { z } from "zod";
 
 /**
- * The settings only this application reads (§5.10.4).
+ * The settings only this application reads.
  *
  * They live in the same files as the core's and are validated with them, but
  * the core declares none of them: another host has no mouse to switch off.
@@ -23,16 +23,13 @@ export const hostSettings = z.object({
   tui: z
     .object({
       /**
-       * Fullscreen by default. The classic frame is not a lesser mode — it is
-       * the fallback for terminals where the alternate screen fails, and it has
-       * to keep working on its own (§8.3.2).
+       * Fullscreen by default. The classic frame is the fallback for terminals
+       * where the alternate screen fails, and has to keep working on its own.
        */
       mode: z.enum(["fullscreen", "classic"]).default("fullscreen"),
       /**
        * Mouse reporting takes the terminal's own selection away, and no
-       * protocol offers the wheel without it — so the switch exists from the
-       * first day rather than after the first person over ssh cannot copy
-       * anything (§8.3.3).
+       * protocol offers the wheel without it.
        */
       mouse: z.boolean().default(true),
       /** Lines per wheel notch. No terminal says, and it cannot be detected. */
@@ -42,12 +39,11 @@ export const hostSettings = z.object({
        *
        * `auto` guesses from the editor's name, because nothing can be asked:
        * a terminal editor needs the screen and a window editor does not. The
-       * guess is a list, so it is wrong for somebody — hence the override,
-       * from the first day rather than after the first complaint (§8.3.2).
+       * guess is a list and can be wrong, so `always` and `never` override it.
        */
       suspendOnEdit: z.enum(["auto", "always", "never"]).default("auto"),
       /**
-       * Whether releasing a drag copies what it selected (§8.3.5). On, because
+       * Whether releasing a drag copies what it selected. On, because
        * `Ctrl+Shift+C` never reaches us in Windows Terminal; switchable, because
        * inside tmux or Zellij two layers copying on select race each other.
        */
