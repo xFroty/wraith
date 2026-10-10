@@ -21,8 +21,8 @@ export const writeFileTool = defineTool({
     content: z.string().describe("Full contents of the file."),
   }),
   resources: (input) => ({ paths: [input.path] }),
-  // The path, never the content: this line reaches the screen and the event
-  // stream, and a tool that puts a file body there puts it in both (§5.4).
+  // The path, never the content: this line goes to the screen and to the
+  // event stream.
   describe: (input) => input.path,
   preview: async (input, context) => {
     const absolute = resolveInWorkspace(context, input.path, "write");
@@ -76,8 +76,8 @@ async function previousOf(path: string): Promise<{ existed: boolean; text?: stri
 }
 
 /**
- * A CRLF file stays CRLF when replaced, as gemini-cli keeps it: in LF every
- * line would show up as changed. A new file is written as the model wrote it.
+ * A CRLF file stays CRLF when replaced: in LF every line would show up as
+ * changed. A new file is written as the model wrote it.
  */
 function contentFor(content: string, previous: { text?: string }): string {
   return previous.text === undefined || previous.text === ""

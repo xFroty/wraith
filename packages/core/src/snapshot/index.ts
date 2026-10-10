@@ -3,27 +3,16 @@ import type { CapabilityIndex } from "../providers/models-dev";
 import data from "./data.json";
 
 /**
- * The model catalog baked in at build time — the floor under the file cache
- * (§M6).
+ * The model catalog baked in at build time, the floor under the file cache.
  *
- * Three decisions are load-bearing here and none of them is obvious.
+ * A JSON module: a file import would yield a path that needs `Bun.file()` or
+ * `node:fs`, which the core forbids. Its own export subpath, which
+ * `models-dev.ts` does not import; the CLI passes it in through
+ * `createModelsDevCapabilities({ snapshot })`.
  *
- * **It is a module, not a file.** `import x from "./y" with { type: "file" }`
- * would hand back a path needing `Bun.file()` or `node:fs`, and both are
- * forbidden in the core (§4). A JSON import breaks no layering rule and works
- * under Bun, under Node and under a bundler.
- *
- * **It is its own export subpath**, not something `models-dev.ts` imports.
- * Whoever does not import it does not pay for it — tree-shaking by
- * construction rather than by hope. The CLI imports it and passes it in through
- * `createModelsDevCapabilities({ snapshot })`; a serverless host can do the
- * same, which a copy sealed inside a binary would never have allowed.
- *
- * **The data file is generated into the artifact, not committed.** What is
- * committed is the empty stub, so a checkout type-checks and behaves exactly as
- * it did before this existed. A snapshot that rotted in git would be worse than
- * none: it can only ever *add* knowledge, and stale knowledge added silently is
- * the one way this subsystem can hurt.
+ * Generated at build time, not committed: the committed stub keeps a checkout
+ * type-checking and behaves as with no snapshot. A stale committed snapshot
+ * can only add knowledge; added silently, it is how this can hurt.
  */
 
 interface SnapshotFile {
@@ -32,7 +21,7 @@ interface SnapshotFile {
   byModel: Record<string, ModelInfo>;
 }
 
-// Through `unknown` deliberately: the committed stub and a generated file of a
+// Through `unknown`: the committed stub and a generated file of a
 // few thousand models have wildly different inferred literal types, and a cast
 // that only compiles for one of them would break the build that fills it in.
 const file = data as unknown as SnapshotFile;

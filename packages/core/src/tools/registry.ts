@@ -24,13 +24,13 @@ import { exposedName, type ToolSource } from "./source";
 import { toModelTools } from "./to-model";
 
 /**
- * The registry is where the loop's `ToolRunner` port is finally filled in: it
- * merges sources, applies allow/deny, asks the policy, asks the human when the
- * policy says to, and runs the tool under a timeout.
+ * The registry fills in the loop's `ToolRunner` port: it merges sources,
+ * applies allow/deny, asks the policy, asks the human when the policy says to,
+ * and runs the tool under a timeout.
  *
- * The rule that shapes all of it: **a refusal is a tool result, not an
- * exception**. The model is told what happened and picks another route; the run
- * survives. An exception only escapes for something the model cannot answer.
+ * A refusal is a tool result, not an exception: the model is told what happened
+ * and the run survives. An exception escapes only for something the model
+ * cannot answer.
  */
 
 export interface ToolRegistryEntry {
@@ -45,14 +45,13 @@ export interface ToolRegistryOptions {
   /** Workspace root. Tools cannot touch anything outside it, except `roots`. */
   cwd: string;
   /**
-   * Directories outside the workspace the file tools may use (§5.18). The
-   * policy needs the same list: one that lacks it refuses, which is the safe
-   * way for the two to disagree.
+   * Directories outside the workspace the file tools may use. The policy must
+   * get the same list: a policy that lacks it refuses those paths.
    */
   roots?: readonly ExtraRoot[];
   /**
    * Where a tool keeps a result too big to return. Must sit inside the
-   * workspace or a root, or nothing saved there could be read back (§5.18).
+   * workspace or a root, or a saved result could not be read back.
    */
   resultsDir?: string;
   policy: PermissionPolicy;
@@ -83,7 +82,7 @@ type Assessment =
       verdict: PermissionVerdict;
     };
 
-/** Only what reads: a write never joins a group, even when the policy would allow it (§5.4.2). */
+/** Only what reads: a write never joins a group, even when the policy would allow it. */
 function concurrencySafe(tool: AgentTool): boolean {
   return tool.danger === "safe" || tool.danger === "read";
 }
@@ -92,7 +91,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   const logger = options.logger ?? noopLogger;
   const newId = options.newId ?? defaultIdGenerator();
 
-  // The one way these two can disagree and still look like they work.
+  // Outside both, a saved result could be written and never read back.
   if (
     options.resultsDir !== undefined &&
     !isInsideWorkspace(options.cwd, options.resultsDir) &&
@@ -129,7 +128,8 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     new Map([...tools].map(([name, entry]) => [name, entry.tool] as const)),
   );
 
-  // Shared by `preflight` and `execute`: two copies of this sequence would drift apart (§5.4.2).
+  // Shared by `preflight` and `execute`: two copies of this sequence would
+  // drift apart.
   const assess = (call: ToolCall): Assessment => {
     const entry = tools.get(call.toolName);
     if (entry === undefined) return { kind: "not-found" };
@@ -147,8 +147,8 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     }
   };
 
-  // One question at a time: the policy can change between preflight and execute,
-  // and the TUI's single card would lose the first of two questions (§5.4.2).
+  // One question at a time: the policy can change between preflight and
+  // execute, and the TUI's single card would lose the first of two questions.
   let approvals: Promise<void> = Promise.resolve();
   const oneAtATime = <T>(question: () => Promise<T>): Promise<T> => {
     const turn = approvals.then(question);
@@ -175,10 +175,8 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     }
 
     const approvalId = newId("approval");
-    // The same line the transcript shows, built the same way, so the question
-    // and the record of it cannot read differently (§8.1). Full arguments still
-    // travel beside it in `input`: shortening belongs to whoever draws, and an
-    // approval prompt never shortens.
+    // Built the same way as the transcript's line, so the two match.
+    // Full arguments go in `input`: the drawer shortens, the prompt never does.
     const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
     const change = await previewOf(entry.tool, call.input, context);
 
@@ -193,10 +191,9 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
       ...(change === undefined ? {} : { change }),
     });
 
-    // No handler means nobody can be asked; a handler that answers with nothing
-    // means nobody *was* asked (§5.13). Both refuse, and neither message may
-    // claim a user said no — the registry sees one handler and knows nothing
-    // about the chain a host may have built from it.
+    // No handler, or one that answers with nothing, means nobody was asked, and
+    // both refuse. Neither message may say a user refused: the registry sees
+    // one handler and cannot see a chain a host built from it.
     const answer =
       options.approval === undefined
         ? undefined
@@ -290,9 +287,8 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     },
 
     async execute(call: ToolCall, context: ToolRunContext): Promise<ToolOutcome> {
-      // Published straight away when the caller can take them, collected into
-      // the outcome when it cannot — never both, or one approval is recorded
-      // twice (§5.4.1).
+      // Published at once if `context.emit` is set, else put in the outcome:
+      // never both, or one approval is recorded twice.
       const events: AgentEventPayload[] = [];
       const publish = (payload: AgentEventPayload): void => {
         if (context.emit === undefined) events.push(payload);
@@ -390,9 +386,8 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
  * cannot hold the run open. Killing the process behind that signal is
  * `bin.ts`'s job.
  *
- * No timeout here. A single one over every tool cut `bash` short of the limit
- * it offers the model, and could stop nothing that ignored its signal; the
- * tools that can run long carry their own, as in every agent we compared (§M7.6).
+ * No timeout here: a single one would cut `bash` short of the limit it offers
+ * the model, so tools that can run long carry their own.
  */
 async function runTool(
   entry: ToolRegistryEntry,
@@ -430,10 +425,9 @@ function isVisible(name: string, options: ToolRegistryOptions): boolean {
 }
 
 /**
- * The model has to be able to tell "a person said no" from "nobody was there",
- * because the second one is worth mentioning back to the user and the first is
- * not. Both end with the same instruction: a refusal the model retries is a
- * refusal that costs a whole step.
+ * The model must be able to tell "a person said no" from "nobody was there":
+ * the second is worth mentioning to the user, the first is not. Both end with
+ * "do not retry", since a retried refusal costs a whole step.
  */
 function refusalMessage(toolName: string, outcome: ApprovalOutcome): string {
   const why = outcome.reason === undefined ? "" : ` (${outcome.reason})`;

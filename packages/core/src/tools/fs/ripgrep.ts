@@ -3,36 +3,18 @@ import { dirname, join } from "node:path";
 import { runProcess } from "../bin";
 
 /**
- * Where ripgrep is, and whether it is really there (§7.1.1).
+ * The bundled copy of `rg` is unpacked to disk first, since `spawn` cannot run
+ * a path inside the binary. Failures are silent, so four things go with it:
  *
- * Sealing a copy of `rg` into the binary is the easy half of this and, on its
- * own, worse than not doing it: `with { type: "file" }` hands back a path in a
- * virtual filesystem that `spawn` cannot execute, so the copy has to be
- * unpacked onto a real disk first — with the whole family of failures that
- * brings. Comparable tools have collected reports of a bundled `rg` unpacked
- * with mode 644, of stale vendor paths after a migration, and of an ignored
- * override; the common thread is that **every one of those failures is
- * silent**. Nobody sees an error, search just returns nothing.
- *
- * So the copy ships with four things, never on its own:
- *
- *   1. a fallback to `rg` on PATH when unpacking does not work out,
+ *   1. a fallback to `rg` on PATH when unpacking fails,
  *   2. `tools.ripgrepPath`, which wins over everything,
- *   3. a retry on EAGAIN/ETXTBSY, because a freshly written executable is
- *      sometimes still held — by an antivirus on Windows, or by our own
- *      descriptor,
- *   4. a status readable without running a search, which is what `doctor`
- *      prints (§8.2.5).
- *
- * The shape of that status is written down rather than left to each caller,
- * because the tool and `doctor` inventing two of them is the same illness as
- * two places computing the same list of usage fields (M4.5).
+ *   3. a retry on EAGAIN/ETXTBSY, for an executable that is still held,
+ *   4. one status type, readable without a search, which `doctor` prints.
  */
 
 /**
- * A ripgrep we intend to run. Split out from the status because resolution
- * cannot produce "missing": failing to unpack means falling through to PATH,
- * and whether PATH has one is not known until something is spawned.
+ * A ripgrep we intend to run. Resolution cannot produce `missing`: whether PATH
+ * has one is known only once something is spawned.
  */
 export type RipgrepLocation =
   | { mode: "bundled"; path: string; version: string }
@@ -52,7 +34,7 @@ export interface BundledRipgrep {
 }
 
 export interface RipgrepOptions {
-  /** `tools.ripgrepPath`. Wins over everything, like `bashPath` (§7.2.1). */
+  /** `tools.ripgrepPath`. Wins over everything, like `bashPath`. */
   configured?: string;
   /** The copy compiled in, when there is one. */
   bundled?: BundledRipgrep;
@@ -77,8 +59,8 @@ export function unpackedRipgrepPath(
   platform: string,
 ): string {
   const suffix = platform === "win32" ? ".exe" : "";
-  // The version is in the name on purpose: replacing a file that another
-  // process may have open fails on Windows and is worse than harmless on POSIX.
+  // The version is in the name: replacing a file that another process may
+  // have open fails on Windows and is worse than harmless on POSIX.
   return join(cacheDir, "bin", `rg-${version}${suffix}`);
 }
 
@@ -89,16 +71,10 @@ async function unpackDefault(from: string, to: string): Promise<void> {
   // leave a third one spawning a half-copied executable.
   const temporary = `${to}.${String(process.pid)}.tmp`;
   try {
-    // Read-then-write rather than `copyFile`, and this is measured, not
-    // preference: the source is usually inside a compiled binary's virtual
-    // filesystem, where `copyFile` fails with ENOENT while `readFile` returns
-    // the bytes. With `copyFile` the unpack failed on every start, the PATH
-    // fallback quietly took over, and `doctor` reported ripgrep as coming from
-    // PATH on a binary that was carrying its own — which is the exact shape of
-    // failure §7.1.1 exists to prevent, found by running the binary rather than
-    // by any test.
+    // Read and write, not `copyFile`: the source is usually inside a compiled
+    // binary's virtual filesystem, where `copyFile` fails with ENOENT.
     await writeFile(temporary, await readFile(from));
-    // 755, not 644. Someone else's bug tracker says which one you get wrong.
+    // 755, not 644: the unpacked copy has to be executable.
     await chmod(temporary, 0o755).catch(() => undefined);
     await rename(temporary, to);
   } catch (error) {
@@ -137,14 +113,11 @@ export const defaultRipgrepDeps: RipgrepDeps = {
 };
 
 /**
- * Which ripgrep this process will use — the plan, without proving it runs.
+ * Which ripgrep this process will use, without proving it runs. It spawns
+ * nothing; `checkRipgrep` adds the proof.
  *
- * Deliberately cheap, because it sits in front of every search: proving it
- * would cost a second process per run to answer a question the first spawn
- * answers anyway. `doctor` pays that price instead (`checkRipgrep`).
- *
- * Never returns `missing`: not finding a copy to unpack means falling through
- * to PATH, and whether PATH has one is not known until something is spawned.
+ * Never returns `missing`: a copy that will not unpack falls through to PATH,
+ * and only a spawn shows whether PATH has one.
  */
 export async function resolveRipgrep(
   options: RipgrepOptions = {},
@@ -161,8 +134,7 @@ export async function resolveRipgrep(
       if (!(await deps.exists(target))) await deps.unpack(bundled.path, target);
       return { mode: "bundled", path: target, version: bundled.version };
     } catch {
-      // A copy that will not unpack is a reason to try the system's ripgrep,
-      // not a reason to have no search at all. This is point 1 of the four.
+      // A copy that will not unpack falls through to `rg` on PATH.
     }
   }
 
@@ -170,13 +142,10 @@ export async function resolveRipgrep(
 }
 
 /**
- * The same resolution, then proof — for `doctor`, which exists to say what is
- * actually there rather than what was configured.
- *
- * Each candidate that fails to run is recorded and the next one tried, so a
- * `missing` answer carries the list of places we looked. `tools.ripgrepPath` is
- * still first, but a configured path that cannot run is reported rather than
- * quietly replaced: the tool itself does not fall back from it either.
+ * The same resolution, then a probe of each candidate, for `doctor`.
+ * `tools.ripgrepPath` is still first. A candidate that fails to run is recorded
+ * and the next one tried; `missing` lists them in `tried`. A configured path is
+ * reported, never replaced by PATH, here or in the tool.
  */
 export async function checkRipgrep(
   options: RipgrepOptions = {},
@@ -199,14 +168,10 @@ export async function checkRipgrep(
 }
 
 /**
- * A freshly unpacked executable is sometimes still held — by an antivirus on
- * Windows, or by the descriptor that just wrote it. It clears in milliseconds,
- * and without this the first search after an upgrade fails for a reason nobody
- * could reconstruct later. The vendor whose bug tracker taught us the rest of
- * this file has a telemetry counter named after exactly this retry.
- *
- * Only the codes that pass on their own are retried; a missing binary or a
- * permission problem is a real answer and gets no second chance.
+ * Spawn errors that clear on their own, so they are retried. A freshly written
+ * executable is sometimes still held, by an antivirus or the descriptor that
+ * wrote it; without the retry, the first search after an upgrade can fail.
+ * A missing binary or a permission problem is a real answer and is not retried.
  */
 const TRANSIENT_SPAWN_CODES = new Set(["EAGAIN", "ETXTBSY", "EBUSY"]);
 const SPAWN_ATTEMPTS = 3;

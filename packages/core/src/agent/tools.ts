@@ -6,14 +6,12 @@ import type { ModelMessage } from "./messages";
 /**
  * The seam between the loop and tool execution.
  *
- * The loop owns *when* a tool runs; this owns *what* running it means —
+ * The loop owns *when* a tool runs; a `ToolRunner` owns *what* running means:
  * lookup, permission policy, approval, timeouts. Swapping the implementation
- * (M3's registry, a stub in tests, an MCP-backed one later) never touches the
- * loop.
+ * never touches the loop.
  *
- * `modelTools` is what goes to the provider: schemas without `execute`, so the
- * SDK validates the arguments and hands the call back to us instead of running
- * anything itself.
+ * `modelTools` goes to the provider as schemas without `execute`, so the SDK
+ * validates the arguments and hands each call back instead of running it.
  */
 
 export interface ToolCall {
@@ -28,21 +26,20 @@ export interface ToolRunContext {
   sessionId: string;
   runId: string;
   /**
-   * Publishes an event while the call is still in flight (§5.4.1).
+   * Publishes an event while the call is still in flight.
    *
    * An approval request has to reach an observer *before* the answer does, or a
-   * remote handler — the HTTP server holding its promise open until somebody
-   * clicks — announces the question at the same moment it stops mattering.
+   * remote handler announces the question only after it is answered.
    * Optional so an existing implementation of this port keeps compiling.
    */
   emit?: (payload: AgentEventPayload) => void;
   /**
    * The conversation so far, for approval handlers that judge intent rather
-   * than syntax (§5.13). Optional for the same reason `emit` is: an older
-   * implementation of this port keeps compiling, and gets an empty transcript.
+   * than syntax. Optional: an older implementation of this port keeps
+   * compiling and gets an empty transcript.
    *
-   * Includes the turn in progress — the assistant message carrying the very
-   * call being approved is already in here, which is the whole point.
+   * Includes the turn in progress, so the assistant message carrying the call
+   * being approved is already in it.
    */
   messages?: readonly ModelMessage[];
 }
@@ -54,19 +51,19 @@ export interface ToolOutcome {
   output?: unknown;
   /** Present on failure; the model is told, the run continues. */
   error?: SerializedError;
-  /** What a write did, for the screen and the log — not for the model (§8.1). */
+  /** What a write did, for the screen and the log — not for the model. */
   change?: FileChange;
   /**
    * What happened on the way, for runners that do not call `emit`.
    *
    * Kept so an implementation written against the older contract still has its
-   * approvals recorded: the loop emits these after the call settles, which is
-   * where they used to appear. A runner that calls `emit` leaves this empty.
+   * approvals recorded: the loop emits these after the call settles. A runner
+   * that calls `emit` leaves this empty.
    */
   events?: readonly AgentEventPayload[];
 }
 
-/** Whether a call may run beside others in its step (§5.4.2). */
+/** Whether a call may run beside others in its step. */
 export type Preflight = "parallel" | "serial";
 
 export interface ToolRunner {
@@ -74,8 +71,8 @@ export interface ToolRunner {
   readonly modelTools: Record<string, unknown>;
   execute(call: ToolCall, context: ToolRunContext): Promise<ToolOutcome>;
   /**
-   * A scheduling hint, never a permission — `execute` still asks the policy itself.
-   * Must not ask, run or emit; absent means every call runs alone (§5.4.2).
+   * A scheduling hint, never a permission: `execute` still asks the policy
+   * itself. Must not ask, run or emit. Absent means every call runs alone.
    */
   preflight?(call: ToolCall): Preflight;
 }

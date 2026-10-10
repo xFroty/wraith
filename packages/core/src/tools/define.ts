@@ -7,19 +7,16 @@ import type { FileEdit } from "./change";
 /**
  * What a tool is, and what it has to tell the permission policy about itself.
  *
- * `execute` is called by us, never by the SDK — only `{ description,
- * inputSchema }` is handed to the model (`to-model.ts`). That makes a tool an
- * ordinary async function: testable with no model, no mocks and no SDK.
+ * `execute` is called by us, never by the SDK. Only `{ description,
+ * inputSchema }` goes to the model (`to-model.ts`).
  *
- * The split of responsibility (§5.6): the tool declares what it does (`danger`)
- * and what it touches (`resources`), the policy decides, the UI asks.
+ * The tool declares what it does (`danger`) and what it touches (`resources`);
+ * the policy decides, and the UI asks.
  */
 
 /**
- * One list, in one place. The config schema builds its enum from this, so a
- * level added here cannot go missing from `permissions.classifier.decides` —
- * two hand-kept copies of the same set eventually disagree, which is how the
- * cache counters once vanished between the loop and the log (§5.12).
+ * The config schema builds its enum from this list, so a level added here
+ * cannot go missing from `permissions.classifier.decides`.
  */
 export const DANGER_LEVELS = ["safe", "read", "write", "exec", "network"] as const;
 
@@ -40,14 +37,13 @@ export interface ToolContext {
   sessionId: string;
   runId: string;
   /**
-   * What a write actually did, for the screen alone (§8.1). The model never
-   * sees it: `output` is its answer, and a diff there would put the file into
-   * the context on every edit.
+   * What a write did, for the screen alone. The model never sees it: a diff in
+   * `output` would put the file into the context on every edit.
    */
   showChange(edit: FileEdit): void;
-  /** Directories outside the workspace the file tools may use; absent means none (§5.18). */
+  /** Directories outside the workspace the file tools may use; absent means none. */
   roots?: readonly ExtraRoot[];
-  /** Where a result too big to return is kept; absent means it is cut in place (§5.18). */
+  /** Where a result too big to return is kept; absent means it is cut in place. */
   resultsDir?: string;
 }
 
@@ -59,32 +55,31 @@ export interface AgentToolDefinition<TInput, TOutput> {
   danger: DangerLevel;
   resources?: (input: TInput) => ResourceClaim;
   /**
-   * The call's arguments in one line — **without the tool's own name**.
+   * The call's arguments in one line, without the tool's own name: the caller
+   * adds the name and the parentheses, so a name here comes out twice.
+   * `src/app.ts`, never `read_file src/app.ts`.
    *
-   * `src/app.ts`, never `read_file src/app.ts`: the name and the parentheses
-   * belong to whoever draws the line (§8.1), so a name repeated here comes out
-   * twice. Only the tool can write this, because only the tool knows that
-   * `write_file` shows a path and never its `content` — which is also the rule
-   * that keeps secrets and 4 KB of file out of an event (§9).
+   * Only the tool can write this: `write_file` shows its path and never its
+   * `content`, which keeps secrets and file text out of events.
    *
-   * Absent is fine: the line is then built from `resources()`, which most tools
-   * declare anyway for the permission policy.
+   * Absent: the line is built from `resources()`, which most tools declare
+   * anyway.
    */
   describe?: (input: TInput) => string;
   /**
    * What came back, in one line. Absent leaves the front end to summarise it.
    *
-   * **Write it after `execute`, not before.** The output type is inferred from
+   * Write it after `execute`, not before. The output type is inferred from
    * `execute`, and TypeScript resolves these two function properties in the
-   * order they appear — put this one first and `output` is `unknown`. `NoInfer`
-   * keeps this parameter from becoming a second source of that inference, which
-   * would make `unknown` the answer everywhere rather than an error here.
+   * order they appear: put this one first and `output` is `unknown`. `NoInfer`
+   * keeps this parameter out of that inference, so a wrong order is an error
+   * here rather than `unknown` everywhere.
    */
   describeResult?: (output: NoInfer<TOutput>) => string;
   /**
-   * What the call *would* change, computed without writing, so an approval
-   * prompt can show a diff before anybody says yes (§8.1). Answering nothing
-   * leaves the prompt without one; it never stops the call.
+   * What the call would change, computed without writing, so an approval
+   * prompt can show a diff before anybody says yes. Returning `undefined`
+   * leaves the prompt without one and never stops the call.
    */
   preview?: (input: TInput, context: ToolContext) => Promise<FileEdit | undefined>;
   execute: (input: TInput, context: ToolContext) => Promise<TOutput>;
@@ -92,8 +87,8 @@ export interface AgentToolDefinition<TInput, TOutput> {
 
 /**
  * A tool with its input type erased, which is what the registry stores. The
- * generic shape survives only as long as it is useful — at the call site, where
- * `defineTool` type-checks `execute` against the schema.
+ * generic types apply only at the call site, where `defineTool` checks
+ * `execute` against the schema.
  */
 export interface AgentTool {
   readonly name: string;
@@ -146,7 +141,7 @@ export function defineTool<TInput, TOutput>(
  * What a tool told the permission policy, reused as words.
  *
  * A tool that declares nothing gets an empty line rather than its own name:
- * the name is added by the caller, and `glob(glob)` is worse than `glob()`.
+ * the name is added by the caller.
  */
 function claimed(claim: ResourceClaim): string {
   return claim.command ?? claim.url ?? claim.paths?.join(", ") ?? "";

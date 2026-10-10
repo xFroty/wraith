@@ -2,7 +2,7 @@ import type { OAuthMethodLoader } from "../oauth";
 
 /**
  * Provider types that sign in rather than take a key, keyed like
- * `builtinProviderFactories` and loaded as lazily (§5.17).
+ * `builtinProviderFactories` and loaded as lazily.
  */
 export const builtinOAuthMethods: Record<string, OAuthMethodLoader> = {
   "openai-codex": (app) =>

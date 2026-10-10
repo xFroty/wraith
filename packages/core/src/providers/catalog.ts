@@ -5,8 +5,7 @@
  * list — it asks. Both OpenRouter and every OpenAI-compatible endpoint expose
  * `GET /models`; the shapes differ only in how much detail they add.
  *
- * Parsing is a pure function so the interesting half is testable without a
- * network call.
+ * Parsing is a pure function, so it is testable without a network call.
  */
 
 export interface CatalogModel {

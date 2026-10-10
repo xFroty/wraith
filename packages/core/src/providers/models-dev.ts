@@ -1,18 +1,13 @@
 import type { ModelCapabilities, ModelInfo, ModelListing } from "./capabilities";
 
 /**
- * Model capabilities from models.dev (§5.9).
+ * Model capabilities from models.dev. The catalog is a convenience, never a
+ * gate: starting up must not touch the network, the cache keeps a projection
+ * of the fields we use, and anything unknown answers "I don't know" and the
+ * provider decides.
  *
- * Three rules shape this file, and all three come from the same place — a
- * catalog is a convenience, never a gate:
- *
- *   1. starting up must not touch the network,
- *   2. what we keep is a projection of the fields we use, not the 4.3 MB the
- *      endpoint serves,
- *   3. anything unknown answers "I don't know" and the provider decides.
- *
- * The cache is a port, not a file: the core does not own a disk (§5.10). The
- * CLI passes an implementation backed by its data directory.
+ * The cache is a port, not a file: the core owns no disk, and the CLI passes
+ * an implementation backed by its data directory.
  */
 
 export const MODELS_DEV_ENDPOINT = "https://models.dev/api.json";
@@ -21,28 +16,16 @@ export const MODELS_DEV_ENDPOINT = "https://models.dev/api.json";
 export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
 
 /**
- * Bumped whenever `toModelInfo` learns a new field.
- *
- * What is cached is our *projection*, not the payload, so widening it leaves
- * every existing cache answering without the new fields — and an ETag makes
- * that permanent, because a 304 keeps the old index and refreshes only its
- * timestamp. Found by looking: after cache prices were added, a year-old cache
- * would have gone on pricing cached tokens by multiplier for ever, with nothing
- * anywhere reporting it.
- *
- * 2: cache read and write prices (M6.5).
- * 3: name, reasoning, release date and status, for the model picker (§5.9.1).
- *
- * Exported so a host writing a cache fixture follows the bump instead of
- * pinning a number that quietly stops meaning "current".
+ * Bumped whenever `toModelInfo` learns a new field. The cache holds our
+ * projection, so an old cache lacks the new field, and an ETag keeps it that
+ * way: a 304 keeps the old index. Exported so host fixtures follow the bump.
  */
 export const CAPABILITY_CACHE_VERSION = 3;
 
 /**
  * The models the Codex backend on a ChatGPT subscription serves. The `openai`
- * table lists everything the API does, and the backend refuses most of it; the
- * catalog cannot tell the two apart, so this is kept by hand — the union of
- * opencode's list and pi's (§5.9.1).
+ * table lists everything the API does, and the backend refuses most of it. The
+ * catalog cannot tell the two apart, so this set is kept by hand.
  */
 export const CODEX_MODELS: ReadonlySet<string> = new Set([
   "gpt-6.1-sol",
@@ -98,9 +81,8 @@ interface CachedIndex extends CapabilityIndex {
   fetchedAt: number;
   etag?: string;
   /**
-   * The tables this index was cut for, sorted; absent means all of them.
-   * Without it a 304 kept a provider added since out of the index for good —
-   * the ETag says the catalog is unchanged, not that our filter is (§5.9.1).
+   * The tables this index was cut for, sorted; absent means all of them. A 304
+   * says the catalog is unchanged, not the cut: it keeps an old cut for good.
    */
   providers?: string[];
 }
@@ -120,11 +102,9 @@ export interface ModelsDevOptions {
   ttlMs?: number;
   now?: () => number;
   /**
-   * A catalog baked in at build time, used only when the cache has nothing
-   * (§M6). Third level, under the file cache and over the network — which is
-   * the entire difference between a floor and the "snapshot as a source" that
-   * M1.5 warns against. Whoever has the data supplies it; the core neither
-   * fetches nor knows where it came from.
+   * A catalog baked in at build time, used only when the cache has nothing.
+   * Third level, under the file cache and over the network. The core neither
+   * fetches it nor knows where it came from.
    */
   snapshot?: CapabilityIndex;
 }
@@ -149,13 +129,10 @@ function asNumber(value: unknown): number | undefined {
 }
 
 /**
- * `reasoning_options: [{ type: "effort", values: [...] }]` — vendors differ.
- * A JSON `null` is "reasoning off", which the portable enum calls `none`, as
- * opencode reads it; `default` names no level and is left out.
- *
- * A `toggle` beside the levels says thinking can be switched off, which is
- * `none` too. Read without it, DeepSeek V4 Flash lists only `high` and `xhigh`,
- * and the classifier's quickest first stage came out as `high`.
+ * Reads `reasoning_options: [{ type: "effort", values: [...] }]`. A JSON `null`
+ * means reasoning off, which is `none`. `default` names no level and is left
+ * out. A `toggle` option means thinking can be switched off: `none` too,
+ * or the classifier's quickest first stage falls to the lowest listed level.
  */
 function readEfforts(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -211,8 +188,8 @@ function toModelInfo(raw: unknown): ModelInfo | null {
   const outputPrice = asNumber(cost?.output);
   if (outputPrice !== undefined) info.outputPricePerMillion = outputPrice;
 
-  // Kept from M6.5 on: without them a cached turn is priced with a multiplier
-  // when the catalog knew the real rate all along (§5.16.2).
+  // Without these, a cached turn is priced with a multiplier even though the
+  // catalog has the real rate.
   const cacheRead = asNumber(cost?.cache_read);
   if (cacheRead !== undefined) info.cacheReadPricePerMillion = cacheRead;
 
@@ -246,9 +223,8 @@ export function parseCapabilityIndex(
       if (info === null) continue;
       table[modelId] = info;
 
-      // Same model served by several providers: keep the roomiest window,
-      // because this fallback exists for endpoints we cannot identify and a
-      // too-small window would compact conversations that did not need it.
+      // Same model under several providers: keep the largest window, since a
+      // too-small one compacts conversations that did not need it.
       const known = byModel[modelId];
       if (known === undefined || (info.contextLimit ?? 0) > (known.contextLimit ?? 0)) {
         byModel[modelId] = info;
@@ -281,14 +257,9 @@ async function readCache(cache: CapabilityCache): Promise<CachedIndex | null> {
 
 /**
  * The other shape models.dev publishes: one entry per model, keyed by id or in
- * a flat list, without the provider tables.
- *
- * It exists so a build can bake in 289 KB instead of 4.3 MB — and the instinct
- * here is to write a second function computing the same fields, which is
- * precisely the illness `readUsage` had in M4.5. Worse: a drift between the two
- * would be **invisible**, because a snapshot only ever runs when there is
- * nothing to compare it against. So this is a thin wrapper over the shape, and
- * `toModelInfo` — the part that decides what a model *is* — is shared.
+ * a flat list, without the provider tables. Fields are parsed by the shared
+ * `toModelInfo`: a second copy would drift invisibly, because a snapshot only
+ * runs when there is nothing to compare it against.
  */
 export function parseModelIndex(payload: unknown): CapabilityIndex {
   const byModel: Record<string, ModelInfo> = {};
@@ -384,11 +355,9 @@ export function createModelsDevCapabilities(
     async load(): Promise<void> {
       const cached = await readCache(options.cache);
       if (cached === null) {
-        // Every miss lands here — no file, a damaged one, an old format —
-        // because from a caller's side they are the same event, and the floor
-        // exists for exactly that event. `fetchedAt` stays 0 on purpose: a
-        // snapshot is old by construction, and pretending otherwise would stop
-        // the first refresh that replaces it.
+        // Every miss (no file, a damaged one, an old format) lands here.
+        // `fetchedAt` stays 0: a snapshot is old by construction, and
+        // pretending it is not would stop the first refresh that replaces it.
         if (options.snapshot !== undefined) {
           index = { byProvider: options.snapshot.byProvider, byModel: options.snapshot.byModel };
         }
@@ -416,7 +385,7 @@ export function createModelsDevCapabilities(
         return "unavailable";
       }
 
-      // 304 comes back without a body, which is the whole point of the ETag.
+      // 304 comes back without a body.
       if (response.status === 304) {
         fetchedAt = now();
         await persist();

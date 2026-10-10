@@ -5,10 +5,10 @@ import { createWebFetchTool, webFetchTool, type WebFetchOptions } from "./fetch"
 import { createWebSearchTool, type WebSearch } from "./search";
 
 /**
- * The two network tools, as a source of their own (§7.4).
+ * The two network tools, as a source of their own.
  *
- * Not built-ins on purpose: a host that does not add this source sends nothing
- * to anybody, and that has to be true without reading a configuration.
+ * Not built-ins: a host that does not add this source sends nothing to
+ * anybody, and that has to be true without reading a configuration.
  */
 
 export const WEB_SOURCE_ID = "web";

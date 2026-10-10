@@ -2,11 +2,11 @@ import { AgentError } from "../../errors";
 import type { LoginAttempt, OAuthCredential, OAuthMethod } from "../oauth";
 
 /**
- * Signing in to Codex with a ChatGPT subscription (§5.17).
+ * Signing in to Codex with a ChatGPT subscription.
  *
- * The same client, endpoints and flow as pi and opencode, which are what
- * OpenAI points third-party users at; there is no way to register a client of
- * our own. `originator` is where we say who we are instead of posing as Codex.
+ * The client, endpoints and flow are the ones OpenAI points third-party users
+ * at; there is no way to register a client of our own. `originator` is the
+ * name this app sends in place of Codex's.
  */
 
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -17,7 +17,7 @@ const REDIRECT_URI = `http://localhost:${String(REDIRECT_PORT)}${REDIRECT_PATH}`
 const SCOPE = "openid profile email offline_access";
 const AUTH_CLAIM = "https://api.openai.com/auth";
 
-/** A token endpoint that leaves out `expires_in` is taken to mean an hour, as opencode does. */
+/** A token endpoint that leaves out `expires_in` is taken to mean an hour. */
 const DEFAULT_EXPIRES_IN_SECONDS = 3600;
 
 export interface CodexOAuthOptions {
@@ -64,8 +64,8 @@ function stringField(value: unknown, key: string): string | undefined {
 /**
  * The ChatGPT account the backend bills, read from the access token itself.
  *
- * Derived on every request rather than stored, as pi does, so a credential is
- * the same three fields for every provider.
+ * Derived on every request rather than stored, so a credential is the same
+ * three fields for every provider.
  */
 export function codexAccountId(accessToken: string): string | undefined {
   const claims = jwtClaims(accessToken);
@@ -192,7 +192,8 @@ export function codexOAuth(options: CodexOAuthOptions): OAuthMethod {
           if (answer.error !== undefined) {
             throw new AgentError("config/not-signed-in", `Signing in was not completed: ${answer.error}.`);
           }
-          // A pasted bare code carries no state, and that is fine; a wrong one is not.
+          // A pasted bare code carries no state and is accepted; a wrong state
+          // is rejected.
           if (answer.state !== undefined && answer.state !== state) {
             throw new AgentError(
               "config/not-signed-in",

@@ -6,20 +6,14 @@ import type { ModelMessage } from "./messages";
 import { renderTranscript } from "./compact";
 
 /**
- * A name for a session, written by a model (§5.7).
+ * A name for a session, written by a model. It improves on the fallback, the
+ * first line of the first user turn, which the log fold always derives.
  *
- * The fallback — the first line of the first user turn — is derived by the log
- * fold and always exists. This only ever improves on it, which decides
- * everything about the shape below: it runs after a turn rather than before
- * one, it never blocks, and every way it can fail returns `undefined` so the
- * session keeps the name it already had. A titler that could stop a session
- * from having a name would be a worse mechanism than no titler at all — the
- * same reason a silent classifier passes the question on instead of refusing
- * (§5.13).
+ * It runs after a turn rather than before one and never blocks. Every failure
+ * returns `undefined`, so the session keeps the name it already had.
  *
- * The spend goes back to the caller rather than being swallowed here, because
- * the caller is the only one who can put it through `addUsageRecord`, which is
- * the single door session costs come in by (§5.16.4, trap 3).
+ * The spend is returned to the caller, which records it through
+ * `addUsageRecord`, the single door session costs come in by.
  */
 
 export const TITLE_TEMPLATE = `You name coding-assistant sessions so a person scanning a list can tell them apart.
@@ -36,7 +30,7 @@ const HARD_LIMIT = 80;
 
 export interface TitlerOptions {
   model: AgentLanguageModel;
-  /** The titler's own prices; it is usually a cheaper model than the run's (§5.16). */
+  /** The titler's own prices; it is usually a cheaper model than the run's. */
   pricing?: ModelPrices;
   settings?: ModelCallSettings;
   template?: string;
@@ -68,10 +62,8 @@ export function createTitler(options: TitlerOptions): Titler {
         system: template,
         prompt: `Here is the exchange to name:\n\n${renderTranscript(messages)}`,
         ...options.settings,
-        // Enough for sixty characters *and* for a model that thinks before it
-        // answers. Budgeting for the answer alone is what made every case in
-        // the M5.5 classifier evaluation come back empty — the reasoning ate
-        // the whole allowance and `text` arrived blank.
+        // Budget covers reasoning too: a model that thinks first spends the
+        // allowance, and `text` comes back blank.
         maxOutputTokens: 200,
         ...(callOptions.signal === undefined ? {} : { abortSignal: callOptions.signal }),
       } as Parameters<typeof generateText>[0];
@@ -80,8 +72,7 @@ export function createTitler(options: TitlerOptions): Titler {
       try {
         generated = await generateText(request);
       } catch {
-        // A titler that throws would take down the turn it was meant to
-        // decorate. There is nothing here worth failing a session over.
+        // A throw here would take down the turn the titler decorates.
         return undefined;
       }
 
@@ -100,12 +91,9 @@ export function createTitler(options: TitlerOptions): Titler {
 }
 
 /**
- * What survives from the model's answer, or nothing.
- *
- * Models wrap titles in quotes, prefix them with "Title:", and occasionally
- * explain themselves for a paragraph. Taking the first line and stripping the
- * decoration recovers the usable answers; refusing the rest is deliberate,
- * because a bad title is worse than the derived one it would replace.
+ * The first line of the model's answer, minus quotes, a label such as `Title:`
+ * and trailing periods, or `undefined`. An empty answer or `unknown` gives
+ * `undefined`: a bad title is worse than the derived one it would replace.
  */
 export function cleanTitle(raw: string): string | undefined {
   const firstLine = raw.split("\n").find((line) => line.trim() !== "");

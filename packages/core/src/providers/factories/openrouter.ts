@@ -31,23 +31,23 @@ interface OpenRouterCacheSettings {
 }
 
 /**
- * Caching, in this vendor's dialect. Exported so a test can read what we send
- * without standing up an HTTP call.
+ * Caching, in this vendor's dialect. Exported so tests can read the settings
+ * without an HTTP call.
  *
- * A top-level `cache_control` is Anthropic's *automatic* mode: the breakpoint
- * moves itself onto the last cacheable block as the conversation grows, which
- * is exactly what a multi-turn agent wants. Through OpenRouter it also covers
- * Bedrock, Vertex and Azure, so provider fallback does not silently kill it.
+ * A top-level `cache_control` is Anthropic's automatic mode: the breakpoint
+ * moves onto the last cacheable block as the conversation grows. Through
+ * OpenRouter it also covers Bedrock, Vertex and Azure, so provider fallback
+ * does not silently kill it.
  *
  * `usage.include` is unconditional: without it OpenRouter returns no cache
- * counters, and a cache nobody can measure is a cache nobody can trust.
+ * counters.
  */
 export function openrouterCacheSettings(cache?: CacheOptions): OpenRouterCacheSettings {
   const settings: OpenRouterCacheSettings = { usage: { include: true } };
   if (cache?.enabled !== true) return settings;
 
   // OpenRouter knows two TTLs; a 24h intent (an OpenAI notion) lands on the
-  // longest thing this vendor can actually do.
+  // longer one.
   settings.cache_control = { type: "ephemeral", ttl: cache.ttl === "5m" ? "5m" : "1h" };
 
   if (cache.key !== undefined && cache.key.length <= MAX_SESSION_ID_LENGTH) {
@@ -76,10 +76,10 @@ const sentinelFor = (level: ExplicitEffort): PromptMessage => ({
 });
 
 /**
- * `@openrouter/ai-sdk-provider` (3.0.0, and 3.1.0 still) never reads the
- * portable `reasoning`, so an effort from a profile — or `"none"` from the
- * classifier — reached no request at all (§5.9.1). A middleware rather than a
- * hook in `resolve()`, because the classifier sets it on the call itself.
+ * `@openrouter/ai-sdk-provider` (3.0.0 and 3.1.0) never reads the portable
+ * `reasoning`, so this middleware writes the effort into the request: from a
+ * profile, or `"none"` from the classifier. It runs per call, not in
+ * `resolve()`, because the classifier sets the effort on the call itself.
  *
  * A profile's own `providerOptions.openrouter.reasoning` wins whole, never
  * merged: OpenRouter takes `effort` or `max_tokens`, not both.
@@ -114,7 +114,7 @@ function sentinelLevel(message: unknown): string | undefined {
     : undefined;
 }
 
-/** The sentinel, in the form OpenRouter documents for Chat Completions (§5.9.1). */
+/** The sentinel, in the form OpenRouter documents for Chat Completions. */
 export function withTurnUpdates(body: string): string {
   if (!body.includes("turn-effort:")) return body;
   const parsed = JSON.parse(body) as { messages?: unknown[] };

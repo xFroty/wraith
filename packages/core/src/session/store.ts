@@ -2,15 +2,12 @@ import type { SessionRecord, SessionRecordInput } from "./format";
 import type { CreateSessionInit, Session, SessionSummary } from "./session";
 
 /**
- * A port. The CLI appends JSONL to disk, a web app writes rows to Postgres,
- * tests keep a Map — the loop never knows which.
+ * A port: the loop never knows which store it talks to.
  *
- * Writing is `append` only. A `save(session)` alongside it would be a second
- * path to the same state, and two write paths that must agree eventually stop
- * agreeing (§5.7).
+ * Writing is `append` only. A `save(session)` beside it would be a second write
+ * path, and the two would eventually disagree.
  *
- * Every implementation is checked against the same contract suite, so a new
- * backend proves itself rather than being trusted.
+ * Every implementation is checked against the same contract suite.
  */
 export interface SessionStore {
   create(init?: CreateSessionInit): Promise<Session>;

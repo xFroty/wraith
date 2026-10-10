@@ -5,20 +5,20 @@ import type { ProviderFactory, ProviderInstance } from "../types";
 import { modelsEndpointFor } from "./shared";
 
 /**
- * The workhorse: Ollama, LM Studio, vLLM, Together and in-house gateways all
- * speak this protocol, so a second vendor rarely needs a second factory.
+ * Ollama, LM Studio, vLLM, Together and in-house gateways all speak this
+ * protocol, so a second vendor rarely needs a second factory.
  */
 
 /**
  * Cache fields for endpoints that really are OpenAI-shaped.
  *
- * Opt-in, and this is the whole reason `dialect` exists: caching here is
- * automatic, so these fields buy a routing hint and a retention window, while
- * vLLM answers an unrecognised body field with a 400. Sending them by default
- * would turn a working local setup into an error for no gain (§5.12).
+ * Opt-in: `dialect` exists for this. Caching here is automatic, so these fields
+ * buy a routing hint and a retention window, while vLLM answers an unrecognised
+ * body field with a 400. Sent by default, they would turn a working local setup
+ * into an error for no gain.
  *
  * They travel per request rather than per model because this provider takes no
- * per-model settings — and the SDK forwards `providerOptions` keys it does not
+ * per-model settings, and the SDK forwards `providerOptions` keys it does not
  * know straight into the request body (verified against 3.0.35).
  */
 export function openaiCacheCallOptions(

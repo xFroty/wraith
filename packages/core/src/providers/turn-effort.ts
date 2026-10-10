@@ -2,26 +2,21 @@ import type { LanguageModelMiddleware, ModelMessage } from "ai";
 import type { ReasoningEffort } from "../config/schema";
 
 /**
- * Which effort each turn of a conversation ran at (§5.9.1).
- *
- * The loop stamps every assistant message with the level it was produced at,
- * under a key of its own in `providerOptions`. Vendors read only their own
- * namespace, so the stamp rides along in every request and changes nothing
- * there. A factory that can change effort mid-conversation without restarting
- * the prompt cache reads the stamps back and renders the changes in its own
- * dialect; every other factory never looks.
- *
- * A fixed format key rather than the application's name: renaming the product
- * must not make the effort history of old logs unreadable.
+ * Which effort each turn of a conversation ran at. The loop stamps each
+ * assistant message under `providerOptions[TURN_OPTIONS_KEY]`; vendors read
+ * only their own namespace, so the stamp changes nothing for them. A factory
+ * that can change effort mid-conversation without restarting the prompt cache
+ * reads the stamps and renders the changes in its own dialect; the rest never
+ * look. The key is a fixed format name, so renaming the product does not make
+ * old logs unreadable.
  */
 export const TURN_OPTIONS_KEY = "turn";
 
 /**
  * OpenRouter models documented as taking an effort change mid-conversation
  * without restarting the prompt cache (2026-09), in OpenRouter's ids. The
- * catalog does not say which do, so the list is kept by hand, as pi and
- * opencode keep theirs (§5.9.1). Here rather than beside the factory, so a
- * host can read it without importing the vendor's SDK.
+ * catalog does not say which do, so this list is kept by hand. It is here so
+ * a host can read it without importing the vendor's SDK.
  */
 export const TURN_EFFORT_MODELS: ReadonlySet<string> = new Set([
   "anthropic/claude-fable-5.1",
@@ -48,12 +43,11 @@ export function explicitEffort(level: unknown): ExplicitEffort | undefined {
 const LEAST_FIRST: readonly ExplicitEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
 /**
- * The least thinking a model takes, for a quick side question — the
+ * The least thinking a model takes for a quick side question, such as the
  * classifier's first stage. `none` only where the model lists it (a catalog
- * toggle counts): GPT-6.1 Sol and GPT-6 Astra do not, and a hard-coded `none`
- * got every first stage refused, so every question fell to a person. Otherwise
- * the lowest level it lists; `low` when the catalog does not know the model;
- * nothing at all when it says the model does not reason.
+ * toggle counts); a hard-coded `none` gets every first stage refused.
+ * Otherwise the lowest level it lists; `low` when the catalog does not know
+ * the model; nothing when it says the model does not reason.
  */
 export function quickestEffort(
   info: { reasoningEfforts?: readonly string[]; reasoning?: boolean } | null | undefined,
@@ -84,15 +78,14 @@ export interface TurnEffortPlan {
 
 /**
  * The effort changes of a conversation, placed before the user turns they
- * apply to — or `undefined` when the per-turn form cannot say it, and the
- * whole request has to go by request-level effort instead.
+ * apply to. Returns `undefined` when the per-turn form cannot express them,
+ * and the whole request then goes by request-level effort.
  *
- * A pure function of the history, which is what keeps the prefix identical on
- * every request and after a resume: a change is rendered from the stamps of
- * the turns before it, never from anything that moves. Two shapes fall back —
- * a return to the default after an explicit level (there is no per-turn value
- * meaning "the model's default") and `none` — and they fall back for the rest
- * of the session, because they stay in the history.
+ * A pure function of the history, so the prefix is identical on every request
+ * and after a resume: a change is rendered from the stamps of the turns before
+ * it. Two shapes fall back: a return to the default after an explicit level
+ * (no per-turn value means "the model's default"), and `none`. A fallback
+ * lasts for the rest of the session, since it stays in the history.
  */
 export function planTurnEfforts(
   prompt: Prompt,

@@ -20,17 +20,13 @@ import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
 
 /**
- * Our tool loop.
+ * Our tool loop. Tools go to the model without an `execute` function, so the
+ * SDK validates the arguments and hands each call back without running it;
+ * this loop decides what runs.
  *
- * Tools go to the model without an `execute` function, so the SDK validates
- * the arguments and hands the call back rather than running anything. We
- * decide what happens next, which is what makes approvals, checkpoints and
- * mid-stream steering possible (§2.1).
- *
- * Verified against the SDK before this was written: `fullStream` does not
- * throw when the signal fires — it emits an `abort` part and ends — while the
- * derived promises (`response`, `toolCalls`, `usage`) reject with AbortError.
- * That is why the abort check happens before anything is awaited.
+ * On abort, `fullStream` emits an `abort` part and ends instead of throwing,
+ * while `response`, `toolCalls` and `usage` reject with AbortError. That is why
+ * the abort check comes before anything is awaited.
  */
 
 export interface RunInput {
@@ -40,7 +36,7 @@ export interface RunInput {
 
 export interface RunDeps {
   signal?: AbortSignal;
-  /** Set by a sub-agent so its events can be told apart (M8). */
+  /** Set by a sub-agent so its events can be told apart. */
   parentRunId?: string;
 }
 
@@ -50,7 +46,7 @@ export interface RunResult {
   messages: ModelMessage[];
   /**
    * What this run added to the session, in order, ready for a `SessionStore`.
-   * The loop produces them and stores nothing itself (§5.7).
+   * The loop produces them and stores nothing itself.
    */
   records: SessionRecordInput[];
   usage: Usage;
@@ -74,9 +70,8 @@ export async function* run(
   const prompt = userMessage(input.prompt);
   let messages: ModelMessage[] = [...input.session.messages, prompt];
 
-  // Which model wrote which turn, recorded only when it changes. A session can
-  // be resumed with a different one, and that is also the moment the prompt
-  // cache resets — a log that cannot say so leaves both facts to guesswork.
+  // Which model wrote which turn, written only when it changes. A model change
+  // is also when the prompt cache resets.
   const records: SessionRecordInput[] = [];
   const identity = modelIdentity(agent);
   const modelChanged = identityChanged(input.session.meta, identity);
@@ -85,19 +80,17 @@ export async function* run(
   }
 
   // Beside the identity, not in it: an identity change sends a fresh system
-  // prompt, and an effort change that did would break the cache the per-turn
-  // form exists to keep (§5.9.1). Null rather than absent, for the key-by-key
-  // merge, as with `profile`.
+  // prompt, and an effort change there would break the cache. Null rather than
+  // absent, for the key-by-key merge.
   const effort = explicitEffort(agent.settings.reasoning);
   if ((input.session.meta.reasoning ?? null) !== (effort ?? null)) {
     records.push({ type: "meta", meta: { reasoning: effort ?? null } });
   }
 
-  // The prompt this session was last sent with, not the one the host just
-  // built: that may carry today's date or a new directory listing, and one
-  // character of difference loses the cache for the whole history. A fresh one
-  // enters only where the cache is lost anyway — another model, a compaction
-  // (§5.12, rule 6).
+  // Reuses the prompt this session was last sent with, not the one the host
+  // just built: one character of difference loses the cache for the whole
+  // history. A fresh one enters only where the cache is lost anyway: another
+  // model, or a compaction.
   let system =
     modelChanged || input.session.system === undefined ? agent.system : input.session.system;
   const useSystem = (next: string | undefined): void => {
@@ -131,7 +124,7 @@ export async function* run(
     model: agent.modelId,
     provider: agent.providerName,
     // Only when known: a front end without it draws no context meter at all,
-    // rather than a bar against a window somebody guessed (§5.16.6).
+    // rather than a bar against a window somebody guessed.
     ...(agent.contextLimit === undefined ? {} : { contextLimit: agent.contextLimit }),
   });
 
@@ -139,7 +132,7 @@ export async function* run(
     yield event({ type: "step-start", step });
 
     // Before the request, never after a context-length error: recovering from
-    // one costs a wasted round trip at the least convenient moment (§5.11).
+    // one costs a wasted round trip at the least convenient moment.
     if (agent.compactor !== undefined) {
       let markStarted = (): void => {};
       const started = new Promise<"started">((resolve) => {
@@ -153,7 +146,7 @@ export async function* run(
       });
 
       // A generator cannot yield while it awaits, so the start races the result;
-      // nearly every step ends with a null and no event at all (§5.11).
+      // nearly every step ends with a null and no event at all.
       const first = await Promise.race([started, compacting.then(() => "done", () => "done")]);
       const announced = first === "started";
       if (announced) yield event({ type: "compaction-start" });
@@ -163,8 +156,8 @@ export async function* run(
       try {
         compacted = await compacting;
       } catch (error) {
-        // Thrown out of run(), this lost every record of the turn — including
-        // tool calls that had already changed files (§5.11).
+        // Thrown out of run(), this lost every record of the turn, including
+        // tool calls that had already changed files.
         if (signal.aborted) {
           const cancelled = serializeError(new AgentError("run/aborted", "The run was cancelled."));
           yield event({ type: "compaction-failed", error: cancelled });
@@ -207,9 +200,9 @@ export async function* run(
       }
     }
 
-    // The SDK's overloads are keyed on the shape of `tools`; building the
-    // options object once and casting at this single boundary keeps the
-    // rest of the file free of SDK type gymnastics.
+    // The SDK's overloads are keyed on the shape of `tools`, so the options are
+    // built once and cast here, leaving the rest of the file free of SDK type
+    // workarounds.
     const callOptions = {
       model: agent.model,
       ...(system === undefined ? {} : { system }),
@@ -224,18 +217,17 @@ export async function* run(
     let aborted = false;
     let streamError: unknown;
     /**
-     * The one part carrying tokens *and* provider bookkeeping, which is why the
-     * bill is read here and not from `await result.usage` (§5.16.5). This
-     * replaces that await rather than joining it: two sources for one number
-     * agree until the stream is interrupted, which is where nobody compares.
+     * The one part carrying both tokens and provider bookkeeping, so the bill
+     * is read here. It replaces `await result.usage` rather than joining it:
+     * two sources for one number agree until the stream is interrupted.
      */
     let stepUsage: Usage = {};
     let stepMetadata: unknown;
     /**
-     * The vendor's own usage block, kept beside the normalised counters: it is
-     * the only place `is_byok` survives, and without that flag OpenRouter's
+     * The vendor's own usage block, kept beside the normalised counters. Only
+     * here does `is_byok` survive; without that flag, OpenRouter's
      * `upstream_inference_cost` cannot be told apart from the same money
-     * reported twice (§5.16.2).
+     * reported twice.
      */
     let stepProviderUsage: unknown;
 
@@ -299,10 +291,9 @@ export async function* run(
     lastInputTokens = priced.inputTokens;
     addUsageRecord(priced);
 
-    // Which upstream OpenRouter actually routed to. Recorded the same way the
-    // model is — only when it changes — because it answers the question a bare
-    // "cacheReadTokens: 0" cannot: sticky routing sent this turn somewhere that
-    // had never seen the prefix (§5.16.7).
+    // Which upstream OpenRouter routed to, recorded only when it changes, as
+    // the model is. Sticky routing can send a turn to an upstream without the
+    // prefix, which a bare `cacheReadTokens: 0` does not show.
     const routed = routedProvider(stepMetadata);
     if (routed !== undefined && routed !== lastRoutedProvider) {
       lastRoutedProvider = routed;
@@ -318,18 +309,16 @@ export async function* run(
     }));
 
     // Each answer carries the effort it was produced at, so a factory can place
-    // later changes without touching the prefix (§5.9.1).
+    // later changes without touching the prefix.
     const responseMessages = withoutResultsFor(
       (await result.response).messages,
       new Set(calls.map((call) => call.toolCallId)),
     ).map((message) => stampEffort(message, effort));
     messages = [...messages, ...responseMessages];
     for (const message of responseMessages) records.push({ type: "message", message });
-    // `usage` stays the running total it has always been — the meaning of a
-    // field already reaching consumers is not changed quietly. `stepUsage` is
-    // the new one: recovering "what did the last request weigh" from a
-    // difference of two totals is state every front end would keep separately,
-    // and two of them would keep it differently (§5.16.6).
+    // `usage` stays the running total: consumers already read it, and its
+    // meaning must not change quietly. `stepUsage` is the per-step figure, so
+    // no front end derives it from two totals, where front ends could disagree.
     yield event({ type: "step-finish", step, usage, stepUsage: priced });
 
     if (calls.length === 0) {
@@ -339,10 +328,10 @@ export async function* run(
     }
 
     /**
-     * A verdict that only ever reaches the stream dies with the process, and
-     * the session then shows the call without the decision that allowed it.
-     * Both routes out of the runner pass through here, so the record is written
-     * once whichever one a runner uses.
+     * Records an approval in the session. A verdict that reaches only the
+     * stream dies with the process, leaving the call without its decision, so
+     * both routes out of the runner come through here, and the record is
+     * written once whichever one a runner uses.
      */
     const noteApproval = (call: ToolCall, payload: AgentEventPayload): void => {
       if (payload.type !== "tool-approval-resolved") return;
@@ -358,12 +347,12 @@ export async function* run(
       records.push(record);
 
       // A classifier answers on a model of its own, outside this loop, so this
-      // is the only door its tokens have into the session's bill — the same
-      // one compaction's spending comes through.
+      // is the only door its tokens have into the session's bill. Compaction's
+      // spending comes through the same door.
       if (payload.usage !== undefined) addUsageRecord(payload.usage);
     };
 
-    // Allowed reads run side by side; anything else runs alone as a barrier (§5.4.2).
+    // Allowed reads run side by side; anything else runs alone as a barrier.
     const outcomes: ToolOutcome[] = [];
     for (const group of planGroups(calls, agent.tools)) {
       const settled = yield* drainAll(group, {
@@ -384,7 +373,7 @@ export async function* run(
       outcomes.push(...settled);
     }
 
-    // Beside the result, never in it: the model gets `output` alone (§8.1).
+    // Beside the result, never in it: the model gets `output` alone.
     for (const outcome of outcomes) {
       if (outcome.change !== undefined) {
         records.push({ type: "change", toolCallId: outcome.toolCallId, change: outcome.change });
@@ -415,7 +404,7 @@ export async function* run(
  *
  * `profile` is written as null rather than omitted: a projection merges meta
  * records key by key, so a missing key would leave the previous run's profile
- * standing next to the new model — a line that reads true and is not.
+ * next to the new model.
  */
 function modelIdentity(agent: Agent): Record<string, unknown> {
   return {

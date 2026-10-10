@@ -3,13 +3,11 @@ import type { AgentTool } from "./define";
 /**
  * What the model is allowed to see: a name, a description and a schema.
  *
- * Deliberately **no `execute`**. The SDK then validates the arguments and hands
- * the call back instead of running anything, which is the whole mechanism the
- * loop is built on (§2.1) — approvals are just "we did not call it yet".
+ * No `execute`: the SDK validates the arguments and returns the call instead
+ * of running it, so the loop can ask for approval before it runs.
  *
- * The object is built by hand rather than with the SDK's `tool()` helper, which
- * is an identity function at runtime. That keeps `ai` out of this directory and
- * the layer guard honest (§4).
+ * Built by hand, not with the SDK's `tool()` helper (an identity function at
+ * runtime), so `ai` stays out of this directory, which the layer guard checks.
  */
 
 export interface ModelToolDefinition {
@@ -22,10 +20,8 @@ export function toModelTool(tool: AgentTool): ModelToolDefinition {
 }
 
 /**
- * Sorted by name, and that is not cosmetic. Tool declarations open every
- * request, so their order is part of the cached prefix: iterate a map instead
- * and a resumed session sends a different prefix than the live one did,
- * throwing away the cache without a single error message (§5.12).
+ * Sorted by name. Tool declarations open every request, so their order is part
+ * of the cached prefix: a different order discards the cache without an error.
  */
 export function toModelTools(tools: ReadonlyMap<string, AgentTool>): Record<string, unknown> {
   const result: Record<string, unknown> = {};

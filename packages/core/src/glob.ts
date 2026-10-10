@@ -1,19 +1,14 @@
 /**
- * One glob engine, shared by permission rules and the `glob` tool.
+ * One glob engine for permission rules and the `glob` tool: `src/**` means the
+ * same in a rule and in a search, or a rule tested by a search misleads.
  *
- * Sharing matters more than the few lines it saves: a rule saying `src/**` and
- * a search saying `src/**` have to mean the same thing, or a user who tested
- * their permission rules with a search gets a nasty surprise.
- *
- * Paths are matched in posix form — callers normalise before asking.
- *
+ * Paths are matched in posix form; callers normalise before asking.
  * Supported: `*` (within one segment), `**` (across segments), `?`, `[abc]`,
  * `[!abc]` and `{a,b}` alternation. Matching is case-sensitive on every
  * platform, so a rule behaves the same wherever it is written.
  *
- * Two modes, because not every glob describes a path: in `"flat"` mode `/` is
- * an ordinary character, which is what a command rule like `rm *` needs — it
- * has to cover `rm -rf /`, and under path semantics it would not.
+ * Not every glob describes a path, so `"flat"` mode makes `/` an ordinary
+ * character; without that, `rm *` would not cover `rm -rf /`.
  */
 
 export type GlobMode = "path" | "flat";

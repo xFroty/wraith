@@ -23,7 +23,7 @@ export const listDirTool = defineTool({
   }),
   resources: (input) => ({ paths: [pathOrRoot(input.path)] }),
   // No `describe`: the default line is built from the path declared above.
-  // Deliberately left as the one built-in proving that fallback works (§5.4).
+  // This is the one built-in that uses that fallback; keep it that way.
   execute: async (input, context) => {
     const path = pathOrRoot(input.path);
     const base = resolveInWorkspace(context, path);

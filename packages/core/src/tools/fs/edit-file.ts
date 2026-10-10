@@ -6,11 +6,9 @@ import { displayPath, resolveInWorkspace } from "../../paths";
 import { lineEndingOf, withLineEnding } from "./line-endings";
 
 /**
- * Exact string replacement, and it refuses an ambiguous one on purpose.
- *
- * A model that asks to replace `return null;` in a file holding four of them
- * does not know which it meant — and neither do we. Failing with a count is a
- * result it can act on; guessing is a silent corruption it cannot see.
+ * Exact string replacement, and it refuses an ambiguous match rather than
+ * guess: a guess corrupts the file silently. The failure carries the count,
+ * which the model can act on.
  */
 
 export const editFileTool = defineTool({
@@ -76,8 +74,8 @@ interface EditInput {
 
 /** Shared by `preview` and `execute`, so the card shows the edit that would run. */
 function applyEdit(before: string, input: EditInput): { after: string; replacements: number } {
-  // Both strings take the file's line ending, as opencode does it: converting
-  // the strings rather than the file leaves every line outside the edit alone.
+  // Both strings take the file's line ending: converting the strings rather
+  // than the file leaves every line outside the edit alone.
   const ending = lineEndingOf(before);
   let oldString = withLineEnding(input.old_string, ending);
   let newString = withLineEnding(input.new_string, ending);

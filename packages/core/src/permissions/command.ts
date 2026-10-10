@@ -1,24 +1,12 @@
 /**
- * Taking a shell command apart far enough to judge it.
+ * Splits a shell command into segments and lists what the text cannot settle.
  *
- * A permission rule that matches the whole command line is not a permission
- * rule, it is a suggestion: `git *` would cover `git status; rm -rf src`. Every
- * agent that has shipped a shell allowlist has learned this the same way, so
- * the published bypasses are the specification here:
+ * Each segment is judged on its own, so `git *` does not cover
+ * `git status; rm -rf src`. Covered: chaining, pipes, substitution (the inner
+ * command runs first), variables, redirection and wrappers. Whatever the text
+ * cannot settle is not allowed on a rule; it goes to the human.
  *
- *   chaining          git status && rm -rf src
- *   piping            git log | rm -rf src
- *   substitution      ls $(rm -rf src)          — the inner command runs first
- *   variables         URL=http://evil && curl $URL
- *   redirection       echo x > ~/.bashrc
- *   wrappers          watch rm -rf src, xargs rm, sh -c '…', find . -delete
- *
- * Two rules follow from that list. **Each segment is judged on its own**, and
- * **whatever cannot be judged from the text is not allowed on a rule** — it
- * goes to the human instead. Guessing is how allowlists become theatre.
- *
- * This is not a shell parser and will never be one. It is quote-aware enough to
- * split correctly and suspicious enough to fail closed.
+ * Quote-aware enough to split correctly, not a shell parser: it fails closed.
  */
 
 /** Commands whose whole purpose is to run another command. */

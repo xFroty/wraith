@@ -3,7 +3,7 @@ import { AgentError } from "../../errors";
 import type { WebSearch, WebSearchResult } from "./search";
 
 /**
- * Exa's hosted endpoint as a search backend (§7.4).
+ * Exa's hosted endpoint as a search backend.
  *
  * One POST carrying a JSON-RPC `tools/call`, with no MCP client around it. It
  * works without a key, on a quota counted per address; a key lifts that.
@@ -12,7 +12,7 @@ import type { WebSearch, WebSearchResult } from "./search";
 export const EXA_ENDPOINT = "https://mcp.exa.ai/mcp";
 
 export interface ExaSearchOptions {
-  /** Sent as a header, never in the address: addresses end up in logs (§9). */
+  /** Sent as a header, never in the address: addresses end up in logs. */
   apiKey?: string;
   /**
    * What a user of this application does to store a key, added to the message
@@ -112,7 +112,7 @@ export function exaSearch(options: ExaSearchOptions = {}): WebSearch {
         method: "tools/call",
         params: {
           name: "web_search_exa",
-          // `objective` became required in their schema; the query is the goal.
+          // Exa's schema requires `objective`; the query is the goal.
           arguments: { query, objective: query, numResults: limit },
         },
       }),

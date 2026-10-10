@@ -19,29 +19,22 @@ import {
 import { type Session, type SessionSummary, checkoutOf, sourceOf } from "./session";
 
 /**
- * A stored session is a log of records, not a serialised object (§5.7).
+ * A stored session is a log of records, not a serialised object. Writing only
+ * appends, so a crash damages the last line, not the whole history. The
+ * `Session` a caller holds is a projection of the log, rebuilt by `project()`.
  *
- * Writing only ever appends, so the cost of a turn does not grow with the
- * length of the conversation, and a crash damages the last line instead of the
- * whole history. The `Session` a caller holds is a projection of the log,
- * rebuilt by `project()`.
- *
- * `checkpoint` closes every append and carries running totals. It duplicates
- * what the preceding records already say, on purpose: it lets `list()` answer
- * from the first and last few kilobytes of a file instead of parsing megabytes
- * of history, and it marks the last point known to be complete.
+ * `checkpoint` closes every append and carries running totals that repeat the
+ * records before it, so `list()` need not parse the whole file. It marks the
+ * last point known to be complete.
  */
 
 export const SESSION_FORMAT_VERSION = 5;
 
 /**
- * Where a session's name came from, weakest first.
- *
- * The order is the rule: a model may replace the line taken from the first
- * message, and nothing may replace a name a person chose. Ranking them here
- * rather than in whoever appends the record makes "the human wins forever"
- * executable instead of merely written down — a second front end cannot get it
- * wrong by forgetting to check (§5.7).
+ * Where a session's name came from, weakest first. The order is the rule: a
+ * model may replace the line taken from the first message, and nothing may
+ * replace a name a person chose. The ranking lives here, so no caller can skip
+ * the check.
  */
 export const TITLE_SOURCES = ["message", "model", "user"] as const;
 export type TitleSource = (typeof TITLE_SOURCES)[number];
@@ -75,8 +68,8 @@ export type SessionRecord = RecordBase &
         summary: string;
         /**
          * How many of the immediately preceding messages survive verbatim.
-         * Counted rather than pointed at by `seq`, so whoever compacts does not
-         * need to know where the store will place the record.
+         * Counted rather than pointed at by `seq`, so whoever compacts need not
+         * know where the store places the record.
          */
         keptMessages: number;
         droppedMessages: number;
@@ -84,17 +77,9 @@ export type SessionRecord = RecordBase &
         tokensAfter: number;
       }
     /**
-     * Who let a tool call through, why, and what deciding it cost.
-     *
-     * Without this the verdict is a stream event and nothing else: it reaches a
-     * live terminal and dies with the process, so a session read back later
-     * shows the call and not the decision behind it — the one thing worth
-     * auditing about an unattended run.
-     *
-     * `usage` here is attribution, not bookkeeping: the same tokens also arrive
-     * as an ordinary `usage` record beside this one. Only `usage` records move
-     * the running totals, so nothing that adds up a log has to know which kinds
-     * of record are allowed to spend money (§5.13).
+     * Who let a tool call through, why, and what deciding it cost. `usage` here
+     * is attribution: the same tokens also arrive as a `usage` record, and only
+     * `usage` records move the running totals.
      */
     | {
         type: "approval";
@@ -106,44 +91,24 @@ export type SessionRecord = RecordBase &
         usage?: Usage;
       }
     | { type: "meta"; meta: Record<string, unknown> }
-    /**
-     * A name for the session, from a model or from a person (format 4).
-     *
-     * Until now the name was derived — the first line of the first user turn —
-     * and derived names are often useless: "fix this", "and now the same for
-     * Windows", a pasted stack trace. A picker showing those is barely better
-     * than one showing identifiers, which is what the fields in `checkpoint`
-     * were added to avoid.
-     *
-     * A record rather than a store method, because the log is the truth here as
-     * everywhere else: it makes `/rename` the same mechanism as auto-titling
-     * instead of a second one, and it keeps `SessionStore` at six methods.
-     */
+    /** A name for the session, from a model or from a person. */
     | { type: "title"; title: string; source: TitleSource }
     /**
-     * The system prompt as it was sent (format 5), written only when it changes.
-     * A resumed session sends this one rather than a freshly built one, whose
-     * date or directory listing may differ — and a system prompt that differs by
-     * one character is a prompt cache lost for the whole history (§5.12, rule 6).
+     * The system prompt as it was sent, written only when it changes. A
+     * resumed session sends this one, not a freshly built prompt, whose date
+     * or directory listing may differ. A system prompt that differs by one
+     * character loses the prompt cache for the whole history.
      */
     | { type: "system"; text: string }
     /**
-     * What a write did to a file, for a screen (format 5). The fold never reads
-     * it, so it has no road to the model (§8.1).
+     * What a write did to a file, for a screen. `fold` never reads it, so it
+     * never reaches the model.
      */
     | { type: "change"; toolCallId: string; change: FileChange }
-    /**
-     * How a run ended (format 5), so a resumed conversation can draw the line
-     * the live one ended with — and the error, when there was one.
-     */
+    /** How a run ended, and the error when there was one. */
     | { type: "finish"; reason: FinishReason; error?: SerializedError }
     /**
      * The closing record of every append, and the only one `list()` reads.
-     *
-     * Format 3 adds three fields that were already in the log and unreachable
-     * from its last few kilobytes: the model, its provider, and a title. A
-     * session picker that had to parse whole histories to show a list is a
-     * picker that gets written without them (§5.7).
      */
     | {
         type: "checkpoint";
@@ -151,9 +116,8 @@ export type SessionRecord = RecordBase &
         usage: Usage;
         title?: string;
         /**
-         * Format 4. Carried so a process that resumes an existing session knows
-         * whether it is allowed to re-title it without replaying the whole log
-         * to find out.
+         * The source of `title`. A resuming process reads it to decide whether
+         * it may re-title, without replaying the log.
          */
         titleSource?: TitleSource;
         model?: string;
@@ -222,8 +186,8 @@ function requireString(source: Record<string, unknown>, key: string, where: stri
 }
 
 /**
- * Narrow, but not forgiving: coercing an author the reader does not recognise
- * into a known one would put a person's name on a decision nobody made.
+ * An unrecognised author is rejected, never coerced into a known one, because
+ * that would put a person's name on a decision nobody made.
  */
 function requireOneOf<T extends string>(
   source: Record<string, unknown>,
@@ -249,9 +213,8 @@ function readUsage(value: unknown): Usage {
     if (typeof found === "number" && Number.isFinite(found)) usage[key] = found;
   }
 
-  // The one field in `Usage` that is not a counter, so the one field this loop
-  // cannot carry. Named here rather than added to `USAGE_KEYS`, because a list
-  // of numbers that quietly contains a string is worse than two lists (§5.16.1).
+  // `costSource` is the one field in `Usage` that is not a counter, so
+  // this loop cannot copy it. It is named here, not added to `USAGE_KEYS`.
   const costSource = source.costSource;
   if (typeof costSource === "string" && COST_SOURCES.includes(costSource as CostSource)) {
     usage.costSource = costSource as CostSource;
@@ -278,9 +241,9 @@ function readChange(value: unknown, where: string): FileChange {
 }
 
 /**
- * Validation is deliberately narrow: shape and primitives, never the message
- * body. A `ModelMessage` belongs to the SDK, so re-validating it here would
- * mean maintaining a copy of someone else's schema.
+ * Validation is narrow: shape and primitives, never the message body. A
+ * `ModelMessage` belongs to the SDK, so re-validating it here would mean
+ * maintaining a copy of someone else's schema.
  */
 export function parseRecord(raw: unknown, where: string): SessionRecord {
   const source = asRecord(raw);
@@ -383,9 +346,8 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
         messages: requireNumber(source, "messages", where),
         usage: readUsage(source.usage),
       };
-      // Absent in every log written before format 3, which is why they are
-      // optional rather than defaulted to an empty string: "not recorded" and
-      // "recorded as nothing" are different answers in a listing.
+      // Absent in logs from before format 3. Optional, not an empty string:
+      // "not recorded" and "recorded as nothing" differ in a listing.
       if (typeof source.title === "string") record.title = source.title;
       const titleSource = source.titleSource;
       if (typeof titleSource === "string" && (TITLE_SOURCES as readonly string[]).includes(titleSource)) {
@@ -440,33 +402,26 @@ export function decodeLog(text: string): DecodedLog {
 export type Migration = (records: SessionRecord[]) => SessionRecord[];
 
 /**
- * Keyed by the version being migrated *from*.
+ * Keyed by the version being migrated *from*. Each step is the identity.
  *
- * 1 → 2 added the `approval` record. Nothing already written changes meaning,
- * so the step is identity and the bump buys one thing: a build that predates
- * the record meets "update wraith to open this" instead of "unknown record
- * type", which is a corruption error for a file that is not corrupt.
+ * Nothing already written changes meaning. The bump still matters: an older
+ * build reports "update wraith to open this" instead of a corruption error.
+ *
+ * 1 → 2 added the `approval` record. 2 → 3 added three optional `checkpoint`
+ * fields: model, provider and title. 3 → 4 added the `title` record and
+ * `checkpoint.titleSource`. 4 → 5 added `system`, `change` and `finish`.
  */
 export const migrations: Record<number, Migration> = {
   1: (records) => records,
   /**
-   * 2 → 3 added three optional fields to `checkpoint`. Nothing already written
-   * changes meaning, so this is identity too — and back-filling would mean
-   * replaying whole logs on open, which is the cost the format exists to avoid.
-   * A listing of older sessions shows the fields as absent, which they are.
+   * Not back-filled: that would replay whole logs on open. Older sessions list
+   * the new `checkpoint` fields as absent.
    */
   2: (records) => records,
-  /**
-   * 3 → 4 added the `title` record and one more optional checkpoint field.
-   * Identity for the third time, and for the third time the bump is not
-   * pointless: an older build meets "update wraith" rather than reading a
-   * `title` record as a corrupt one.
-   */
   3: (records) => records,
   /**
-   * 4 → 5 added `system`, `change` and `finish`, all optional. An old log
-   * resumed simply has no stored prompt and gets its first `system` record on
-   * the next turn (§5.12, rule 6).
+   * An old log resumed has no stored prompt; its first `system` record comes
+   * on the next turn.
    */
   4: (records) => records,
 };
@@ -540,8 +495,7 @@ interface Projection {
 
 /**
  * One fold, used both to rebuild a session from its whole log and to advance a
- * session a caller already holds. Two implementations of this would be two
- * chances to disagree about what a record means.
+ * session a caller already holds, so a record means the same in both.
  */
 function fold(
   base: Projection,
@@ -640,12 +594,9 @@ export const emptyStats: LogStats = { messages: 0, usage: {} };
 const TITLE_LIMIT = 80;
 
 /**
- * A session's name, taken from the first thing the user asked for.
- *
- * Written by the fold rather than by a store, because a store's job is to save
- * state, not to invent it. It is the floor, not the answer: a model writes a
- * better one from M7, and this is what a session is called until it does — and
- * what it stays called when there is no model to ask (§5.7).
+ * A session's name, taken from the first thing the user asked for. Written by
+ * the fold, not by a store. A model writes a better one later, and this name
+ * stays when there is no model to ask.
  */
 function titleFrom(message: ModelMessage): string | undefined {
   if (message.role !== "user") return undefined;
@@ -666,10 +617,8 @@ function titleFrom(message: ModelMessage): string | undefined {
 }
 
 /**
- * Running totals, advanced record by record.
- *
- * Incremental on purpose: a store appending to a four-megabyte log must not
- * have to replay it to learn what its next checkpoint should say.
+ * Running totals, advanced record by record, so a store appending to a log
+ * must not have to replay it to learn what its next checkpoint should say.
  */
 export function advanceStats(
   stats: LogStats,
@@ -686,9 +635,8 @@ export function advanceStats(
     switch (record.type) {
       case "message": {
         messages += 1;
-        // The first user turn only: a summary re-entering as a user message
-        // after compaction must not rename a session halfway through, and
-        // neither must the first prompt of a resumed one.
+        // Only the first user turn names the session. A compaction summary or
+        // a resumed session's first prompt must not rename it.
         if (title === undefined) {
           const derived = titleFrom(record.message);
           if (derived !== undefined) {
@@ -738,16 +686,9 @@ export function statsOf(records: readonly SessionRecord[]): LogStats {
 }
 
 /**
- * The checkpoint read back as what it is: a `LogStats` written down.
- *
- * Two callers needed this and each built it by hand — the file store when it
- * resumes a cursor, and the same store when it answers `list()` — which is one
- * question with two answers, the shape `summaryFrom` was introduced to end
- * (§5.7). The hand-built version in the resume path also dropped everything but
- * `messages` and `usage`, so a session appended to after a restart lost its
- * title, its model and its provider, and then re-derived the title from
- * whatever the user typed *next*. "Set once and never revised" held inside one
- * process and quietly did not across two.
+ * The checkpoint read back as what it is: a `LogStats` written down. Every
+ * field is carried over: a title dropped here is re-derived from the next
+ * prompt after a resume.
  */
 export function statsFromCheckpoint(
   checkpoint: Extract<SessionRecord, { type: "checkpoint" }> | null | undefined,
@@ -757,8 +698,8 @@ export function statsFromCheckpoint(
     messages: checkpoint.messages,
     usage: checkpoint.usage,
     ...(checkpoint.title === undefined ? {} : { title: checkpoint.title }),
-    // A log written in format 3 has a title and no source for it. Treating that
-    // as `message` is the honest reading: it is what every title was back then.
+    // A log written in format 3 has a title and no source for it. The source
+    // is taken as `message`.
     ...(checkpoint.title === undefined
       ? {}
       : { titleSource: checkpoint.titleSource ?? ("message" as const) }),
@@ -773,10 +714,8 @@ export interface AppendPlan {
 }
 
 /**
- * Stamping and the closing checkpoint, in one place.
- *
- * Both stores go through this, which is what makes "the contract suite passes
- * on memory, therefore it passes on file" a fair conclusion rather than a hope.
+ * Stamping and the closing checkpoint, in one place. Both stores go through
+ * this, so a contract test that passes on one applies to the other.
  */
 export function planAppend(
   inputs: readonly SessionRecordInput[],
@@ -803,12 +742,8 @@ export function planAppend(
 }
 
 /**
- * One listing row, built from a header and the totals beside it.
- *
- * Both stores go through this. They used to derive a summary differently — the
- * file store from its last checkpoint, the memory store by projecting the whole
- * log — which is two answers to one question, and the contract suite could only
- * ever catch the parts they both happened to fill in.
+ * One listing row, built from a header and the totals beside it. Both stores
+ * go through this.
  */
 export function summaryFrom(
   header: Extract<SessionRecord, { type: "header" }>,
@@ -830,7 +765,7 @@ export function summaryFrom(
   if (stats.model !== undefined) summary.model = stats.model;
   if (stats.provider !== undefined) summary.provider = stats.provider;
   // Absent stays absent: a session whose provider published no prices costs an
-  // unknown amount, not nothing (§5.16.4).
+  // unknown amount, not nothing.
   if (stats.usage.costMicros !== undefined) summary.costMicros = stats.usage.costMicros;
   return summary;
 }

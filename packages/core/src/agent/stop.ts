@@ -3,9 +3,9 @@ import type { Usage } from "../events/types";
 /**
  * When to stop looping.
  *
- * Natural termination — the model asked for no tools — is decided by the loop
- * itself and is not expressed here. These are the guards on top of it, and
- * they are ours rather than the SDK's, so they are testable without a model.
+ * Natural termination, when the model asks for no tools, is decided by the
+ * loop itself and is not expressed here. These are guards on top of it. They
+ * are ours, not the SDK's, so they can be tested without a model.
  */
 
 export interface LoopState {

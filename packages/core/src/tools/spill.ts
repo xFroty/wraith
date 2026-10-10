@@ -5,7 +5,7 @@ import { toPosix } from "../paths";
 import type { ToolContext } from "./define";
 
 /**
- * A file for the part of a result that is too big to return (§5.18).
+ * A file for the part of a result that is too big to return.
  *
  * The tool calls this, not the registry: a result is an object here, and only
  * the tool knows which field outgrew it.

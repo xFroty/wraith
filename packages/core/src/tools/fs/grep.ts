@@ -12,16 +12,11 @@ import {
 } from "./ripgrep";
 
 /**
- * Search runs ripgrep as a child process (§7.1).
+ * Search runs ripgrep as a child process. There is no JavaScript fallback: a
+ * missing `rg` is reported, not replaced by a different search.
  *
- * A JavaScript implementation would be orders of magnitude slower and would
- * not reproduce .gitignore semantics faithfully — and results that differ
- * between machines are the worst kind of bug. For the same reason there is no
- * slow JS fallback when `rg` is missing: a tool that answers differently is
- * worse than a tool that says it is not installed.
- *
- * Output is read from `--json`, never by parsing the human format, and what we
- * return is data. Rendering it belongs to ui-kit.
+ * Output is read from `--json`, never from the human format, and the result is
+ * data. Rendering belongs to ui-kit.
  */
 
 const DEFAULT_LIMIT = 100;
@@ -29,11 +24,7 @@ const MAX_LIMIT = 1_000;
 const MAX_LINE_LENGTH = 500;
 const OUTPUT_LIMIT_BYTES = 4 * 1024 * 1024;
 
-/**
- * Names the configuration key, exactly as the bash tool does and for the same
- * reason: the only thing that rescues someone in an installation nobody
- * predicted is being told where to write the path (§7.1.1).
- */
+/** Names the configuration key, as the bash tool does, so a user knows where to set the path. */
 const INSTALL_HINT =
   "Install ripgrep (https://github.com/BurntSushi/ripgrep) and make sure `rg` is " +
   'on PATH, or set "tools.ripgrepPath" in the configuration.';
@@ -47,9 +38,8 @@ export interface RipgrepMatch {
 
 export interface GrepToolOptions {
   /**
-   * Where ripgrep is. Supplied by the host from configuration and from
-   * whatever copy it has compiled in; the core owns the resolution order but
-   * not the asset, which only a bundled application can have (§11).
+   * Where ripgrep is: from configuration or a copy compiled in by the host.
+   * The core owns the resolution order, but not the asset.
    */
   ripgrep?: RipgrepOptions;
   /** The resolution itself. Injected so tests never unpack anything. */
@@ -96,9 +86,8 @@ export function createGrepTool(options: GrepToolOptions = {}) {
       resolveInWorkspace(context, searchPath);
       const limit = input.limit ?? DEFAULT_LIMIT;
 
-      // Without --no-require-git, ripgrep ignores .gitignore outside a git repo,
-      // so the same search would answer differently in a directory that happens
-      // not to be checked in. Consistency beats matching the CLI default here.
+      // Without --no-require-git, ripgrep ignores .gitignore outside a git
+      // repo, so the same search would answer differently there.
       const args = ["--json", "--no-require-git", `--max-count=${limit}`];
       if (input.case_insensitive === true) args.push("--ignore-case");
       if (input.hidden === true) args.push("--hidden");
@@ -122,11 +111,9 @@ export function createGrepTool(options: GrepToolOptions = {}) {
       try {
         result = await withSpawnRetry(() => run(located.path));
       } catch (error) {
-        // The unpacked copy is a convenience, not the only source: when it will
-        // not run, the system's ripgrep is tried before we decide there is
-        // nothing to search with. A path the user configured gets no such
-        // second guess — it is their explicit answer, and overriding it quietly
-        // is how an ignored override becomes an unexplainable bug report.
+        // A bundled copy that will not run is retried with `rg` on PATH. A
+        // configured path gets no second try: it is the user's explicit answer
+        // and must never be ignored quietly.
         if (located.mode !== "bundled" || !isMissingBinary(error)) throw error;
         result = await withSpawnRetry(() => run(RIPGREP_COMMAND));
       }

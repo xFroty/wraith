@@ -2,17 +2,12 @@ import { matchGlob, type GlobMode } from "../glob";
 import type { PermissionRule } from "./types";
 
 /**
- * Matching a rule against one call.
- *
- * Two things here are worth knowing before changing them:
- *
- * 1. A leading `!` negates a pattern, so `{ path: "!.git/**", decision: "allow" }`
- *    reads as "allow anywhere outside .git".
+ * 1. A leading `!` negates a pattern: `!.git/**` matches paths outside `.git`.
  * 2. A permissive rule must cover **every** claimed path; a restrictive one
  *    needs only **one**. Otherwise a call touching `src/a.ts` and `.git/config`
  *    would be allowed outright by a rule about `src/**`.
  * 3. Command patterns are matched flat, so `rm *` covers `rm -rf /`. Under path
- *    semantics `*` stops at a slash, which is exactly wrong for a command.
+ *    semantics `*` stops at a slash, which is wrong for a command.
  * 4. A `domain` is compared with the host an address names, and only a call
  *    that claims an address can match one.
  */

@@ -3,22 +3,19 @@ import type { Config } from "../config/schema";
 /**
  * Prompt caching, as far as the core is concerned.
  *
- * The core carries an *intent* — cache this conversation, keep it warm this
- * long, and here is the session it belongs to — and never a vendor field name.
- * Translating that into `cache_control`, `prompt_cache_key` or nothing at all
- * is the factory's job (§5.12).
+ * The core carries an intent: cache this conversation, keep it warm this long,
+ * and the session it belongs to. It never carries a vendor field name; the
+ * factory translates the intent into those.
  *
- * Why this matters more than it looks: every step resends the whole history,
- * so an uncached agent pays for the same prefix again on every turn, while a
- * cache read costs 0.1x. This is the shape of the bill, not an optimisation.
+ * Every step resends the whole history, so without caching each turn pays
+ * again for the same prefix.
  */
 
 export type CacheTtl = "5m" | "1h" | "24h";
 
 /**
  * Whether an endpoint understands OpenAI's prompt-cache fields. Only the
- * openai-compatible factory reads it, because only there is the vendor unknown:
- * the same factory serves OpenAI, Ollama, LM Studio, vLLM and gateways.
+ * openai-compatible factory reads it, because only there is the vendor unknown.
  */
 export type CacheDialect = "openai" | "none";
 
@@ -36,7 +33,7 @@ export type CacheSupport = "automatic" | "signal" | "breakpoints" | "unknown";
 /**
  * On by default, and an hour by default: between two steps of a run stands a
  * human approving a tool call, and five minutes of that is a cache that
- * expired for full price (§5.12).
+ * expired for full price.
  */
 export const DEFAULT_CACHE_OPTIONS: CacheOptions = { enabled: true, ttl: "1h" };
 
@@ -55,8 +52,8 @@ export function cacheOptionsFor(
   };
 
   if (local?.dialect !== undefined) options.dialect = local.dialect;
-  // A key longer than a provider accepts is worse than none: it is rejected or
-  // truncated by them, and either way two sessions can collide.
+  // A key longer than a provider accepts is left out: the provider rejects or
+  // truncates it, and either way two sessions can collide.
   if (key !== undefined && key !== "" && key.length <= 256) options.key = key;
 
   return options;

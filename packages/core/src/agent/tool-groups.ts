@@ -2,9 +2,9 @@ import { AgentError, serializeError } from "../errors";
 import type { AgentEvent, AgentEventPayload } from "../events/types";
 import type { Preflight, ToolCall, ToolOutcome, ToolRunner } from "./tools";
 
-// How one step's tool calls run: in groups, the way Claude Code partitions them (§5.4.2).
+// How one step's tool calls run: in groups.
 
-/** Claude Code's default; a model rarely sends more than six at once. */
+/** A model rarely sends more than six at once. */
 export const MAX_PARALLEL_TOOLS = 10;
 
 /** Consecutive "parallel" calls share a group; any other call stands alone and is a barrier. */
@@ -27,7 +27,8 @@ export function planGroups(calls: readonly ToolCall[], runner: ToolRunner): Tool
   return groups;
 }
 
-// Anything but a clear "parallel" runs alone, so a runner without preflight keeps the old loop.
+// Anything but "parallel" runs alone, a throwing preflight included; so does
+// every call when the runner has no preflight.
 function schedule(runner: ToolRunner, call: ToolCall): Preflight {
   if (runner.preflight === undefined) return "serial";
   try {
@@ -38,7 +39,7 @@ function schedule(runner: ToolRunner, call: ToolCall): Preflight {
 }
 
 export interface GroupHooks {
-  /** Starts one call. `emit` publishes while it runs (§5.4.1). */
+  /** Starts one call. `emit` publishes while it runs. */
   start: (call: ToolCall, emit: (payload: AgentEventPayload) => void) => Promise<ToolOutcome>;
   event: (payload: AgentEventPayload) => AgentEvent;
   /** Sees every payload with the call it came from; the loop records approvals here. */
@@ -48,8 +49,9 @@ export interface GroupHooks {
 }
 
 /**
- * Runs a group, yielding what its calls publish while they run (§5.4.1).
- * Outcomes come back by position, never by completion: the log must say what was asked, in order.
+ * Runs a group, yielding what its calls publish while they run.
+ * Outcomes come back by position, never by completion: the log must say what
+ * was asked, in order.
  */
 export async function* drainAll(
   group: readonly ToolCall[],

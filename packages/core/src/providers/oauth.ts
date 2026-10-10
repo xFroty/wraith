@@ -2,11 +2,11 @@ import type { AppIdentity } from "../app";
 import { AgentError } from "../errors";
 
 /**
- * Signing in with a subscription instead of a key (§5.17).
+ * Signing in with a subscription instead of a key.
  *
- * The core knows the protocol — when a token is stale and how to refresh it —
- * and the host knows the disk. The store is the whole of that boundary, the
- * same split as `CapabilityCache`: nothing here opens a file.
+ * The core knows the protocol: when a token is stale and how to refresh it.
+ * The host knows the disk. The store is the whole of that boundary: nothing
+ * here opens a file.
  */
 
 export interface OAuthCredential {
@@ -52,7 +52,7 @@ export interface OAuthMethod {
   refresh(current: OAuthCredential, signal: AbortSignal): Promise<OAuthCredential>;
 }
 
-/** Lazy, like provider factories, and told whose name to sign in under. */
+/** Lazy, and told whose name to sign in under. */
 export type OAuthMethodLoader = (app: AppIdentity) => Promise<OAuthMethod>;
 
 /** Refresh ahead of expiry, so a token never dies between the check and the request. */
@@ -69,7 +69,7 @@ export interface CredentialSourceOptions {
   now?: () => number;
 }
 
-/** Names no command: how somebody signs in is the host's to say (§5.15). */
+/** Names no command: how somebody signs in is the host's to say. */
 export function notSignedIn(provider: string): AgentError {
   return new AgentError("config/not-signed-in", `Provider "${provider}" is not signed in.`, {
     details: { provider },
@@ -113,7 +113,7 @@ export function credentialSource(
 
 /**
  * For tests and for a library host with one user and nowhere to keep files.
- * Serialises per provider in-process, which is all "one at a time" can mean here.
+ * Serialises per provider in-process only.
  */
 export function memoryCredentialStore(
   initial: Record<string, OAuthCredential> = {},

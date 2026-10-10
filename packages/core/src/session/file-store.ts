@@ -26,23 +26,16 @@ import {
 import type { SessionStore } from "./store";
 
 /**
- * Sessions as append-only JSONL, one file per session (§5.7).
+ * Sessions as append-only JSONL, one file per session. Only this module outside
+ * `tools/` and `config/` may use `node:fs`; portable code must not import it.
  *
- * The only module outside `tools/` and `config/` allowed to touch `node:fs`,
- * and nothing portable imports it — a host that cannot reach a filesystem
- * picks a different store and never pulls this file in (§4).
+ * `append` throws `session/concurrent-write` when the file grew behind this
+ * process's back. No lock: a second writer is detected, not prevented.
  *
- * Single writer per session is assumed, and the assumption is checked rather
- * than trusted: `append` refuses once the file has grown behind this process's
- * back. Preventing the collision needs a lock — that is a job for a real
- * database, and the port exists so someone can plug one in — but a silent
- * interleave of two conversations is the one outcome worth ruling out.
- *
- * A file opens with the session's first message, not with `create()`: a chat
- * started and left without a word would otherwise leave a log with nothing in
- * it, and `--continue` would pick that over the last real conversation. Until
- * then the records wait in memory, visible to `get` and `records` in this
- * instance and to nothing else (§5.7).
+ * A file is created with a session's first message, not by `create()`, so a
+ * chat left without a word leaves no empty log for `--continue` to pick. Until
+ * then records wait in memory, visible to `get` and `records` in this instance
+ * only.
  */
 
 export interface FileSessionStoreOptions {
@@ -103,8 +96,8 @@ function assertSafeId(id: string): void {
 }
 
 /**
- * Where a session keeps files beside its log — saved tool results, for one
- * (§5.18). One function, so a host and `delete` cannot disagree about it.
+ * Where a session keeps files beside its log, such as saved tool results. A
+ * host and `delete` both use this path, so they cannot disagree about it.
  */
 export function sessionSideDir(dir: string, id: string): string {
   assertSafeId(id);
@@ -120,11 +113,8 @@ interface TailScan {
 }
 
 /**
- * Reads the end of the log instead of all of it.
- *
- * `list()` calls this once per session: parsing four megabytes of history to
- * print a date and a message count is exactly the cost the append-only format
- * exists to avoid.
+ * Reads the end of the log instead of all of it. `list()` calls this once per
+ * session, so a listing does not parse whole logs.
  */
 async function scanTail(path: string): Promise<TailScan | null> {
   let handle;
@@ -199,10 +189,9 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
   /**
    * Where the next record goes, and what the running totals are.
    *
-   * Also the repair step: a process killed mid-append leaves a partial line,
-   * and appending after it would bury the damage in the middle of the log
-   * where nothing tolerates it. Truncating to the last complete line first
-   * costs one syscall and keeps every later read simple.
+   * Truncates a partial last line, which a killed append leaves, before any
+   * write: appending after it would bury the damage mid-log, where nothing
+   * tolerates it.
    */
   const cursorFor = async (id: string): Promise<Cursor> => {
     const cached = cursors.get(id);
@@ -246,11 +235,8 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
   };
 
   /**
-   * The log assumes a single writer, and `--session <id>` makes it easy to break
-   * that from a shell. This does not prevent the collision — that needs a lock,
-   * and the port exists so a real database can take over — but it turns a silent
-   * interleave of two conversations into a loud error the moment this process
-   * notices the file grew behind its back.
+   * Throws `session/concurrent-write` when the file is not the size it had
+   * after this process's last write or scan.
    */
   const assertSoleWriter = async (id: string, cursor: Cursor): Promise<void> => {
     let size: number;
@@ -284,8 +270,8 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
     cursors.set(id, { nextSeq: (records[records.length - 1]?.seq ?? -1) + 1, stats, bytes });
   };
 
-  // Copied on the way out, the way a read from disk is a fresh parse: a caller
-  // mutating what it was handed must not rewrite what is still to be written.
+  // Copied on the way out: a caller mutating what it was handed must not
+  // rewrite what is still to be written.
   const pending = (id: string): SessionRecord[] | undefined => {
     const found = unwritten.get(id);
     return found === undefined ? undefined : (structuredClone(found.records) as SessionRecord[]);
@@ -327,7 +313,7 @@ export function createFileSessionStore(options: FileSessionStoreOptions): Sessio
         const plan = planAppend(records, nextSeq, now(), waiting.stats);
         const all = [...waiting.records, ...plan.records];
         // A title or a model change is not a conversation; they wait with the
-        // header for the first message, as pi's session file does.
+        // header for the first message.
         if (all.some((record) => record.type === "message")) {
           await materialize(id, all, plan.stats);
         } else {
@@ -410,7 +396,7 @@ async function summarizeFile(path: string): Promise<SessionSummary | null> {
   const tail = await scanTail(path);
 
   // The checkpoint is a `LogStats` written down, so the summary is built from
-  // it by the same function the memory store uses (§5.7).
+  // it by the same function the memory store uses.
   return summaryFrom(
     header,
     tail?.lastRecord?.ts ?? header.ts,

@@ -1,14 +1,11 @@
 import TurndownService from "turndown";
 
 /**
- * A page as markdown, for a model that reads it (§7.4).
- *
- * A library, like every agent we compared: turndown parses with its own DOM, so
- * this runs on Node as well as Bun (§1.7). Measured on seven pages: 0.2–1.4 MB
- * of HTML comes out as 27–56 KB with every code block intact.
+ * A page as markdown, for a model that reads it. turndown parses with its own
+ * DOM, so this runs on Node as well as Bun.
  */
 
-/** Page furniture, not content. The list crush removes. */
+/** Page furniture, not content. */
 const NOISE = new Set([
   "SCRIPT",
   "STYLE",
@@ -53,9 +50,9 @@ function tableOf(node: Node): Element | undefined {
 }
 
 /**
- * The header row of a table of data. A table without one is layout — an old
- * page in a grid, an infobox — and drawing that as a table makes it worse. So
- * does one holding code blocks: a cell is one line, and code is not.
+ * The header row of a table of data, or `undefined`. A table without one is
+ * layout and is not drawn as a table, and neither is one holding a `<pre>`:
+ * a cell is one line, and code is not.
  */
 function findHeaderRow(table: Element): Element | undefined {
   // turndown's DOM answers `undefined` for no match, where the standard says `null`.
@@ -122,7 +119,8 @@ export function htmlToMarkdown(html: string, baseUrl?: string): ConvertedPage {
     },
   });
 
-  // Headings wrapping a block element came out as "##" on a line of its own.
+  // A heading wrapping a block element must stay on one line: otherwise its
+  // "##" sits on a line of its own.
   service.addRule("heading", {
     filter: ["h1", "h2", "h3", "h4", "h5", "h6"],
     replacement: (content, node) => {
@@ -131,8 +129,8 @@ export function htmlToMarkdown(html: string, baseUrl?: string): ConvertedPage {
     },
   });
 
-  // Every <pre>, not only <pre><code>: GitHub, Wikipedia and Sphinx leave the
-  // <code> out, and their code then came back escaped (`say\_after`) as prose.
+  // Every <pre> is a code block, with or without a <code> inside it; matching
+  // only <pre><code> turns the code into escaped prose.
   service.addRule("pre", {
     filter: "pre",
     replacement: (_content, node) => {
@@ -144,8 +142,7 @@ export function htmlToMarkdown(html: string, baseUrl?: string): ConvertedPage {
     },
   });
 
-  // Tables are not in turndown itself, and an options table came back as one
-  // cell per paragraph. Three rules, for tables of data only.
+  // turndown has no table rules. These three handle tables of data only.
   service.addRule("tableCell", {
     filter: (node) =>
       (node.nodeName === "TD" || node.nodeName === "TH") && headerRow(tableOf(node)) !== undefined,

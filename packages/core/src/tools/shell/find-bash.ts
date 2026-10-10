@@ -3,16 +3,12 @@ import { join, resolve } from "node:path";
 import { runProcess } from "../bin";
 
 /**
- * Where Git Bash is on Windows, asked before `PATH` (§7.2.1).
+ * Where Git Bash is on Windows, asked before `PATH`.
  *
  * Git for Windows installs `bash.exe` but leaves it off `PATH` unless the user
- * ticks an option almost nobody ticks, and where WSL is enabled `PATH` answers
- * with WSL's launcher instead. The way out is not a list of likely directories —
- * that misses anyone who installed Git somewhere unusual, and reading
- * `%ProgramFiles%` in `tools/` would break §4 anyway. Instead we ask git.
- *
- * Every dependency is injected, because the interesting branches are the ones
- * that need a Windows box with a broken PATH to reproduce otherwise.
+ * ticks an option, and where WSL is enabled `PATH` answers with WSL's launcher
+ * instead. The location comes from `git --exec-path`, not from a list of
+ * directories or environment variables.
  */
 
 export interface FindBashDeps {
@@ -25,8 +21,7 @@ export interface FindBashDeps {
  * `…/mingw64/libexec/git-core` → `…/bin/bash.exe`.
  *
  * Three levels up from the exec path is the installation root on every Git for
- * Windows build. Kept as a pure function because it is the one piece of this
- * that is guesswork about someone else's layout, and guesswork deserves a test.
+ * Windows build.
  */
 export function bashPathFromExecPath(execPath: string): string {
   const root = resolve(execPath.trim(), "..", "..", "..");
@@ -39,8 +34,8 @@ export const defaultFindBashDeps: FindBashDeps = {
       const result = await runProcess({
         command: "git",
         args: ["--exec-path"],
-        // Asking git about itself, so the working directory is irrelevant —
-        // but the port requires one, and the process's own is the honest answer.
+        // Git is asked about itself, so the directory is irrelevant; the port
+        // requires one, and the process's own is used.
         cwd: ".",
         timeoutMs: 5_000,
         maxOutputBytes: 4_096,
@@ -87,13 +82,12 @@ export function resetFoundBash(): void {
 }
 
 /**
- * Which bash this environment has, proven rather than assumed (§8.2.5).
+ * Which bash this environment has, checked by running it.
  *
- * The tool discovers this lazily and only when something fails; `doctor` has to
- * ask up front, because the whole point of the command is to answer before the
- * model finds out the hard way. The order is the tool's, from §7.2.1 —
- * configuration, then git on Windows only, then PATH — because two orders that
- * drift apart would make `doctor` describe a lookup nobody performs.
+ * The tool discovers this lazily and only when something fails; `doctor` asks
+ * up front instead. The order is the tool's: configuration, then git on Windows
+ * only, then PATH. Two orders that drift apart would make `doctor` describe a
+ * lookup nobody performs.
  */
 export type BashStatus =
   | { mode: "configured"; path: string }

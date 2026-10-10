@@ -19,13 +19,10 @@ import type { SessionStore } from "./store";
 import { AgentError } from "../errors";
 
 /**
- * Sessions that live as long as the process.
+ * Sessions that live as long as the process, with no disk behind them.
  *
- * Not just a test double: a stateless web server that keeps history in its own
- * database wants exactly this — no disk, no cross-request state.
- *
- * It keeps the same record log the file store writes, so the two answer the
- * contract suite for the same reasons rather than by coincidence.
+ * It keeps the same record log as the file store, so both answer the contract
+ * suite for the same reasons.
  */
 
 export interface MemorySessionStoreOptions {
@@ -39,11 +36,9 @@ interface Entry {
 }
 
 /**
- * Records are cloned on the way in.
- *
- * The file store re-parses JSON on every read, so its callers can never reach
- * its state; without this, a caller mutating a message it was handed would
- * quietly rewrite history here and the two stores would stop behaving alike.
+ * Records are cloned on the way in. Without this, a caller that mutates a
+ * message it was handed would quietly rewrite history here, and the two stores
+ * would stop behaving alike.
  */
 function detach(records: readonly SessionRecord[]): SessionRecord[] {
   return structuredClone(records) as SessionRecord[];
@@ -101,9 +96,8 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions = {}
     },
 
     async list(limit?: number): Promise<SessionSummary[]> {
-      // From the running totals, not from a projection: the file store answers
-      // this from its last checkpoint, and a summary derived two ways is two
-      // summaries that agree until one of them gains a field.
+      // From the running totals, not a projection, as the file store does.
+      // Two derivations agree until one of them gains a field.
       const all = [...sessions.values()]
         .map((found) =>
           summaryFrom(

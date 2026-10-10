@@ -8,20 +8,19 @@ import { codexAccountId } from "../oauth/openai-codex";
 import type { ProviderFactory, ProviderInstance } from "../types";
 
 /**
- * Codex on a ChatGPT subscription (§5.17).
+ * Codex on a ChatGPT subscription.
  *
  * Everything the backend wants differently lives in one middleware, so the
  * loop, the classifier, compaction and titles never learn which provider they
- * are talking to. What it changes is taken from pi and opencode, which run
- * this in production.
+ * are talking to.
  */
 
 const DEFAULT_BASE_URL = "https://chatgpt.com/backend-api/codex";
 
-/** A placeholder, not an omission: without one the SDK reads OPENAI_API_KEY itself. */
+/** A placeholder: without one the SDK reads OPENAI_API_KEY itself. */
 const PLACEHOLDER_KEY = "chatgpt-sign-in";
 
-/** pi's fallback: the backend wants instructions even when a caller has none. */
+/** The backend wants instructions even when a caller has none. */
 const FALLBACK_INSTRUCTIONS = "You are a helpful assistant.";
 
 type CallParams = Parameters<NonNullable<LanguageModelMiddleware["transformParams"]>>[0]["params"];
@@ -39,13 +38,13 @@ export function codexCacheCallOptions(cache: CacheOptions): ProviderOptionsMap |
 }
 
 /**
- * Item ids point at server-side copies, and with `store: false` there are none.
- * Without the id the SDK sends reasoning as its encrypted content instead,
- * which is what a stateless turn needs.
+ * Item ids point at server-side copies, and with `store: false` there are
+ * none. Without the id, the SDK sends reasoning as its encrypted content, which
+ * a stateless turn needs.
  *
- * Reasoning with no encrypted content goes too. One item arrives as a part per
- * summary and only the last carries it; the SDK joins them by the id we remove,
- * so it would skip the rest anyway — with a warning on every request.
+ * Reasoning with no encrypted content is dropped too. One item arrives as a
+ * part per summary, and only the last carries the content. The SDK joins parts
+ * by id, so without the id it skips the rest, warning on every request.
  */
 function withoutItemIds(message: PromptMessage): PromptMessage {
   if (message.role === "system") return message;
@@ -169,7 +168,7 @@ export function codexMiddleware(sessionKey: string | undefined): LanguageModelMi
       return {
         ...rest,
         prompt: params.prompt.filter((message) => message.role !== "system").map(withoutItemIds),
-        // Codex parity: schemas from anywhere must register, strict or not.
+        // Schemas from anywhere must register, strict or not.
         ...(params.tools === undefined
           ? {}
           : { tools: params.tools.map((tool) => (tool.type === "function" ? { ...tool, strict: false } : tool)) }),
@@ -282,7 +281,7 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
         headers: context.config.headers,
         fetch: signedInFetch(context.name, credential, app),
       });
-      // A model per resolve(), so the session key may sit on it (§5.12).
+      // A model per resolve(), so the session key may sit on it.
       return wrapLanguageModel({ model: client.responses(modelId), middleware: codexMiddleware(cache?.key) });
     },
     cacheSupport: "automatic",

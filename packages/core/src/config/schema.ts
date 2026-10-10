@@ -6,20 +6,15 @@ import { DANGER_LEVELS, type DangerLevel } from "../tools/define";
  * The single source of truth for everything configurable. Defaults live here
  * and nowhere else, so `loadConfig` only has to merge partial inputs.
  *
- * Deliberately absent: model identifiers. Which models exist is the provider's
- * business and it changes weekly — baking slugs into the code would make them
- * stale and would tie the template to one vendor. Providers are declared in
- * config, models are discovered with `wraith models`.
+ * Model identifiers are deliberately absent: slugs baked into the code would go
+ * stale, as models change weekly. Providers are declared in config, and models
+ * are discovered with `wraith models`.
  */
 
 /**
  * The value of a model reference meaning "whatever the run is using".
- *
- * Spelled as a real string rather than left `undefined`, so a knob whose
- * default is inheritance still renders in `wraith config show`. An optional
- * field that nobody set is invisible, and a setting you cannot see is a setting
- * you have to read documentation to discover. Reserved: a profile cannot be
- * named this.
+ * Spelled as a real string, not left `undefined`, so `wraith config show`
+ * renders it. Reserved: a profile cannot be named this.
  */
 export const INHERIT_MODEL = "inherit";
 
@@ -31,8 +26,8 @@ export const permissionDecisionSchema = z.enum(["allow", "ask", "deny"]);
 
 /**
  * A host for a rule: one name, `*.name` for its subdomains at any depth but not
- * the name itself, or `*` for every host. A star anywhere else is refused —
- * `example.*` would match a domain anybody can register (§7.4).
+ * the name itself, or `*` for every host. A star anywhere else is refused:
+ * `example.*` would match a domain anybody can register.
  */
 const domainPatternSchema = z
   .string()
@@ -54,28 +49,19 @@ export const dangerLevelSchema = z.enum(DANGER_LEVELS);
 
 /**
  * What the classifier settles unless told otherwise; anything else goes to a
- * person. One list for the config default and for a classifier built by hand,
- * because two copies of it had already been written (§5.13).
+ * person. One list for the config default and a hand-built classifier.
  */
 export const DEFAULT_CLASSIFIER_DECIDES: readonly DangerLevel[] = ["write", "exec", "network"];
 
 /**
- * Whether writing inside the workspace needs approval.
- *
- * Expressible as a rule, and deliberately given its own knob anyway: "stop
- * asking about my own files, keep asking about the shell" is the single most
- * common setting once the classifier is on, and a setting that requires writing
- * a rule is a setting nobody changes (§5.10.1). Safe by construction — writing
- * *outside* the workspace is a deny this cannot override (§5.6).
+ * Whether writing inside the workspace needs approval. Writing outside the
+ * workspace is a deny that this setting cannot override.
  */
 export const workspaceWritesSchema = z.enum(["ask", "allow"]);
 
 /**
- * The model in the approving seat (§5.13).
- *
- * Mandatory rather than optional, all of it: an optional block nobody wrote is
- * invisible in `config show`, and a safety mechanism you have to read the docs
- * to discover is one that stays off. It ships off, but it ships visible.
+ * The classifier that settles approvals. Every field has a default, so the
+ * block is always present and `config show` lists it.
  */
 export const classifierSchema = z.object({
   /** Off by default: it costs money and puts a model in the decision loop. */
@@ -93,19 +79,16 @@ export const classifierSchema = z.object({
     })
     .prefault({}),
   /**
-   * Three slots in a fixed prompt template. Empty means "use the built-in
-   * default", never "there is none" — an empty trust boundary is the one input
-   * that would quietly halve the classifier's accuracy (§5.13).
+   * The trust boundary text in the classifier prompt. Empty means "use the
+   * built-in default", never "there is none". An empty value is the one input
+   * that would quietly halve the classifier's accuracy.
    */
   environment: z.string().default(""),
   blockRules: z.array(z.string()).default([]),
   allowExceptions: z.array(z.string()).default([]),
 });
 
-/**
- * Portable reasoning effort. AI SDK 7 maps these onto each vendor's native
- * knob, so the same setting works across providers.
- */
+/** Portable reasoning effort: AI SDK 7 maps these onto each vendor's native knob. */
 export const reasoningEffortSchema = z.enum([
   "provider-default",
   "none",
@@ -120,8 +103,7 @@ export const cacheTtlSchema = z.enum(["5m", "1h", "24h"]);
 
 /**
  * Whether this endpoint understands OpenAI's prompt-cache fields. Opt-in,
- * because vLLM answers an unknown body field with a 400 and the same factory
- * serves OpenAI and a laptop running Ollama (§5.12).
+ * because vLLM answers an unknown body field with a 400.
  */
 export const cacheDialectSchema = z.enum(["openai", "none"]);
 
@@ -139,8 +121,8 @@ export const providerCacheSchema = z.object({
 
 /**
  * `type` selects the factory that builds the provider. Built-ins cover
- * OpenRouter and anything speaking the OpenAI wire format (Ollama, LM Studio,
- * vLLM, gateways); a host can register more without changing the core.
+ * OpenRouter and anything speaking the OpenAI wire format; a host can register
+ * more without changing the core.
  */
 export const providerSchema = z.object({
   type: z.string().min(1),
@@ -157,11 +139,10 @@ export const providerSchema = z.object({
 });
 
 /**
- * `~/.wraith/credentials.json` — provider name to key, and nothing else (§5.14).
+ * `~/.wraith/credentials.json`: provider name to key, and nothing else.
  *
  * Deliberately not part of `configSchema`: this file holds secrets, is never
- * printed, and is written by `wraith key set` rather than edited by hand. Sharing
- * a schema with the settings would invite putting settings in it.
+ * printed, and is written by `wraith key set` rather than edited by hand.
  */
 export const credentialsSchema = z.record(
   z.string(),
@@ -171,26 +152,24 @@ export const credentialsSchema = z.record(
 export type Credentials = z.infer<typeof credentialsSchema>;
 
 /**
- * Keys for services that are not model providers: the name `key set` takes, and
- * the variable that wins over the stored key (§5.14). Today that is web search.
+ * Keys for services that are not model providers: the name `key set` takes,
+ * and the variable that wins over the stored key.
  */
 export const SERVICE_KEY_ENV = { exa: "EXA_API_KEY" } as const;
 
 export type ServiceName = keyof typeof SERVICE_KEY_ENV;
 
 /**
- * What this model costs, in USD per million tokens (§5.16.4).
+ * What this model costs, in USD per million tokens.
  *
- * The other half of "absent is not zero": a gateway or a private deployment the
- * catalog has never heard of has no price, so it gets no cost — unless whoever
- * runs it writes one here. It sits on the profile because that is where the
- * model is already named, and it wins over the catalog: this is a statement
- * about the bill that actually arrives, not a public list price.
+ * A model with no price gets no cost, not zero, unless one is written here.
+ * A price written here wins over the catalog: it states the bill that actually
+ * arrives, not a public list price.
  */
 export const modelPricingSchema = z.object({
   input: z.number().nonnegative(),
   output: z.number().nonnegative(),
-  /** Optional; missing rates fall back to multipliers of `input` (§5.12). */
+  /** Optional; missing rates fall back to multipliers of `input`. */
   cacheRead: z.number().nonnegative().optional(),
   cacheWrite: z.number().nonnegative().optional(),
 });
@@ -229,21 +208,15 @@ export const configSchema = z.object({
     .object({
       allow: z.array(z.string()).optional(),
       deny: z.array(z.string()).default([]),
-      /** Where bash is, when neither PATH nor git can say (§7.2.1). */
+      /** Where bash is, when neither PATH nor git can say. */
       bashPath: z.string().min(1).optional(),
-      /**
-       * Where ripgrep is, when neither the bundled copy nor PATH will do
-       * (§7.1.1). The same escape hatch as `bashPath` and for the same reason:
-       * the vendor with the largest install base still collects "cannot find
-       * it despite correct configuration" reports *with* this knob, so shipping
-       * without it would be repeating their bug without their resources.
-       */
+      /** Where ripgrep is, when neither the bundled copy nor PATH will do. */
       ripgrepPath: z.string().min(1).optional(),
     })
     .prefault({}),
   /**
-   * The network tools (§7.4). Search has a switch of its own because every
-   * query goes to a third party; `web_fetch` is turned off like any other tool,
+   * The network tools. Search has its own `enabled` switch, because every query
+   * goes to a third party. `web_fetch` is turned off like any other tool:
    * through `tools.deny`.
    */
   web: z
@@ -264,10 +237,8 @@ export const configSchema = z.object({
       store: z.enum(["memory", "file"]).default("file"),
       dir: z.string().optional(),
       /**
-       * Let a model name the session after its first turn (§5.7). Default on,
-       * because the derived name — the first line of the first prompt — is
-       * often "fix this". Off is for whoever pays per call or runs a local
-       * model only; the derived name stays either way.
+       * Let a model name the session after its first turn. The derived name,
+       * the first line of the first prompt, stays either way.
        */
       autoTitle: z.boolean().default(true),
       /** Profile that writes it, or `INHERIT_MODEL` for the conversation's own. */
@@ -291,18 +262,16 @@ export const configSchema = z.object({
       ttlHours: z.number().positive().default(24),
     })
     .prefault({}),
-  /** On by default: a provider that cannot cache ignores it (§5.12). */
+  /** On by default: a provider that cannot cache ignores it. */
   cache: cacheSchema.prefault({}),
   logLevel: logLevelSchema.default("info"),
 });
 
 /**
- * The core's schema with a host's own settings beside it (§5.10.4).
- *
- * Unknown keys are stripped, so a setting nobody declared can be written to the
- * file and never read back. A host declares its own here instead of in the
- * core — and adds keys, never redefines one: its `permissions` would be a
- * second policy.
+ * The core's schema plus a host's own settings. A host adds keys and never
+ * redefines one: its `permissions` would be a second policy. Unknown keys are
+ * stripped, so a setting nobody declared can be written to the file and never
+ * read back.
  */
 export function withHostSettings(extend: z.ZodObject | undefined): z.ZodObject {
   if (extend === undefined) return configSchema;

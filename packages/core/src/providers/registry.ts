@@ -36,24 +36,19 @@ export const PROVIDER_SEPARATOR = ":";
 
 export interface ProviderRegistryOptions {
   /**
-   * How a key is looked up in the environment, where it wins over one in the
-   * config (§5.14). Left out, the registry reads no environment at all — what
-   * a server holding other people's keys wants.
+   * Looks up a key in the environment, where it wins over the config's key.
+   * Left out, the registry reads no environment at all.
    */
   env?: (variable: string) => string | undefined;
   /** Extra loaders, merged over the built-ins. Lets a host add vendors. */
   factories?: Record<string, ProviderFactoryLoader>;
-  /** Where capability data comes from. Permissive by default (see M4). */
+  /** Where capability data comes from. Permissive by default. */
   capabilities?: ModelCapabilities;
-  /**
-   * Whose command and directory the error messages should name (§5.15). Only
-   * branding: telling somebody to edit `.wraith/config.json` when their product
-   * writes `.forge/config.json` sends them to a file that does not exist.
-   */
+  /** Whose command and directory error messages name. Only branding. */
   app?: AppIdentity;
   /**
    * Where sign-ins live, for provider types that sign in instead of taking a
-   * key (§5.17). A host running on API keys leaves this out and nothing changes.
+   * key. A host running on API keys leaves this out and nothing changes.
    */
   credentials?: CredentialStore;
   /** Extra sign-in methods, merged over the built-ins, keyed by provider type. */
@@ -62,16 +57,13 @@ export interface ProviderRegistryOptions {
 
 export interface ResolveOptions {
   /**
-   * Session id. Becomes the provider's routing hint, so every request of one
-   * conversation lands on the machine already holding its cached prefix. The
-   * host passes it here because this is the one place where the model and the
-   * session are known at the same time (§5.12).
+   * Session id, used as the provider's routing hint: every request of one
+   * conversation lands on the machine holding its cached prefix.
    */
   cacheKey?: string;
   /**
-   * The effort for this model, over whatever the profile says (§5.9.1). Here
-   * because this is the one place that composes a profile's settings, and a
-   * bare `provider:model` has none to override. `provider-default` clears it.
+   * The effort for this model, over whatever the profile says.
+   * `provider-default` clears it.
    */
   reasoning?: ReasoningEffort;
 }
@@ -79,16 +71,15 @@ export interface ResolveOptions {
 /**
  * Which of the two sources supplied a provider's key — never the key.
  *
- * The order lives in exactly one place (`createProviderRegistry` below), so
- * anything that wants to report it asks here instead of walking the same
- * sources again. Two places deciding what beats what is how a `key list` starts
- * disagreeing with the run it is supposed to explain.
+ * The order lives only in `createProviderRegistry`; anything that reports it
+ * asks `keyOrigin`. A second copy of the order would let `key list` disagree
+ * with the run.
  */
 export type ProviderKeyOrigin =
   | { source: "env"; variable: string }
   | { source: "config" }
   | { source: "none"; variable: string }
-  /** Takes no key at all: the provider type signs in (§5.17). */
+  /** Takes no key at all: the provider type signs in. */
   | { source: "sign-in" };
 
 export interface ProviderRegistry {
@@ -98,9 +89,9 @@ export interface ProviderRegistry {
   resolve(ref?: string, options?: ResolveOptions): Promise<ResolvedModel>;
   /** Asks the provider which models it currently offers. Never cached here. */
   listModels(name: string, fetchImpl?: typeof globalThis.fetch): Promise<CatalogModel[]>;
-  /** Where this provider's key came from, for `key list` and `doctor` (§5.14). */
+  /** Where this provider's key came from, for `key list` and `doctor`. */
   keyOrigin(name: string): ProviderKeyOrigin;
-  /** How this provider signs in, or undefined when it takes a key (§5.17). */
+  /** How this provider signs in, or undefined when it takes a key. */
   oauthMethod(name: string): Promise<OAuthMethod | undefined>;
 }
 
@@ -120,14 +111,9 @@ export interface AuxiliaryModelOptions {
 }
 
 /**
- * The model for a mechanism that runs beside the conversation — compaction, the
- * approval classifier, a future summariser.
- *
- * One function for all of them because the alternative has already happened
- * once: `compaction.model` existed in the schema, showed up in `config show`,
- * and was read by nothing — the compactor silently used the run's model, and
- * setting the knob changed nothing at all. A second mechanism resolving its own
- * model by hand is a second chance to build that same dead knob.
+ * The model for a mechanism that runs beside the conversation, such as
+ * compaction or the approval classifier. Each one resolves it through this
+ * function: resolving it by hand can leave the config knob with no effect.
  */
 export async function resolveAuxiliaryModel(
   registry: ProviderRegistry,
@@ -149,13 +135,10 @@ export function createProviderRegistry(
   const entries = new Map<string, ProviderEntry>();
 
   /**
-   * Environment first, then whatever the config carries (§5.14).
-   *
-   * Until M6 this was the other way round, which meant `KEY=… wraith run` was
-   * silently ignored whenever a key sat in a config file — the one form every
-   * CI and container reaches for. A host that passes no `env` keeps the config
-   * key; that is the multi-tenant case, and it is why the inline key stays in
-   * the order instead of being removed.
+   * Environment first, then the config's key. With the config first,
+   * `KEY=… wraith run` would be silently ignored whenever the config holds a
+   * key. A host that passes no `env` keeps the config key; that is the
+   * multi-tenant case.
    */
   for (const [name, providerConfig] of Object.entries(config.providers)) {
     if (oauthLoaders[providerConfig.type] !== undefined) {
@@ -338,7 +321,7 @@ export function createProviderRegistry(
       const requested = ref ?? config.defaultModel;
       if (requested === undefined || requested === "") {
         // What is wrong, and nothing about how to fix it: the commands are the
-        // host's, and it adds them from `details` (§5.15).
+        // host's, and it adds them from `details`.
         throw new AgentError(
           "model/not-configured",
           "No model selected, and the configuration names no default.",
@@ -362,9 +345,8 @@ export function createProviderRegistry(
       if (options.reasoning === "provider-default") delete settings.reasoning;
       else if (options.reasoning !== undefined) settings.reasoning = options.reasoning;
 
-      // Two ways to the same request body: what the vendor takes when the model
-      // is built, and what it takes per call. A factory implements whichever it
-      // has; the core names neither field (§5.12).
+      // Two ways to the same request body: at model build, or per call.
+      // A factory implements whichever it has; the core names neither field.
       const derived = provider.cacheCallOptions?.(cache);
       const providerOptions = mergeProviderOptions(derived, settings.providerOptions);
       if (providerOptions !== undefined) settings.providerOptions = providerOptions;

@@ -6,7 +6,7 @@
 
 export type LineEnding = "\r\n" | "\n";
 
-/** Any CRLF makes the file CRLF — the same test opencode and gemini-cli use. */
+/** Any CRLF makes the file CRLF. */
 export function lineEndingOf(text: string): LineEnding {
   return text.includes("\r\n") ? "\r\n" : "\n";
 }

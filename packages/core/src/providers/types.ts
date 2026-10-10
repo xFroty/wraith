@@ -24,9 +24,8 @@ export interface ProviderFactoryContext {
   apiKey: string;
   config: ProviderConfig;
   /**
-   * For a provider that signs in instead (§5.17): a valid credential on every
-   * call, refreshed under the host's lock when due. Absent when the host keeps
-   * no sign-ins, which is every host running on API keys.
+   * For a provider that signs in: a valid credential on every call, refreshed
+   * under the host's lock when due. Absent when the host keeps no sign-ins.
    */
   credential?: () => Promise<OAuthCredential>;
   /** Whose name to send where a vendor asks who is calling. */
@@ -35,11 +34,10 @@ export interface ProviderFactoryContext {
 
 export interface ProviderInstance {
   /**
-   * Cache options are optional on purpose: a factory that knows nothing about
-   * caching still compiles and still works. A model object is built per
-   * `resolve()`, so a per-session routing key may sit on it — but never in the
-   * shared client, where a concurrent session would pick up someone else's
-   * (§5.12).
+   * Cache options are optional: a factory that knows nothing about caching
+   * still compiles and works. A model object is built per `resolve()`, so a
+   * per-session routing key may sit on it, but never in the shared client,
+   * where a concurrent session would pick up someone else's.
    */
   languageModel(modelId: string, cache?: CacheOptions): AgentLanguageModel;
   /** Endpoint used to list available models, when the vendor exposes one. */

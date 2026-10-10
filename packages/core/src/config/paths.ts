@@ -15,8 +15,7 @@ import {
  * The environment is an argument instead of being read, so a test can resolve
  * Windows paths on Linux and vice versa.
  *
- * A library host never calls this: it builds a Config object itself. Reading
- * a home directory from a serverless function would make no sense.
+ * A library host never calls this: it builds a Config object itself.
  */
 
 export interface PathEnvironment {
@@ -25,21 +24,19 @@ export interface PathEnvironment {
   platform: string;
   env: Record<string, string | undefined>;
   /**
-   * Which product these paths belong to (§5.15). Defaults to this one, so an
-   * existing caller sees `.wraith` and `WRAITH_HOME` exactly as before.
+   * Which product these paths belong to. Defaults to `WRAITH`, which uses
+   * `.wraith` and `WRAITH_HOME`.
    */
   app?: AppIdentity;
   /**
-   * Whether this directory holds a project directory. A port rather than an
-   * `fs` call, so resolving Windows paths on Linux stays possible in tests.
+   * Whether this directory holds a project directory.
    *
-   * Absent means "look in cwd only", which is what a host without a disk wants.
+   * Absent means "look in cwd only".
    */
   hasProjectDir?: (directory: string) => boolean;
   /**
-   * What sits at a path, and what a small file says: together enough to find
-   * the git checkout around cwd and the repository it belongs to (§5.10).
-   * Ports for the same reason as `hasProjectDir`; absent, git is never asked.
+   * What sits at a path, and what a small file says; together they find the
+   * git checkout around cwd and its repository. Absent, git is never asked.
    */
   entryKind?: (path: string) => EntryKind | undefined;
   readFile?: (path: string) => string | null;
@@ -50,14 +47,13 @@ export type EntryKind = "file" | "directory";
 export interface AppPaths {
   /**
    * `<project root>/.wraith` — per project, shared with the team. Absent, with
-   * the three files in it, when that directory is the user's own: started from
-   * the home directory there is no project (§5.10).
+   * the three files in it, when that directory is the user's own.
    */
   projectDir: string | undefined;
   projectConfig: string | undefined;
   /**
-   * Personal overrides, git-ignored — so a linked worktree has no copy, and
-   * this is the main checkout's file there (§5.10).
+   * Personal overrides, git-ignored. A linked worktree has no copy of its own:
+   * this is the main checkout's file there.
    */
   projectLocalConfig: string | undefined;
   projectPrompt: string | undefined;
@@ -73,14 +69,14 @@ export interface AppPaths {
   checkoutRoot: string;
   /**
    * The repository's main checkout. Sessions and trust are keyed by it, so
-   * every subdirectory and every worktree shares them (§5.10).
+   * every subdirectory and every worktree shares them.
    */
   repoRoot: string;
   /** This checkout's own git directory, where its `HEAD` lives. Absent outside git. */
   gitDir: string | undefined;
   /**
-   * The project's `.env`, if it has one. We never parse it (§5.14) — we look
-   * for variable *names*, to report a key sitting where the agent can read it.
+   * The project's `.env`, if it has one. We never parse it — we look for
+   * variable *names*, to report a key sitting where the agent can read it.
    */
   projectEnvFile: string;
 
@@ -88,14 +84,14 @@ export interface AppPaths {
   userDir: string;
   userConfig: string;
   userPrompt: string;
-  /** Provider API keys. Never inside the project — the agent reads that (§5.14). */
+  /** Provider API keys. Never inside the project — the agent reads that. */
   userCredentials: string;
-  /** One file per signed-in provider; apart from keys because tokens rotate (§5.17). */
+  /** One file per signed-in provider; apart from keys because tokens rotate. */
   userOAuthDir: string;
 
   /** `~/.wraith/projects` — one directory per project worked on. */
   projectsDir: string;
-  /** This project's directory; sessions and, later, memory live inside it. */
+  /** This project's directory; sessions live inside it. */
   projectDataDir: string;
   projectSessionsDir: string;
   cacheDir: string;
@@ -119,11 +115,9 @@ function shortHash(value: string): string {
 /**
  * A directory name that says which project it belongs to.
  *
- * Every character a path separator could be becomes a dash, so
- * `H:\Projekty\AI-agent` reads as `H--Projekty-AI-agent` — recognisable at a
- * glance, which matters when someone goes looking for a session by hand. Long
- * paths are truncated and closed with a hash of the original: nested projects
- * on Windows would otherwise walk into the path length limit.
+ * Every character a path separator could be becomes a dash. Long paths are
+ * truncated and closed with a hash of the original: nested projects on Windows
+ * would otherwise walk into the path length limit.
  */
 export function projectSlug(cwd: string): string {
   // One dash per replaced character, not per run: collapsing them would make
@@ -138,10 +132,10 @@ type PathModule = typeof win32 | typeof posix;
 /**
  * The nearest directory at or above `cwd` that holds a project directory.
  *
- * Without this, an agent started from `packages/core` would silently miss the
- * team's configuration and file its sessions under the subdirectory's slug.
- * The walk stops at `ceiling` — the git checkout's root — and answers with it
- * when nothing is found; without one it falls back to `cwd`.
+ * The walk stops at `ceiling`, the git checkout's root, and returns it when
+ * nothing is found; without a ceiling it returns `cwd`. Without the walk, an
+ * agent started from a subdirectory misses the team's configuration and files
+ * its sessions under the subdirectory's slug.
  */
 export function findProjectRoot(
   cwd: string,
@@ -172,17 +166,16 @@ function samePath(left: string, right: string, platform: string): boolean {
 /** Where a session is started: a checkout, and the repository it belongs to. */
 export type SessionPlace = Pick<AppPaths, "checkoutRoot" | "repoRoot">;
 
-/** What a new session's header says about where it was started (§5.7). */
+/** What a new session's header says about where it was started. */
 export function checkoutMeta(place: SessionPlace): { checkout: string } {
   return { checkout: place.checkoutRoot };
 }
 
 /**
- * Whether a listed session was started in this checkout (§5.7).
+ * Whether a listed session was started in this checkout.
  *
  * Worktrees share one session directory, so "continue the last one" has to
- * ask. A session from before headers recorded it was filed under the main
- * checkout's name, and that is where it still belongs.
+ * ask. A session with no recorded checkout belongs to the main checkout.
  */
 export function inCheckout(
   session: { checkout?: string },
@@ -219,7 +212,7 @@ function gitdirTarget(
 /**
  * The main checkout a linked worktree belongs to — on proof only. An unpacked
  * archive can ship a `.git` file aimed at a repository the user trusts; what it
- * cannot forge is the pointer back, inside that repository's own `.git` (§5.10).
+ * cannot forge is the pointer back, inside that repository's own `.git`.
  */
 function mainCheckout(
   root: string,
@@ -284,24 +277,15 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
   const app = environment.app ?? WRAITH;
   const projectDirName = app.projectDirName;
 
-  // One root for everything this user owns. Splitting config from data along
-  // platform conventions is more correct and less findable, and a log nobody
-  // finds is a log nobody reads (§5.10).
+  // One root for everything this user owns.
   const userDir =
     environment.env[envVar("HOME", app)] ?? path.join(environment.home, projectDirName);
 
   /**
-   * The personal directory is not a project, however much it looks like one.
-   *
-   * Without this the walk upwards finds `~/.wraith` and calls the home
-   * directory the project root — so every repository living under it, which on
-   * Windows is most of them, silently shares one config and one session
-   * directory. The symptom is subtle enough to survive a long time: everything
-   * works, just against the wrong project.
-   *
-   * The name has to come from the identity, not from a constant: a product
-   * called `.forge` guarded against `.wraith` would guard against nothing at
-   * all, and would fail the same silent way (§5.15).
+   * The personal directory is not a project: without this guard the walk
+   * upwards finds `~/.wraith`, and every repository under home silently
+   * shares its config and session directory. The name has to come from the
+   * identity, not a constant: a constant guards nothing for another product.
    */
   const personal = [userDir, path.join(environment.home, projectDirName)];
   const probe = environment.hasProjectDir;
@@ -315,7 +299,7 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
         };
 
   // A repository rooted at the home directory would gather every folder under
-  // it into one project — the `~/.wraith` mistake again, through git.
+  // it into one project.
   const isHome = (directory: string): boolean =>
     samePath(directory, environment.home, environment.platform);
   const found = findCheckout(environment, path);

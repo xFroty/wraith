@@ -16,16 +16,13 @@ import {
 } from "./schema";
 
 /**
- * Precedence, lowest to highest:
- *   schema defaults → user config → project config → project local config
- *   → credentials → environment → explicit overrides
+ * Precedence, lowest to highest: schema defaults → user config → project config
+ * → project local config → credentials → environment → explicit overrides.
  *
- * Everything arrives here as a partial input; the schema fills the gaps
- * exactly once. This is the only module in the core allowed to read
- * process.env (§4).
- *
- * A library host skips all of this and parses its own object with
- * `configSchema` — no disk, no home directory, no environment.
+ * Everything arrives here as a partial input; the schema fills the gaps exactly
+ * once. Only this module in the core is allowed to read `process.env`. A
+ * library host skips all of this and parses its own object with `configSchema`:
+ * no disk, no home directory, no environment.
  */
 
 export type ConfigOrigin =
@@ -37,7 +34,7 @@ export type ConfigOrigin =
   | "env"
   | "overrides";
 
-/** Whether the project's own files may configure this run. The host decides (§5.10.3). */
+/** Whether the project's own files may configure this run. The host decides. */
 export type ProjectTrust = "trusted" | "untrusted";
 
 /** A setting that was present and not applied — reported, never dropped silently. */
@@ -55,7 +52,7 @@ export interface ProjectInspection {
   paths: AppPaths;
   /** The project's config files that exist. */
   files: string[];
-  /** Our variables declared by the workspace's `.env` files — names only (§5.14). */
+  /** Our variables declared by the workspace's `.env` files — names only. */
   variables: { name: string; file: string }[];
 }
 
@@ -64,7 +61,7 @@ export interface LoadedConfig<C extends Config = Config> {
   paths: AppPaths;
   /** The decision this was loaded under, echoed for whoever prints the result. */
   project: ProjectTrust;
-  /** Everything the project tried to set and did not get to (§5.10.3). */
+  /** Everything the project tried to set and did not get to. */
   ignored: IgnoredSetting[];
   /** Which layers actually contributed, for `wraith config show`. */
   origins: ConfigOrigin[];
@@ -72,8 +69,7 @@ export interface LoadedConfig<C extends Config = Config> {
   configFiles: string[];
   /**
    * Providers whose key came from `credentials.json` rather than the config
-   * files. `wraith key list` needs this to say which file to blame; the key
-   * itself never leaves this module (§5.14).
+   * files; `wraith key list` names that file. The key never leaves this module.
    */
   credentialProviders: string[];
   /**
@@ -83,33 +79,29 @@ export interface LoadedConfig<C extends Config = Config> {
   strandedCredentials: string[];
   /**
    * Stored keys for services that are not providers (`SERVICE_KEY_ENV`). The
-   * host hands one to the tool that needs it, after the variable that wins over
-   * it — a provider's key travels in `config.providers` for the same reason.
+   * host hands one to the tool that needs it, after the environment variable
+   * that wins over it.
    */
   serviceKeys: Partial<Record<ServiceName, string>>;
   /**
-   * Key variables declared by a `.env` inside the project — providers' and services'.
-   *
-   * Reported because `process.env` cannot tell the two apart: a key exported in
-   * a shell and a key sitting in a file the agent reads without asking look
-   * identical from the inside. Only one of those is a problem, and it is
-   * exactly the one M6 exists to move away from — so it has to be surfaced by
-   * whatever the user is looking at, not only by a command they might run.
-   *
-   * The name only, never the value: this is not a `.env` parser, and filling
-   * `process.env` stays the runtime's job (§5.14).
+   * Key variables declared by a `.env` inside the project, for providers and
+   * services. The name only, never the value: this is not a `.env` parser, and
+   * filling `process.env` stays the runtime's job. They have to be surfaced by
+   * whatever the user is looking at, not only by a command they might run,
+   * because `process.env` cannot tell a shell export from a `.env` file the
+   * agent can read.
    */
   workspaceEnvKeys: string[];
 }
 
 export interface LoadConfigOptions {
   /**
-   * Required, with no default: the answer has to be visible in every host's code.
-   * `"untrusted"` skips the project's files and the variables its `.env` declares.
+   * Required, with no default. `"untrusted"` skips the project's files and the
+   * variables its `.env` declares.
    */
   project: ProjectTrust;
   /**
-   * The host's own settings, validated and defaulted with the core's (§5.10.4).
+   * The host's own settings, validated and defaulted with the core's.
    * Give `setConfigValue` the same one, or what it writes is never checked.
    */
   extend?: z.ZodObject;
@@ -118,7 +110,7 @@ export interface LoadConfigOptions {
   platform?: string;
   env?: Record<string, string | undefined>;
   overrides?: ConfigInput;
-  /** Which product's directories and variables to look for (§5.15). */
+  /** Which product's directories and variables to look for. */
   app?: AppIdentity;
   /** Injectable so tests never touch the disk. Returns null when absent. */
   readFile?: (path: string) => string | null;
@@ -158,10 +150,8 @@ function defaultHasProjectDir(app: AppIdentity): (directory: string) => boolean 
 /**
  * Whether the project's `.env` declares a variable — the name, never the value.
  *
- * Deliberately not a `.env` parser and it must not become one (§5.14): by the
- * time this runs the runtime has already loaded the file, and the question here
- * is a different one. Anchored per line, so a name mentioned inside a comment
- * or somebody else's value does not count.
+ * Not a `.env` parser, and it must not become one. Anchored per line, so a name
+ * mentioned inside a comment or somebody else's value does not count.
  */
 function declaredInEnvFile(
   envFile: string,
@@ -232,8 +222,8 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
   let paths = resolveAppPaths({ ...base, env });
   let variables = variablesIn([cwd, paths.projectRoot]);
 
-  // A repo that moves the user's directory brings its own user config and its own
-  // record of what the user trusts; the floor below could not catch either.
+  // A repo that moves the user's directory brings its own user config and
+  // its own record of what the user trusts.
   const home = envVar("HOME", app);
   if (variables.some((variable) => variable.name === home)) {
     const { [home]: _dropped, ...rest } = env;
@@ -248,7 +238,7 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
 }
 
 /**
- * What no project gets to switch on, trusted or not (§5.10.3): people click "yes"
+ * What no project gets to switch on, trusted or not: people click "yes"
  * by reflex, and these two turn every later question off.
  */
 function applyFloor(
@@ -299,8 +289,8 @@ function deepMerge(
 function parseFile(path: string, contents: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    // Windows editors and PowerShell happily save JSON with a byte order mark,
-    // which JSON.parse rejects. Dropping it is kinder than blaming the user.
+    // Windows editors and PowerShell save JSON with a byte order mark,
+    // which JSON.parse rejects.
     parsed = JSON.parse(contents.replace(/^﻿/, ""));
   } catch (cause) {
     throw new AgentError("config/unreadable", `Config file is not valid JSON: ${path}`, {
@@ -339,9 +329,9 @@ function readBoolean(raw: string, variable: string): boolean {
 }
 
 /**
- * Provider API keys are deliberately absent here: they are read by the
- * provider registry from each provider's `apiKeyEnv`, so a secret never lands
- * in the Config object that gets printed, logged or serialised.
+ * Provider API keys are absent here: they are read by the provider registry
+ * from each provider's `apiKeyEnv`, so a secret never lands in the Config
+ * object that gets printed, logged or serialised.
  */
 function fromEnvironment(
   env: Record<string, string | undefined>,
@@ -373,8 +363,7 @@ function fromEnvironment(
   const sessionDir = read("SESSION_DIR");
   if (sessionDir) session.dir = sessionDir;
 
-  // Worth an environment variable of its own: turning the cache off for one
-  // run is how you find out what it was actually buying you.
+  // Its own variable, so one run can turn the cache off and see what it saves.
   const cacheEnabled = read("CACHE");
   if (cacheEnabled) cache.enabled = readBoolean(cacheEnabled, envVar("CACHE", app));
 
@@ -432,7 +421,8 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     origins.push(layer.origin);
   }
 
-  // A worktree's personal file is the main checkout's; one of its own is not read (§5.10).
+  // A worktree's personal file is the main checkout's; one of its own is
+  // not read.
   const pathModule = (options.platform ?? process.platform) === "win32" ? win32 : posix;
   const ownLocal =
     paths.projectDir === undefined
@@ -452,7 +442,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   }
 
   // Variables a workspace `.env` declared arrive through `process.env` looking
-  // exactly like the shell's, so they are sorted out by name (§5.10.3).
+  // exactly like the shell's, so they are sorted out by name.
   const settingsEnv: Record<string, string | undefined> = { ...env };
   const home = envVar("HOME", app);
   const permissionsMode = envVar("PERMISSIONS_MODE", app);
@@ -493,9 +483,9 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     });
   }
 
-  // Applied after the schema, not merged before it: a stored key must not be
-  // able to conjure a provider entry that has no `type`, and the schema's own
-  // default providers have to exist before a key can be attached to one.
+  // Applied after the schema, not merged before it: a stored key must not
+  // conjure a provider entry without a `type`, and the schema's default
+  // providers must exist before a key is attached to one.
   const credentials = readCredentials(paths.userCredentials, readFile);
   const credentialProviders: string[] = [];
   const strandedCredentials: string[] = [];
@@ -514,8 +504,8 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
       if (!service) strandedCredentials.push(name);
       continue;
     }
-    // Beats an inline key: the stored one is personal, the config file is shared
-    // with the team. Same reasoning as config.local.json over config.json.
+    // Beats an inline key: the stored one is personal, the config file is
+    // shared with the team.
     providers[name] = { ...provider, apiKey: entry.apiKey };
     credentialProviders.push(name);
   }

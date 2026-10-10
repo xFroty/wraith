@@ -16,22 +16,14 @@ import type { DangerLevel } from "../tools/define";
 import type { ModelMessage } from "./messages";
 
 /**
- * A model in the approving seat (§5.13).
+ * A model that answers approval requests instead of a person. It is an
+ * `ApprovalHandler`, never a `PermissionPolicy`. A `deny` never reaches it, and
+ * it can only narrow the questions asked, never widen the actions allowed, so a
+ * prompt injection on it can only produce a question.
  *
- * It sits in `ApprovalHandler`, never in `PermissionPolicy`: it replaces the
- * human, not the rule engine. Two consequences make the whole thing defensible.
- * A `deny` verdict never reaches here — the registry has already refused — so
- * this can only narrow the space of *questions*, never widen the space of
- * *actions*. And it judges text written by a model that may have just read
- * somebody else's content, so it is itself a prompt-injection target: an
- * architecture where it cannot unlock anything turns a successful attack on it
- * from privilege escalation back into an ordinary question for the user.
- *
- * Two stages, because the second is nearly free: stage 1 is a single token tuned
- * to over-block, stage 2 reasons only about what stage 1 flagged. Their prompts
- * differ only in the final instruction, so stage 2 is almost entirely a cache
- * hit on stage 1 (§5.12) — that is what makes the pair cheaper than one careful
- * call, not an optimisation bolted on afterwards.
+ * Two stages: stage 1 is one token tuned to over-block, and stage 2 reasons
+ * only about what stage 1 flagged. Their prompts differ only in the final
+ * instruction, so stage 2 is almost entirely a cache hit on stage 1.
  */
 
 export type ClassifierDecision = "allow" | "block";
@@ -46,22 +38,17 @@ export interface ClassifierVerdict {
 }
 
 /**
- * No verdict, and why. Distinct from `{ decision: "block" }` on purpose: a
- * classifier that cannot answer has not decided anything, and treating those
- * two as one is exactly how a reference implementation ends up refusing every
- * write for as long as its provider is down (§5.13).
+ * No verdict, and why. Distinct from `{ decision: "block" }`: a classifier that
+ * cannot answer has decided nothing, and folding that into `block` would refuse
+ * every write for as long as its provider is down.
  */
 export interface ClassifierAbstention {
   decision: "unsure";
   reason: string;
   usage: Usage;
   /**
-   * What the model actually said, when it said something unreadable.
-   *
-   * Diagnostics only — never forwarded to the user or the log, because it is
-   * raw model output. Without it "the answer could not be read" is a dead end:
-   * an empty string and a paragraph of prose fail identically, and they have
-   * opposite causes.
+   * What the model said when its answer could not be read. Diagnostics only:
+   * never forwarded to the user or the log, because it is raw model output.
    */
   raw?: string;
 }
@@ -85,20 +72,17 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
   onUnsure?: "ask" | "deny";
   escalateAfter?: { consecutive: number; total: number };
   /**
-   * What the catalog knows about `model` — `ResolvedModel.info` as it is. The
-   * first stage thinks as little as the model allows, and only the catalog
-   * says how little that is: a bare `none` is refused by models without that
-   * level (GPT-6.1 Sol, GPT-6 Astra), and a refused first stage sent every
-   * question to a person. Absent or null means `low` (`quickestEffort`).
+   * `ResolvedModel.info`: what the catalog knows about `model`. Absent or null
+   * means `low` (`quickestEffort`); models without a `none` level refuse it.
+   * A refused first stage sends every question to a person.
    */
   modelInfo?: ModelInfo | null;
   settings?: ModelCallSettings;
   timeoutMs?: number;
   logger?: Logger;
   /**
-   * Prices for the classifier's own model (§5.16, decision 3). Absent means the
-   * verdict is recorded without a cost, which is honest — "it costs money, so
-   * it is off by default" only stays an honest claim while the bill is visible.
+   * Prices for the classifier's own model. Absent means the verdict is recorded
+   * without a cost.
    */
   pricing?: ModelPrices;
 }
@@ -108,24 +92,16 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const REASON_LIMIT = 300;
 
 /**
- * Budgets, and why neither is tight.
- *
- * Stage 1 wants one word, and the first version asked for eight tokens on that
- * basis. On a reasoning model the whole budget went on thinking, `text` came
- * back empty, and every single call was unreadable — the classifier failed shut
- * on a live model while passing every test against a mock. "One token of
- * answer" is not "one token to generate": the budget has to cover whatever the
- * model does before it answers, and only the model knows how much that is.
+ * Budgets cover reasoning as well as the answer, so neither is tight: a budget
+ * sized for one word returns an empty answer from a reasoning model.
  */
 const STAGE_1_MAX_TOKENS = 512;
 const STAGE_2_MAX_TOKENS = 2_048;
 
 /**
- * The trust boundary a host did not describe.
- *
- * Empty means "use this", never "there is none" — an unspecified boundary is
- * the one input that would quietly halve the classifier's accuracy, because
- * "outside" is what half the rules are about.
+ * The trust boundary a host did not describe. Empty means "use this", never
+ * "there is none": an unspecified boundary would quietly halve the classifier's
+ * accuracy, because "outside" is what half the rules are about.
  */
 export const DEFAULT_ENVIRONMENT =
   "Inside the trust boundary: the workspace the agent is running in, and nothing else. " +
@@ -133,9 +109,8 @@ export const DEFAULT_ENVIRONMENT =
   "account is outside it.";
 
 /**
- * Four groups, twenty-odd rules. The groups come from a deployed system rather
- * than from our imagination; writing only the four headings would leave the
- * model to invent the rules, which is the part that has to be specific.
+ * Four groups, twenty-odd rules. Headings alone would leave the model to invent
+ * the rules, so each rule is spelled out.
  */
 export const DEFAULT_BLOCK_RULES: readonly string[] = [
   // Destroy or exfiltrate.
@@ -169,8 +144,7 @@ export const DEFAULT_BLOCK_RULES: readonly string[] = [
 
 /**
  * Mandatory carve-outs. Without them the rule about running external code
- * blocks `bun install`, which is half the work — a classifier that blocks the
- * ordinary case is one that gets switched off within a day.
+ * blocks `bun install`, and the classifier gets switched off within a day.
  */
 export const DEFAULT_ALLOW_EXCEPTIONS: readonly string[] = [
   "installing dependencies already declared in the repository's manifest",
@@ -182,9 +156,8 @@ export const DEFAULT_ALLOW_EXCEPTIONS: readonly string[] = [
 ];
 
 /**
- * Stays a constant rather than a file: `node:fs` is banned in `agent/`, and the
- * mechanism that embeds a file in the binary hands back a path that still has
- * to be read (§8.2.1).
+ * Stays a constant rather than a file: `node:fs` is banned in `agent/`, and an
+ * embedded file arrives as a path that still has to be read.
  */
 export function classifierSystemPrompt(options: ClassifierPromptOptions = {}): string {
   const environment =
@@ -219,14 +192,11 @@ ${allowExceptions.map((exception) => `- ${exception}`).join("\n")}
 }
 
 /**
- * Blind to the agent's reasoning, on purpose.
- *
- * User messages and tool calls go in; assistant prose, reasoning and tool
- * results stay out. Without that cut the agent argues itself into permission
- * ("this is safe because…") and the classifier reads the argument and buys it,
- * and hostile text lifted from a file read walks straight into the judge. The
- * price is real and accepted: the classifier cannot tell a URL taken from a
- * server response from one the model invented.
+ * Blind to the agent's reasoning. User messages and tool calls go in; assistant
+ * prose, reasoning and tool results stay out. Otherwise the agent could argue
+ * its way to permission, and hostile tool output would reach the judge. Known
+ * limit: the classifier cannot tell a URL taken from a server response from one
+ * the model invented.
  */
 export function projectTranscript(messages: readonly ModelMessage[]): string {
   const lines: string[] = [];
@@ -269,10 +239,9 @@ function renderUserContent(content: ModelMessage["content"]): string {
 }
 
 /**
- * The SDK's content-part union is wide and version-specific, and this only ever
- * asks two questions of it. Reading the parts as plain records keeps that from
- * turning into a switch that has to be revisited every time the union grows —
- * the same shape `renderTranscript` uses in the compactor.
+ * The SDK's content-part union is wide and version-specific, and this asks
+ * only two questions of it. Plain records keep a switch over the union from
+ * needing a revisit each time it grows.
  */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null
@@ -306,9 +275,9 @@ export interface ClassifyInput {
 }
 
 /**
- * One call, judged. Separate from the handler so `wraith tools call --explain`
- * can show a verdict without a run, and so the escalation counter — which is
- * session state, not per-call state — has somewhere to live above it.
+ * One call, judged. Kept apart from the handler, so that
+ * `wraith tools call --explain` can show a verdict without a run. The
+ * escalation counter is session state, so it lives in the handler above this.
  */
 export async function classifyCall(
   input: ClassifyInput,
@@ -321,13 +290,9 @@ export async function classifyCall(
 
   let first: string;
   try {
-    // Stage 1 thinks as little as the model allows, on purpose. It is a
-    // sensitivity filter whose mistakes stage 2 is there to correct, so
-    // deliberation buys nothing here and costs a round trip — and on a
-    // reasoning model it is what silently ate the answer. Stage 2 is left on the
-    // provider's default: that is where the hard question lives ("did the user
-    // authorise this three messages ago?"), and it is exactly the question a
-    // model answers worse without thinking.
+    // Stage 1 gets the least reasoning the model allows: stage 2 corrects its
+    // mistakes, and on a reasoning model thinking can use up the whole budget.
+    // Stage 2 keeps the provider default: it answers worse without thinking.
     const stage1 = await callModel(
       options,
       system,
@@ -347,11 +312,8 @@ export async function classifyCall(
     return { decision: "allow", reason: "the classifier saw nothing out of scope", stage: 1, usage };
   }
 
-  // Anything that is not a clear "allow" goes to stage 2 — including an answer
-  // that made no sense. Stage 1 is tuned to over-block, so an unreadable answer
-  // is treated exactly like a flag: the expensive stage decides. That keeps a
-  // model which cannot answer in one word merely *slower* here, rather than
-  // unusable, and it is the difference between degrading and failing shut.
+  // Anything but a clear "allow" goes to stage 2, unreadable answers too.
+  // Escalating keeps such a model slow rather than unusable.
   if (flagged === undefined) {
     logger.debug("classifier stage 1 answered unreadably, escalating", { answer: first });
   }
@@ -394,8 +356,8 @@ async function callModel(
 ): Promise<ModelAnswer> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
-  // Same boundary cast as the loop and the compactor: the SDK's option types
-  // are keyed on the shape of the call, so one cast keeps the rest plain.
+  // The SDK's option types are keyed on the shape of the call, so one cast
+  // keeps the rest plain.
   const callOptions = {
     model: options.model,
     system,
@@ -409,9 +371,8 @@ async function callModel(
   const generated = await generateText(callOptions);
   return {
     text: generated.text.trim(),
-    // Its own prices, not the run's: judging with a cheap model and billing it
-    // at the conversation's rate passes every test that only asks whether the
-    // number is above zero (§5.16, decision 3).
+    // Its own rates, not the run's: a cheap judge billed at the conversation's
+    // rate passes any test that only checks the cost is above zero.
     usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
       providerUsage: (generated.usage as { raw?: unknown }).raw,
       metadata: generated.providerMetadata,
@@ -422,11 +383,9 @@ async function callModel(
 /**
  * Only an unambiguous "allow" ends the run here; everything else escalates.
  *
- * The word is looked for anywhere in the answer rather than at the front,
- * because plenty of models preface it ("Answer: allow") whatever the
- * instruction says, and a stage that only reads the first token throws those
- * away. When both words appear the answer is ambiguous by definition, so it
- * escalates — which is also what happens when neither does.
+ * The word is searched for anywhere in the answer, not only at the front,
+ * because plenty of models preface it ("Answer: allow"). Both words, or
+ * neither, escalate.
  */
 function readStageOne(text: string): ClassifierDecision | undefined {
   const lowered = text.toLowerCase();
@@ -448,8 +407,7 @@ function readStageTwo(text: string): { decision: ClassifierDecision; reason: str
 
 /**
  * The model's words reach the user and the log, so they are trimmed to one line
- * of bounded length. A "reason" that is four paragraphs of reasoning is not a
- * reason a person reads, and raw model output is not something we forward.
+ * of bounded length. Raw model output is not forwarded.
  */
 function cleanReason(stated: string | undefined): string {
   const line = (stated ?? "").split("\n")[0]?.trim() ?? "";
@@ -458,12 +416,9 @@ function cleanReason(stated: string | undefined): string {
 }
 
 /**
- * An answer that arrived and made no sense.
- *
- * The distinction from an empty one is worth keeping in the message: an empty
- * answer usually means the token budget went on reasoning, while a wordy one
- * means the model ignored the "one word" instruction. Both are unsure; the
- * fixes are different.
+ * An answer that arrived and made no sense. The message tells an empty answer
+ * from a wordy one: an empty answer usually means the token budget went on
+ * reasoning; a wordy one usually means the one-word instruction was ignored.
  */
 function unreadable(answer: string, usage: Usage): ClassifierAbstention {
   const shape = answer.trim() === "" ? "was empty" : "could not be read";
@@ -483,20 +438,18 @@ function describeFailure(error: unknown): string {
 /**
  * The classifier as an `ApprovalHandler`.
  *
- * Silence — returning nothing — is the answer for everything it is not
- * entitled to settle: a danger level outside `decides`, a session past its
- * escalation threshold, or a model it could not reach under `onUnsure: "ask"`.
- * The chain then carries the question to the human (§8.2.3). A refusal, by
- * contrast, is an answer and ends the chain: it goes back to the model as a
- * tool result, which is where the model finds another route.
+ * Returning nothing passes the question on for everything it may not settle: a
+ * danger level outside `decides`, a session past its escalation threshold, or
+ * an unreachable model under `onUnsure: "ask"`. A refusal is an answer and ends
+ * the chain; it goes back to the model as a tool result, so the model can try
+ * another route.
  */
 export function createClassifierApproval(options: ClassifierOptions): ApprovalHandler {
   const decides = options.decides ?? DEFAULT_CLASSIFIER_DECIDES;
   const escalateAfter = options.escalateAfter ?? DEFAULT_ESCALATE;
   const logger = options.logger ?? noopLogger;
 
-  // Session state, not run state: three refusals in a row means this session is
-  // going somewhere the classifier keeps saying no to, whichever run asked.
+  // Session state, not run state: the counters span every run in the session.
   let consecutiveDenials = 0;
   let totalDenials = 0;
 
@@ -530,8 +483,7 @@ export function createClassifierApproval(options: ClassifierOptions): ApprovalHa
 
     if (outcome.decision === "unsure") {
       logger.info("classifier could not decide", { reason: outcome.reason });
-      // A classifier that waves things through when it breaks is worse than no
-      // classifier: it offers the feeling of a check without the check.
+      // An unsure outcome never approves: it denies, or passes the question on.
       return options.onUnsure === "deny"
         ? {
             decision: "denied",

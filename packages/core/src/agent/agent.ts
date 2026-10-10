@@ -23,18 +23,16 @@ export interface AgentOptions {
   settings?: ModelCallSettings;
   tools?: ToolRunner;
   /**
-   * What this model costs. Injected rather than looked up, the same way
-   * `contextLimit` reaches the compactor: the core owns no catalog (§5.9), and
-   * a host with no prices gets no cost figure instead of an invented one.
+   * What this model costs. Injected, not looked up: the core owns no catalog,
+   * and a host with no prices gets no cost figure rather than an invented one.
    */
   pricing?: ModelPrices;
   /**
-   * Window size, for `run-start`. A remote front end cannot reach the capability
-   * catalog, so without this there is no context meter anywhere but the CLI
-   * (§5.16.6).
+   * Window size, for `run-start`. A remote front end cannot reach the
+   * capability catalog, so without this only the CLI draws a context meter.
    */
   contextLimit?: number;
-  /** Absent means no compaction, which is what most tests and short runs want. */
+  /** Absent means no compaction. */
   compactor?: Compactor;
   maxSteps?: number;
   stopWhen?: StopCondition;
@@ -93,10 +91,8 @@ export function createAgent(options: AgentOptions): Agent {
 /**
  * Builds an agent straight from a resolved model, carrying its call settings.
  *
- * Prices and window size default to what the resolved model already knows, so a
- * host that has a catalog gets a bill and a context meter without wiring them —
- * and one that priced the model itself passes its own and wins. Still no lookup
- * here: `info` was handed in with the model (§5.9).
+ * `pricing` and `contextLimit` default to the resolved model's `info`; values
+ * a host passes win. No lookup happens here: `info` comes in with the model.
  */
 export function agentForModel(
   resolved: ResolvedModel,

@@ -4,10 +4,10 @@ import { defineTool } from "../define";
 
 /**
  * Web search as an ordinary tool: one request to a search service, no model on
- * the way, and the conversation's own model reads what comes back (§7.4).
+ * the way, and the conversation's own model reads what comes back.
  *
- * The backend is a parameter. It has to be one for the tests, which never touch
- * the network — so a host with its own search costs this file nothing.
+ * The backend is a parameter: the tests inject one and never touch the
+ * network, and a host can supply its own.
  */
 
 export interface WebSearchResult {
@@ -26,7 +26,7 @@ export type WebSearch = (
 
 const DEFAULT_RESULTS = 5;
 const MAX_RESULTS = 10;
-/** Exa returns 3–4 thousand characters a result; ten of those is a page nobody asked for. */
+/** Exa returns 3–4 thousand characters a result; ten of those is too much to read. */
 const RESULT_TEXT_CHARS = 1_500;
 const TITLE_CHARS = 200;
 const TIMEOUT_MS = 30_000;

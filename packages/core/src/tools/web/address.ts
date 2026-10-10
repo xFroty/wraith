@@ -3,7 +3,7 @@ import { BlockList, isIP } from "node:net";
 import { AgentError } from "../../errors";
 
 /**
- * Where `web_fetch` will not go: this machine and the networks behind it (§7.4).
+ * Where `web_fetch` will not go: this machine and the networks behind it.
  *
  * Not a network boundary — while bash is allowed the model has curl, and a name
  * can resolve differently a moment later. It stops the ordinary case: a page or

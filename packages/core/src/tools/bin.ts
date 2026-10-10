@@ -3,23 +3,14 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import { AgentError } from "../errors";
 
 /**
- * Running an external program, with the two limits every such call needs:
- * a timeout and a cap on how much output we are willing to keep.
+ * Runs an external program with a timeout and a cap on the output it keeps.
  *
- * Locating the binary is left to the operating system — we spawn by name and
- * let PATH resolve it. Reading PATH ourselves would mean reading `process.env`,
- * which only the config loader may do (§4), and would reimplement a lookup the
- * OS already does correctly on both platforms. A missing binary comes back as
- * ENOENT and is turned into a readable error here; the bundled-copy step of
- * §7.1 slots in at that same point in M6.
+ * The binary is found by name, through PATH, which the OS resolves. Uses
+ * `node:child_process`, not `Bun.spawn`. A missing binary (ENOENT) becomes a
+ * readable error. Only the config loader may read `process.env`.
  *
- * `node:child_process`, not `Bun.spawn` — §1.7. Bun runs it natively anyway.
- *
- * **Stopping means the whole family, not the process we spawned.** `bash -c`
- * starts its own children, and killing a parent leaves them running — Node's
- * own docs carry that as an example. Measured here before the fix: `sleep 10`
- * with a 500 ms timeout came back after 10 090 ms, because the promise settles
- * on `close`, and `close` waits for the last holder of the inherited pipe.
+ * Stopping kills the whole process family, not only the spawned process:
+ * killing a parent alone leaves its children running.
  */
 
 export interface RunProcessOptions {
@@ -34,14 +25,13 @@ export interface RunProcessOptions {
   /** Named in the error when the program is missing. */
   install?: string;
   /**
-   * Which end of an over-long stream comes back. `head` unless told: ripgrep's
-   * JSON is read from the start. A shell wants `tail` — the error is at the end.
+   * Which end of an over-long stream comes back: `head` unless told, and `tail`
+   * for a shell, where the error is at the end.
    */
   keep?: "head" | "tail";
   /**
-   * Takes everything the process wrote — from the first byte, both streams in
-   * arrival order — once either one passes `maxOutputBytes` (§5.18). A command
-   * that fits never reaches it.
+   * Receives all output, from the first byte, both streams in arrival order,
+   * once either passes `maxOutputBytes`. Output that fits is never passed.
    */
   overflow?: { write(chunk: Buffer): void };
 }
@@ -70,9 +60,8 @@ const running = new Set<() => void>();
 /**
  * Stops every process `runProcess` started that has not finished.
  *
- * For a host about to exit without cancelling first. On Windows nothing ends a
- * child with its parent, so a dev server started by the model would keep its
- * port after we are gone. pi does the same on its way out.
+ * For a host about to exit without cancelling first. On Windows a child does
+ * not end with its parent.
  */
 export function stopRunningProcesses(): void {
   for (const stop of running) stop();
@@ -88,17 +77,16 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       return;
     }
 
-    // No `signal` here on purpose: the runtime would register its own abort
-    // handler first and kill the direct child, and `taskkill /t` would then
-    // find no tree to walk. pi and gemini-cli spawn the same way.
+    // No `signal` here: the runtime would register its own abort handler first
+    // and kill only the direct child, so `taskkill /t` would find no tree.
     const spawnOptions: SpawnOptions = {
       cwd: options.cwd,
       shell: options.shell ?? false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       // Makes the child a process-group leader, so one signal reaches whatever
-      // it started. Not on Windows, where it would open a console window and
-      // where there are no groups anyway — `taskkill /t` does that job.
+      // it started. Not on Windows, where it would open a console window;
+      // `taskkill /t` walks the tree there.
       detached: !onWindows,
     };
 
@@ -214,11 +202,9 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
     child.on("close", finish);
 
     /**
-     * `exit` says the process is gone; `close` waits for every inheritor of its
-     * pipes to let go, and those are exactly the processes we may not be able
-     * to reach. Measured: a killed tree reached `exit` at 655 ms and `close`
-     * never. So the process ending settles the call, with a short window for
-     * output already in flight.
+     * The process ending settles the call, not `close`, which waits for every
+     * inheritor of the pipes, possibly processes we cannot reach. A short
+     * window lets output already on its way arrive.
      */
     child.on("exit", (code) => {
       detach();
@@ -313,8 +299,8 @@ class OutputBuffer {
     // It may land inside a character, whose leftover bytes would read as U+FFFD.
     while (start < all.length && ((all[start] ?? 0) & 0xc0) === 0x80) start += 1;
 
-    // And inside a line. Half a line reads as a different line — "2773" for
-    // "12773" — so a short one is dropped; a long one is all there is to show.
+    // And inside a line: half a line reads as a different one, so a short
+    // partial line is dropped. A long one is all there is to show.
     const before = start > cut ? undefined : cut > 0 ? all[cut - 1] : this.dropped;
     if (before !== 0x0a) {
       const newline = all.indexOf(0x0a, start);

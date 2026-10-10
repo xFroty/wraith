@@ -7,17 +7,14 @@ import { pathOrRoot, resolveInWorkspace } from "../../paths";
 import { formatBytes, openSpill, type SpilledFile } from "../spill";
 
 /**
- * A bash command, with the interactive parts removed.
+ * A bash command: stdin is closed, so a prompting command fails instead of
+ * hanging, and output is capped, with a timeout that kills the child. The
+ * policy decides what it may run and matches `resources().command`.
  *
- * stdin is closed, so a command that would prompt fails instead of hanging;
- * output is capped; a timeout kills the child. What the command is *allowed*
- * to be is not decided here — the policy matches `resources().command` against
- * the configured rules, which is why the full command line is reported.
- *
- * It really is bash on every platform (§7.2). A missing one is a clear error
- * with an install hint, never a quiet fall back to whatever shell the OS
- * prefers: the permission rules are matched against POSIX grammar, so running
- * anything else would judge one language and execute another.
+ * Always bash, on every platform. A missing one is an error with an install
+ * hint, never a quiet fall back to the shell the OS prefers: the permission
+ * rules match POSIX grammar, so another shell would judge one language and run
+ * another.
  */
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -25,9 +22,8 @@ const MAX_TIMEOUT_MS = 600_000;
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
 
 /**
- * Names the configuration key on purpose. Comparable tools collect a long tail
- * of "cannot find Git Bash" reports from installations nobody predicted, and
- * the only thing that rescues those users is being told where to write the path.
+ * Names `tools.bashPath`, so a user with an installation nobody predicted knows
+ * where to write the path.
  */
 const INSTALL_HINT =
   "On Windows it ships with Git for Windows (https://git-scm.com/download/win); " +
@@ -36,10 +32,8 @@ const INSTALL_HINT =
 
 export interface BashToolOptions {
   /**
-   * Where bash is, when neither `PATH` nor git can say (§7.2.1). Supplied by
-   * the host from configuration; the escape hatch for an installation nobody
-   * predicted, which — judging by every comparable tool's issue tracker — is a
-   * configuration that always turns out to exist.
+   * Where bash is, when neither `PATH` nor git can say. Supplied by the host
+   * from configuration.
    */
   bashPath?: string;
   /** The name `PATH` resolves. Injected only so the lookup order can be tested. */
@@ -109,8 +103,8 @@ export function createBashTool(options: BashToolOptions = {}) {
   }),
   resources: (input) => ({
     command: input.command,
-    // An empty `cwd` is the workspace root, which is what claiming nothing
-    // already means — so it claims nothing rather than the empty string.
+    // An empty `cwd` is the workspace root, so it claims nothing rather than
+    // the empty string.
     paths: input.cwd === undefined || input.cwd.trim() === "" ? [] : [input.cwd],
   }),
   describe: (input) => input.command,
@@ -120,10 +114,8 @@ export function createBashTool(options: BashToolOptions = {}) {
 
     const run = (command: string) =>
       runProcess({
-        // Explicitly bash, never the platform's default shell. `shell: true`
-        // means cmd.exe on Windows, and then the tool's name, its description
-        // and the POSIX grammar the permission rules are matched against would
-        // all describe a shell that is not the one running (§7.2).
+        // Explicitly bash: `shell: true` means cmd.exe on Windows, and then the
+        // tool's name, description and POSIX grammar describe another shell.
         command,
         args: ["-c", input.command],
         cwd,
@@ -137,7 +129,7 @@ export function createBashTool(options: BashToolOptions = {}) {
       });
 
     // Git before PATH on Windows: wherever WSL is enabled, `bash` on PATH is its
-    // launcher, which would run the command in Linux instead (§7.2.1).
+    // launcher, which would run the command in Linux instead.
     const fromGit =
       options.bashPath === undefined && (options.platform ?? process.platform) === "win32"
         ? await (options.find ?? findBash)()

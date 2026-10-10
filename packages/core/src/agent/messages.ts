@@ -2,24 +2,19 @@ import type { ModelMessage } from "ai";
 import type { ToolOutcome } from "./tools";
 
 /**
- * The one deliberate leak of an SDK type into our contracts (§5.7).
- *
- * Re-inventing the message format would be worse than the coupling, but it is
- * funnelled through this module so the rest of the core — sessions included —
- * never imports it from the SDK directly. That keeps the layer guard honest
- * and leaves exactly one file to change if the representation ever moves.
+ * The one SDK type that leaks into our contracts: `ModelMessage`, re-exported
+ * here. The rest of the core, sessions included, imports it from this module,
+ * never from the SDK, so the layer guard holds and one file changes if the
+ * representation moves.
  */
 export type { ModelMessage };
 
 /**
- * Assembling the conversation is the part of the loop we own, so it is the
- * part most worth testing.
+ * Assembles the conversation the loop sends: the user turn, the tool results,
+ * their order, and each result paired with its call by `toolCallId`. The
+ * assistant message comes from `response.messages`, never hand-built.
  *
- * The assistant message — text plus tool-call parts — comes ready from
- * `response.messages`; we never hand-build it. What is ours: the user turn,
- * the tool results, their order, and pairing each result to its call by
- * `toolCallId`. A mistake here does not throw, it just makes the model behave
- * strangely, which is why these are pure functions with direct tests.
+ * A mistake here does not throw; it makes the model behave strangely.
  */
 
 export function userMessage(text: string): ModelMessage {
@@ -27,11 +22,10 @@ export function userMessage(text: string): ModelMessage {
 }
 
 /**
- * The SDK's reply without the results it wrote itself for calls we answer.
- *
- * Our tools reach the model without `execute`, so the SDK writes a result only
- * for a call it judged invalid — and the registry answers that one too. Two
- * results for one call is a 400 at Anthropic, and the log would keep both.
+ * The SDK's reply without the results it wrote for calls we answer. Our tools
+ * have no `execute`, so the SDK writes a result only for a call it judged
+ * invalid, and the registry answers those too. Two results for one call is a
+ * 400 at Anthropic, and the log would keep both.
  */
 export function withoutResultsFor(
   messages: readonly ModelMessage[],
@@ -72,13 +66,11 @@ export function toolResultMessage(outcomes: readonly ToolOutcome[]): ModelMessag
 }
 
 /**
- * What a stored tool result was before `renderOutput` flattened it.
- *
- * A live `tool-result` event carries the tool's own value; the same result read
- * back out of a message carries `{ type: "text", value: "<json>" }`, because
- * that is what a model can read. Anything describing both has to undo that,
- * and quietly: a describer handed the wrapper produces a line like "written,
- * undefined bytes" — wrong without throwing, which is the worst of the two.
+ * The value a stored tool result had before `renderOutput` flattened it. A live
+ * `tool-result` event carries the tool's own value; the stored copy is wrapped
+ * as `{ type: "text", value: "<json>" }`, because that is what a model reads.
+ * Anything describing both must undo the wrapper: a describer handed the
+ * wrapper gives wrong output without throwing.
  */
 export function toolResultValue(output: unknown): unknown {
   if (output === null || typeof output !== "object") return output;

@@ -9,14 +9,14 @@ import { assertPublicHost, systemLookup, type HostLookup } from "./address";
 import { htmlToMarkdown } from "./html";
 
 /**
- * One page, fetched here and handed to the model as markdown (§7.4).
+ * One page, fetched here and handed to the model as markdown.
  *
- * No model in between: cleaning the HTML is what makes a page small, and a
- * summary would paraphrase the signatures a coding agent needs word for word.
+ * No model sits in between: the HTML is cleaned, not summarized, so the
+ * signatures stay word for word.
  */
 
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
-/** What comes back directly — the same as one `read_file` call returns (§7.3). */
+/** What comes back directly, the same as one `read_file` call returns. */
 const RETURN_LIMIT_BYTES = 50 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 120_000;
@@ -211,7 +211,7 @@ export function createWebFetchTool(options: WebFetchOptions = {}) {
       if (next.protocol === "http:") next.protocol = "https:";
       next.hash = "";
 
-      // Another host is another decision, and it is the caller's to make (§7.4).
+      // Another host is the caller's decision: it is returned, not followed.
       if (!sameSite(next, start)) return { redirect: next };
       url = next;
     }

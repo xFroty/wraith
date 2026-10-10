@@ -6,13 +6,13 @@ import type { DangerLevel } from "../tools/define";
 /**
  * The contract between the core and every front end.
  *
- * Rules that keep it usable from a terminal, a browser and a log file alike:
+ * Rules that keep it usable from a terminal, a browser and a log file:
  *   - every event is plain JSON, so JSON.stringify is a ready SSE payload
  *     and a ready NDJSON line; no classes, no Error, no Date
  *   - a renderer must ignore event types it does not know, so adding one is
  *     never a breaking change
- *   - `parentRunId` is here from the start even though sub-agents arrive
- *     later: adding it to a shipped UI would be the breaking change
+ *   - `parentRunId` is present from the start; adding it to a shipped UI
+ *     would be the breaking change
  */
 
 /** Where a cost figure came from. A mixture is only as good as its worst half. */
@@ -20,12 +20,11 @@ export type CostSource = "provider" | "estimate";
 
 export interface Usage {
   /**
-   * The whole prompt, cache reads included — that is the SDK's contract, and
-   * our own M4.5 measurement agrees (6071 = 5852 read + 216 written + 3).
+   * The whole prompt, cache reads included: that is the SDK's contract.
    *
-   * Which makes it the right number for a context meter and the wrong one for a
-   * bill: multiplying it by the input rate charges cache reads at ten times
-   * their price. The bill uses `noCacheTokens` (§5.16.1).
+   * It is the right number for a context meter and the wrong one for a bill:
+   * multiplying it by the input rate charges cache reads at ten times their
+   * price. The bill uses `noCacheTokens`.
    */
   inputTokens?: number;
   /** The part of the input billed at the full rate. */
@@ -36,12 +35,12 @@ export interface Usage {
   cacheReadTokens?: number;
   /** Written to the prompt cache — billed at 1.25x (5m) or 2x (1h). */
   cacheWriteTokens?: number;
-  /** Micro-dollars, integer. Absent means unknown, never free (§5.16.4). */
+  /** Micro-dollars, integer. Absent means unknown, never free. */
   costMicros?: number;
   costSource?: CostSource;
 }
 
-/** A list as well as a type, so a stored reason can be checked against it (§5.7). */
+/** A list as well as a type, so a stored reason can be checked against it. */
 export const FINISH_REASONS = [
   "stop",
   "tool-calls",
@@ -66,8 +65,8 @@ export type AgentEvent = EventBase &
   (
     /**
      * `contextLimit` is optional because it is knowledge, not state: a host
-     * without a capability catalog has none, and a front end that gets none
-     * draws no meter rather than one against an invented window (§5.16.6).
+     * without a capability catalog omits it, and a front end draws no meter
+     * rather than one against an invented window.
      */
     | {
         type: "run-start";
@@ -95,7 +94,7 @@ export type AgentEvent = EventBase &
     | { type: "text-delta"; text: string }
     | { type: "reasoning-delta"; text: string }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
-    /** Running now, not just asked for — what tells a call in a group from one still queued (§5.4.2). */
+    /** Running now, not just asked for — what tells a call in a group from one still queued. */
     | { type: "tool-start"; toolCallId: string; toolName: string }
     | {
         type: "tool-approval-request";
@@ -105,13 +104,13 @@ export type AgentEvent = EventBase &
         input: unknown;
         danger: DangerLevel;
         summary: string;
-        /** What the call would change on disk, for the screen alone (§8.1). */
+        /** What the call would change on disk, for the screen alone. */
         change?: FileChange;
       }
     /**
-     * `decidedBy` and `reason` are here from the start, before the classifier
-     * that makes them interesting (M5.5): a log that records "denied" without
-     * recording who decided leaves the most useful question unanswerable.
+     * `decidedBy` and `reason` are recorded: a log that records "denied"
+     * without recording who decided leaves the most useful question
+     * unanswerable.
      */
     | {
         type: "tool-approval-resolved";
@@ -122,12 +121,11 @@ export type AgentEvent = EventBase &
         /**
          * What deciding cost, when deciding cost anything. A classifier runs
          * outside the loop, so this is the only route by which its tokens reach
-         * the log — and "it costs money, so it is off by default" is only an
-         * honest claim if the bill is visible afterwards.
+         * the log.
          */
         usage?: Usage;
       }
-    /** `change` is what a write did, for the screen alone — never in what the model gets (§8.1). */
+    /** `change` is what a write did, for the screen alone — never in what the model gets. */
     | {
         type: "tool-result";
         toolCallId: string;
@@ -152,9 +150,8 @@ export type AgentEventPayload = DistributiveOmit<AgentEvent, "runId" | "parentRu
 
 /**
  * Every counter in `Usage`, in one place. Anything that walks the fields walks
- * this list — a second hand-written list is how a new counter ends up added to
- * the type, carried by the loop, and then quietly dropped when a session is
- * read back from disk.
+ * this list. A second hand-written list that misses a new counter drops it
+ * when a session is read back from disk.
  */
 export const USAGE_KEYS = [
   "inputTokens",
@@ -167,13 +164,11 @@ export const USAGE_KEYS = [
 ] as const satisfies readonly (keyof Usage)[];
 
 /**
- * The weakest source wins, and the empty accumulator is not a source.
+ * The weakest source wins, and the empty accumulator is not a source: a
+ * mixture of provider and estimate figures degrades to "estimate".
  *
- * A total in which one turn is an invoice and the next is a guess is a guess,
- * so a mixture degrades to "estimate" — the one direction in which being wrong
- * does not flatter us. `costSource` stays out of `USAGE_KEYS` on purpose: added
- * there it would be summed like a number, and `"providerestimate"` in a field
- * nobody prints is invisible in a way a NaN never is (§5.16.1).
+ * `costSource` stays out of `USAGE_KEYS`, because added there it would be
+ * summed like a number.
  */
 function mergeCostSource(left?: CostSource, right?: CostSource): CostSource | undefined {
   if (left === undefined) return right;
@@ -182,13 +177,7 @@ function mergeCostSource(left?: CostSource, right?: CostSource): CostSource | un
 }
 
 /**
- * The SDK's usage object, reduced to ours.
- *
- * Structural on purpose — no import from `ai` — so it can live beside `Usage`
- * instead of beside one of its three callers. It used to live beside all three:
- * the loop, the compactor and the classifier each wrote out the field list, and
- * the two auxiliary ones silently dropped every cache counter, which is the
- * M4.5 illness in a place nobody reads (§5.16.1).
+ * The SDK's usage object, reduced to ours. Structural: no import from `ai`.
  *
  * Counters are copied, never computed: what the bill does when a provider omits
  * `noCacheTokens` is `cost.ts`'s decision, and a number derived here would be

@@ -285,9 +285,8 @@ export { couldMatchInside, globToRegExp, matchGlob } from "./glob";
 
 export {
   defineTool,
-  // The list, not just the type: anything drawing danger levels — a colour per
-  // level, a legend, a settings screen — needs to enumerate them, and a host
-  // that retypes the five names has a copy that goes stale in silence.
+  // The list, not just the type: anything drawing danger levels needs to
+  // enumerate them. A host that retypes the five names goes stale in silence.
   DANGER_LEVELS,
   type AgentTool,
   type AgentToolDefinition,

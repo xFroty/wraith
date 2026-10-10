@@ -7,18 +7,12 @@ import { defineTool } from "../define";
 import { displayPath, resolveInWorkspace } from "../../paths";
 
 /**
- * Reading is where a coding agent spends most of its calls, so the limits are
- * part of the contract rather than an afterthought: a 40 MB log must not become
- * a 40 MB prompt, and the model has to be *told* when it got a slice, otherwise
- * it will happily reason about a file it only half saw.
- *
- * The window follows `offset` rather than sitting at the start of the file. It
- * used to read the first 512 KB and slice lines out of that, so `offset` past
- * the byte cap answered with nothing at all — no error, no line count, and the
- * description promising you could page through a longer file.
+ * Output is capped, and a slice says so: without the `notice` the model
+ * reasons about part of a file as if it were all of it. The window follows
+ * `offset`, not the start of the file.
  */
 
-/** Cap on what one call returns, not on how far into a file it may look (§7.3). */
+/** Cap on what one call returns, not on how far into a file it may look. */
 const MAX_BYTES = 50 * 1024;
 /** Up to this size the scan goes on to the end, so `totalLines` is exact. */
 const COUNT_TO_END_BYTES = 512 * 1024;
@@ -69,7 +63,7 @@ export const readFileTool = defineTool({
       const probe = Buffer.alloc(Math.min(stat.size, BINARY_PROBE_BYTES));
       await handle.read(probe, 0, probe.length, 0);
       if (probe.includes(0)) {
-        // A NUL byte early in the file is the same signal `grep` and `git` use.
+        // A NUL byte in the probe (the file's first bytes) marks it as binary.
         throw new AgentError("tool/binary-file", `"${input.path}" is a binary file.`, {
           details: { path: input.path, bytes: stat.size },
         });
@@ -80,14 +74,13 @@ export const readFileTool = defineTool({
       const slice = await readSlice(handle, {
         startLine,
         limit,
-        // Counting on to the end costs a scan, so only a file small enough for
-        // that to be cheap gets one. Bigger ones answer `null`, which is what
-        // "we did not look that far" has always meant here.
+        // Counting to the end costs a scan, so only files up to
+        // COUNT_TO_END_BYTES get one; bigger ones answer `null`.
         countToEnd: stat.size <= COUNT_TO_END_BYTES,
       });
 
       // The first line of a window always fits the byte cap, so an empty slice
-      // past line 1 means the file ended before it — and the scan counted it all.
+      // past line 1 means the file ended first; `totalLines` is then exact.
       if (slice.lines.length === 0 && startLine > 1) {
         throw new AgentError(
           "tool/failed",
@@ -115,8 +108,7 @@ export const readFileTool = defineTool({
       await handle.close();
     }
   },
-  // Not "truncated": a window the model asked for is not a cut, and the screen
-  // read it as one.
+  // Not "truncated": a window the model asked for is not a cut.
   describeResult: (output) =>
     output.totalLines === null || output.totalLines === output.lineCount
       ? `${String(output.lineCount)} ${output.lineCount === 1 ? "line" : "lines"}`
@@ -156,8 +148,8 @@ async function readSlice(handle: FileHandle, request: SliceRequest): Promise<Sli
   let cut = false;
   let full = false;
 
-  // An over-long line is clamped as it arrives rather than after: a minified
-  // bundle is one line, and holding it whole would undo the chunking.
+  // An over-long line is clamped as it arrives rather than after: holding it
+  // whole would undo the chunking.
   const keep = (text: string): void => {
     if (text === "") return;
     const room = MAX_LINE_LENGTH - current.length;

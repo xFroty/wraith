@@ -3,14 +3,12 @@ import type { AgentTool } from "./define";
 /**
  * Tools, as words on a screen.
  *
- * The split is in §8.1 and it is worth restating where it is implemented: the
- * tool writes the content, the front end paints it, and the host introduces
- * them. This file is the introduction — nothing here knows about terminals,
+ * The tool writes the content, the front end paints it, and the host
+ * introduces them. This file is the introduction: it knows no terminals,
  * colours or widths, and nothing in `ui-kit` knows about tools.
  *
- * Everything is failure-tolerant on purpose. A line on a screen is never worth
- * failing a turn for, so a tool whose `describe` throws, or one that is not in
- * this set at all, answers nothing and the caller falls back to raw arguments.
+ * Failures answer `undefined`: a tool whose `describe` throws, or one not in
+ * this set, gives nothing, and the caller falls back to the raw arguments.
  */
 
 /** A tool under the name the model sees. `ToolRegistryEntry` satisfies this. */
@@ -22,10 +20,7 @@ export interface ToolDescription {
 /**
  * The shape of a call as one line: `name(args)`.
  *
- * Decided here so the approval prompt and the transcript cannot disagree about
- * it. A front end painting the two halves in different colours repeats the
- * parentheses rather than the rule — there is nowhere else for them to live once
- * the name is a different colour from the arguments.
+ * Decided here, so the approval prompt and the transcript cannot disagree.
  */
 export function callLine(name: string, args: string): string {
   return `${name}(${args})`;
@@ -60,10 +55,9 @@ export function describeTools(entries: readonly ToolDescription[]): ToolDescribe
 /**
  * One call in words, or nothing.
  *
- * `describe` re-validates its input, so a model that sent malformed arguments
- * throws here — and that is a call the reader especially wants to see. Hence
- * `undefined` rather than a message: the caller still has the raw arguments and
- * shows those.
+ * `describe` re-validates its input, so malformed arguments from the model
+ * throw here. The result is `undefined`, not a message: the caller still has
+ * the raw arguments and shows those.
  */
 export function describeCall(tool: AgentTool, input: unknown): string | undefined {
   try {

@@ -10,40 +10,22 @@ import type {
 } from "./types";
 
 /**
- * Every rule is consulted, and the strictest verdict wins: deny beats ask beats
- * allow. Order does not matter and specificity does not matter — a deny rule
- * cannot carry an allowlist exception, which is the same trade every shipped
- * agent permission system makes, because the alternative is a rule that quietly
- * loses to one written above it.
+ * Every matching rule is consulted and the strictest verdict wins: deny beats
+ * ask beats allow. Order and specificity do not matter, so a deny rule cannot
+ * carry an allowlist exception.
  *
- * `mode: "ask"` does not ask about everything: `safe` and `read` calls are
- * allowed, only `write`, `exec` and `network` stop for a human. An agent that
- * asks permission to read a file is an agent nobody runs twice. Anyone who
- * wants the stricter reading writes it as a rule, which is exactly what rules
- * are for.
- *
- * `workspaceWrites: "allow"` moves `write` into that first group for paths
- * inside the workspace. It is the same knob as a rule, promoted because it is
- * the setting everyone reaches for once the classifier is on — "stop asking
- * about my own files, keep judging the shell" — and one that has to be cheap to
- * find. It cannot reach outside the workspace: that check runs before this one.
- *
- * The three modes are named for what they do, not for how they feel: `ask`
- * defers to a human, `deny` refuses, `yolo` waves everything through. `yolo` is
- * deliberately not called `auto`, because "auto mode" in other agents means a
- * model vets the call — the opposite of skipping the check. That mechanism
- * lives one floor up, in `ApprovalHandler`.
- *
- * Skipping every prompt, read-only mode and a web approval queue are three
- * configurations of this one function, not three code paths.
+ * `mode: "ask"` allows `safe` and `read` calls and stops `write`, `exec` and
+ * `network` for a human. `workspaceWrites: "allow"` lets `write` through inside
+ * the workspace. It cannot reach outside the workspace: the path check runs
+ * before this one. `yolo` allows any call that no rule matches.
  */
 
 export interface PolicyOptions {
   /** Claimed paths are matched relative to this. */
   cwd: string;
   /**
-   * Directories outside the workspace the host opened (§5.18). Path rules never
-   * reach them; tool-wide rules and the mode still do.
+   * Directories outside the workspace the host opened. Path rules never reach
+   * them; tool-wide rules and the mode still do.
    */
   roots?: readonly ExtraRoot[];
 }
@@ -74,9 +56,8 @@ export function createPermissionPolicy(
 
   return {
     decide(query: PermissionQuery): PermissionVerdict {
-      // Not overridable by a rule: rules are written relative to the workspace,
-      // so `**` would otherwise reach the whole disk. The file tools refuse the
-      // same paths — this is the second lock on the same door.
+      // Not overridable by a rule: rules are relative to the workspace, so `**`
+      // would otherwise reach the whole disk.
       const inside: string[] = [];
       let inRoot = false;
 
@@ -112,9 +93,8 @@ export function createPermissionPolicy(
 
       const combined = strictest ?? defaultVerdict(config, query, target);
 
-      // What the text does not reveal, a rule may not approve. This never
-      // hardens a mode the user chose on purpose: with no rule matched, `yolo`
-      // still means yolo.
+      // A rule may not approve what the text does not reveal. Concerns never
+      // harden the mode: with no rule matched, `yolo` still allows.
       if (combined.decision === "allow" && combined.rule !== undefined && concerns.length > 0) {
         return {
           decision: "ask",
@@ -163,15 +143,14 @@ function defaultVerdict(
   }
 
   if (query.danger === "write") {
-    // A root that takes writes is ours — scratch space, never the project (§5.18).
+    // A root that takes writes is scratch space, never the project.
     if (target.inRoot && target.paths.length === 0) {
       return { decision: "allow", reason: "writes to the scratch directory are allowed" };
     }
 
-    // Reached only for paths already known to be inside the workspace — the
-    // escape check above runs first, and this cannot override it. A write that
-    // declares no path at all still asks: where it lands is exactly what has
-    // not been established, and that is the one case this setting must not cover.
+    // Reached only for paths already known to be inside the workspace, after
+    // the escape check above, which this cannot override. A write that declares
+    // no path still asks: where it lands has not been established.
     if (config.workspaceWrites === "allow" && target.paths.length > 0) {
       return { decision: "allow", reason: "writes inside the workspace are allowed" };
     }

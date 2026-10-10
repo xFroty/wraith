@@ -1,22 +1,19 @@
 import type { AgentTool } from "./define";
 
 /**
- * Where tools come from. Built-ins are one source; an MCP server will be
- * another (M8) without anything above this file changing.
+ * Where tools come from. Built-ins are one source; any other source, such as
+ * an MCP server, needs no change above this file.
  *
- * Listing is asynchronous because a remote source has to be asked, which is why
- * building a registry is asynchronous too.
+ * Listing is asynchronous because a remote source has to be asked.
  */
 export interface ToolSource {
   /** "builtin", "mcp:filesystem", … — identifies the source in errors and listings. */
   readonly id: string;
   /**
-   * When set, tools are exposed as `<namespace>__<name>`.
-   *
-   * A remote source sets it so a server cannot ship a `write_file` that
-   * quietly inherits the permission rules written for ours. A host adding its
-   * own first-party tools leaves it unset and keeps the plain names — an
-   * accidental clash is caught as a duplicate rather than silently renamed.
+   * When set, tools are exposed as `<namespace>__<name>`, so a remote
+   * `write_file` does not inherit the permission rules written for the
+   * built-in one. Unset, names stay plain, so an accidental clash is caught
+   * as a duplicate, not renamed.
    */
   readonly namespace?: string;
   list(): Promise<AgentTool[]>;

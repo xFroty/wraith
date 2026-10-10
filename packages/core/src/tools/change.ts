@@ -1,5 +1,5 @@
 /**
- * What a write did to a file, for a screen to draw as a diff (§8.1).
+ * What a write did to a file, for a screen to draw as a diff.
  *
  * Never part of a tool's `output`: that goes to the model, and a diff there
  * would put the file into the context on every edit. It travels beside the
@@ -15,9 +15,8 @@ export interface FileEdit {
 }
 
 /**
- * The same write cut down to the region that changed, which is the shape every
- * screen draws and the log keeps — two copies of a file per write would swell
- * the log for lines nobody looks at.
+ * The same write cut down to the region that changed: the shape every screen
+ * draws and the log keeps, rather than two copies of the file.
  */
 export interface FileChange extends FileEdit {
   /** Line in the file where `before` and `after` start, 1-based. */
@@ -27,7 +26,7 @@ export interface FileChange extends FileEdit {
   /**
    * Lines just above the fragment, never shown. A highlighter reads them first,
    * or it cannot know the fragment starts inside a comment, a string or a
-   * `<style>` block — the CSS of an HTML file would come out uncoloured.
+   * `<style>` block.
    */
   lead?: string;
 }
@@ -40,7 +39,7 @@ const MAX_LINES = 200;
 const LEAD_LINES = 40;
 
 export function compactChange(edit: FileEdit): FileChange {
-  // A CR would return the cursor mid-line and overwrite the frame (§8.3.2).
+  // A CR would return the cursor mid-line and overwrite the frame.
   const before = splitLines(edit.before.replace(/\r\n/g, "\n"));
   const after = splitLines(edit.after.replace(/\r\n/g, "\n"));
 

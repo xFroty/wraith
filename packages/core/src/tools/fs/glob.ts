@@ -7,13 +7,9 @@ import { displayPath, pathOrRoot, resolveInWorkspace } from "../../paths";
 import { NOISY_DIRECTORIES } from "./list-dir";
 
 /**
- * Finding files by name, on our own matcher rather than a glob library.
- *
- * Not `Bun.Glob` (§1.7 — the core stays runnable on Node), and not a
- * dependency either: permission rules already need a matcher, and one engine
- * means `src/**` cannot mean one thing in a rule and another in a search.
- * The speed difference against a native matcher disappears next to the time
- * the model spends thinking about the answer.
+ * Finding files by name, with our own matcher: not `Bun.Glob`, because the core
+ * must stay runnable on Node, and not a dependency. Permission rules use the
+ * same matcher, so `src/**` means one thing in a rule and in a search.
  */
 
 const DEFAULT_LIMIT = 200;

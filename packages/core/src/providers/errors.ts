@@ -4,9 +4,8 @@ import { AgentError } from "../errors";
 /**
  * Turns a vendor failure into an AgentError a person can act on.
  *
- * This is the backstop that makes a capability catalogue optional: when a
- * provider rejects a parameter, the user should read "openrouter rejected
- * temperature for anthropic/claude-opus-5", not a raw 400 with a JSON body.
+ * This is what makes a capability catalogue optional: when a provider rejects
+ * a parameter, the user should see its name, not a raw 400 with a JSON body.
  * It works for every provider, including ones no catalogue has heard of.
  */
 

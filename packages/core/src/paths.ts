@@ -2,21 +2,13 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AgentError } from "./errors";
 
 /**
- * Every path a tool touches passes through here.
+ * Every path a tool touches passes through here. It keeps the agent inside the
+ * workspace and gives the permission policy one canonical spelling to match
+ * rules against. The permission policy needs it too, so it stays out of
+ * `tools/`.
  *
- * Two jobs: keep the agent inside its workspace, and give the permission policy
- * one canonical spelling to match rules against. A rule saying `src/**` cannot
- * work if one call reports `src/a.ts` and another `H:\proj\src\a.ts`.
- *
- * It sits at the root next to `glob.ts` rather than under `tools/` because the
- * permission policy needs it too, and a policy reaching into the tool directory
- * would be the wrong way round — it is also the one knot that would have to be
- * untied first if the package is ever split into portable and Node-only
- * entrypoints (§5.10).
- *
- * `node:path` only: no filesystem. Symlinks are not resolved, because a check
- * that sometimes hits the disk and sometimes does not is worse than one that
- * never does. Escaping via a symlink is possible and accepted for now.
+ * `node:path` only, with no filesystem access. Symlinks are not resolved;
+ * escaping the workspace through a symlink is possible and accepted for now.
  */
 
 export function toPosix(path: string): string {
@@ -26,9 +18,8 @@ export function toPosix(path: string): string {
 /**
  * An optional path argument, as the workspace root when there is none.
  *
- * `?? "."` is not enough: models send `""` as often as they omit the field, and
- * an empty string passes `??` — which claimed an empty path to the permission
- * policy and left `describe` with nothing to say (§5.4).
+ * An empty or blank string counts as none too; without that, an empty path
+ * reaches the permission policy, and `describe` has nothing to say.
  */
 export function pathOrRoot(path: string | undefined): string {
   return path === undefined || path.trim() === "" ? "." : path;
@@ -37,7 +28,7 @@ export function pathOrRoot(path: string | undefined): string {
 /**
  * A drive path as a POSIX shell on Windows prints it — `/c/Users/x` from Git
  * Bash, `/mnt/c/…`, `/cygdrive/c/…` — as the path it names. `pwd` hands the
- * model that spelling, and its next `read_file` arrives with it (§5.18).
+ * model that spelling, and its next `read_file` arrives with it.
  */
 export function fromShellPath(path: string, windows: boolean = sep === "\\"): string {
   if (!windows) return path;
@@ -62,7 +53,7 @@ export function isInsideWorkspace(cwd: string, path: string): boolean {
   return result !== ".." && !result.startsWith("../") && !isAbsolute(result);
 }
 
-/** A directory outside the workspace that a host opened to the file tools (§5.18). */
+/** A directory outside the workspace that a host opened to the file tools. */
 export interface ExtraRoot {
   /** Absolute. */
   path: string;
@@ -114,7 +105,7 @@ export function extraRootOf(scope: PathScope, path: string): ExtraRoot | undefin
 
 /**
  * Absolute path, or an AgentError when it leaves the workspace and every root
- * the host opened. A bare `cwd` still works, for callers older than the roots.
+ * the host opened. A bare `cwd` string is accepted as the scope.
  */
 export function resolveInWorkspace(
   scope: string | PathScope,
@@ -145,7 +136,7 @@ export function resolveInWorkspace(
  * What a tool reports back: workspace-relative inside it, absolute outside.
  *
  * Forward slashes either way — the same string has to work in `read_file` and
- * in bash, where a backslash is an escape (§5.18).
+ * in bash, where a backslash is an escape.
  */
 export function displayPath(cwd: string, path: string): string {
   return isInsideWorkspace(cwd, path) ? workspaceRelative(cwd, path) : toPosix(absoluteFrom(cwd, path));

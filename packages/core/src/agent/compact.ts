@@ -6,13 +6,7 @@ import { type ModelPrices, priceCall } from "./cost";
 import type { ModelMessage } from "./messages";
 
 /**
- * Compaction: history summarized by a model when the context window runs out
- * (§5.11).
- *
- * A model writes the summary rather than a heuristic trimming the oldest
- * messages, because what matters after an hour of work is the goal, the
- * decisions and the constraints — exactly what mechanical truncation throws
- * away first.
+ * Compaction: history summarized by a model when the context window runs out.
  *
  * The threshold is checked before a request goes out, never after one fails:
  * a context-length error costs a full round trip and arrives when the run is
@@ -36,12 +30,12 @@ export const defaultCompactionPolicy: CompactionPolicy = {
 };
 
 /**
- * What compaction decided — deliberately *not* the resulting history.
+ * What compaction decided, not the resulting history.
  *
- * The loop rebuilds the messages from these numbers using the same rule the
- * session log replays on resume. If a compactor handed back its own array,
- * a custom implementation could return something a reload would not reproduce,
- * and the same session would behave differently before and after a restart.
+ * The loop rebuilds the messages from these numbers with the same rule the
+ * session log replays on resume. A compactor that returned its own array could
+ * return history a reload would not reproduce, and a session would then behave
+ * differently across a restart.
  */
 export interface CompactionResult {
   summary: string;
@@ -50,7 +44,9 @@ export interface CompactionResult {
   droppedMessages: number;
   tokensBefore: number;
   tokensAfter: number;
-  /** What the summarizing call itself cost. It is real money and it is counted. */
+  /**
+   * What the summarizing call itself cost. It is counted in the session total.
+   */
   usage: Usage;
 }
 
@@ -86,15 +82,10 @@ export interface Compactor {
 export interface CompactorOptions {
   model: AgentLanguageModel;
   /**
-   * Window size, usually from `ModelCapabilities`. Required on purpose.
+   * Window size, usually from `ModelCapabilities`. Required.
    *
-   * It used to be optional and an unknown limit made `maybeCompact` return null
-   * forever — a compactor that was built, wired, and silently did nothing. That
-   * is the worst shape a feature can have: it looks present and is absent, and
-   * the first symptom is the provider refusing an over-long request. A host
-   * with no window size must decide not to build a compactor at all, and say so
-   * in its own code. Missing data still never blocks a run — it just stops
-   * being invisible.
+   * A host with no window size must decide not to build a compactor at all,
+   * and say so in its own code. Missing data never blocks a run.
    */
   contextLimit: number;
   policy?: Partial<CompactionPolicy>;
@@ -102,25 +93,17 @@ export interface CompactorOptions {
   template?: string;
   settings?: ModelCallSettings;
   /**
-   * Prices for *this* model, not the run's.
-   *
-   * Compaction may run on a cheaper model than the conversation (§5.11), and
-   * pricing its tokens at the run's rate is invisible to every test that only
-   * checks the cost is above zero (§5.16, decision 3).
+   * Prices for *this* model, not the run's: compaction may run on a cheaper
+   * model than the conversation, and the run's rate would give the wrong cost.
    */
   pricing?: ModelPrices;
 }
 
 /**
- * A briefing for whoever picks the work up, not a recap of a chat.
+ * A briefing for whoever picks the work up, not a recap of a chat; the fixed
+ * headings carry the state an agent needs to keep working.
  *
- * The headings are the point: "summarize this" produces prose about the
- * conversation, while a template produces the state an agent needs to keep
- * working.
- *
- * Stays a constant rather than moving to a `.md` file, which is how this was
- * once planned: `node:fs` is banned in `agent/`, and the mechanism that embeds
- * a file in the binary hands back a path that still has to be read (§8.2.1).
+ * A constant, not a `.md` file: `node:fs` is banned in `agent/`.
  * Prompts owned by an application live in that application.
  */
 export const COMPACTION_TEMPLATE = `You are compacting the transcript of an AI agent's working session so the agent can keep going with a smaller context.
@@ -152,15 +135,12 @@ Rules:
 - Write it for the agent that continues the work, not for a reader of the chat.`;
 
 /**
- * How full the context is — for the compactor and for a status bar, from one
- * function (§5.16.6).
+ * How full the context is, for the compactor and for a status bar, from one
+ * function: two copies of this sum would drift on the next policy change.
  *
- * The percentage is measured against the compaction threshold, not against the
- * bare window. A bar reading 60% at the moment compaction takes half the
- * history away is worse than no bar: it says there is room exactly when there
- * is none. Two implementations of this one sum would drift at the first change
- * to the policy, and the symptom would be a meter that lies precisely while
- * somebody is looking at it.
+ * The percentage is measured against the compaction threshold, not the bare
+ * window: against the window, the bar would read roomy exactly when compaction
+ * is about to run.
  */
 export interface ContextUsage {
   /** Input tokens the last request reported, or an estimate before the first. */
@@ -179,14 +159,13 @@ export function contextUsage(
 ): ContextUsage {
   const threshold = contextLimit - policy.reserveOutputTokens - policy.bufferTokens;
   const used = lastInputTokens ?? 0;
-  // A window smaller than its own reserve cannot be compacted into shape, and
-  // there is nothing honest to draw for it either — so it reads as empty rather
-  // than as full, and the compactor below leaves it alone.
+  // A window with no room past its reserve and buffer reads as empty, not
+  // full, so the compactor leaves it alone.
   const fraction = threshold <= 0 ? 0 : Math.min(1, used / threshold);
   return { used, threshold, limit: contextLimit, fraction };
 }
 
-/** Cheap and deliberately rough; the provider's own count corrects it (§5.11). */
+/** Cheap and rough; the provider's own count corrects it. */
 export function estimateTokens(messages: readonly ModelMessage[]): number {
   let characters = 0;
   for (const message of messages) {
@@ -229,10 +208,8 @@ function truncate(value: string, limit: number): string {
 
 /**
  * The transcript goes to the summarizer as plain text, not as a message array.
- *
- * Replaying tool calls and results as real messages would require declaring the
- * tools again, and some providers reject a tool result whose declaration is
- * missing. Text works everywhere and costs less.
+ * Some providers reject a tool result whose declaration is missing, and text
+ * works everywhere and costs less.
  */
 export function renderTranscript(messages: readonly ModelMessage[]): string {
   const lines: string[] = [];
@@ -250,8 +227,8 @@ export function renderTranscript(messages: readonly ModelMessage[]): string {
  * Where to cut so the tail stays intact.
  *
  * Turns start at user messages, so cutting there keeps every assistant message
- * with the tool results that answer it. An orphaned tool result is not a worse
- * summary — it is a 400 from the provider.
+ * with the tool results that answer it. An orphaned tool result is a 400 from
+ * the provider.
  */
 export function findCut(
   messages: readonly ModelMessage[],
@@ -266,7 +243,7 @@ export function findCut(
   let cut = starts.length <= keepLastTurns ? 0 : (starts[starts.length - keepLastTurns] ?? 0);
 
   // Turns that alone outgrow the budget are cut inside, or compaction keeps
-  // re-summarizing its own summary and shrinks nothing (§5.11).
+  // re-summarizing its own summary and shrinks nothing.
   let size = estimateTokens(messages.slice(cut));
   while (cut < messages.length && size > tailBudget) {
     size -= estimateTokens(messages.slice(cut, cut + 1));
@@ -278,7 +255,7 @@ export function findCut(
   return cut;
 }
 
-/** Share of the threshold the verbatim tail may take — opencode's figure. */
+/** Share of the threshold the verbatim tail may take. */
 const TAIL_SHARE = 0.25;
 
 export function createCompactor(options: CompactorOptions): Compactor {
@@ -327,8 +304,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
       tokensBefore,
       tokensAfter: estimateTokens(compacted),
       // Priced here, where the model that ran is known. The loop folds this
-      // into the session total through the one door every spend goes through
-      // (§5.16.4, trap 3).
+      // into the session total through the one door every spend goes through.
       usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
         providerUsage: (generated.usage as { raw?: unknown }).raw,
         metadata: generated.providerMetadata,
@@ -341,8 +317,8 @@ export function createCompactor(options: CompactorOptions): Compactor {
       // The provider's count measured a prefix of what we are about to send, so
       // it is a floor; the estimate covers everything added since.
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
-      // The same sum a status bar draws, asked as a question instead of
-      // recomputed here — that is what keeps the two from disagreeing (§5.16.6).
+      // The same sum a status bar draws. Taking it from `contextUsage` keeps
+      // the two from disagreeing.
       const usage = contextUsage(policy, options.contextLimit, tokensBefore);
       if (usage.fraction < 1) return null;
 
