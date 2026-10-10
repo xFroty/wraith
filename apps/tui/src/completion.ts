@@ -1,11 +1,11 @@
 /**
  * What the half-written line is asking to have finished: the slash menu and
- * `@path`. Kept out of the controller so it is testable without a terminal.
+ * `@path`.
  */
 
 export type CompletionKind = "commands" | "paths" | "models" | "efforts";
 
-/** Commands whose argument has a menu of its own (§5.9.1). */
+/** Commands whose argument has a menu of its own. */
 const ARGUMENT_MENUS: Readonly<Record<string, CompletionKind>> = {
   model: "models",
   effort: "efforts",
@@ -26,9 +26,9 @@ function tokenEnd(draft: string, from: number): number {
 }
 
 /**
- * A slash command counts only in the first word: over `/model gpt` a menu of
- * command names would be offering to replace an argument it does not read.
- * The argument has a menu of its own where the command has one.
+ * A slash command counts only in the first word, so a command menu never
+ * replaces an argument. The argument has a menu of its own where the command
+ * has one.
  */
 export function completionAt(draft: string, cursor: number): CompletionSpan | undefined {
   const at = Math.max(0, Math.min(cursor, draft.length));

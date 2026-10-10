@@ -4,11 +4,10 @@ import type { TuiState } from "./state";
 /**
  * How full the context is, asked once and shown in two places.
  *
- * `/context` prints it and the status bar draws it, and both go through the
- * core's `contextUsage()` — the same function the compactor asks before it
- * fires. Two implementations of one sum drift at the first change to the
- * policy, and the symptom is a meter that lies precisely while somebody is
- * looking at it (§5.16.6).
+ * `/context` prints it and the status bar draws it. Both go through the core's
+ * `contextUsage()`, the function the compactor asks before it fires. A second
+ * implementation of the sum would drift at the first change to the policy,
+ * and the meter would show a wrong figure.
  */
 
 export function contextMeter(state: TuiState): ContextUsage | undefined {

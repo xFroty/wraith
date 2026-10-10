@@ -41,27 +41,19 @@ function composerText(state: TuiState): string {
 }
 
 /**
- * Keys in, one frame out.
- *
- * Every binding lives here rather than in the component it affects, because
- * two of them are about the application and not about a widget: `Esc` stops a
- * turn, and `Ctrl+C` stops one too, else clears the composer once and leaves
- * the second time. Both
- * have to work while a card is open, while a turn is streaming, and while the
- * composer has focus — which is to say, from one place (§8.3.1).
- *
- * The tree reads the state and never owns it: `useSyncExternalStore` over the
- * store in `state.ts`, so switching frames in session 2 costs an `unmount()`
- * and nothing else (§8.3).
+ * Every binding lives in `App`, not in the widget it affects. `Esc` and
+ * `Ctrl+C` stop a running turn, and must work while a card is open, while a
+ * turn streams and while the composer has focus; `Ctrl+C` otherwise clears the
+ * composer. The tree reads the store through `useSyncExternalStore` and never
+ * owns state, so switching frames costs an `unmount()` and nothing else.
  */
 
-/** Two presses of `Ctrl+C` inside this window mean "leave" (§8.2.4). */
+/** Two presses of `Ctrl+C` inside this window mean "leave". */
 const INTERRUPT_WINDOW_MS = 2_000;
 
 /**
  * Built rather than written as a literal: a control byte in source is
- * invisible, and an invisible character is one a careless edit removes without
- * anybody noticing (the same reason `ui-kit`'s theme builds its escapes).
+ * invisible, and a careless edit removes it without anybody noticing.
  */
 const ETX = String.fromCharCode(3);
 
@@ -69,20 +61,17 @@ const ETX = String.fromCharCode(3);
  * `Shift+Tab` as some terminals send it: SS3 `Z` rather than CSI `Z`.
  *
  * Ink's table knows `ESC [ Z` and nothing else, so on a terminal using the SS3
- * form the key produces no `key.tab` at all. That is a cluster of reports
- * against gemini-cli on Windows (#20929, #18185), and the cheapest moment to
- * cover it is the one where this key stops being cosmetic and starts changing
- * who approves a tool call.
+ * form the key produces no `key.tab` at all. This key changes who approves a
+ * tool call.
  */
 const SS3_BACKTAB = `${String.fromCharCode(27)}OZ`;
 
-/** A single digit picks a card row outright, as it does in every other agent. */
+/** A single digit picks a card row outright. */
 const DIGIT = /^[1-9]$/;
 
 /**
  * Who a key or a paste goes to, after the keys that outrank everything. Both
- * handlers ask this one function: a paste routed by its own list once put an
- * API key into the composer under the `/provider` field (§M7.6, point 7).
+ * handlers ask this one function, so a paste and a key route the same way.
  */
 type KeyboardOwner =
   | { kind: "card" }
@@ -108,8 +97,7 @@ const MULTI_CLICK_MS = 400;
 
 /**
  * How often a drag held past the viewport's edge scrolls it by a row. A timer,
- * because the terminal reports the pointer only when it moves, and holding it
- * still above the transcript is exactly how somebody asks for more (§8.3.5).
+ * because the terminal reports the pointer only when it moves.
  */
 const AUTOSCROLL_MS = 50;
 
@@ -118,17 +106,15 @@ export interface AppProps {
   readonly mode: FrameMode;
   /** Lines per wheel notch, from `tui.scrollSpeed`. */
   readonly scrollSpeed: number;
-  /** Whether releasing a drag copies it, from `tui.copyOnSelect` (§8.3.5). */
+  /** Whether releasing a drag copies it, from `tui.copyOnSelect`. */
   readonly copyOnSelect?: boolean;
 }
 
 /**
  * `Ctrl+Backspace` without the kitty protocol: ^H, while Backspace is DEL.
  *
- * Measured rather than assumed, because the assumption was wrong once: Bun on
- * Windows reads the console in VT mode, and the console encodes the two keys
- * the way an xterm does — `7f` and `08`, not the reverse the Win32 key events
- * suggest. The first version guessed from those and swapped them.
+ * On Windows, Bun reads the console in VT mode, and the console encodes
+ * `Ctrl+Backspace` as `08` and Backspace as `7f`, the way an xterm does.
  */
 const CTRL_BACKSPACE = "\b";
 
@@ -146,14 +132,13 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   const window = useWindowSize();
   const interruptedAt = useRef(0);
 
-  // The bytes of the key being handled. Ink parses `\b` and DEL as the same
-  // Backspace and drops the difference, which is the whole of what tells
-  // `Ctrl+Backspace` apart. Declared before `useInput`, so this listener is
-  // registered first and has seen the key by the time the handler asks.
+  // The bytes of the key being handled. Ink reads `\b` and DEL as the same
+  // Backspace, so only these bytes tell `Ctrl+Backspace` apart. Declared
+  // before `useInput`, so this listener sees each key first.
   //
-  // Ink types `useStdin()` as its public half, but hands back the whole context,
-  // and the emitter `useInput` itself listens on is in it. Should a release take
-  // it away, `Ctrl+W` and `Alt+Backspace` still delete a word.
+  // `useStdin()` is typed without the emitter `useInput` listens on, though
+  // the context has it. Without that emitter, `Ctrl+W` and `Alt+Backspace`
+  // still delete a word.
   const keys = (useStdin() as { internal_eventEmitter?: NodeJS.EventEmitter })
     .internal_eventEmitter;
   const lastKey = useRef("");
@@ -182,9 +167,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   // A timer outliving the tree would scroll a frame that is no longer there.
   useEffect(() => stopAutoscroll, []);
 
-  // Three reasons to unmount and only one of them is leaving: a frame switch
-  // and an escape from the alternate screen both take the tree down so
-  // `startTui` can put it back up afterwards.
+  // The tree unmounts on `exitCode`, `frameRequest` or `suspend`. Only
+  // `exitCode` is leaving; `startTui` mounts the tree again after the others.
   useEffect(() => {
     if (
       state.exitCode !== undefined ||
@@ -201,9 +185,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     controller.edit(next);
   };
 
-  // Bracketed paste arrives whole, so a pasted block of code lands as one edit
-  // instead of as a hundred keystrokes and a hundred renders. It goes where a
-  // typed character would, which at the card, the reader and a picker is nowhere.
+  // A bracketed paste arrives whole and lands as one edit. It goes where a
+  // typed character would: nowhere at the card, the reader or a picker.
   usePaste((text) => {
     const current = store.get();
     const owner = keyboardOwner(current);
@@ -217,11 +200,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   });
 
   /**
-   * What each row of the card means, in one place.
-   *
-   * Both `Enter` and the digits land here, so a row cannot come to mean one
-   * thing when chosen with the cursor and another when chosen by number — which
-   * is the mistake a second switch statement makes eventually.
+   * What each row of the card means, in one place. `Enter` and the digits both
+   * land here, so a row means the same thing however it is chosen.
    */
   const answer = (row: ApprovalRow | undefined): void => {
     if (row === undefined) return;
@@ -247,7 +227,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     }
   };
 
-  /** Clamped here rather than in the frame: only the frame knows the ceiling. */
+  /** Clamps to `maxScroll`, the ceiling only the frame knows. */
   const scrollBy = (rows: number): void => {
     const current = store.get();
     const ceiling = current.maxScroll ?? 0;
@@ -259,7 +239,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
    *
    * Above the viewport means the start of its top row and below means the end
    * of its bottom one, so a drag that leaves the transcript keeps everything up
-   * to the edge rather than snapping back to wherever the pointer left it.
+   * to the edge.
    */
   const extendTo = (row: number, column: number): void => {
     const at = probe.current;
@@ -318,7 +298,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   /**
    * A drag that started on the composer's text: the caret follows the pointer
    * and the text between is selected, and copied on release like the
-   * transcript's (§8.3.5). A press that never moved was only a click.
+   * transcript's. A press that never moved was only a click.
    */
   const dragComposer = (mouse: MouseEvent & { row: number; column: number }): void => {
     const current = store.get();
@@ -340,8 +320,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
   };
 
   /**
-   * One gesture of the left button over the transcript (§8.3.5). Returns
-   * whether it was one, so everything else a click can do comes after.
+   * One gesture of the left button over the transcript. Returns whether it was
+   * one, so everything else a click can do comes after.
    */
   const selectWithMouse = (mouse: MouseEvent): boolean => {
     const current = store.get();
@@ -427,10 +407,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     // The terminal's answer to Ink's kitty query: Ink hands it on as input too.
     if (/^\[\?\d+u$/.test(input)) return;
 
-    // Mouse reports are swallowed whether or not they mean anything here: a
-    // click that fell through would type `[<0;12;7M` into the composer, and a
-    // wheel event in the classic frame belongs to the terminal, which still
-    // owns the scrollback there.
+    // Mouse reports are always swallowed: a click that fell through would be
+    // typed into the composer. In the classic frame, wheel events belong to
+    // the terminal, which owns the scrollback.
     const mouse = parseMouse(input);
     if (mouse !== undefined) {
       if (mouse.kind === "wheel" && mode === "fullscreen" && current.approval === undefined) {
@@ -451,9 +430,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
         store.update({ selection: undefined, composerSelection: undefined });
       }
 
-      // A card is answered from the keyboard — its rows are not laid out from
-      // the bottom the way the panel and the composer are. The reader has
-      // neither composer nor panel at the rows this arithmetic assumes, so a
+      // A card is answered from the keyboard: its rows are not laid out from
+      // the bottom, as the panel and the composer are. The reader has
+      // neither composer nor panel at the rows `hitTest` assumes, so a
       // click there would land on something that is not drawn.
       if (
         mouse.kind === "press" &&
@@ -480,13 +459,12 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
 
     /**
      * A selection outranks everything below for exactly one key: `Ctrl+C`
-     * copies it instead of arming the way out, as it does in Claude Code and
-     * opencode. The keys that move the view keep it — scrolling is how the rest
-     * of it gets seen — and anything else lets go of it and then does its own
-     * job, `Esc` cancelling a turn included (§8.3.5).
+     * copies it instead of arming the way out. Keys that move the view keep
+     * it; anything else lets go of it, then does its own job, `Esc`
+     * cancelling a turn included.
      */
-    // The composer's selection is simpler: the next key edits the draft it
-    // points into, so every key ends it — `Ctrl+C` after copying it.
+    // The composer's selection ends with the next key. That key edits the
+    // draft it points into, and `Ctrl+C` copies it.
     const composed = current.composerSelection;
     if (composed !== undefined) {
       store.update({ composerSelection: undefined });
@@ -505,23 +483,20 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       if (!scrolling) store.update({ selection: undefined });
     }
 
-    // Two keys outrank an open card, and only these two. `Ctrl+C` is the way
-    // out of an application that has stopped making sense — and until this step
-    // the card swallowed it, which is to say it stopped working at exactly the
-    // moment somebody reaches for it. `Shift+Tab` changes who answers the
-    // *next* question without answering the one on screen (§8.3.1).
+    // Two keys outrank an open card, and only these two: `Ctrl+C`, the way out
+    // of the application, and `Shift+Tab`, which changes who answers the
+    // *next* question without answering the one on screen.
     //
-    // `startsWith` rather than equality: a terminal may hand over two presses
-    // in one chunk, and a `Ctrl+C` that only counts when it arrives alone is a
-    // `Ctrl+C` that does nothing exactly when somebody is hammering it.
+    // `startsWith` rather than equality: a terminal may send two presses in one
+    // chunk, and equality would miss them.
     if (interrupt) {
       const now = Date.now();
       if (now - interruptedAt.current < INTERRUPT_WINDOW_MS) {
         controller.requestExit(130);
         return;
       }
-      // A running turn is stopped first, as in Claude Code — by the press that
-      // starts the cancel only, so a turn that will not end cannot trap anyone.
+      // A running turn is stopped first, by the press that starts the cancel
+      // only, so a turn that will not end cannot trap anyone.
       if (controller.cancel()) return;
       interruptedAt.current = now;
       store.update({
@@ -534,17 +509,16 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     }
 
     // Outranks everything, card included: it changes nothing about the
-    // conversation and it is what somebody reaches for when the screen has
-    // stopped agreeing with itself (§8.3.2).
+    // conversation.
     if (key.ctrl && input === "l") {
       controller.repaint();
       return;
     }
 
-    // The only way the classifier from M5.5 reaches somebody who does not read
-    // command-line flags. It cycles `ask ↔ auto`; `yolo` is reachable only in a
-    // session launched with the flag or configured for it, which is also why
-    // this key needs no "not during a turn" exception (§8.3.1).
+    // The way to reach the classifier without a command-line flag. It cycles
+    // `ask ↔ auto`; `yolo` is reachable only in a session launched with the
+    // flag or configured for it, so this key needs no "not during a turn"
+    // exception.
     if ((key.tab && key.shift) || input === SS3_BACKTAB) {
       controller.cycleApprovalMode();
       return;
@@ -554,14 +528,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
 
     /**
      * A card is a modal question, answered from a cursor rather than a letter.
-     *
-     * The old rule — anything that is not clearly a yes is a no — is now
-     * enforced by the shape instead of by a list of accepted letters: a
-     * keypress that lands nowhere moves a cursor at worst, and consent is
+     * A keypress that lands nowhere moves the cursor at worst, and consent is
      * `Enter` on a row somebody chose. `Esc` refuses this call and leaves the
-     * turn running, as it does in both references; a second `Esc`, with no card
-     * left, then means "cancel the turn" without anything having to remember a
-     * mode.
+     * turn running; a second `Esc`, with no card left, cancels the turn.
      */
     if (owner.kind === "card") {
       const rows = approvalRows(current);
@@ -593,9 +562,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     }
 
     /**
-     * A value being typed outside the composer. Modal for the same reason the
-     * card is: the answer is one field, and a keystroke that also reached the
-     * composer would be typing a provider's API key into the prompt history.
+     * A value typed outside the composer, modal like the card: a keystroke
+     * that also reached the composer would type a provider's API key into
+     * the prompt history.
      */
     if (owner.kind === "entry") {
       const entry = owner.entry;
@@ -609,8 +578,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     }
 
     /**
-     * The transcript reader. It has the whole frame, so nothing argues with it
-     * over the arrows, `Home` or `End` — the keys a composer would have owned.
+     * The transcript reader. It has the whole frame, so the arrows, `Home` and
+     * `End` are its own rather than the composer's.
      */
     if (owner.kind === "search") {
       if (key.return) return void controller.runSearch();
@@ -640,9 +609,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       return;
     }
 
-    // A list over the composer. Modal for the picker — it was asked for, and
-    // typing into a composer nobody can see is typing into the dark — and
-    // advisory for the menus, where everything else goes on being typed.
+    // A list over the composer. The picker is modal: other keys are ignored.
+    // The menus are advisory, so everything else goes on being typed.
     const overlay = current.overlay;
     if (overlay !== undefined) {
       if (key.escape) return void controller.closeOverlay();
@@ -673,19 +641,17 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     }
 
     // The way back to old lines. In the alternate screen there is no `Ctrl+F`,
-    // so this is the only search there is (§8.3.2).
+    // so this is the only search there is.
     if (key.ctrl && input === "o") {
       controller.openReader();
       return;
     }
 
-    // Scrolling the viewport. Only the fullscreen frame has one — in the
-    // classic frame the terminal scrolls, and taking `PgUp` away from it would
-    // replace something that works with something that does not.
+    // Scrolling the viewport, which only the fullscreen frame has. In the
+    // classic frame the terminal scrolls, and `PgUp` must stay with it.
     //
-    // `Ctrl+Home`/`Ctrl+End` rather than bare `Home`/`End`, which belong to the
-    // composer: a key that means two things depending on where the eye is
-    // means neither (§8.3.3, point 6).
+    // `Ctrl+Home`/`Ctrl+End` rather than bare `Home`/`End`, which belong
+    // to the composer.
     if (mode === "fullscreen") {
       const page = Math.max(1, (current.viewportRows ?? 1) - 1);
 
@@ -740,9 +706,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     if (key.rightArrow) return void edit(moveRight(caret));
     if (key.home) return void edit(moveLineStart(caret));
     if (key.end) return void edit(moveLineEnd(caret));
-    // With the kitty protocol the chord says `ctrl` outright; without it, only
-    // the byte tells it from Backspace. `Ctrl+W` and `Alt+Backspace` are the
-    // same everywhere.
+    // With the kitty protocol the chord says `ctrl`; without it, only the byte
+    // tells it from Backspace. `Ctrl+W` and `Alt+Backspace` need neither.
     const wordBack =
       (key.backspace && (key.ctrl || key.meta || lastKey.current === CTRL_BACKSPACE)) ||
       (key.ctrl && input === "w");
@@ -751,8 +716,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     if (key.delete) return void edit(deleteForward(caret));
 
     // Control sequences we did not name are dropped rather than typed: an
-    // unhandled arrow key ending up inside the prompt is how a composer starts
-    // looking haunted.
+    // unhandled arrow key would otherwise end up inside the prompt.
     if (input === "" || key.ctrl || key.meta || key.tab) return;
     if (input.charCodeAt(0) < 0x20) return;
 

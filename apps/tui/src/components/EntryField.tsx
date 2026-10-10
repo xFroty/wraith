@@ -6,7 +6,7 @@ import { tuiTheme } from "../theme";
  * One value being typed, over the composer.
  *
  * A secret is drawn as dots and nothing else — the length is shown because
- * somebody pasting a key needs to see that *something* arrived, and the length
+ * somebody pasting a key needs to see that something arrived, and the length
  * of an API key is not the secret.
  */
 

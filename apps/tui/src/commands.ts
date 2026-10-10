@@ -1,16 +1,12 @@
 import type { Theme } from "@wraith-ai/ui-kit";
 
 /**
- * The slash commands, as a table.
+ * The slash commands: name, argument syntax and help summary.
  *
- * Two naming rules from §8.3.4, both free and both easy to lose: a slash
- * command carries the name of the CLI command doing the same thing and calls
- * the same code, and a command that is a switch turns itself off with the same
- * word. The one deliberate exception is `models` versus `model` — the CLI
- * command lists, the slash command chooses.
- *
- * A table rather than a switch with the help text written twice: the second
- * copy is the one that goes stale.
+ * Two rules the names follow: a slash command has the name of the CLI command
+ * that does the same thing and calls the same code, and a command that is a
+ * switch is turned off with the same word. The one exception is `models`
+ * versus `model`: the CLI command lists, the slash command chooses.
  */
 
 export interface CommandSpec {

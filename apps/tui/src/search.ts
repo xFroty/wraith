@@ -4,8 +4,7 @@ import type { TranscriptLine } from "./state";
 /**
  * Finding a line again in a conversation the terminal cannot scroll.
  *
- * Matching is done on the stripped text: a query of `31m` must not hit a colour
- * code, which is all a raw `includes` over a painted line would give.
+ * Matching runs on the stripped text, so colour codes never match a query.
  */
 
 /** Transcript line indices containing `query`, case-insensitively, in order. */

@@ -15,16 +15,13 @@ export type ApprovalRow = SelectRow<ApprovalChoice>;
 
 export interface ApprovalOptions {
   permission: ApprovalMode;
-  /** Modes this session can reach at all (§8.3.1). */
+  /** Modes this session can reach at all. */
   modes: readonly ApprovalMode[];
   /** Why there is no classifier, when auto is reachable and there is none. */
   classifierProblem?: string | undefined;
   /**
-   * The open card's request, from which the standing-grant row is derived.
-   *
-   * Derived here rather than handed in, because both the card and the keyboard
-   * build this list and a row computed on one side would be a row missing from
-   * the other — which is the mistake the second call site makes eventually.
+   * The open card's request, from which the standing-grant row is derived. It
+   * is derived here so the card and the keyboard list the same rows.
    */
   approval?: { request: ApprovalRequest } | undefined;
 }
@@ -35,21 +32,17 @@ export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
     { value: "turn", label: "allow for the rest of this turn" },
   ];
 
-  // Narrow but permanent, so it sits between the turn-shaped answers and the
-  // one that hands the whole session over. It is also the only row that writes
-  // to a file, which is why it names what it writes rather than saying "always"
-  // and leaving the reader to guess the shape of it. Absent when no honest
-  // standing answer exists (`grant.ts`): an offer to stop asking that would not
-  // stop the asking is worse than no offer.
+  // It is the only row that writes to a file, which is why it names what it
+  // writes rather than saying "always" and leaving the reader to guess the
+  // shape of it. Absent when no honest standing answer exists (`grant.ts`):
+  // an offer that would not stop the asking is not made.
   const grant =
     options.approval === undefined ? undefined : standingGrant(options.approval.request);
   if (grant !== undefined) rows.push({ value: "always", label: grant.label });
 
-  // Offered only where it means something. In `auto` the classifier is already
-  // in the chain and this question is here *because* it did not settle it, so a
-  // row promising to hand the next one over would be promising what just
-  // happened. And a session that cannot reach `auto` has nothing to hand over
-  // to (§8.3.1).
+  // Not offered in `auto`, where the classifier is already in the chain, nor
+  // when `auto` is unreachable: a row offering to hand over would promise what
+  // just happened.
   if (options.permission !== "auto" && options.modes.includes("auto")) {
     rows.push({
       value: "auto",
@@ -60,9 +53,9 @@ export function approvalRows(options: ApprovalOptions): ApprovalRow[] {
     });
   }
 
-  // No row enters `yolo`, and that is not an omission: a blanket approval one
-  // keystroke away is `--yolo` arrived at by accident, and the flag exists so
-  // that decision leaves a trace where it was made (§8.3.1).
+  // No row enters `yolo`: a blanket approval one keystroke away is `--yolo`
+  // arrived at by accident. The flag exists so the decision leaves a trace
+  // where it was made.
   rows.push({ value: "refuse", label: "refuse" });
   return rows;
 }

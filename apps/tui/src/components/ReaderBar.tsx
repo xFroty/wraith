@@ -5,8 +5,7 @@ import { tuiTheme } from "../theme";
 /**
  * The one row under the transcript reader: the search box, or what the keys do.
  *
- * One row rather than the usual chrome, because the reader's whole purpose is
- * rows to read — the composer and the bar are exactly what it trades away.
+ * Shown in place of the composer and the bar.
  */
 
 export interface ReaderBarProps {

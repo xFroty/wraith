@@ -5,8 +5,8 @@ import { rowsOf } from "./viewport";
 /**
  * What was read, handed to whatever wants it.
  *
- * The transcript rather than the session: it is what was on the screen, and a
- * second road to the same words is a second thing to keep in step (§8.1).
+ * Reads the transcript, not the session: it is what was on the screen, and a
+ * second source would have to be kept in step with it.
  *
  * With a width, tables are fitted to it, for the terminal's scrollback; without
  * one they come at their natural width, which is what an editor wants.

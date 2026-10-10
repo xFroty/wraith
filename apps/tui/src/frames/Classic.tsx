@@ -11,15 +11,11 @@ import { rowsOf } from "../viewport";
 /**
  * The frame that writes into the terminal's own scrollback.
  *
- * `<Static>` is the condition here, not an optimisation: it prints each line
- * once and never looks at it again, so the ten-thousandth line of a long
- * session does not get re-laid-out on every token of the current one. Below it
- * sits the only part that redraws — the block still being written, the card,
- * the composer and the bar.
+ * `<Static>` is required: it prints each line once and never re-renders it,
+ * so a long session is not re-laid out on every token. Only what sits below
+ * it redraws.
  *
- * This is also the fallback renderer for terminals where the fullscreen frame
- * fails (§8.3.2), which is why it has to work on its own rather than as a
- * degraded mode of something else.
+ * Also the fallback where the fullscreen frame fails, so it must work alone.
  */
 
 export interface ClassicProps {
@@ -29,7 +25,7 @@ export interface ClassicProps {
 export function Classic({ state }: ClassicProps) {
   const window = useWindowSize();
   // A table is fitted when it is written, at the width the terminal has then:
-  // the terminal's own scrollback never lays anything out again (§8.1).
+  // the terminal's own scrollback never lays anything out again.
   const fitted = (line: TranscriptLine): TranscriptLine[] =>
     line.table === undefined ? [line] : rowsOf(line, window.columns, 0);
   const pending = state.pending.flatMap(fitted);

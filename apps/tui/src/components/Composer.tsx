@@ -76,8 +76,8 @@ export function Composer({ state, width, glyphs }: ComposerProps) {
   }
 
   const border = busy ? tuiTheme.border : tuiTheme.borderFocus;
-  // The identity the status bar used to show, in the same shape: a profile
-  // alias here would hide which model the next turn actually goes to.
+  // The caption shows the model, not a profile alias: an alias would hide
+  // which model the next turn goes to.
   const model = modelCaption(state.model);
   const caption = ` ${model} · ${state.permission} `;
   const fill = captionFill("bottom", width, caption.length, glyphs);

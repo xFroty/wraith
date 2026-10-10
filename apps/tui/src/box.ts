@@ -1,7 +1,7 @@
 import type { Glyphs } from "./glyphs";
 
-// Ink has border styles but no caption in one, and the model belongs in the
-// composer's bottom edge — so the arithmetic is here and tested as strings.
+// Ink borders have no caption, and the composer's bottom edge carries the
+// model. So the arithmetic lives here and is tested as strings.
 
 export type Edge = "top" | "bottom";
 
@@ -20,7 +20,7 @@ export function rule(edge: Edge, width: number, glyphs: Glyphs): string {
 export interface CaptionFill {
   /** Rule before the caption, corner included. */
   readonly before: string;
-  /** Rule after it, corner included. Two columns of plain edge, as grok does. */
+  /** Rule after it, corner included. Two columns of plain edge. */
   readonly after: string;
 }
 

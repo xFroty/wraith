@@ -1,7 +1,6 @@
 /**
- * The list widget's arithmetic, shared by the approval card, the session picker
- * and the completion menus. Written per widget it drifts: one wraps, another
- * stops, and neither looks wrong on its own.
+ * The list widget's arithmetic, shared by the approval card, the session
+ * picker and the completion menus.
  */
 
 export interface SelectRow<T> {
@@ -49,9 +48,9 @@ export interface SelectWindow {
 }
 
 /**
- * Which slice of a long list to draw. Derived from the cursor rather than
- * remembered — a stored scroll offset is a second number that can disagree with
- * the index — so the cursor rides in the middle and the rows move under it.
+ * Which slice of a long list to draw. It is derived from the cursor, not
+ * stored, so the cursor sits in the middle except at the ends of the list,
+ * and the rows move under it.
  */
 export function selectWindow(total: number, index: number, height: number): SelectWindow {
   const count = Math.max(1, Math.min(height, Math.max(total, 1)));

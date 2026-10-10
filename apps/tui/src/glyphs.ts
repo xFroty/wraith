@@ -1,7 +1,7 @@
 import type { GlyphSet } from "./state";
 
 // Legacy conhost draws from one font and substitutes nothing, so `❯` and `┃`
-// come out as tofu in cmd.exe. Which set to use is the host's answer (§4).
+// come out as tofu in cmd.exe. Which set to use is the host's answer.
 
 export interface Glyphs {
   readonly prompt: string;

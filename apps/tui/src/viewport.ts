@@ -12,28 +12,13 @@ import type { TranscriptLine, TranscriptRole } from "./state";
  * scrolling — but a viewport has to know *how many rows* the transcript
  * occupies before it can slice it, and Ink only knows that after layout.
  *
- * So we wrap with the same library Ink wraps with. That is the whole reason
- * `wrap-ansi` is a dependency here rather than forty lines of escape-aware
- * string walking: the two frames must break lines in the same places, and the
- * cheapest way to guarantee that is to ask the same code. It is already
- * installed — Ink brings it — so this adds a name to `package.json` and nothing
- * to the tree.
- *
- * The cache is append-only because the transcript is (§M7, session 1, note 9):
- * a turn adds lines at the end and never rewrites the ones above, so a redraw
- * wraps what arrived since the last one. A width change throws the lot away —
- * that is grok-build's `invalidate_width_caches`, and their note next to it is
- * the reason the source lines are kept rather than the wrapped ones: re-deriving
- * a wrap per width is cheap, re-deriving it from nothing is `O(the whole
- * conversation)`.
+ * Slicing needs the row count before Ink has laid the transcript out, so this
+ * wraps with `wrap-ansi`, the library Ink wraps with: both frames break lines
+ * in the same places. The cache is append-only: a turn adds lines at the end
+ * and never rewrites the ones above. A width change discards all of it.
  */
 
-/**
- * Prose fills the terminal, less the chrome. There used to be a cap at a
- * hundred columns for readability; on a wide window it left the conversation
- * sitting in the left half of the screen, which reads worse than a long line.
- * The floor exists because wrapping below it produces one word per row.
- */
+/** Floor for prose width: below it, wrapping puts one word on each row. */
 const MIN_WIDTH = 20;
 
 // `┃│pad│content│pad│ │bar` — the accent column stays reserved even when a
@@ -50,9 +35,8 @@ export function proseWidth(columns: number): number {
 }
 
 /**
- * A wrapped screen row: the same shape as a line, with the role carried over —
- * and with where it came from, which is what lets a click on the screen become
- * a place in the text (§8.3.5).
+ * A wrapped screen row: the same shape as a line, with the role carried over,
+ * and where it came from, so a click on it can be a place in the text.
  */
 export interface Row extends TranscriptLine {
   /** The logical line it was wrapped from, as an index into what was wrapped. */
@@ -63,7 +47,7 @@ export interface Row extends TranscriptLine {
   readonly last: boolean;
   /**
    * A row of a fitted table: not a slice of its line's text, so a selection
-   * takes the line whole (§8.1).
+   * takes the line whole.
    */
   readonly whole?: boolean | undefined;
 }
@@ -75,7 +59,7 @@ export interface Slice<T = Row> {
   readonly total: number;
   /** Rows hidden above the slice. Zero means the top is on screen. */
   readonly above: number;
-  /** Rows hidden below. Zero means we are at the bottom, so follow is honest. */
+  /** Rows hidden below. Zero means we are at the bottom, so follow applies. */
   readonly below: number;
 }
 
@@ -96,9 +80,8 @@ export function createWrapCache(): WrapCache {
 
   return {
     rows(lines, nextWidth) {
-      // A shrinking transcript is not something the app does, but a cache that
-      // trusts an index it never checks is how a frame ends up showing the
-      // previous conversation's lines.
+      // The app never shrinks the transcript, but a cache that did not check
+      // the length would show the previous conversation's lines.
       if (nextWidth !== width || lines.length < consumed) {
         width = nextWidth;
         consumed = 0;
@@ -125,12 +108,11 @@ export function createWrapCache(): WrapCache {
 }
 
 /**
- * One logical line to the rows it occupies.
+ * Wraps one logical line into the rows it occupies.
  *
- * An empty line still takes a row — it is a paragraph break, and dropping it
- * would close up the spacing the markdown renderer put there on purpose.
- * `hard: true` breaks words longer than the column, because a path or a URL
- * that overflows silently is worse than one broken in an obvious place.
+ * An empty line still takes one row: dropping it would close up the paragraph
+ * break. Words longer than the column are broken (`hard: true`) rather than
+ * overflowing.
  */
 export function wrapLine(line: string, width: number): string[] {
   if (width <= 0) return [line];
@@ -139,12 +121,9 @@ export function wrapLine(line: string, width: number): string[] {
 }
 
 /**
- * The same, with the block a row belongs to carried onto every row it takes.
- * Anything pinned right stays on the row that opened the line.
- *
- * Offsets are sums of the stripped rows because `trim: false` gives back every
- * character it was handed: the rows of a line, joined, are the line (§8.3.5).
- * Measured before this was written, and held by a test, because a wrap that
+ * Wraps like `wrapLine`, with `role` and `line` on every row, and `right`
+ * on the first. `start` is the sum of the stripped lengths of the rows before
+ * it: with `trim: false`, the rows of a line, joined, are the line. A wrap that
  * dropped the space it broke on would shift every selection after it by one.
  */
 export function wrapRows(
@@ -172,9 +151,9 @@ export function wrapRows(
 }
 
 /**
- * A line's rows at a width: wrapped, or — for a row of a table — fitted, since
- * wrapping a table's rows is exactly what scattered its columns (§8.1). The
- * table is laid out at the width less the line's lead, which every row keeps.
+ * A line's rows at a width: wrapped, or, for a table row, fitted, since
+ * wrapping scatters the columns. The table is laid out at the width less the
+ * line's `lead`, which every row keeps.
  */
 export function rowsOf(line: TranscriptLine, width: number, index: number): Row[] {
   if (line.table === undefined) return wrapRows(line.text, line.role, width, line.right, index);
@@ -194,7 +173,7 @@ export function rowsOf(line: TranscriptLine, width: number, index: number): Row[
 }
 
 // `slice` would cut inside an escape sequence; `slice-ansi` is what Ink clips
-// its own frames with, so this is the same code rather than a second opinion.
+// its own frames with, so both cut alike.
 export function fitWidth(line: string, columns: number): string {
   if (columns <= 0) return "";
   if (stringWidth(line) <= columns) return line;
@@ -202,8 +181,7 @@ export function fitWidth(line: string, columns: number): string {
   return `${sliceAnsi(line, 0, columns - 1)}…`;
 }
 
-// The band is painted onto the line itself: a coloured `<Box>` would cost a box
-// per block and a pass to find where the blocks are.
+// The band is painted onto the line itself: `padTo` pads the line to fill it.
 export function padTo(line: string, columns: number): string {
   const width = stringWidth(line);
   return width >= columns ? line : line + " ".repeat(columns - width);
@@ -215,8 +193,8 @@ export interface Thumb {
   readonly size: number;
 }
 
-// Integer rows, not sub-cell: a thumb that never quite reaches the bottom says
-// "there is more" when there is not, and that matters more than smoothness.
+// Whole rows, not sub-cell positions: a thumb that never reaches the bottom
+// says there is more when there is not.
 export function thumb(total: number, height: number, above: number): Thumb {
   if (height <= 0 || total <= height) return { start: 0, size: height };
 
@@ -231,13 +209,11 @@ export function thumb(total: number, height: number, above: number): Thumb {
 /**
  * The window onto the wrapped rows.
  *
- * `offset` counts rows *from the bottom*, not from the top, and that is the
- * whole trick that makes following free: a transcript that grows while the
- * offset stays zero keeps showing the newest rows without anybody recomputing
- * a scroll position. Any other offset has to move by what arrives below it,
- * which the frame does (§M7.6, point 9) — except across a width change, where
- * a re-wrap makes the number mean a different place, as grok-build says next
- * to the same decision.
+ * `offset` counts rows *from the bottom*. A transcript that grows while the
+ * offset stays zero keeps showing its newest rows, with no scroll position to
+ * update. Any other offset has to move by what arrives below it, which the
+ * frame does, except across a width change: a re-wrap makes the number mean a
+ * different place.
  */
 export function slice<T>(
   rows: readonly T[],

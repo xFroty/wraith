@@ -22,39 +22,26 @@ import {
 } from "../viewport";
 
 /**
- * The frame that owns the screen.
- *
- * Everything here follows from one fact: the alternate screen has no
- * scrollback, so the rows a reader can reach are the rows we draw. That makes
- * the transcript a window rather than a stream, and a window needs three
- * numbers the classic frame never asks for — how tall it is, how tall the
- * content is, and where the window sits.
- *
- * The first comes from Ink. `useBoxMetrics` reports the height the layout
- * actually gave the viewport, which is better than budgeting for the composer,
- * the card and the bar by hand: a card whose summary wraps to three lines
- * changes that budget, and a frame that guessed would clip exactly when
- * somebody is being asked to approve something.
- *
- * The second and third are ours, in `viewport.ts`, and the offset counts from
- * the bottom so that following costs nothing.
+ * The frame that owns the screen. The alternate screen has no scrollback, so
+ * this frame draws only the rows a reader can reach. The height comes from
+ * Ink's `useBoxMetrics`: a hand budget clips when a card wraps. The row count
+ * and the offset come from `viewport.ts`; the offset counts from the bottom,
+ * so following costs nothing.
  */
 
 export interface FullscreenProps {
   readonly state: TuiState;
   readonly store: TuiStore;
   /**
-   * Filled in after every render with what the viewport drew and where, for the
-   * mouse to find text by (§8.3.5). A ref rather than state: nothing re-renders
-   * when it changes, because nothing on screen depends on it.
+   * Set after every render with the rows drawn and where, for the mouse to find
+   * text by. A ref, not state: writing it does not re-render anything.
    */
   readonly probe?: { current: ViewportProbe | undefined } | undefined;
 }
 
 /**
- * What to show before Ink has measured anything. Deliberately an underestimate:
- * too few rows leaves a gap for one frame, too many pushes the composer off the
- * screen, and only one of those is recoverable by looking at it.
+ * Rows shown before Ink has measured. An underestimate: too many pushes the
+ * composer off the screen, and too few leaves a gap for one frame.
  */
 const ROWS_BEFORE_MEASURED = 6;
 
@@ -62,21 +49,8 @@ const ROWS_BEFORE_MEASURED = 6;
 const REVEAL_CONTEXT = 2;
 
 /**
- * The frame is one row shorter than the terminal, and that row is not a
- * rounding error — it is what keeps typing responsive.
- *
- * Ink decides a frame is "fullscreen" when it is at least as tall as the
- * viewport, and on Windows every such frame is redrawn by clearing the whole
- * screen and painting it again (`shouldClearTerminalForFrame`: `isWindowsConsole
- * && (wasFullscreen || isFullscreen)`). One row shorter and that path is not
- * taken, so a keystroke costs a diff against the last frame instead of an
- * `ESC[2J` and a screen from scratch.
- *
- * How small that diff is belongs to `incrementalRendering`, which is set where
- * the renderer is mounted (`main.tsx`) and was *not* set when this margin was
- * first measured: without it, "a diff" still means erasing and rewriting every
- * row. The two are worth keeping straight, because each looks like it explains
- * the other's saving.
+ * The frame is one row shorter than the terminal. At full height, Ink clears
+ * the whole screen on every frame, on Windows.
  */
 export const FRAME_MARGIN = 1;
 
@@ -99,15 +73,11 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
   // frame that stopped short of the edge would look like a half-drawn window.
   const blockWidth = Math.max(1, window.columns - SCROLLBAR_COLUMNS);
 
-  // The settled transcript is cached and only ever appended to; the live tail
-  // is re-wrapped every frame, which is free because it is one block.
-  //
-  // Under `useMemo` for a reason that outlives the arithmetic: `useBoxMetrics`
-  // sets state from an effect that runs after every render, so Ink commits this
-  // component twice per keystroke (measured). The second pass changes nothing,
-  // and memoising here is what makes it cheap — the same `rows` array comes
-  // back, so the memoised `MessageList` below bails out and Yoga finds a clean
-  // subtree instead of a screenful of new nodes.
+  // The settled transcript is cached and only appended to; the live tail is
+  // re-wrapped every frame, which is cheap because it is one block. `useMemo`
+  // is required: `useBoxMetrics` sets state from an effect, so Ink commits this
+  // component twice per keystroke, and the same `rows` array must come back so
+  // the memoised `MessageList` bails out.
   const view = useMemo(() => {
     const settled = cache.current.rows(state.transcript, text);
     // Numbered after the transcript, so a selection can reach into the tail
@@ -145,10 +115,8 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
     if (probe !== undefined) probe.current = { rows: view.rows, top, height };
   });
 
-  // Reported back so the keys can page by a screen and stop at the top. Written
-  // from an effect, not during render: the store notifies subscribers, and a
-  // component that notified while rendering would be asking React to re-enter
-  // itself.
+  // Reported back so the keys can page by a screen and stop at the top.
+  // Written from an effect: notifying subscribers in render re-enters React.
   useEffect(() => {
     const maxScroll = Math.max(0, view.total - height);
     const ready = metrics.hasMeasured || state.frameReady === true;
@@ -170,9 +138,8 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
     store,
   ]);
 
-  // A search hit is a transcript line, and only this side can say which row
-  // that is. Cleared once obeyed, which is what lets the same line be asked
-  // for again after somebody has scrolled away from it.
+  // A search hit is a transcript line, mapped to a row here. Cleared once
+  // obeyed, so the same line can be asked for again.
   useEffect(() => {
     if (state.reveal === undefined) return;
     const top = Math.max(0, cache.current.rowOf(state.reveal) - REVEAL_CONTEXT);
@@ -188,9 +155,8 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
       {state.viewer === undefined ? <TopBar state={state} width={window.columns} /> : null}
 
       {/*
-        The one thing that gives ground. Everything else keeps its rows, so a
-        tall card takes them from the conversation rather than from Yoga, which
-        shrinks Text nodes into each other rather than clipping them.
+        Only the conversation shrinks. A tall card takes its rows from it, since
+        Yoga squashes Text nodes into each other instead of clipping them.
       */}
       <Box flexGrow={1} flexShrink={1} minHeight={0}>
         {/* Short conversations sit at the bottom, where the next one starts. */}

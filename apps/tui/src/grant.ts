@@ -6,33 +6,22 @@ import {
 } from "@wraith-ai/core";
 
 /**
- * "Stop asking me about this" — what it would mean for the call on the card.
+ * What "stop asking me about this" would mean for the call on the card, shown
+ * before anything is written. Three shapes: a rule for a shell line,
+ * `permissions.workspaceWrites` for a write inside the workspace, or a rule for
+ * the host of a call that leaves the machine.
  *
- * Three shapes, because the answer is not one thing. For a shell line it is a
- * rule; for a write inside the workspace it is `permissions.workspaceWrites`,
- * which exists precisely because writing that rule by hand is the setting
- * nobody changes (§5.6); for a call that leaves the machine it is a rule for
- * the host. All are computed here so the card can show what it is about to
- * write *before* it writes it — a glob nobody read is a permission nobody knows
- * they granted.
- *
- * Deliberately absent rather than approximate:
- *
- *   - **compound lines.** `analyzeCommand` splits `a && b` into two commands and
- *     the policy judges each; a standing grant derived from the line would be a
- *     grant for whichever half the reader noticed. One segment, or no offer.
- *   - **anything the text does not settle.** A line using `sudo`, `xargs` or a
- *     shell variable comes back with `concerns`, and the policy caps a
- *     rule-derived `allow` at `ask` for exactly that reason — so the row would
- *     promise something the next call would not honour.
- *   - **writes with no declared path.** Where it lands is what has not been
- *     established, and that is the one case the setting must not cover.
+ * No grant, so no row, for a compound line (a grant would cover one half only),
+ * for a line with `concerns` (`sudo`, `xargs`, shell variables), because the
+ * policy caps a rule-derived `allow` at `ask` and the row would promise
+ * something the next call would not honour, and for a write with no declared
+ * path.
  */
 
 export interface StandingGrant {
   /** The card row's label. */
   label: string;
-  /** Written into the transcript when it is granted, so the grant is legible. */
+  /** Written into the transcript when it is granted. */
   description: string;
   /** Added to this session's rules, and to the config file. */
   rule?: PermissionRule;
@@ -78,7 +67,7 @@ export function standingGrant(request: ApprovalRequest): StandingGrant | undefin
  * tool when it names none — a search has no address to narrow the grant to.
  *
  * The host, never the address: a grant for one page would ask again at the
- * next, and one for a prefix of the text would cover `docs.rs@evil.com` (§7.4).
+ * next, and one for a prefix of the text would cover `docs.rs@evil.com`.
  */
 function networkGrant(request: ApprovalRequest): StandingGrant | undefined {
   if (request.danger !== "network") return undefined;
@@ -104,14 +93,10 @@ function networkGrant(request: ApprovalRequest): StandingGrant | undefined {
 }
 
 /**
- * The command's roots, as a pattern: the program, plus a subcommand when there
- * is a plain one.
- *
- * Keeping the subcommand is the difference between granting `git status` and
- * granting `git push --force`; dropping it is the mistake gemini-cli's
- * `getPolicyUpdateOptions` avoids by deriving from roots rather than from the
- * line. Patterns match a single segment and match flat, so `*` runs to the end
- * of that one command and no further.
+ * The pattern for a command: its program, plus the subcommand when that is a
+ * plain token. Without the subcommand, a grant for `git status` would cover
+ * `git push --force` too. A pattern matches one segment: `*` runs to the end
+ * of that segment and no further.
  */
 function patternFor(segment: string): string | undefined {
   const tokens = segment.split(/\s+/).filter((token) => token !== "");

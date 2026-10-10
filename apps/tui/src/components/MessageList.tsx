@@ -10,10 +10,10 @@ import { BLOCK_PAD, fitWidth, padTo } from "../viewport";
 
 /**
  * Ready-made lines, drawn. Every line arrived coloured and wrapped, so this
- * component formats nothing (§8.1).
+ * component formats nothing.
  *
- * Memoised because it is the widest part of the tree and a keystroke leaves it
- * alone — which only pays off if the caller hands over the same array twice.
+ * Memoised. A keystroke leaves the lines alone, which pays off only if the
+ * caller hands over the same array again.
  */
 
 export interface MessageListProps {
@@ -25,8 +25,8 @@ export interface MessageListProps {
   readonly width?: number | undefined;
   readonly glyphs?: Glyphs | undefined;
   /**
-   * What a mouse selection covers on each row, by index (§8.3.5). Absent when
-   * nothing is selected, which keeps the memo holding while somebody types.
+   * What a mouse selection covers on each row, by index. Absent when nothing is
+   * selected, which keeps the memo holding while somebody types.
    */
   readonly marks?: readonly (Highlight | undefined)[] | undefined;
 }
@@ -71,8 +71,7 @@ export const MessageList = memo(function MessageList({
             ? row.text
             : paintHighlight(row.text, mark, tuiTheme.selectionOpen, tuiTheme.selectionClose);
 
-        // The band covers the accent column too, so a prompt reads as one
-        // block rather than as text with a stripe of ground beside it.
+        // The band covers the accent column too: a prompt reads as one block.
         if (row.role === "user") {
           return (
             <Text key={index}>

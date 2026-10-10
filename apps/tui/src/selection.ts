@@ -5,17 +5,12 @@ import type { TranscriptLine } from "./state";
 import { ACCENT_COLUMNS, BLOCK_PAD, type Row } from "./viewport";
 
 /**
- * Text chosen with the mouse, as places in the transcript rather than cells on
- * the screen (§8.3.5).
+ * Text chosen with the mouse, as places in the transcript rather than screen
+ * cells. Copying takes the text: cells would copy the accent bar, the pad and
+ * the scrollbar, and split paragraphs at every wrapped row.
  *
- * The difference is the whole feature. A terminal selecting cells copies the
- * accent bar, the pad and the scrollbar, and breaks every paragraph at every
- * row it wrapped to — which is what holding Shift gives today. A place in the
- * text copies the text: the chrome was never in it, and a paragraph is one line.
- *
- * It is cheap here because the transcript only grows at its end, so a place in
- * it means the same thing for as long as the session lasts, and because every
- * drawn row knows the line and the offset it was wrapped from (`viewport.ts`).
+ * A place stays valid because the transcript only grows at its end, and every
+ * drawn row records the line and offset it was wrapped from (`viewport.ts`).
  */
 
 /** A place between two characters: which line, and how far into its plain text. */
@@ -33,10 +28,7 @@ export interface Span {
 export type SelectionUnit = "character" | "word" | "line";
 
 export interface Selection {
-  /**
-   * What the press landed on, kept whole: dragging back from a double-clicked
-   * word keeps the word, as it does in every terminal.
-   */
+  /** What the press landed on, kept whole: a drag back does not split it. */
   readonly anchor: Span;
   /** What the pointer is over now. */
   readonly focus: Span;
@@ -63,8 +55,8 @@ export function comparePoints(a: TextPoint, b: TextPoint): number {
  * What a selection covers, start before end, or nothing.
  *
  * Forward, it runs from the anchor's start to the end of the cell under the
- * pointer; backward, from the start of that cell to the anchor's end. Either
- * way both ends include what they sit on, which is how a drag reads.
+ * pointer; backward, from the start of that cell to the anchor's end. Both
+ * ends include the cell they sit on.
  */
 export function selectionRange(selection: Selection): SelectionRange | undefined {
   if (selection.unit === "character" && !selection.moved) return undefined;
@@ -122,9 +114,9 @@ export function cellAt(row: Row, lines: readonly TranscriptLine[], column: numbe
 }
 
 /**
- * A row of a table as one piece. Its cells wrap inside their columns, so a row
- * on the screen is not a slice of the line's text and an offset into it would
- * point nowhere (§8.1); copying it gives the row as it reads at full width.
+ * A row of a table as one piece. Its cells wrap inside their columns, so the
+ * row on screen is not a slice of the line's text: an offset into it would
+ * point nowhere. Copying it gives the row as it reads at full width.
  */
 function wholeLine(lines: readonly TranscriptLine[], line: number): Span {
   const at = (offset: number): TextPoint => ({ line, offset });
@@ -132,9 +124,8 @@ function wholeLine(lines: readonly TranscriptLine[], line: number): Span {
 }
 
 /**
- * A double click takes the run the cell belongs to — characters that are not
- * white space, so a path or a URL comes whole, as it does in iTerm2 and in
- * Claude Code. A triple click takes the line.
+ * A double click takes the run the cell belongs to, characters that are not
+ * white space, so a path or a URL comes whole. A triple click takes the line.
  */
 export function spanFor(
   unit: SelectionUnit,
@@ -163,12 +154,11 @@ export function spanFor(
 }
 
 /**
- * The text a range covers, the way it should land in a clipboard.
+ * The text a range covers, as it is copied.
  *
- * One line per logical line — a wrapped paragraph comes back whole — with each
- * line's `lead` and trailing white space dropped. Trailing space is the pad
- * that fills a band or a code block to its edge, never something anybody meant
- * to copy.
+ * One output line per logical line, so a wrapped paragraph comes back whole.
+ * Each line's `lead` and trailing white space are dropped: trailing space is
+ * the pad that fills a band or a code block to its edge.
  */
 export function selectedText(lines: readonly TranscriptLine[], range: SelectionRange): string {
   const parts: string[] = [];
@@ -231,10 +221,9 @@ export function highlightRow(row: Row, range: SelectionRange): Highlight | undef
 /**
  * A painted row with its selected part drawn between `open` and `close`.
  *
- * The selected text goes in without its own colour: its spans close with a
- * full reset, which would switch the inverse off halfway through. Offsets are
- * turned into columns first, because `slice-ansi` — the code Ink clips its own
- * frames with — cuts by what is visible, not by string index.
+ * The selected text is drawn without its own colour: a full reset in its spans
+ * would switch the inverse off halfway through. Offsets become columns first:
+ * `slice-ansi` cuts by visible columns, not by string index.
  */
 export function paintHighlight(text: string, mark: Highlight, open: string, close: string): string {
   const bare = stripAnsi(text);
@@ -248,10 +237,9 @@ export function paintHighlight(text: string, mark: Highlight, open: string, clos
 /**
  * Where the transcript is on screen, as the frame last drew it.
  *
- * Only the frame knows the rows it drew and where its viewport sits, and only
- * the keys need to ask. Written by the frame after every render and read on a
- * mouse event — not kept in the store, where it would cost a second frame for
- * every frame of a streaming answer (§8.3.5).
+ * Written by the frame after every render and read on a mouse event. It stays
+ * out of the store: a store write would cost a second frame for each frame of
+ * a streaming answer.
  */
 export interface ViewportProbe {
   readonly rows: readonly Row[];

@@ -11,11 +11,11 @@ export interface Hint {
 }
 
 export function footerHints(state: TuiState): Hint[] {
-  // Scrolled up: the newest words are arriving off-screen, and the way back is
-  // the one key nobody guesses.
+  // Scrolled up: the newest words are arriving off-screen, and `End` is the way
+  // back, which nobody guesses.
   const scrolled: Hint[] = state.scroll > 0 ? [{ key: "End", label: "more below" }] : [];
   // With text selected `Ctrl+C` copies instead, so the footer must not go on
-  // promising that it quits (§8.3.5).
+  // promising that it quits.
   const composed = state.composerSelection;
   const selecting =
     (state.selection !== undefined && selectionRange(state.selection) !== undefined) ||

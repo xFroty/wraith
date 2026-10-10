@@ -1,27 +1,18 @@
 /**
- * The wheel, and why it has to be taken from the terminal to work at all.
+ * Mouse reporting: the wheel and the selection, taken from the terminal.
  *
- * In the alternate screen there is no scrollback, so a terminal left in charge
- * of the wheel scrolls the *primary* buffer — the shell and the command that
- * launched us. Turning the wheel then shows the last thing typed at the prompt
- * instead of the conversation, which is worse than nothing: it looks like the
- * application scrolled and lost the chat.
- *
- * The fix is to ask for mouse reports, which means taking the terminal's own
- * selection away — there is no protocol for "wheel only", and nobody has
- * avoided that trade (§8.3.3). So the selection is ours too (§8.3.5), and
- * `tui.mouse` and `WRAITH_DISABLE_MOUSE` give the terminal all of it back.
- *
- * Ink has nothing for any of this, so the modes and the parser are ours.
+ * In the alternate screen, a wheel left to the terminal scrolls the primary
+ * buffer, which holds the shell that launched us. No protocol sends the wheel
+ * alone, so reporting also takes the selection; `tui.mouse` and
+ * `WRAITH_DISABLE_MOUSE` hand both back to the terminal.
  */
 
 const ESC = String.fromCharCode(27);
 
 /**
- * 1000 reports presses, 1002 adds motion while a button is held — which is a
- * drag and nothing else — and 1006 asks for SGR encoding, the one that survives
- * a terminal wider than 223 columns. No 1003: hover floods stdin on every
- * movement of the mouse (§8.3.3).
+ * 1000 reports presses, 1002 adds motion while a button is held, and 1006
+ * asks for SGR encoding, which survives a terminal wider than 223 columns.
+ * No 1003: it floods stdin on every mouse movement.
  */
 const MODES = ["1000", "1002", "1006"] as const;
 
@@ -63,7 +54,7 @@ export function parseMouse(input: string): MouseEvent | undefined {
   }
 
   // Only the left button means anything here. The others are swallowed, which
-  // on a terminal that forwards the right button costs its paste (§8.3.5).
+  // on a terminal that forwards the right button costs its paste.
   if ((button & LOW_BITS) !== 0) return { kind: "other" };
 
   const row = Number(match[3]) - 1;
@@ -81,12 +72,10 @@ export interface MouseTracking {
 /**
  * Turns reporting on, and guarantees it goes off again.
  *
- * The modes are cleared in reverse order and on every way out, including the
- * ones that do not run our code: a terminal left tracking spits escape codes at
- * every twitch of the mouse *after* the program is gone, and looks like a
- * broken terminal rather than a broken wraith. That is the same family as
- * closing the session log (§8.2.4), so it is one function called from
- * everywhere rather than a line copied about.
+ * The modes are cleared in reverse order on every way out, including exits
+ * that skip our code. A terminal left tracking sends escape codes for every
+ * mouse movement after the program has gone. Every way out goes through `off`,
+ * so the cleanup stays in one place.
  */
 export function startMouseTracking(stdout: NodeJS.WriteStream): MouseTracking {
   let stopped = false;

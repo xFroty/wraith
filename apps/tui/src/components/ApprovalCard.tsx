@@ -6,14 +6,9 @@ import { tuiTheme } from "../theme";
 import { SelectList } from "./SelectList";
 
 /**
- * The permission question, as a card of rows.
- *
- * The same seam as the CLI's prompt on stderr — a handler parks a promise, an
- * answer resolves it — and the same rule about what counts as consent, only
- * relocated. With a cursor on the card the unambiguous yes is `Enter` on a row
- * somebody moved to, so the single letters went away when the arrows arrived: a
- * card that both has a cursor and a one-key "yes" is two mental models at once,
- * and the one-key half is the one a stray keypress can reach.
+ * The permission question, as a card of rows. A handler parks a promise and an
+ * answer resolves it. Consent is `Enter` on a row somebody moved to, not a
+ * one-key "yes", which a stray keypress can reach.
  *
  * Keys are handled in `App`, where every other key is handled; this only draws.
  */
@@ -28,9 +23,8 @@ export function ApprovalCard({ state }: ApprovalCardProps) {
 
   const { request, diff } = approval;
   const danger = tuiTheme.danger[request.danger];
-  // What will change, when the tool can say; otherwise the raw arguments. A
-  // write's arguments are a file body in JSON, which answers "what will you
-  // change" worse than no answer (§8.1).
+  // What will change, when the tool can say; otherwise the raw arguments. For a
+  // write those are a JSON file body, a worse answer than none.
   const input = diff === undefined ? oneLine(request.input, 200) : "";
   const rows = approvalRows(state);
 

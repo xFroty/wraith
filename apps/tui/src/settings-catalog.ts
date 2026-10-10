@@ -1,25 +1,13 @@
 import type { SettingLayer } from "./deps";
 
 /**
- * The settings `/config` offers, and nothing else.
+ * The settings `/config` offers: those somebody changes while using the
+ * application, with values chosen from a list. Others are reachable through
+ * `wraith config set`.
  *
- * Curated on purpose. The schema has dozens of knobs and gemini-cli, which has
- * hundreds, still shows only about four in ten of them in its own dialog — a
- * screen listing everything is a screen nobody reads, and the ones left out are
- * still reachable through `wraith config set`. What earns a row here is a
- * setting somebody changes while using the application, whose values can be
- * chosen from a list rather than typed.
- *
- * Two fields carry the decisions from §8.2.3:
- *
- *   - **`layer`** is per setting, not per screen. A permission is a fact about
- *     this repository and belongs beside the team's file; a preference is a fact
- *     about this person and belongs in their own. One default for the whole
- *     screen would be wrong for half of it.
- *   - **`applies`** is what the row promises. `now` reaches the running turn,
- *     `rebuild` waits for the next agent, `restart` for the next launch — and
- *     saying which is the difference between a setting and a setting that looks
- *     like it did nothing.
+ * `layer` is set per setting: permissions go to the project's file, preferences
+ * to the user's. `applies` is what the row promises: `now` reaches the running
+ * turn, `rebuild` waits for the next agent, `restart` for the next launch.
  */
 
 export interface SettingChoice {
@@ -36,9 +24,9 @@ export interface SettingDef {
   section: SettingSection;
   layer: SettingLayer;
   /**
-   * Values to choose between. Anything not expressible this way is not here —
-   * except `defaultModel`, whose empty list the controller answers with the
-   * `/model` search.
+   * Values to choose from. Anything not listable is not here, except
+   * `defaultModel`, whose empty list the controller answers with the `/model`
+   * search.
    */
   choices: readonly SettingChoice[];
   applies: "now" | "rebuild" | "restart";
@@ -72,7 +60,7 @@ export const SETTINGS: readonly SettingDef[] = [
     layer: "user",
     choices: ON_OFF("on", "off"),
     // It folds into the *starting* mode, and the mode of a session already
-    // under way belongs to Shift+Tab (§M7, session 2, step 4).
+    // under way belongs to Shift+Tab.
     applies: "restart",
     help: "whether sessions start in auto, with a model answering",
   },
@@ -93,7 +81,7 @@ export const SETTINGS: readonly SettingDef[] = [
     label: "default model",
     section: "session",
     // `layer` and `applies` are never read for this row: it opens the `/model`
-    // search, whose Enter writes the user's file (§5.9.1).
+    // search, whose Enter writes the user's file.
     layer: "user",
     choices: [],
     applies: "now",

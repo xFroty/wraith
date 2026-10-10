@@ -2,11 +2,7 @@ import { fuzzyRank } from "./completion";
 import type { ModelOption } from "./deps";
 import type { SelectRow } from "./select";
 
-/**
- * The rows of `/model` and `/effort` (§5.9.1). Kept out of the controller so
- * they are testable without a terminal, and because the controller is long
- * enough already.
- */
+/** The rows of `/model` and `/effort`. */
 
 /** Over the `/model` search and the `/effort` list: which key also keeps the pick. */
 export const PICKER_KEYS = "Enter saves as default · Ctrl+S this session only";
@@ -67,9 +63,8 @@ function hintFor(option: ModelOption): string {
 }
 
 /**
- * Profiles first — somebody named them on purpose — then the catalog, newest
- * first while nothing is typed. Typed, it is one ranked list: a profile that
- * does not match has no claim to the top.
+ * Profiles first, then the catalog, newest first while nothing is typed. Typed,
+ * it is one ranked list: a profile that does not match has no claim to the top.
  */
 export function modelRows(options: readonly ModelOption[], query: string): SelectRow<string>[] {
   const ordered =

@@ -5,19 +5,16 @@ import { SCROLLBAR_COLUMNS } from "./viewport";
 /**
  * Where a click landed, as arithmetic over the fullscreen frame.
  *
- * Computed rather than measured: Ink reports a box's position relative to its
- * parent, so a nested list would have to sum offsets up the tree, and the two
- * things worth clicking sit at the bottom of the frame where the layout is
- * known — the footer, the composer's frame, and above it the panel. A card is
- * never open at the same time as a panel, which is what keeps this exact.
- *
- * The transcript is not in here: its rows are the frame's to report, and a
- * click there is a place in the text rather than a target (`selection.ts`).
+ * Computed, not measured: Ink reports a box's position relative to its parent.
+ * The clickable parts sit at the bottom of the frame, where the layout is
+ * known: the footer, the composer's frame and, above it, the panel. A card is
+ * never open with a panel, which keeps this exact. A click on the transcript is
+ * a place in the text (`selection.ts`), not a target.
  */
 
 /** The footer's row. It stands aside while a panel shows its own keys. */
 const FOOTER_ROWS = 1;
-/** One rule above the composer's text and one below, since step 9. */
+/** One rule above the composer's text and one below. */
 const RULE_ROWS = 1;
 /** Border, padding, and the `❯ ` before every composer row. */
 const TEXT_LEFT = 4;
@@ -63,7 +60,7 @@ function composerGeometry(layout: FrameLayout) {
 
 /**
  * Where in the draft a point falls, for a drag that may have left the text:
- * above the composer is its start, below it its end (§8.3.5).
+ * above the composer is its start, below it its end.
  */
 export function composerOffset(layout: FrameLayout, point: { row: number; column: number }): number {
   const { rows, heights, height, top } = composerGeometry(layout);

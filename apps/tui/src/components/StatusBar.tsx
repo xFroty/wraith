@@ -7,11 +7,9 @@ import { tuiTheme } from "../theme";
 /**
  * Model, permissions, context and money, on one line.
  *
- * Every number arrives finished: the cost comes from the store's own projection
- * of the log and the percentage from `contextUsage()`, which is the function
- * the compactor asks. The bar multiplies nothing and adds nothing up — a status
- * bar that computes is the second place computing, and the two disagree exactly
- * when somebody is looking (§8.3.1, rule 3).
+ * Every number arrives finished: the cost from the store's projection of the
+ * log, the percentage from `contextUsage()`, which the compactor asks. The bar
+ * computes nothing; a second sum would disagree with the first.
  */
 
 export interface StatusBarProps {
@@ -36,10 +34,8 @@ export function StatusBar({ state }: StatusBarProps) {
       <Text {...tuiTheme.muted}>
         {"  "}
         {/*
-          Always marked as an estimate. The session total is a sum over turns
-          and the summary does not carry where each one's figure came from;
-          understating confidence in a real invoice is the harmless half of
-          that trade, presenting an estimate as one is the half §5.16 is about.
+          Always an estimate, so it never reads as an invoice. The total
+          is a sum over turns; the summary does not carry each turn's source.
         */}
         {formatCost(state.costMicros, true)}
       </Text>

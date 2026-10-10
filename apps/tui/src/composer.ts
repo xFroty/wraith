@@ -1,10 +1,9 @@
 /**
  * Editing the prompt, as plain functions over `{ draft, cursor }`.
  *
- * Separate from the component that draws it because this is where the rules
- * are — what a paste does to the cursor, what `Home` means on the third line of
- * a multi-line prompt, when `↑` walks the history instead of moving the caret.
- * Rules inside a React component are rules only a rendered frame can check.
+ * The rules a keypress applies: what a paste does to the cursor, what `Home`
+ * means in a multi-line prompt, and when `↑` walks the history instead of
+ * moving the caret.
  */
 
 export interface Edit {
@@ -22,13 +21,9 @@ const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/g;
 
 /**
  * Text as the composer may hold it: `\n` for a line break and nothing else
- * that moves the cursor.
- *
- * Windows Terminal pastes line breaks as `\r`, and a `\r` left in the draft is
- * drawn as a carriage return — the rest of the line is written over the frame
- * from column zero and leaves the old row showing through. Tabs are expanded
- * for the same reason: a terminal jumps to its next tab stop, and the layout
- * measured something else.
+ * that moves the cursor. Windows Terminal pastes `\r`, which is drawn as a
+ * carriage return over the frame, so it becomes `\n`. A tab becomes four
+ * spaces: a terminal jumps to its next stop, and the layout does not.
  */
 export function cleanInput(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(CONTROL, "");
@@ -65,9 +60,8 @@ export function backspace(edit: Edit): Edit {
 
 /**
  * `Ctrl+Backspace`, `Ctrl+W`, `Alt+Backspace`: back over the spaces, then over
- * one run of word characters or one run of punctuation — so `src/app.ts` goes
- * in three presses, as in the editors people bring the habit from. A line
- * break is a word of its own, so the key never swallows two lines at once.
+ * one run of word characters or one run of punctuation. A line break is a word
+ * of its own, so the key never swallows two lines at once.
  */
 export function deleteWordBackward(edit: Edit): Edit {
   const cursor = at(edit.draft, edit.cursor);
@@ -128,9 +122,8 @@ export interface ComposerRow {
 /**
  * The draft as rows, with the caret placed on exactly one of them.
  *
- * Returned as data rather than drawn here so a test can assert where the caret
- * is without reading escape codes out of a rendered frame. A selection, when
- * given as draft offsets in either order, is cut into the rows it spans.
+ * A selection, when given as draft offsets in either order, is cut into the
+ * rows it spans.
  */
 export function composerRows(
   edit: Edit,
@@ -144,8 +137,8 @@ export function composerRows(
 
   for (const text of edit.draft.split("\n")) {
     const rowEnd = offset + text.length;
-    // `<=` on the end, `>=` on the start: the caret after the last character of
-    // a line belongs to that line, not to the start of the next one.
+    // The caret after a line's last character belongs to that line, not to
+    // the start of the next one.
     const row: ComposerRow =
       cursor >= offset && cursor <= rowEnd ? { text, cursor: cursor - offset } : { text };
     const from = Math.max(start, offset);
@@ -172,13 +165,9 @@ export interface Recalled {
 }
 
 /**
- * One step back through this session's prompts.
- *
- * The unsent draft is not saved on the way past: a person who presses `↑` is
- * looking for something they already sent, and the alternative — a hidden slot
- * that reappears at the end of the walk — is a rule nobody guesses from the
- * outside. Returns `undefined` when there is nothing further back, so the
- * caller can leave the composer alone rather than clear it.
+ * One step back through this session's prompts. The unsent draft is not saved
+ * while walking back. Returns `undefined` when there is nothing further back,
+ * so the caller can leave the composer alone rather than clear it.
  */
 export function recallPrevious(state: History): Recalled | undefined {
   if (state.history.length === 0) return undefined;

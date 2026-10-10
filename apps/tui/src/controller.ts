@@ -79,27 +79,23 @@ import {
  * The conversation, as one object that owns everything React must not.
  *
  * `run()` is one prompt in and one `RunResult` out; a chat is many of those on
- * one session in one process, and the five rules that keeps honest are in
- * §8.3.1. They are all here, in one turn loop, because a second front end
- * getting one of them wrong is silent: the history looks right, the bill looks
- * right, and the session behaves differently after a restart.
+ * one session. The rules that keep a chat honest all live in this turn loop,
+ * because a front end that breaks one fails silently: the history looks right
+ * and the session behaves differently after a restart.
  */
 
 export interface ControllerOptions {
   theme: Theme;
 }
 
-/** Quiet in the composer before a card may take the keyboard (§M7.6, point 8). */
+/** Quiet in the composer before a card may take the keyboard. */
 const APPROVAL_IDLE_MS = 1_000;
 
 /**
- * How a stored conversation is put back on screen.
- *
- * One rule, applied in all three places that replay one: **the transcript shows
- * what the stream showed.** The stream heads the prompt and nothing else, and
- * it drops reasoning unless asked — so a replay that also wrote `assistant`,
- * `tool` and `(reasoning)` made a resumed session read unlike the session that
- * produced it, which is the whole thing `formatMessage` is here to prevent.
+ * How a stored conversation is replayed. In every replay the transcript shows
+ * what the stream showed: the stream heads the prompt only and drops reasoning
+ * unless asked, so a replay that wrote `assistant`, `tool` or `(reasoning)`
+ * would read unlike the session that produced it.
  */
 const REPLAY = { labels: "user", reasoning: false } as const;
 
@@ -140,7 +136,7 @@ export interface Controller {
   submit(line: string): void;
   /**
    * `Esc`, and the first `Ctrl+C` of a turn: aborts it and refuses an open card.
-   * True only when this call started the cancel (§8.3.1).
+   * True only when this call started the cancel.
    */
   cancel(): boolean;
   answerApproval(resolution: ApprovalResolution): void;
@@ -152,11 +148,11 @@ export interface Controller {
   approveAndAuto(): void;
   /** `Shift+Tab`: the next mode this session can reach. Works mid-turn. */
   cycleApprovalMode(): void;
-  /** `Ctrl+L`: throw the screen away and draw it again (§8.3.2, ConPTY). */
+  /** `Ctrl+L`: throw the screen away and draw it again (ConPTY). */
   repaint(): void;
   /**
    * The mouse selection, to the clipboard. `false` when it covers nothing, so
-   * `Ctrl+C` can go on meaning what it meant (§8.3.5).
+   * `Ctrl+C` can go on meaning what it meant.
    */
   copySelection(): boolean;
   /** Any text to the clipboard — the composer's selection goes this way. */
@@ -188,7 +184,7 @@ export interface Controller {
   acceptOrSubmit(): void;
   /**
    * `Ctrl+S` in the `/model` search: the highlighted model for this session
-   * only. `Enter` is the one that also saves it as the default (§5.9.1).
+   * only. `Enter` is the one that also saves it as the default.
    */
   pickForSession(): void;
   /** The same key in the `/effort` list. */
@@ -229,12 +225,11 @@ export async function createController(
   let abort: AbortController | undefined;
   /** What `--model` or `/model` chose, replayed into every later build (`Shift+Tab` too). */
   let modelOverride: string | undefined = deps.model;
-  /** What `/effort` chose, the same way; absent is the profile's (§5.9.1). */
+  /** What `/effort` chose, the same way; absent is the profile's. */
   let effortOverride: ReasoningEffort | undefined;
   /**
-   * "Yes to everything from here on" — for this turn only, and reset when the
-   * next one starts. A blanket approval that outlived the request it was given
-   * for would be `--yolo` arrived at by accident.
+   * "Yes to everything from here on", for this turn only. Reset when the next
+   * turn starts, so a blanket approval cannot become `--yolo` by accident.
    */
   let approveEverything = false;
   /** Which slice of the settings a value list should return to on `Esc`. */
@@ -262,7 +257,7 @@ export async function createController(
   /**
    * A card takes the keyboard, so typing as it appears answers it: a digit
    * picks a row and `Enter` takes the first. It waits for a moment of quiet
-   * instead, as Codex does, with a line saying why (§M7.6, point 8).
+   * instead, with a line saying why.
    */
   const showWhenQuiet = (open: OpenApproval): void => {
     const wait = lastTyped + approvalIdleMs - Date.now();
@@ -276,9 +271,8 @@ export async function createController(
     unpark();
     store.update({
       approval: open,
-      // Every card opens on its least committing row. Carrying the cursor
-      // over from the last question would put it wherever somebody left it,
-      // which for one of the rows means "and change the mode too".
+      // Every card opens on its least committing row: a cursor carried over
+      // could land on the row that also changes the mode.
       approvalChoice: 0,
       // The card is the more committing question; a menu or the reader under
       // it would take the same arrows.
@@ -288,12 +282,10 @@ export async function createController(
   };
 
   /**
-   * The person at the keyboard, as an `ApprovalHandler`.
-   *
-   * The same seam `terminalApproval` uses in the CLI, with a card instead of a
-   * question on stderr: the handler parks a promise in the state and the
-   * component resolves it. Nothing about the chain is decided here — the CLI
-   * composes the classifier in front of this one (§5.13).
+   * The person at the keyboard, as an `ApprovalHandler`: the same seam as
+   * `terminalApproval` in the CLI. It parks a promise in the state for the card
+   * to resolve. The chain is not decided here: the CLI composes the classifier
+   * in front of it.
    */
   const human: ApprovalHandler = (request) => {
     if (approveEverything) {
@@ -321,20 +313,15 @@ export async function createController(
   };
 
   /**
-   * A new agent against the same workspace, then the old one closed.
-   *
-   * That order is the point: a `/model` naming something the registry cannot
-   * resolve throws, and closing first would leave the application with no agent
-   * and a live conversation.
+   * A new agent against the same workspace, then the old one closed. A `/model`
+   * naming something the registry cannot resolve throws, and closing first
+   * would leave the application with no agent and a live conversation.
    */
   const rebuild = async (overrides: { session?: Session } = {}): Promise<void> => {
     const next = await deps.buildAgent({
       session: overrides.session ?? store.get().session,
-      // Handed over as a question, not as an answer. This is the whole of why
-      // `Shift+Tab` can land in the middle of a turn: the mode a call is judged
-      // by is read when the call happens, so changing it never needs another
-      // build — and another build would close the tool registry this turn is
-      // using (§8.3.1, rule 6).
+      // A getter, read when each call is judged: `Shift+Tab` changes it
+      // mid-turn without a rebuild, which would close the tool registry in use.
       mode: () => store.get().permission,
       modes: deps.modes,
       // Asked the same way and for the same reason: a rule granted on the card
@@ -364,7 +351,7 @@ export async function createController(
 
   /**
    * A build for a session being taken up — at start and on `/resume` — that
-   * carries on with the model and effort it last ran on (§5.9.1). One that can
+   * carries on with the model and effort it last ran on. One that can
    * no longer be used leaves the choice as it was, and the answer says why.
    */
   const rebuildFor = async (session: Session): Promise<string | undefined> => {
@@ -404,7 +391,7 @@ export async function createController(
     const rows = text.split("\n").map((row, index) => {
       const lead = index === 0 ? marker : "  ";
       // The marker and the indent are how the block looks, not what was asked,
-      // so a selection starts after them (§8.3.5).
+      // so a selection starts after them.
       return { text: theme.bold(`${lead}${row}`), lead: lead.length };
     });
 
@@ -418,7 +405,7 @@ export async function createController(
   /**
    * The model's words as the frame shows them: a dot on the first line of a
    * block, the rest indented under it. The marks are not selectable. A table
-   * becomes a line per row, which the frame fits when it draws (§8.1).
+   * becomes a line per row, which the frame fits when it draws.
    */
   const proseRows = (lines: readonly MarkdownLine[], opensBlock: boolean): TranscriptLine[] =>
     lines
@@ -458,7 +445,7 @@ export async function createController(
    *
    * The hint also names the key that gives the drag back to the terminal: the
    * in-app selection is the default, and the other one has to be findable
-   * without reading a manual (§8.3.5).
+   * without reading a manual.
    */
   const copyToClipboard = async (text: string): Promise<void> => {
     const clipboard = deps.clipboard;
@@ -497,7 +484,7 @@ export async function createController(
    *
    * The source rather than the screen: a code block pasted into an editor
    * should come with its fences and its indentation, and the rendered form has
-   * neither (§8.3.4).
+   * neither.
    */
   const copyLastAnswer = (): void => {
     const messages = store.get().session.messages;
@@ -523,7 +510,7 @@ export async function createController(
   /**
    * A stored conversation as the stream drew it, read from the log's records
    * rather than its messages: the clock, the verdicts, the diffs and the line a
-   * turn ended with live in records of their own (§8.1).
+   * turn ended with live in records of their own.
    */
   const replay = (
     records: readonly SessionRecord[],
@@ -548,15 +535,14 @@ export async function createController(
       lines.push(...spaced(lines[lines.length - 1], next));
     };
 
-    // Each answer under the call it answers, the way the live turn showed it —
-    // the log keeps them in two messages because the model's API requires that.
-    // No blank line between steps: the live turn draws them back to back.
+    // Each answer goes under its call, with no blank line between steps. The
+    // log keeps answers in their own message, which the model's API requires.
     const flush = (): void => {
       for (const message of pairToolResults(steps)) {
         for (const run of partRuns(message)) {
           const options = { theme, ...REPLAY, changes, verdicts, ...(tools === undefined ? {} : { tools }) };
           if (run.role === "assistant") {
-            // Tables stay tables, fitted when drawn, as they were live (§8.1).
+            // Tables stay tables, fitted when drawn, as they were live.
             const drawn = formatMessage(run.message, { ...options, deferTables: true });
             if (drawn.length > 0) push(proseRows(drawn, true));
           } else {
@@ -625,10 +611,8 @@ export async function createController(
    * The half of a standing grant that outlives the process.
    *
    * Runs after the card has been answered, so a slow disk never holds up the
-   * turn, and reports both ways: the file it wrote, or why it could not. A
-   * grant that silently failed to save would keep its promise for exactly as
-   * long as anybody was watching — the session holds either way, so the only
-   * thing at stake here is the next session, and that is worth one line.
+   * turn. It reports both ways: the file it wrote, or why it could not. A failed
+   * save affects only the next session, but unreported it would pass for saved.
    */
   const persistGrant = async (grant: StandingGrant): Promise<void> => {
     const settings = deps.settings;
@@ -638,10 +622,8 @@ export async function createController(
     }
 
     try {
-      // The project's personal file, like Claude Code's `settings.local.json`:
-      // a rule about `git push` is a fact about this repository, not about this
-      // person everywhere. Outside a project the host falls back to the user's
-      // own file and tells us which one it wrote.
+      // The project's personal file: a rule is a fact about this repository.
+      // Outside a project the host writes the user's file and says which one.
       const file =
         grant.rule !== undefined
           ? await settings.addRule(grant.rule, "project")
@@ -658,14 +640,6 @@ export async function createController(
     return true;
   };
 
-  /**
-   * Session totals, read back from the store rather than accumulated here.
-   *
-   * `list()` answers from the head and tail of the log, so this costs a small
-   * read per turn and keeps the bar out of the business of adding runs
-   * together (§8.3.1, rule 3). A listing that fails is not worth ending a turn
-   * over — the number goes stale, nothing else.
-   */
   /** The wait for a summary, in the live tail rather than the transcript. */
   const showCompacting = (on: boolean): void => {
     const transcript = store.get().transcript;
@@ -676,6 +650,11 @@ export async function createController(
     });
   };
 
+  /**
+   * Session totals, read back from the store rather than accumulated here.
+   * `list()` answers from the head and tail of the log, so this costs a small
+   * read per turn. A failed listing leaves the number stale; it ends no turn.
+   */
   const refreshTotals = async (id: string): Promise<void> => {
     try {
       const summary = (await deps.store.list()).find((entry) => entry.id === id);
@@ -700,7 +679,7 @@ export async function createController(
       if (records.length === 0) return;
       await deps.store.append(session.id, records);
     } catch {
-      /* a session that ends up named after its first line is not a failure (§5.7) */
+      /* a session that ends up named after its first line is not a failure */
     }
   };
 
@@ -714,7 +693,7 @@ export async function createController(
 
     const session = store.get().session;
     // Asked before the turn, because after it there is a user message either
-    // way and a resumed session must not be re-titled from its middle (§5.7).
+    // way and a resumed session must not be re-titled from its middle.
     const firstTurn = session.messages.length === 0;
     approveEverything = false;
 
@@ -732,16 +711,12 @@ export async function createController(
     abort = controller;
 
     /**
-     * The whole difference between this and `wraith run`, and the entire value
-     * of the frame: settled blocks go to the transcript exactly as the CLI
-     * writes them, and the block still being written is redrawn as each of its
-     * lines finishes instead of waiting for its closing fence (§8.1).
+     * Settled blocks go to the transcript as the CLI writes them. The block in
+     * progress is redrawn as each of its lines finishes.
      */
-    // No width: the transcript holds logical lines and the frame wraps them at
-    // paint time. Wrapping here would bake the terminal's width at the moment
-    // the sentence arrived into a line nobody can re-wrap afterwards, which is
-    // the whole reason a resize looks broken in every other Ink front end
-    // (§8.3.2). Tables, which cannot be wrapped, come as blocks to be fitted.
+    // No width: the frame wraps logical lines at paint time. A width given here
+    // would be baked into the line, so a resize could not re-wrap it. Tables
+    // cannot be wrapped and come as blocks to be fitted.
     const prose = createProseStream({ theme, deferTables: true });
     let proseOpen = false;
     /** Whether the block being written already has its dot in the transcript. */
@@ -756,7 +731,7 @@ export async function createController(
       lines.length === 0 ? [] : spaced(above, proseRows(lines, !proseMarked));
 
     // The card asks and shows the answer, so rendering the approval events as
-    // well would say all of it twice — the lesson from M5.
+    // well would say all of it twice.
     const format: FormatOptions = {
       approvalsPromptedElsewhere: true,
       tools: active.tools,
@@ -810,7 +785,7 @@ export async function createController(
         if (event.type === "text-delta") {
           proseOpen = true;
           const settled = prose.push(event.text);
-          // Line by line, not token by token (§8.1): most deltas land mid-line
+          // Line by line, not token by token: most deltas land mid-line
           // and leave the tail as it was, so they cost no update and no frame.
           const tail = prose.pending();
           // Nothing of the block on screen yet, so a mark that more is coming.
@@ -836,12 +811,12 @@ export async function createController(
         flushProse();
 
         // One remembered number, never a sum: the window holds this
-        // conversation, not every request the session ever made (§5.16.1).
+        // conversation, not every request the session ever made.
         if (event.type === "step-finish") {
           store.update({ lastInputTokens: event.stepUsage.inputTokens });
         }
 
-        // Tens of silent seconds read as a hang, and a hang gets Esc (§5.11).
+        // Tens of silent seconds read as a hang, and a hang gets Esc.
         if (event.type === "compaction-start") {
           showCompacting(true);
           step = await stream.next();
@@ -852,11 +827,8 @@ export async function createController(
         }
 
         /**
-         * A call and its result are two events with a whole step between them,
-         * and the loop announces every call of a step before running any of
-         * them. What is settled goes to the transcript and freezes; what is
-         * still queued goes to the live tail, where it is redrawn until its
-         * turn comes (§8.1).
+         * The loop announces a step's calls before running any of them. Settled
+         * calls go to the transcript; queued ones are redrawn in the live tail.
          */
         const tools = toolStream.push(event);
         if (tools.committed.length > 0) {
@@ -893,12 +865,10 @@ export async function createController(
 
       const result = step.value;
 
-      // Rule 1 (§8.3.1): the next turn continues from what the run returned.
-      // Compaction may have rewritten the history mid-run, and re-reading the
-      // log would be a second road to the same place — the illness
-      // `applyCompaction` already cured once in this project (§5.11). The meta
-      // and the prompt come from the records: without them every turn looked
-      // like a model change and re-sent a fresh prompt (§M7.6, point 16).
+      // The next turn continues from what the run returned, not from the log:
+      // compaction may have rewritten the history mid-run. The meta and the
+      // prompt come from the records: without them every turn looks like a
+      // model change and re-sends a fresh prompt.
       const advanced: Session = {
         ...applyRecords(session, result.records),
         messages: result.messages,
@@ -906,7 +876,7 @@ export async function createController(
       store.update({ session: advanced });
 
       // The loop produces records and stores nothing itself, so this is the
-      // only place the log grows (§5.7).
+      // only place the log grows.
       await deps.store.append(session.id, result.records);
 
       if (firstTurn) {
@@ -934,7 +904,7 @@ export async function createController(
     }
   };
 
-  /** One turn after another until the queue runs dry (§8.3.1, rule 2). */
+  /** One turn after another until the queue runs dry. */
   const drive = async (first: string): Promise<void> => {
     let next: string | undefined = first;
     while (next !== undefined) {
@@ -961,7 +931,7 @@ export async function createController(
 
   /**
    * An effort the catalog does not list for the new model is kept and sent —
-   * the catalog shapes menus and never refuses (§5.9.1) — but it is said.
+   * the catalog shapes menus and never refuses — but it is said.
    */
   const effortWarning = (): string[] => {
     // What the build sends, not what this session chose: a level can come from `defaultEffort`.
@@ -976,7 +946,7 @@ export async function createController(
   /**
    * `again` is the same pick, taken up once its provider has a key: a model
    * chosen from a provider nobody connected leads to the key, not to an error
-   * and a second try (§5.9.1).
+   * and a second try.
    */
   const switchModel = async (ref: string, again: () => void): Promise<boolean> => {
     if (busy("/model")) return false;
@@ -1010,7 +980,7 @@ export async function createController(
 
   /**
    * The half of a pick that outlives the session, for a model or an effort: the
-   * user's own file, never the project's (§8.3.1, rule 5). `undefined` takes
+   * user's own file, never the project's. `undefined` takes
    * the key back out. A model goes to `defaultModel`, not `models.default` —
    * the second is a profile that happens to be called "default".
    */
@@ -1079,7 +1049,7 @@ export async function createController(
     }
   };
 
-  /** The switch alone: this session, remembered in its log and taken up on resume (§5.9.1). */
+  /** The switch alone: this session, remembered in its log and taken up on resume. */
   const switchEffort = async (level: string): Promise<boolean> => {
     if (level === "") {
       say(effortLines());
@@ -1129,8 +1099,7 @@ export async function createController(
         lastInputTokens: undefined,
       });
       // The transcript is not cleared: in the classic frame it is the
-      // terminal's own scrollback, and lines already printed cannot be taken
-      // back. A rule, not an omission (§8.3.2).
+      // terminal's own scrollback, and printed lines cannot be taken back.
       say(["", theme.label(`— new session ${session.id} —`), ""]);
     } catch (error) {
       fail(problem(error));
@@ -1155,7 +1124,7 @@ export async function createController(
 
   /**
    * `/compact [note]`: the summary the loop writes at the threshold, asked for
-   * now (§5.11). It goes through the compactor's own `compactNow`, so the tail
+   * now. It goes through the compactor's own `compactNow`, so the tail
    * it keeps and the bill it writes are the automatic ones; the note only says
    * what the summary should hold on to.
    */
@@ -1206,9 +1175,8 @@ export async function createController(
       }
 
       // Rebuilt from the decision, never taken from the compactor: the live
-      // history and the one a reload projects have to be the same by
-      // construction. The loop does this too, and both go through the one
-      // function that defines it (§5.11).
+      // history and a reloaded one must match, so the loop and this path both
+      // use `applyCompaction`.
       const messages = applyCompaction(session.messages, result);
       await deps.store.append(session.id, [
         {
@@ -1240,14 +1208,11 @@ export async function createController(
   /**
    * `/tui` — say which frame is drawing, or ask for the other one.
    *
-   * With no argument it answers rather than toggling, and that is the whole
-   * point of the command existing in this shape: when the fullscreen frame
-   * failed to start, the fallback is silent from then on, and asking has to be
-   * the way to find out. Claude Code arrived at the same answer after shipping
-   * the silent version first.
+   * With no argument it answers rather than toggling: when the fullscreen frame
+   * failed to start, the fallback is silent, so asking is how to find out.
    *
    * Session-scoped, like `/model`: the file is written only when somebody says
-   * so, and then with the file named on screen (§8.3.1, rule 5).
+   * so, and then with the file named on screen.
    */
   const switchFrame = (argument: string): void => {
     const current = store.get();
@@ -1276,18 +1241,17 @@ export async function createController(
       return;
     }
 
-    // The fallback note is cleared here on purpose: it explained a frame the
-    // user has now overruled, and leaving it would make `/tui` keep blaming a
-    // failure for a mode they chose.
+    // The fallback note is cleared: it explains a frame the user overruled,
+    // and keeping it would make `/tui` blame a failure for a chosen mode.
     store.update({ frameRequest: wanted, frameFallback: undefined, viewer: undefined });
   };
 
   /**
    * `Ctrl+O` — the transcript reader.
    *
-   * Only the fullscreen frame has anything to read with. The classic one *is*
-   * the terminal's scrollback, so there the honest answer is to say so rather
-   * than to draw a second copy of the conversation underneath the first.
+   * Only the fullscreen frame has anything to read with. The classic one is
+   * the terminal's scrollback, so there it says so rather than drawing a second
+   * copy of the conversation underneath the first.
    */
   const openReader = (): void => {
     if (store.get().frame !== "fullscreen") {
@@ -1315,8 +1279,8 @@ export async function createController(
    * Run on `Enter`, not as the query is typed.
    *
    * Matching strips the colour out of every line, so an incremental search is
-   * `O(the whole conversation)` per keystroke — the cost the wrap cache exists
-   * to avoid paying twice (§8.3.2). A pager settles on Enter anyway.
+   * `O(the whole conversation)` per keystroke, the cost the wrap cache exists
+   * to avoid paying twice.
    */
   const runSearch = (): void => {
     const state = store.get();
@@ -1349,7 +1313,7 @@ export async function createController(
    *
    * Both close the reader, because both end somewhere other than in it: one
    * leaves the conversation behind for the terminal to scroll, the other hands
-   * it to another program. `startTui` performs them with the tree down (§8.3.2).
+   * it to another program. `startTui` performs them with the tree down.
    */
   const dumpTranscript = (): void => {
     store.update({ suspend: "scrollback", viewer: undefined });
@@ -1376,9 +1340,8 @@ export async function createController(
   };
 
   /**
-   * Title first, unlike `wraith sessions list`, which leads with the id: a
-   * panel is narrow and truncates from the right, so the column that identifies
-   * the session to a person has to be the one that survives.
+   * Title first: a panel is narrow and truncates from the right, so the column
+   * that identifies the session to a person has to be the one that survives.
    */
   const openSessionPicker = async (): Promise<void> => {
     if (busy("/resume")) return;
@@ -1474,12 +1437,10 @@ export async function createController(
   };
 
   /**
-   * Writing one setting, and saying what that did to *this* session.
+   * Writing one setting, and saying what that did to this session.
    *
-   * The last line is the point. A screen that writes a file and says nothing
-   * leaves the reader to guess whether the thing they just changed is in force,
-   * and for most of these it is not until something is rebuilt — so the row's
-   * promise (`applies`) is repeated here as an outcome rather than assumed.
+   * For most of these settings the change is not in force until something is
+   * rebuilt, so the row's promise (`applies`) is repeated here as an outcome.
    */
   const applySetting = async (path: string, encoded: string): Promise<void> => {
     const setting = settingAt(path);
@@ -1492,9 +1453,8 @@ export async function createController(
     try {
       const file = await settings.save({ path, value, layer: setting.layer });
 
-      // The session's own copy, for the one setting the policy reads late. The
-      // file is where it lives; this is what makes it true before the next
-      // build (§8.2.3).
+      // The session's own copy, for the one setting the policy reads late: the
+      // file is where it lives, and this makes it true before the next build.
       if (path === "permissions.workspaceWrites") {
         store.update({
           permissions: { ...store.get().permissions, workspaceWrites: value as "ask" | "allow" },
@@ -1524,10 +1484,8 @@ export async function createController(
   /**
    * Asking for a few values in a row, then doing something with them.
    *
-   * A queue rather than a screen per question: every flow that needs typing
-   * needs the same three keys, and the difference between them is what happens
-   * at the end. Nothing here is remembered once `done` has run — a flow that
-   * kept its answers would be keeping an API key alive for the session.
+   * Nothing here is remembered once `done` has run: a flow that kept its
+   * answers would keep an API key alive for the session.
    */
   interface EntryStep {
     field: string;
@@ -1578,7 +1536,7 @@ export async function createController(
     store.update({ entry: undefined });
   };
 
-  /** Types that sign in instead of taking a key (§5.17). */
+  /** Types that sign in instead of taking a key. */
   const signsIn = (type: string | undefined): boolean =>
     type !== undefined && builtinOAuthMethods[type] !== undefined;
   /** What the provider screen last listed, so a taken row knows how it connects. */
@@ -1665,7 +1623,7 @@ export async function createController(
   };
 
   /**
-   * A browser sign-in, waited for here (§5.9.1). The field stays up the whole
+   * A browser sign-in, waited for here. The field stays up the whole
    * time: it is where an address is pasted when the browser cannot come back by
    * itself, and the only thing on screen `Esc` can cancel.
    */
@@ -1809,11 +1767,11 @@ export async function createController(
   };
 
   /**
-   * The config entry and the key, which go to two different files on purpose.
+   * The config entry and the key go to two different files.
    *
    * The entry is a setting and belongs beside the others; the key is not, and
-   * `setConfigValue` refuses it outright — the config files are the shareable
-   * ones, and this one lives where the agent cannot read it (§5.14).
+   * `setConfigValue` refuses it outright. The config files are the shareable
+   * ones, and this one lives where the agent cannot read it.
    */
   const writeProvider = async (
     name: string,
@@ -1839,7 +1797,7 @@ export async function createController(
       }
 
       // In force already: the host makes its registry again on every write
-      // here, so nothing waits for a restart (§5.9.1).
+      // here, so nothing waits for a restart.
       return true;
     } catch (error) {
       fail(problem(error));
@@ -1932,7 +1890,7 @@ export async function createController(
     }
 
     try {
-      // `source: "user"` outranks anything the model writes later (§5.7).
+      // `source: "user"` outranks anything the model writes later.
       await deps.store.append(state.session.id, [{ type: "title", title, source: "user" }]);
       store.update({ title });
       say([theme.success(`renamed to ${title}`)]);
@@ -1959,7 +1917,7 @@ export async function createController(
 
   /**
    * `/auto` and `/yolo` — the same switch `Shift+Tab` throws, plus the one
-   * thing a keystroke cannot say: why the mode is not on offer (§8.3.4).
+   * thing a keystroke cannot say: why the mode is not on offer.
    */
   const toggleMode = (wanted: Exclude<ApprovalMode, "ask">): void => {
     const state = store.get();
@@ -1998,16 +1956,15 @@ export async function createController(
     say([theme.success(`permissions → ${wanted}`)]);
   };
 
-  /** `/tools` and `/doctor` are the CLI commands, run by the host (§8.3.4). */
+  /** `/tools` and `/doctor` are the CLI commands, run by the host. */
   const report = async (name: "tools" | "doctor"): Promise<void> => {
     if (deps.report === undefined) {
       say([theme.dim(`/${name} is not available in this front end`)]);
       return;
     }
     try {
-      // The live mode, not the one the process started in: `/tools` reporting
-      // the policy of a session somebody has since left is a lie in a place
-      // people go to check exactly that.
+      // The live mode, not the one the process started in: the report must
+      // show the policy in force now.
       say(await deps.report(name, { yolo: store.get().permission === "yolo" }));
     } catch (error) {
       fail(problem(error));
@@ -2023,8 +1980,7 @@ export async function createController(
 
   /**
    * What `/model` searches: the host's list, or the profiles alone. Asked on
-   * every keystroke rather than kept: a catalog refreshed in the background
-   * since is the one somebody searching wants to see.
+   * every keystroke rather than kept, so a refreshed catalog is used.
    */
   const modelOptions = (): readonly ModelOption[] =>
     deps.models?.() ?? deps.modelProfiles.map((profile) => ({ ref: profile, profile: true }));
@@ -2066,7 +2022,7 @@ export async function createController(
           modal: false,
           span,
           // The two keys differ only in what they leave behind, so the list
-          // says which is which (§5.9.1).
+          // says which is which.
           ...(span.kind === "models" || span.kind === "efforts" ? { title: theme.dim(PICKER_KEYS) } : {}),
         },
       });
@@ -2116,8 +2072,8 @@ export async function createController(
       return;
     }
 
-    // A turn takes minutes and a composer that stops accepting characters is
-    // worse than no queue at all (§8.3.1, rule 2).
+    // A turn takes minutes, so the composer must keep accepting characters: a
+    // line sent during a turn is queued.
     if (store.get().status === "running") {
       store.update((state) => ({ queue: [...state.queue, text] }));
       say([theme.dim(`queued: ${text}`)]);
@@ -2196,7 +2152,7 @@ export async function createController(
     }
   };
 
-  /** What a start builds: what the session ran on, unless `--model` named one (§5.9.1). */
+  /** What a start builds: what the session ran on, unless `--model` named one. */
   const firstBuild = async (): Promise<string | undefined> => {
     if (deps.model === undefined) return rebuildFor(deps.session);
     await rebuild();
@@ -2204,7 +2160,7 @@ export async function createController(
   };
 
   /**
-   * Leads a start that has no agent to one (§5.9.1): the key its model's
+   * Leads a start that has no agent to one: the key its model's
    * provider lacks, a provider when none can answer, else a model.
    */
   const setUp = async (reason: unknown): Promise<void> => {
@@ -2256,10 +2212,9 @@ export async function createController(
   try {
     resumeNotice = await firstBuild();
   } catch (error) {
-    // No model, a default that names nothing here, a provider with no key:
-    // states of the front end, not failed starts — what fixes each is on this
-    // side of the door. A model asked for by flag is not ours to replace,
-    // though the key it lacks is still ours to ask for.
+    // No model, a default that names nothing here, or a provider with no key
+    // is fixable here, so it is not a failed start. A model named by flag is
+    // not replaced, but its missing key is still asked for.
     const unselected =
       deps.model === undefined &&
       isAgentError(error) &&
@@ -2279,9 +2234,8 @@ export async function createController(
   ]);
   if (unstarted !== undefined) await setUp(unstarted);
   else {
-    // A build proves nothing about a sign-in: the token is read when a request
-    // is made, so a model can be in place with nobody signed in behind it —
-    // and the first prompt would be what found out (§5.9.1).
+    // A build proves nothing about a sign-in: the token is read per request, so
+    // a model can be set with nobody signed in; the first prompt finds out.
     const name = store.get().model.provider;
     const status =
       deps.settings === undefined
@@ -2300,7 +2254,7 @@ export async function createController(
     }
   }
   // A resumed conversation is shown with the same formatter `sessions show`
-  // uses, so the history reads the same wherever it is printed (§8.1).
+  // uses, so the history reads the same wherever it is printed.
   if (deps.session.messages.length > 0) {
     const records = (await deps.store.records(deps.session.id)) ?? [];
     store.update((state) => ({
@@ -2450,10 +2404,9 @@ export async function createController(
         return;
       }
 
-      // Taken before the flow is cleared, and cleared before `done` runs: the
-      // field holding a key must not still be in the state while a promise is
-      // in flight, because that is when the frame can be torn down and drawn
-      // again (§8.3).
+      // Taken and cleared before `done` runs: the field holding a key must not
+      // still be in the state while the promise is in flight, since the frame
+      // can be torn down and drawn again at that point.
       const { answers, done } = flow;
       endFlow();
       void done(answers);
@@ -2466,9 +2419,8 @@ export async function createController(
     },
 
     closeOverlay() {
-      // One step back rather than all the way out: a value list was opened from
-      // the settings list, and leaving it should land where it came from —
-      // otherwise changing two settings means typing the command twice.
+      // A value list returns to the settings list it came from, so changing
+      // two settings does not mean typing the command twice.
       if (store.get().overlay?.kind === "values") {
         void openSettings(settingsSection);
         return;
@@ -2515,10 +2467,9 @@ export async function createController(
       if (abort === undefined) return false;
       const started = !abort.signal.aborted;
       abort.abort();
-      // A card left open would hold the tool call, and the abort would be
-      // waiting on the very question it is trying to walk away from. Refusing
-      // it here is what lets the step end at all — `Esc` cancels the *turn*,
-      // and a single call is refused with `n` (§8.3.1).
+      // Refusing an open card here lets the step end: left open, it would hold
+      // the tool call while the abort waits on the question. `Esc` cancels the
+      // turn; a single call is refused with `n`.
       (store.get().approval ?? parked?.open)?.resolve({
         decision: "denied",
         reason: "the user cancelled the turn",
@@ -2547,14 +2498,10 @@ export async function createController(
       if (grant === undefined) return;
 
       /*
-       * The session first, the answer second, the file last.
-       *
-       * The order is the feature. Answering releases the loop, so the next call
-       * can be judged before the line after it would have run — which is why
-       * the override goes in first, and why the file, which is a disk write and
-       * therefore slow, goes in after the model is already moving again. A grant
-       * that only reached the file would not hold until the next build, and the
-       * very next call of the command just permitted would ask again (§8.2.3).
+       * The session first, the answer second, the file last. Answering
+       * releases the loop, so the override must already be in place. A grant
+       * that only reached the file would not hold until the next build, and
+       * the next call of the command would ask again.
        */
       store.update({
         permissions: {
@@ -2575,9 +2522,8 @@ export async function createController(
     },
 
     approveAndAuto() {
-      // The mode moves first and the answer second, because answering releases
-      // the loop: the next call can be judged before the next line of this
-      // function would have run.
+      // The mode moves before the answer: answering releases the loop, so the
+      // next call can be judged before the rest of this function runs.
       store.update({ permission: "auto" });
       store.get().approval?.resolve({
         decision: "approved",
@@ -2591,20 +2537,18 @@ export async function createController(
       const mode = nextApprovalMode(state.permission, state.modes);
 
       // A session with one reachable mode is `--yolo` or `permissions.mode` in
-      // the file, and saying so beats a keystroke that looks broken (§8.3.1).
+      // the file, and saying so is clearer than a keystroke that looks broken.
       if (mode === state.permission) {
         say([theme.dim(`permission mode is fixed at ${mode} in this session`)]);
         return;
       }
 
-      // No rebuild, and that is the point: `buildAgent` was handed a question
-      // rather than an answer, so this is the whole of the change and it lands
-      // mid-turn (§8.3.1, rule 6). Nothing is written to the transcript: the
-      // mode is in the composer's edge, and a key people tap repeatedly would
-      // otherwise fill the conversation with its own echo.
+      // No rebuild: the mode is read when each call is judged, so the change
+      // lands mid-turn. It shows on the composer's edge, so nothing goes to the
+      // transcript, where a repeated key would fill it with its own echo.
       //
-      // The mode adds or takes the card's "auto" row, so the cursor follows the
-      // answer it was on rather than staying at a row number (§M7.6, point 8).
+      // The card's "auto" row comes and goes with the mode, so the cursor keeps
+      // the same answer rather than the same row number.
       const choice = approvalRows(state)[state.approvalChoice]?.value;
       const index = approvalRows({ ...state, permission: mode }).findIndex(
         (row) => row.value === choice,

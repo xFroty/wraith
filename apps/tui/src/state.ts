@@ -11,25 +11,19 @@ import type { SelectRow } from "./select";
 import type { Selection } from "./selection";
 
 /**
- * Everything the application knows, kept deliberately outside React.
+ * Everything the application knows, kept outside React.
  *
- * The reason is not taste. Switching the renderer (§8.3.2) is `unmount()`
- * followed by `render()` with a different option, and anything living in
- * `useState` disappears at that moment — the conversation, the queue, the
- * permission mode, the half-typed line. Claude Code solved the same problem by
- * restarting the process and hand-carrying the state across, with a list of
- * things it cannot carry; we do not have to restart anything if the state never
- * entered the tree in the first place (§8.3).
- *
- * Components read it through `useSyncExternalStore`, so the store is the single
- * writer and the tree is a projection — the same relationship the session log
- * has with `Session`.
+ * Switching frames is `unmount()` followed by `render()`, and anything in
+ * `useState` disappears at that moment: the conversation, the queue, the
+ * permission mode, the half-typed line. Components read this store through
+ * `useSyncExternalStore`; the store is the single writer and the tree is a
+ * projection of it.
  */
 
 export type TurnStatus = "idle" | "running";
 
-// Lines arrive painted and anonymous, so the writer tags them on the way in —
-// nothing downstream could recover this (§M7, step 9).
+// Lines arrive already painted, without a role. The writer tags each one on
+// the way in, because nothing downstream can recover the role.
 export type TranscriptRole = "user" | "assistant" | "tool" | "system" | "error";
 
 export const TRANSCRIPT_ROLES: readonly TranscriptRole[] = [
@@ -47,35 +41,33 @@ export interface TranscriptLine {
   readonly right?: string | undefined;
   /**
    * Characters at the start that mark the line rather than say anything — the
-   * prompt's `❯ `. A selection never includes them (§8.3.5).
+   * prompt's `❯ `. A selection never includes them.
    */
   readonly lead?: number | undefined;
   /**
-   * A row of a table, which the frame fits to the width it draws at rather than
-   * wrapping (§8.1). `text` is the row at its natural width — what a search, a
-   * copy and an editor get.
+   * A table row, fitted to the width the frame draws at rather than wrapped.
+   * `text` is the row at natural width: what search, copy and the editor get.
    */
   readonly table?: { readonly block: TableBlock; readonly row: number } | undefined;
 }
 
-/** Which glyphs the terminal can be trusted with — settled by the host (§4). */
+/** Which glyphs the terminal can be trusted with — settled by the host. */
 export type GlyphSet = "unicode" | "ascii";
 
 /**
- * Who answers a permission question: a person, the classifier first, or nobody
- * because everything is approved (§8.3.1). Its own type rather than the core's
- * `PermissionMode`: that one is a policy setting with a `deny` value, this one
- * is which handler sits in the chain.
- */
-/**
- * Which of the two frames draws (§8.3.2). Named because it stops being a
- * start-up decision the moment `/tui` exists: the same value is a dependency,
- * a setting and a piece of runtime state.
+ * Which of the two frames draws. The same value is a dependency, a setting
+ * and a piece of runtime state.
  */
 export type FrameMode = "fullscreen" | "classic";
 
 export const FRAME_MODES: readonly FrameMode[] = ["fullscreen", "classic"];
 
+/**
+ * Who answers a permission question: a person, the classifier first, or nobody
+ * because everything is approved. Its own type rather than the core's
+ * `PermissionMode`: that one is a policy setting with a `deny` value, this one
+ * is which handler sits in the chain.
+ */
 export type ApprovalMode = "ask" | "auto" | "yolo";
 
 /**
@@ -85,12 +77,9 @@ export type ApprovalMode = "ask" | "auto" | "yolo";
 export const APPROVAL_MODES: readonly ApprovalMode[] = ["ask", "auto", "yolo"];
 
 /**
- * `Shift+Tab` walks the reachable set and wraps.
- *
- * The set, not the constant above. `yolo` is in it only for a session started
- * with `--yolo` or a config file that says so, and testing for that here
- * instead would put the rule in the place where the next person editing the
- * cycle would not look (§8.3.1).
+ * `Shift+Tab` walks the reachable set and wraps: the set, not
+ * `APPROVAL_MODES`. `yolo` is in it only for a session started with `--yolo`
+ * or a config file that says so.
  */
 export function nextApprovalMode(
   mode: ApprovalMode,
@@ -102,7 +91,7 @@ export function nextApprovalMode(
 }
 
 /**
- * A list open over the composer. `modal` is the whole difference between the
+ * A list open over the composer. `modal` is the difference between the
  * picker (keys are the list's) and a completion (keys go on typing, rows are
  * recomputed from the result).
  */
@@ -125,21 +114,17 @@ export interface Overlay {
   /** Completions only: the span of the draft an accepted row replaces. */
   span?: CompletionSpan | undefined;
   /**
-   * What the rows are about, when the list alone does not say — the settings
-   * path a value list belongs to, and the section a settings list was filtered
-   * by, so `Esc` from the values goes back to the list it came from.
+   * The settings path a value list belongs to, or the section a settings list
+   * was filtered by. `Esc` from the values goes back to the list it came from.
    */
   subject?: string | undefined;
 }
 
 /**
- * A single value being typed, outside the composer.
- *
- * Outside on purpose, and for one reason that is not tidiness: an API key typed
- * into the composer would land in `draft`, in the prompt history `↑` walks, and
- * in the transcript that `[` writes to the terminal's scrollback and `e` hands
- * to `$EDITOR` (§5.14). None of those can hold a secret, and none of them would
- * have been written with one in mind.
+ * A single value being typed, outside the composer. An API key typed into the
+ * composer would land in `draft`, in the prompt history `↑` walks, and in the
+ * transcript that `[` writes to the terminal's scrollback and `e` hands to
+ * `$EDITOR`.
  */
 export interface Entry {
   /** What is being filled in, over the field. */
@@ -156,8 +141,8 @@ export interface Entry {
 /**
  * The transcript reader (`Ctrl+O`) and what it is looking for.
  *
- * The alternate screen has no `Ctrl+F` and no terminal scrollback, so old lines
- * are reachable only through something we draw ourselves (§8.3.2).
+ * The alternate screen has no terminal scrollback, so old lines are reachable
+ * only through what the app draws itself.
  */
 export interface Viewer {
   /** The query the matches came from. Empty means nothing has been searched. */
@@ -171,17 +156,14 @@ export interface Viewer {
 }
 
 /**
- * Work that cannot happen while Ink holds the screen: writing the conversation
- * where the terminal's own scrollback keeps it, and handing it to `$EDITOR`.
- * `startTui` performs these between unmounting the tree and drawing it again.
- */
-/**
- * `repaint` asks for nothing to be done in the gap at all — the point is the
- * gap. ConPTY keeps fragments of an old frame when a new one is written by
- * moving the cursor rather than by clearing, and Ink's own `clear()` cannot
- * undo that: it deliberately re-syncs so the next render writes nothing. Taking
- * the tree down and putting it back up leaves the alternate screen and comes
- * back to a fresh one, which is the same cure a resize is (§8.3.2).
+ * Work that cannot happen while Ink holds the screen, done between unmounting
+ * the tree and drawing it again (`startTui`). `scrollback` writes the
+ * conversation to the terminal's scrollback; `editor` hands it to `$EDITOR`.
+ *
+ * `repaint` does nothing in the gap. ConPTY keeps fragments of an old frame
+ * when a new one is written by moving the cursor rather than clearing, and
+ * Ink's `clear()` does not remove them. Unmounting and mounting the tree again
+ * leaves the alternate screen and returns to a fresh one.
  */
 export type Suspend = "scrollback" | "editor" | "repaint";
 
@@ -205,7 +187,7 @@ export interface ModelIdentity {
   ref: string;
   id: string;
   provider: string;
-  /** The effort the next turn sends; absent is the provider's default (§5.9.1). */
+  /** The effort the next turn sends; absent is the provider's default. */
   effort?: string | undefined;
 }
 
@@ -218,9 +200,9 @@ export function modelCaption(model: ModelIdentity): string {
 export interface TuiState {
   session: Session;
   /**
-   * Finished lines, already on screen. It grows and is never recomputed: a
-   * settled markdown block that re-renders is the flicker the block split in
-   * `ui-kit` exists to remove (§8.1).
+   * Finished lines, already on screen. It only grows and is never recomputed:
+   * a re-rendered settled markdown block flickers, which the block split in
+   * `ui-kit` exists to remove.
    */
   transcript: TranscriptLine[];
   /**
@@ -237,60 +219,54 @@ export interface TuiState {
   glyphs: GlyphSet;
   /** The directory the agent works in, for the top bar. */
   cwd: string;
-  /** Prompts typed during a turn. They start the next one (§8.3.1, rule 2). */
+  /** Prompts typed during a turn. They start the next one. */
   queue: string[];
   status: TurnStatus;
   permission: ApprovalMode;
   /**
    * Modes `Shift+Tab` may reach in this session, in cycle order. Fixed at
-   * launch and never widened from in here (§8.3.1).
+   * launch and never widened from in here.
    */
   modes: readonly ApprovalMode[];
   /**
-   * Permission settings this session has changed, over what the file says
-   * (§8.2.3).
-   *
-   * Replaced wholesale rather than edited in place, and that is load-bearing:
-   * the builder memoises the composed policy on this object's identity, so a
-   * mutated one would keep handing out yesterday's verdicts.
+   * Permission settings this session has changed, over what the file says.
+   * Replaced wholesale, never mutated: the builder memoises the composed
+   * policy on this object's identity, so a mutated one gives stale verdicts.
    */
   permissions: SessionPermissions;
   /**
    * Why this session has no classifier, when it could have had one. Kept so the
-   * card row that would hand the decision over can say why it cannot, the way
-   * `frameFallback` keeps the reason a frame is not the one that was asked for.
+   * card row that would hand the decision over can say why it cannot.
    */
   classifierProblem?: string | undefined;
   /**
    * What the session has cost, in micro-dollars, as the store projects it.
-   * Never summed here — a status bar that adds up runs is a second place
-   * computing the same number (§8.3.1, rule 3).
+   * Never summed here: that would be a second place computing the same number.
    */
   costMicros?: number | undefined;
-  /** The name the log has for this session, refreshed after every turn (§5.7). */
+  /** The name the log has for this session, refreshed after every turn. */
   title?: string | undefined;
   contextLimit?: number | undefined;
   /**
    * Thresholds the context meter measures against. Carried in the state rather
    * than recomputed by the bar, so the bar and the compactor cannot disagree
-   * about when the window is full (§5.16.6).
+   * about when the window is full.
    */
   contextPolicy?: CompactionPolicy | undefined;
   /**
    * Input tokens the last request reported — the meter's numerator. One
-   * remembered number, not a running total: the window holds a conversation,
-   * not the sum of every conversation so far.
+   * remembered number, not a running total: the window holds one conversation.
    */
   lastInputTokens?: number | undefined;
   approval?: OpenApproval | undefined;
   /**
    * Which row of the open card the cursor sits on.
    *
-   * Out here rather than in the component for the reason everything else is out
-   * here: `/tui` unmounts the tree and mounts it again, and a card open at that
-   * moment must not lose the answer somebody was in the middle of choosing
-   * (§8.3). Reset wherever the card is cleared, or the next question opens with
-   * the cursor resting on the most permissive row anybody last used.
+   * Out here rather than in the component: `/tui` unmounts the tree and mounts
+   * it again, and a card open at that moment must not lose the answer somebody
+   * was in the middle of choosing. Reset wherever the card is cleared, or the
+   * next question opens with the cursor resting on the most permissive row
+   * anybody last used.
    */
   approvalChoice: number;
   /** The picker or completion menu on screen. Never open alongside a card. */
@@ -312,9 +288,8 @@ export interface TuiState {
   model: ModelIdentity;
 
   /**
-   * The composer, which lives here for the same reason as everything else: a
-   * frame switch must not eat a half-written prompt, and `Ctrl+C` clears it
-   * from outside the component that draws it (§8.3.1).
+   * The composer, kept here: a frame switch must not eat a half-written prompt,
+   * and `Ctrl+C` clears it from outside the component that draws it.
    */
   draft: string;
   cursor: number;
@@ -325,54 +300,48 @@ export interface TuiState {
 
   /**
    * How far the fullscreen viewport has been scrolled up, counted in rows from
-   * the bottom. Zero means following, which is why it is the default and why a
-   * growing transcript needs no recalculation to stay on screen (§8.3.2).
+   * the bottom. Zero means following, which is the default: a growing
+   * transcript needs no recalculation to stay on screen.
    *
-   * Meaningless in the classic frame, where the terminal scrolls — but it lives
-   * here rather than in the frame, because `/tui` swaps frames without losing
-   * anything else and this must not be the exception.
+   * The classic frame does not use it, since the terminal scrolls there. It
+   * lives here so that `/tui` can swap frames without losing it.
    */
   scroll: number;
   /** Which frame is drawing right now. */
   frame: FrameMode;
   /**
-   * A frame the user asked for and has not got yet. Switching means unmounting
-   * the tree and mounting it again with the other alternate-screen setting —
-   * Ink says that outright — so the request has to survive the gap, which is
-   * exactly why the state was never allowed inside the tree (§8.3).
+   * A frame the user asked for and has not got yet. Switching unmounts the tree
+   * and mounts it again with the other alternate-screen setting, so the request
+   * must survive the gap.
    */
   frameRequest?: FrameMode | undefined;
   /**
    * Why the classic frame is drawing when fullscreen was asked for. Kept so
-   * `/tui` with no argument can answer it: Claude Code falls back silently and
-   * the only way to find out is to ask, which is the part worth copying.
+   * `/tui` with no argument can answer it.
    */
   frameFallback?: string | undefined;
   /**
-   * Set by the frame once Ink has laid it out — which, for the fullscreen one,
-   * is the moment the alternate screen demonstrably works. Nothing earlier
-   * distinguishes that from Ink having ignored the request.
+   * Set by the frame once Ink has laid it out: for the fullscreen frame, that
+   * is when the alternate screen demonstrably works. Before this, Ink ignoring
+   * the request looks the same.
    */
   frameReady?: boolean | undefined;
   /**
    * What the fullscreen frame measured on the last pass: the viewport's height
-   * and the furthest `scroll` can usefully go. Reported by the frame rather
-   * than computed by the keys, because only the frame knows how many rows the
-   * layout gave it once a card is open.
+   * and the furthest `scroll` can usefully go. The frame reports these, not the
+   * keys, since only it knows the rows the layout gives once a card is open.
    */
   viewportRows?: number | undefined;
   maxScroll?: number | undefined;
 
   /**
    * Text chosen with the mouse, held as places in the text rather than on the
-   * screen — which is what lets it survive scrolling and a transcript that goes
-   * on growing underneath it (§8.3.5).
+   * screen, so that it survives scrolling and a transcript that keeps growing.
    */
   selection?: Selection | undefined;
   /**
-   * Text chosen with the mouse in the composer, as offsets into `draft`. Its
-   * own field rather than a kind of `selection`: the draft is not a transcript
-   * line, and it changes under the next key anyway, which clears this.
+   * Text chosen with the mouse in the composer, as offsets into `draft`. The
+   * next key clears it, since the draft changes under it.
    */
   composerSelection?: ComposerSelection | undefined;
 
@@ -393,21 +362,9 @@ export interface TuiStore {
 }
 
 /**
- * Whether a patch would leave the state exactly as it is.
- *
- * Cheap to ask and expensive not to: a notification costs a React pass, a Yoga
- * layout of the whole tree and — in the fullscreen frame — a repainted screen,
- * and several of the commonest keys produce no change at all. `backspace` on an
- * empty composer returns the same `{draft, cursor}` by design (`composer.ts`),
- * an arrow at the end of the line returns the same cursor, and the wheel clamps
- * to the same offset for as long as somebody keeps turning it at the bottom of
- * the transcript. Held down, each of those was buying a full frame to draw
- * precisely what was already on screen.
- *
- * `Object.is` rather than a deep compare: everything the store holds is either
- * a primitive or an array the writer replaces wholesale, so identity is the
- * right question, and a deep compare over the transcript would cost more than
- * the frame it saves.
+ * Whether a patch would leave the state exactly as it is. Compares with
+ * `Object.is`, so an array must be replaced wholesale, never mutated, or the
+ * change goes unseen.
  */
 function unchanged(state: TuiState, patch: Partial<TuiState>): boolean {
   for (const [key, value] of Object.entries(patch)) {
@@ -431,9 +388,8 @@ const blank = (line: TranscriptLine): boolean => stripAnsi(line.text).trim() ===
 
 /**
  * `next`, with a blank row in front where it crosses between the model's prose
- * and anything else — the spacing Claude Code draws, so a long turn reads as
- * blocks rather than one wall. Lines of one kind stay packed: a run of tool
- * calls is one block, and so is one answer.
+ * and anything else. Lines of one kind stay packed: a run of tool calls is one
+ * block, and so is one answer.
  */
 export function spaced(
   last: TranscriptLine | undefined,
