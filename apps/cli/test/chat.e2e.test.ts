@@ -244,6 +244,23 @@ describe("wraith chat", () => {
   }, 30_000);
 
   /**
+   * The whole answer was "150000.", which markdown reads as an empty list
+   * item — and the frame showed a turn with nothing in it.
+   */
+  test("an answer that is only a number and a full stop is on the screen", async () => {
+    active = await harness([{ text: "150000." }]);
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("which line", RETURN);
+    await until(() => active?.screen().includes("150000.") === true, "the answer");
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
+
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+  }, 30_000);
+
+  /**
    * Started and left without a word, a chat used to leave a log with nothing
    * in it — and the id of that nothing on the way out, which `--session` then
    * answered with "not found" (§5.7).

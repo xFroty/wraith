@@ -70,6 +70,20 @@ describe("renderMarkdown", () => {
     expect(renderMarkdown("- [x] done\n- [ ] not")).toEqual(["• [x] done", "• [ ] not"]);
   });
 
+  /**
+   * "150000." alone lexes as an ordered list with one empty item. Drawing
+   * nothing for it took a model's whole answer off the screen.
+   */
+  test("an item with no text still shows its marker", () => {
+    expect(renderMarkdown("150000.")).toEqual(["150000."]);
+    expect(renderMarkdown("-")).toEqual(["•"]);
+    expect(renderMarkdown("1. a\n2.\n3. c")).toEqual(["1. a", "2.", "3. c"]);
+  });
+
+  test("a marker that is all there is reads as text, not as a dimmed marker", () => {
+    expect(renderMarkdown("150000.", { theme: ansiTheme })).toEqual(["150000."]);
+  });
+
   test("bars a quote", () => {
     expect(renderMarkdown("> quoted")).toEqual(["│ quoted"]);
   });
@@ -393,6 +407,12 @@ describe("createProseStream", () => {
     }
     // The opener, then one render per line of code.
     expect(calls).toHaveLength(4);
+  });
+
+  test("an answer that is only a number and a full stop comes out of the stream", () => {
+    const prose = createProseStream();
+    expect(prose.push("150000.")).toEqual([]);
+    expect(prose.flush()).toEqual(["150000."]);
   });
 
   test("flush renders what was held, the unfinished line included", () => {

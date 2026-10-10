@@ -331,6 +331,10 @@ function renderList(list: Tokens.List, options: MarkdownOptions): string[] {
     // would otherwise inherit, pushing it a line away from its parent.
     const compact = list.loose === true ? body : body.filter((line) => line !== "");
 
+    // "150000." alone lexes as an empty item: the marker is then all the model
+    // wrote, so it is shown, and as text rather than dimmed.
+    if (compact.length === 0) lines.push(theme.text(`${marker}${box}`.trimEnd()));
+
     compact.forEach((line, position) => {
       if (position === 0) {
         lines.push(`${theme.dim(marker)}${box === "" ? "" : theme.dim(box)}${line}`);
