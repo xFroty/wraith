@@ -100,7 +100,14 @@ export interface BuildRequest {
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */
   model?: string;
-  /** Effort over the profile's, for this session (`/effort`, §5.9.1). */
+  /**
+   * Effort over the profile's, for this session (`/effort`, §5.9.1).
+   *
+   * Absent and `provider-default` are different requests. Absent: nobody
+   * chose, so the saved default applies. `provider-default`: no level on
+   * purpose — `/effort default`, or a resumed session that ran without one —
+   * so the saved default does not apply; the profile's own effort still does.
+   */
   effort?: ReasoningEffort;
   /**
    * The permission mode, asked when a call needs deciding rather than passed as
