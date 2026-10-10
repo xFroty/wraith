@@ -1,7 +1,7 @@
 /**
  * Fixtures shared across test suites: scripted models, event collectors and
- * deterministic clocks. Kept in its own package so a test never reaches into
- * another package's internals to build one.
+ * deterministic clocks. Tests build them from here, never by reaching into
+ * another package's internals.
  */
 
 export {

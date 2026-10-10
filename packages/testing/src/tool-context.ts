@@ -3,8 +3,7 @@ import type { ToolContext } from "@wraith-ai/core";
 /**
  * A tool's context, filled in with the parts a test rarely cares about.
  *
- * Tools are plain functions — this is all the setup one needs, which is the
- * point of keeping `execute` out of the SDK's hands.
+ * Tools are plain functions, so this context is all the setup a test needs.
  */
 
 export interface ToolContextOptions {

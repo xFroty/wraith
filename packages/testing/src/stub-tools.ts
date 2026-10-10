@@ -4,11 +4,10 @@ import { z } from "zod";
 
 /**
  * A tool runner for tests, built the way the real registry builds one: the
- * definitions handed to the model carry a schema but **no execute function**,
- * so the SDK validates arguments and returns the call to the loop.
+ * definitions handed to the model carry a schema but no execute function, so
+ * the SDK validates arguments and returns the call to the loop.
  *
- * Hand-rolled placeholder objects will not do — the SDK really does inspect
- * the schema.
+ * Hand-rolled placeholder objects do not work: the SDK inspects the schema.
  */
 
 export interface StubToolRunner extends ToolRunner {

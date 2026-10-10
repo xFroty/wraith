@@ -5,9 +5,7 @@ import { dirname, join, sep } from "node:path";
 /**
  * A real directory for tool tests.
  *
- * File tools are tested against a real filesystem, not a mock: the bugs worth
- * catching there are the ones a mock agrees with — path separators, missing
- * parents, encodings.
+ * File tools are tested against a real filesystem, not a mock.
  */
 
 export interface TempDir {

@@ -1,7 +1,6 @@
 /**
- * Events carry a timestamp and a run id. A test that cannot pin those cannot
- * assert on an event stream, so the agent takes both as injected functions and
- * these are what tests inject.
+ * Events carry a timestamp and a run id. The agent takes both as injected
+ * functions; these are the ones tests inject, so event streams can be pinned.
  */
 
 /** A clock that advances by a fixed step on every read. */

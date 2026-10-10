@@ -4,11 +4,11 @@ import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
  * A model whose answers are written in advance.
  *
  * Our loop calls the model once per step, so a scripted model needs a
- * different reply per call — that is what makes multi-step behaviour testable
- * without a network, a key, or a bill.
+ * different reply per call. That makes multi-step behaviour testable without
+ * a network, a key, or a bill.
  *
- * The chunk shapes here are the provider-side ones, confirmed against the SDK:
- * `finishReason` is an object, and usage counts are nested under `total`.
+ * The chunk shapes here are the provider-side ones: `finishReason` is an
+ * object, and usage counts are nested under `total`.
  */
 
 export interface ScriptedToolCall {
@@ -30,10 +30,8 @@ export interface ScriptedStep {
   /** Defaults to "tool-calls" when the step calls tools, "stop" otherwise. */
   finishReason?: string;
   /**
-   * Vendor bookkeeping, as it rides on the provider's finish chunk: the real
-   * cost of the call and which upstream served it (§5.16.5). Scriptable because
-   * a loop that reads it has to be testable without a bill — the end-to-end
-   * check that we can *parse* a real one goes through `fake-provider.ts`.
+   * Vendor bookkeeping on the finish chunk: the real cost of the call and
+   * which upstream served it.
    */
   providerMetadata?: Record<string, Record<string, unknown>>;
 }
@@ -97,9 +95,8 @@ export interface ScriptedRequest {
   prompt: unknown;
   tools: unknown;
   /**
-   * Everything else the SDK passed down — token budgets, sampling, whatever a
-   * portable setting was mapped onto. Kept because a per-call setting that
-   * quietly stops being sent has no other symptom.
+   * Everything else the SDK passed down. A per-call setting that quietly stops
+   * being sent has no other symptom.
    */
   options?: Record<string, unknown>;
 }
@@ -151,22 +148,13 @@ export function scriptedSummary(
 
 export interface ScriptedAnswer {
   text?: string;
-  /**
-   * Thrown instead of answering. Providers fail, time out and go offline, and
-   * for anything that judges a call the behaviour on that path is the design —
-   * so it has to be as scriptable as a successful answer.
-   */
+  /** Thrown instead of answering. */
   error?: Error;
   inputTokens?: number;
   outputTokens?: number;
 }
 
-/**
- * A model that answers a sequence of non-streaming calls.
- *
- * `scriptedSummary` covers the one-shot case; a two-stage classifier needs a
- * different answer per call, and needs the second one to be able to fail.
- */
+/** A model that answers a sequence of non-streaming calls, one answer per call. */
 export function scriptedAnswers(answers: readonly ScriptedAnswer[]): ScriptedModel {
   const calls: unknown[] = [];
   const requests: ScriptedRequest[] = [];

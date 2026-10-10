@@ -5,14 +5,9 @@ import { PassThrough } from "node:stream";
  * A terminal that is not one: streams a full-screen application can be driven
  * through from a test.
  *
- * It exists because `useInput` needs raw mode, and raw mode needs a tty. The
- * alternatives were a pty — a native dependency we do not have on Windows — or
- * never testing the input half at all. Handing the application its streams
- * costs one optional field on its contract and buys a test that runs the real
- * component tree, the real turn loop and the real SDK (§M7, step 6).
- *
- * Kept here rather than beside one suite because two packages drive it: the
- * TUI's own component tests and the CLI's end-to-end chat test.
+ * `useInput` needs raw mode, which needs a tty, so the input stream reports
+ * itself as one. Tests run the real component tree, turn loop and SDK
+ * through it. The TUI and CLI chat tests both use it.
  */
 
 export interface FakeTerminal {
@@ -47,15 +42,10 @@ class FakeOutput extends EventEmitter {
 }
 
 /**
- * A real stream wearing a terminal's clothes.
- *
- * Hand-rolling the emitter was the first attempt and it was silently wrong:
- * Ink 7 reads keys through `readable` and `stdin.read()`, not through `data`,
- * so a fake that only emitted `data` rendered perfectly and answered no
- * keystroke at all. `PassThrough` gets the buffering, `unshift` and encoding
- * right because it is the real implementation; the two terminal-only bits —
- * `isTTY`, which is what Ink checks before offering raw mode, and
- * `setRawMode` — are all that is added.
+ * A real stream wearing a terminal's clothes. Ink reads keys through
+ * `readable`, not `data`, so an emitter that only fires `data` answers no
+ * keystroke. Only `isTTY`, which Ink checks before offering raw mode, and
+ * `setRawMode` are added.
  */
 class FakeInput extends PassThrough {
   isTTY = true;
@@ -100,8 +90,7 @@ export function fakeTerminal(options: FakeTerminalOptions = {}): FakeTerminal {
 }
 
 // Built rather than written as literals: an escape byte in source is invisible,
-// and an invisible character is one a careless edit removes without anybody
-// noticing (the same reason `ui-kit`'s theme builds its own).
+// so a careless edit removes it without anybody noticing.
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 const ANSI = new RegExp(
@@ -112,8 +101,8 @@ const ANSI = new RegExp(
 /**
  * Strips ANSI so an assertion reads like the text on screen.
  *
- * A test matching on escape codes fails the day a colour changes, which is not
- * the day anything broke.
+ * A test matching on escape codes fails when a colour changes, not when
+ * anything broke.
  */
 export function plainText(frame: string): string {
   return frame.replace(ANSI, "");

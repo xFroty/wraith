@@ -1,15 +1,9 @@
 /**
  * What the terminal would be showing, from the bytes a front end wrote.
  *
- * `plainText` answers "what was ever written", which is the wrong question for
- * a frame: a front end that draws correctly writes every line many times, and
- * one that leaves a stale row behind writes nothing unusual at all. Only the
- * screen state tells those two apart — so this replays the escapes onto a grid
- * the way a terminal does, and the assertion becomes "what is on screen now".
- *
- * Deliberately small: the sequences Ink emits, and nothing else. Anything
- * unrecognised is skipped rather than printed, because a half-understood escape
- * drawn as text is worse than one ignored.
+ * Replays the escapes onto a grid the way a terminal does, so an assertion
+ * checks what is on screen now. Covers the sequences Ink emits and nothing
+ * else; unrecognised sequences are skipped rather than drawn as text.
  */
 
 const ESC = String.fromCharCode(27);

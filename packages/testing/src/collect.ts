@@ -27,7 +27,6 @@ export async function collect<TResult>(
   return { events, types: events.map((event) => event.type), result: next.value };
 }
 
-/** Every event of one type, narrowed. */
 export function eventsOfType<TType extends AgentEventType>(
   events: readonly AgentEvent[],
   type: TType,
