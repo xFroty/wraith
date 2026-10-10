@@ -1,9 +1,8 @@
 /**
  * Taking the colour back out.
  *
- * This package puts the escapes in, so it is the place that knows how to remove
- * them: a search over the transcript and a conversation written to a file both
- * need the bare text, and neither should carry its own copy of the SGR grammar.
+ * This package adds the escapes, so it also removes them. Callers that need
+ * bare text use `stripAnsi` rather than their own copy of the SGR grammar.
  */
 
 // Built rather than typed: an escape byte in source is invisible, and an
@@ -39,8 +38,9 @@ function clearsBackground(parameters: string): boolean {
 /**
  * The same line, painted on `open` from end to end.
  *
- * Every span here closes with a full reset, which clears the background too, so
- * a band behind a painted line comes out holed (§M7, step 9).
+ * `open` is written again after each sequence that clears the background.
+ * Every span closes with a full reset, which clears it too, so without this
+ * the background would have gaps.
  */
 export function withBackground(line: string, open: string): string {
   if (line === "" || open === "") return line;

@@ -10,29 +10,11 @@ import {
 import type { Theme } from "./theme";
 
 /**
- * Tool calls paired with their results, and the ones that would land out of
- * order held back until their turn.
- *
- * The loop announces every call of a step while the model is still streaming,
- * and only then executes them, in groups (§5.4.2). A front end that drew
- * each event as it arrived therefore drew three questions followed by three
- * answers, with nothing saying which answer belonged to which. The information
- * was never missing — both events carry `toolCallId` — but nobody was pairing
- * them, and each front end would have had to pair them for itself.
- *
- * The rule is one sentence: a call whose place in the transcript is already
- * settled goes out immediately, and everything behind it waits. The head of the
- * queue is always settled, because nothing can be printed before it; the calls
- * behind it are not, because the head's result has to come first.
- *
- * That is what makes this work for a stream nobody can take back — stdout in
- * `wraith run`, `<Static>` in the classic frame — as well as for a frame with a
- * redrawable tail. `committed` is append-only and in order, `open` is a picture
- * of what is still in flight for whoever has somewhere to draw it.
- *
- * Results arriving out of order — reads running side by side — need no special
- * case: the longest settled prefix goes out, the rest keeps waiting. Order on
- * screen stays right; only the moment of appearing moves.
+ * Pairs tool calls with their results and holds back lines that would print
+ * out of order. A call whose place is settled goes out at once, and calls
+ * behind it wait; the head is always settled. `committed` is append-only and
+ * in order, and `open` shows what is still in flight. Out-of-order results
+ * wait for the longest settled prefix; order holds, only timing moves.
  */
 
 export interface ToolStreamOptions extends FormatOptions {
@@ -48,7 +30,7 @@ export interface ToolGroup {
   readonly settled: boolean;
   /** False while the call's lines are held back behind an earlier call. */
   readonly announced: boolean;
-  /** True once the loop has started it — held back or not (§5.4.2). */
+  /** True once the loop has started it, held back or not. */
   readonly started: boolean;
 }
 
@@ -58,11 +40,8 @@ export interface ToolStreamUpdate {
   /** Calls still waiting their turn, for a host with a live tail to redraw. */
   readonly open: readonly string[];
   /**
-   * Whether the host should also render this event itself.
-   *
-   * One return value rather than `undefined` for "not mine": a host that has to
-   * remember which events to route here and which to render itself forgets one,
-   * and the loss is silent — which is the failure this module exists to stop.
+   * Whether the host should also render this event itself. Always a boolean,
+   * never `undefined`: a host that routes by hand can forget one, silently.
    */
   readonly passthrough: boolean;
 }
@@ -133,7 +112,7 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
     return committed;
   };
 
-  /** Only a call that has not started reads as queued; one running beside the head is just printed later. */
+  /** Only an unstarted call reads as queued; one running beside the head is printed later. */
   const queuedLine = (entry: Entry): string =>
     entry.started ? entry.callLine : `${entry.callLine}${theme.dim(" (queued)")}`;
 
@@ -218,9 +197,8 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
         }
 
         /**
-         * Both ways a run ends. Anything still queued is abandoned here rather
-         * than in the host's cleanup, so its lines land before the finish line
-         * instead of after it.
+         * Both ways a run ends. Queued calls are abandoned here, so their lines
+         * print before the finish line.
          */
         case "run-finish":
         case "error":
@@ -247,9 +225,9 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
   };
 
   /**
-   * A call with no result is not a call that never happened, and a reader who
-   * is not told assumes a rendering bug (the same asymmetry as a tool error the
-   * model sees and the screen does not).
+   * Empties the queue. A call with no result is marked `(interrupted)` if it
+   * was on air or started, and `(not run)` otherwise. Without the mark a reader
+   * takes the gap for a rendering bug.
    */
   function abandon(): string[] {
     const committed: string[] = [];
@@ -281,17 +259,9 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
 }
 
 /**
- * The same pairing, for a conversation being read back rather than watched.
- *
- * A stored turn has the calls in the assistant's message and the answers in the
- * `tool` message after it, which is what the model's API requires and what the
- * log keeps. Replayed message by message, that reads as every question followed
- * by every answer — the same complaint as the live stream, arriving by a
- * different road, so it is answered in the same place rather than in each host.
- *
- * Display only. The result is never handed to a model or written to a log: the
- * history the loop keeps grows by appending and nothing reorders it, which is
- * the whole basis of prompt caching (§5.12).
+ * Moves each answer to sit right after its call, for display only. The result
+ * is never handed to a model or written to a log: the loop's history grows by
+ * appending and nothing reorders it, which is the basis of prompt caching.
  */
 export function pairToolResults(messages: readonly ModelMessage[]): ModelMessage[] {
   const taken = new Set<unknown>();

@@ -1,10 +1,9 @@
 /**
  * Colour as data, so the formatters stay pure and a test can read them.
  *
- * A theme is a set of wrappers, not a palette of codes: the plain theme returns
- * its input untouched, which is what a pipe, a log file and a snapshot test all
- * want. Nothing in this package asks whether the output is a terminal — that is
- * the host's question, and the host picks the theme.
+ * A theme is a set of wrappers: `plainTheme` returns its input untouched.
+ * This package never checks whether the output is a terminal; the host picks
+ * the theme.
  */
 
 export type Paint = (text: string) => string;
@@ -22,9 +21,8 @@ export interface Theme {
   warning: Paint;
   danger: Paint;
 
-  // Markdown (M7, §8.1). Separate from the verdict colours above on purpose:
-  // tying "added" to "success" means recolouring one silently recolours the
-  // other, and a diff is not a verdict.
+  // Markdown. Kept apart from the verdict colours above: tying `added` to
+  // `success` would make recolouring one recolour the other.
   heading: Paint;
   bold: Paint;
   italic: Paint;
@@ -39,12 +37,12 @@ export interface Theme {
   /**
    * Backgrounds behind added and removed lines, as the escape that turns each
    * on. Absent where the terminal has too few colours for a tint to read; the
-   * lines are then coloured instead and their code is not highlighted (§8.1).
+   * lines are then coloured instead and their code is not highlighted.
    */
   addedBackground?: string;
   removedBackground?: string;
 
-  // Syntax highlighting. Comments use `dim`, which is what they are.
+  // Syntax highlighting. Comments use `dim`.
   keyword: Paint;
   string: Paint;
   number: Paint;
@@ -118,7 +116,7 @@ export const ansiTheme: Theme = {
 /** How many colours the terminal can show. The host finds out; this package never asks. */
 export type ColourDepth = "basic" | "256" | "truecolor";
 
-// Codex's tints for a dark terminal: dark enough for syntax colours to read on,
+// Tints for a dark terminal: dark enough for syntax colours to read on,
 // far enough apart to tell an addition from a removal.
 const DIFF_BACKGROUNDS: Record<Exclude<ColourDepth, "basic">, { added: string; removed: string }> = {
   "256": { added: `${ESC}[48;5;22m`, removed: `${ESC}[48;5;52m` },
@@ -126,9 +124,9 @@ const DIFF_BACKGROUNDS: Record<Exclude<ColourDepth, "basic">, { added: string; r
 };
 
 /**
- * Terminals honour NO_COLOR by convention; a caller that reads the environment
- * passes the answer in rather than this package reaching for it. The same goes
- * for the depth, which decides whether a diff can afford backgrounds.
+ * Terminals honour NO_COLOR by convention. This package does not read the
+ * environment: the caller passes the answer in, and the depth too. The depth
+ * decides whether a diff can afford backgrounds.
  */
 export function themeFor(options: { colour: boolean; depth?: ColourDepth | undefined }): Theme {
   if (!options.colour) return plainTheme;

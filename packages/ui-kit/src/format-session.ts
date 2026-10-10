@@ -23,22 +23,11 @@ import {
 import { plainTheme, type Theme } from "./theme";
 
 /**
- * A stored session, on its way to a screen (§8.1).
- *
- * These moved out of `wraith sessions` when the TUI's session picker needed the
- * same three things — a title, a transcript, a record log — and the CLI is
- * repointed at them rather than keeping its own copies. A formatter that lives
- * in two packages is two formatters, and the one nobody edits is the one that
- * goes stale.
+ * Formatters for stored sessions, shared by the CLI and the TUI.
  */
 
 /**
- * Cap on one tool call or one tool result — data, not prose.
- *
- * It used to be a cap on the whole message, which cut the model's own answer
- * off mid-sentence: the last reply of a resumed conversation is the thing
- * somebody came back to read, and a transcript that stops at two thousand
- * characters is a transcript that has lost it.
+ * Cap on one tool call or one tool result, in characters. Prose is never cut.
  */
 const PART_LIMIT = 2_000;
 
@@ -49,40 +38,37 @@ export interface MessageFormatOptions {
   limit?: number;
   theme?: Theme;
   /**
-   * The same seam the live stream uses (§8.1), so a resumed conversation reads
-   * like the turn that produced it rather than like a log file.
+   * The describer the live stream uses, so a resumed conversation reads like
+   * the turn that produced it.
    */
   tools?: ToolDescriber;
   /**
    * What each write did, by call id, drawn under its result the way the live
-   * stream drew it. These live in `change` records, not in messages (§8.1).
+   * stream drew it. Stored in `change` records, not in messages.
    */
   changes?: ReadonlyMap<string, FileChange>;
   /** Verdicts to draw under their calls, by call id — the ones the stream showed. */
   verdicts?: ReadonlyMap<string, Verdict>;
   /**
-   * Render the model's own words as markdown, the way the stream does (§8.1).
+   * Render the model's own words as markdown, the way the stream does.
    *
-   * Defaults to on wherever a theme is given, because a theme means a screen —
-   * and the same answer must not arrive as headings and bold while it streams
-   * and come back as `##` and `**` after a restart. Off without one, so a
-   * caller asking for plain text still gets the source it stored.
+   * Defaults to on when a theme is given, so a resumed answer looks like a
+   * streamed one. Off without a theme, so a caller asking for plain text gets
+   * the source it stored.
    */
   markdown?: boolean;
   /**
    * Which turns get a role header.
    *
-   * `all` is for a listing — `wraith sessions show`, where somebody is scanning
-   * a log and the role is the column they scan by. `user` is for a transcript:
-   * the live stream heads the prompt and nothing else, so a replay that also
-   * writes `assistant` and `tool` makes a resumed conversation read differently
-   * from the one that produced it.
+   * `all` for a listing, such as `wraith sessions show`, where the role is the
+   * column a reader scans by. `user` for a transcript: the live stream heads
+   * the prompt and nothing else, so a header on every turn would make a resumed
+   * conversation read differently from the one that produced it.
    */
   labels?: "all" | "user";
   /**
-   * Whether the model's reasoning appears. Off, like `formatEvent`'s — and for
-   * the same reason the labels are conditional: what the stream drops, the
-   * replay drops.
+   * Whether the model's reasoning appears. Off, like `formatEvent`'s, so a
+   * replay drops what the stream drops.
    */
   reasoning?: boolean;
 }
@@ -90,9 +76,8 @@ export interface MessageFormatOptions {
 /**
  * One message as lines, header first.
  *
- * Lines rather than a block of text: the CLI joins them and Ink renders them
- * one `<Text>` at a time, and a formatter returning `\n`-joined prose makes the
- * second of those impossible.
+ * Lines rather than one `\n`-joined string, because Ink renders them one
+ * `<Text>` at a time.
  */
 export function formatMessage(
   message: ModelMessage,
@@ -124,9 +109,8 @@ export function formatMessage(
     ...(prose ? { prose: { theme, ...(options.deferTables === true ? { deferTables: true } : {}) } } : {}),
   });
 
-  // A body with nothing in it produces nothing at all, rather than a header
-  // standing over empty space — which is what a message of pure reasoning
-  // would otherwise leave behind once the reasoning is dropped.
+  // A body with nothing in it produces nothing at all, not a bare header. Pure
+  // reasoning is such a body once it is dropped.
   if ((options.labels ?? "all") === "user" && message.role !== "user") {
     return body;
   }
@@ -172,7 +156,7 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): Mark
       case "text":
         return textLines(String(record.text ?? ""), options);
       // Both tool lines are the live stream's own, so a resumed session reads
-      // like the turn that produced it (§8.1).
+      // like the turn that produced it.
       case "tool-call": {
         const described = options.tools?.call(name, record.input) ?? JSON.stringify(record.input);
         const verdict = options.verdicts?.get(String(record.toolCallId));
@@ -194,9 +178,7 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): Mark
         ];
       }
       case "reasoning": {
-        // The text, or nothing. `(reasoning)` was the part's *type* printed
-        // where its content belongs — a word that tells a reader less than the
-        // blank line it occupies.
+        // The text, or nothing: an empty part produces no lines.
         if (!options.reasoning) return [];
         const text = String(record.text ?? "");
         return text === "" ? [] : text.split("\n").map((line) => options.theme.dim(line));
@@ -207,8 +189,8 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): Mark
   });
 }
 
-// No width: the transcript holds logical lines and the frame wraps them when it
-// paints, which is the only shape that survives a resize (§8.3.2).
+// No width: the transcript holds logical lines, and the frame wraps them
+// when it paints, so a resize can rewrap them.
 function textLines(text: string, options: BodyOptions): MarkdownLine[] {
   if (options.prose === undefined) return text.split("\n");
   const { deferTables, ...prose } = options.prose;
@@ -217,8 +199,8 @@ function textLines(text: string, options: BodyOptions): MarkdownLine[] {
 
 /**
  * Unwrapped first: a stored result is the text a model reads, not the value the
- * tool returned, and a describer handed the wrapper answers confidently and
- * wrongly (§8.1). An error has no value to describe, only the message the model saw.
+ * tool returned, and a describer handed the wrapper answers wrongly. An error
+ * has no value to describe, only the message the model saw.
  */
 function storedResult(name: string, output: unknown, options: BodyOptions): string {
   const part = output as { type?: unknown; value?: unknown } | null | undefined;
@@ -282,8 +264,7 @@ export function formatApproval(record: ApprovalRecord, theme: Theme = plainTheme
 /**
  * What the session is running now, from the projected meta.
  *
- * The log keeps the whole history of it — `show --raw` puts a `meta` record
- * exactly where the model changed — so this only answers the last one.
+ * The log keeps every `meta` record, so this only answers for the last one.
  */
 export function formatModelIdentity(meta: Record<string, unknown>): string {
   const model = typeof meta.model === "string" ? meta.model : null;
@@ -304,7 +285,7 @@ export function timestamp(value: number): string {
  * A session as one line, for a listing or a picker.
  *
  * The title is what a person recognises a session by; the id is what they type
- * afterwards. Both, because neither alone is enough.
+ * afterwards.
  */
 export interface SessionRow {
   id: string;
@@ -331,9 +312,9 @@ export function formatSessionRow(row: SessionRow, theme: Theme = plainTheme): st
 /**
  * Money, from micro-dollars.
  *
- * `—` for an absent figure, never `$0.00`: zero is true for a local model and a
- * lie for a gateway whose prices nobody wrote down, and the two are told apart
- * only by whether a price exists (§5.16.4).
+ * `—` for an absent figure, never `$0.00`: zero is true for a local model and
+ * a lie for a gateway whose prices nobody wrote down. The two are told apart
+ * only by whether a price exists.
  */
 export function formatCost(micros: number | undefined, estimated = false): string {
   if (micros === undefined) return "—";
@@ -347,8 +328,8 @@ export function formatCost(micros: number | undefined, estimated = false): strin
         : dollars < 1
           ? `$${dollars.toFixed(4)}`
           : `$${dollars.toFixed(2)}`;
-  // A tilde rather than a footnote: this shows up in a status bar and a table
-  // column, and both are places where a sentence does not fit.
+  // A tilde marks an estimate: a status bar and a table column have no room
+  // for a sentence.
   return estimated ? `~${rendered}` : rendered;
 }
 

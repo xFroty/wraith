@@ -28,13 +28,11 @@ import yaml from "highlight.js/lib/languages/yaml";
 import type { Paint, Theme } from "./theme";
 
 /**
- * Syntax colouring, for code blocks and diffs (§8.1).
+ * Syntax colouring, for code blocks and diffs.
  *
- * `highlight.js` with a hand-picked list of languages rather than the whole
- * package: the engine is 76 KB and each language a few more, while the full set
- * is the megabytes an earlier version of this file cited to justify a lexer of
- * its own. The seam stays: a host that wants another engine, or none, passes its
- * own `HighlightFn`.
+ * Uses `highlight.js` with a hand-picked list of languages, not the whole
+ * package, to keep the size down. A host that wants another engine, or none,
+ * passes its own `HighlightFn`.
  */
 
 export type HighlightFn = (code: string, lang: string | undefined, theme: Theme) => string[];
@@ -75,9 +73,8 @@ export function languageForPath(path: string): string | undefined {
 }
 
 /**
- * An unknown language, or none, is plain text: guessing with `highlightAuto`
- * misreads short fragments, and a wrong colour reads as a wrong claim about
- * the code.
+ * An unknown language, or none, is plain text, never a guess: `highlightAuto`
+ * misreads short fragments.
  */
 export const highlight: HighlightFn = (code, lang, theme) => {
   const language = languageFor(lang);
@@ -142,10 +139,10 @@ const ENTITIES: Record<string, string> = {
 };
 
 /**
- * `highlight.js` answers in HTML for a browser; a terminal wants escapes. One
- * pass with a stack of paints: a span pushes its colour, its end pops it, text
- * takes the colour on top. Each line closes and reopens its colour, because the
- * transcript wraps, scrolls and selects lines one at a time (§8.3.2).
+ * Converts `highlight.js` HTML into one painted string per line. The paints
+ * form a stack: a span pushes its colour, its end pops it, and text takes the
+ * top one. Each line closes and reopens its colour, because the transcript
+ * wraps, scrolls and selects lines one at a time.
  */
 function htmlToLines(html: string, theme: Theme): string[] {
   const lines: string[] = [];

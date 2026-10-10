@@ -5,38 +5,30 @@ import { highlight, type HighlightFn } from "./highlight";
 import { plainTheme, type Paint, type Theme } from "./theme";
 
 /**
- * Markdown to ANSI lines, in blocks (§8.1).
+ * Markdown to ANSI lines, in blocks.
  *
- * The block boundary is the whole design. A model streams prose in fragments
- * that cut the syntax in half — an unclosed fence, half a bold marker, a list
- * item mid-word — so a renderer that re-parses the whole buffer on every delta
- * both flickers and costs O(n²). Everyone who has solved this arrived at the
- * same shape: the blocks before the last one are settled and never re-render,
- * and only the last one is redrawn as text arrives.
- *
- * `markdownStream` is that split. `renderMarkdown` is the same renderer for
- * text that has stopped arriving — a stored session, a tool result — and shares
- * every line of it, because two renderers would be two appearances for the same
- * message depending on which command showed it.
+ * Blocks before the last one are settled and never re-render; only the last
+ * one is redrawn as text arrives. `markdownStream` makes that split.
+ * `renderMarkdown` renders text that has stopped arriving, with the same lines.
  */
 
 export interface MarkdownOptions {
   /** Wrap prose, and fit tables, to this many columns. Absent or zero means neither. */
   width?: number;
   theme?: Theme;
-  /** Swap or switch off code colouring (§highlight.ts). */
+  /** Swap or switch off code colouring. */
   highlight?: HighlightFn;
 }
 
 /**
  * Tables as `TableBlock`s, fitted when they are drawn, for a host that wraps
- * at paint time and so has no width to give (§8.1).
+ * at paint time and so has no width to give.
  */
 export interface DeferredTables {
   deferTables: true;
 }
 
-/** A table, laid out once the width it is drawn at is known (§8.1). */
+/** A table, laid out once the width it is drawn at is known. */
 export interface TableBlock {
   readonly kind: "table";
   /**
@@ -56,19 +48,16 @@ export interface MarkdownStream {
   /** The block still being written. Redraw this on every delta. */
   pending: string[];
   /**
-   * The source that produced `pending`. The caller keeps it and appends the
-   * next delta to it — a remainder rather than an offset, so nothing depends on
-   * whether the lexer normalised the line endings on the way through.
+   * The source that produced `pending`. The caller keeps it and appends each
+   * delta to it, as a remainder rather than an offset.
    */
   rest: string;
 }
 
 export function markdownStream(buffer: string, options: MarkdownOptions = {}): MarkdownStream {
   const { settled, tail, rest } = splitSettled(buffer);
-  // The pending block keeps no trailing separator: it is still being written,
-  // and a blank row that appears under the cursor and vanishes when the block
-  // settles is exactly the flicker this split exists to remove. The separator
-  // arrives with the block, once, when it moves into `committed`.
+  // The pending block has no trailing separator: a blank row would flicker in
+  // and out as the block settles. The separator is added once, when committed.
   const pending = renderTokens(tail, options);
   while (pending[pending.length - 1] === "") pending.pop();
   return { committed: renderTokens(settled, options), pending, rest };
@@ -77,33 +66,25 @@ export function markdownStream(buffer: string, options: MarkdownOptions = {}): M
 /**
  * Where the block in progress starts, without rendering anything.
  *
- * Its own function because `push()` needs only the settled half: rendering the
- * tail there and throwing it away cost a syntax-highlighting pass over a whole
- * open code fence on every delta (§8.1).
+ * `push()` needs only the settled half: rendering the tail too would cost a
+ * syntax-highlighting pass over a whole open code fence on every delta.
  */
 function splitSettled(buffer: string): { settled: Token[]; tail: Token[]; rest: string } {
   // Line endings first, because everything below is offsets into this string.
   const source = buffer.replace(/\r\n?/g, "\n");
   const tokens = marked.lexer(source);
 
-  // Held back: the last block *and* any whitespace trailing it. A fragment of
-  // spaces at the end of the buffer lexes as a token of its own, which would
-  // otherwise settle the block in front of it — and a list is not finished by a
-  // blank line, so `"- a\n- b\n  "` would commit the list a keystroke before
-  // `"  - nested"` arrived to go inside it.
+  // Held back: the last block and the whitespace after it. Spaces at the end
+  // of the buffer lex as a token of their own, settling the block before them.
   let boundary = tokens.length;
   while (boundary > 0 && (tokens[boundary - 1]?.raw ?? "").trim() === "") boundary -= 1;
   const settled = tokens.slice(0, Math.max(0, boundary - 1));
   const prefix = settled.map((token) => token.raw).join("");
 
-  // `raw` is not always a slice of the source: an open list written as `"- "`
-  // comes back as `"-\n"`, because the lexer is describing what it parsed, not
-  // what it read. Handing that back as the remainder feeds the next delta into
-  // a buffer that no longer matches what the caller streamed, and the block
-  // boundaries drift — a list splitting into loose paragraphs one character at
-  // a time. So the prefix is checked against the source, and when it does not
-  // match, nothing is committed this round. Waiting a delta costs a redraw;
-  // committing a line that was never there cannot be taken back.
+  // `raw` is not always a slice of the source, so the prefix is checked against
+  // the source itself. On a mismatch nothing is committed this round: using
+  // `raw` as the remainder would make the block boundaries drift, and a line
+  // committed in error cannot be taken back.
   if (!source.startsWith(prefix)) return { settled: [], tail: tokens, rest: source };
 
   return { settled, tail: tokens.slice(settled.length), rest: source.slice(prefix.length) };
@@ -125,13 +106,10 @@ export interface ProseStream<Line extends MarkdownLine = string> {
 }
 
 /**
- * The buffering half of the split, so no consumer writes its own.
- *
- * `formatEvent` is stateless by design, and `text-delta` has no line
- * boundaries, so somebody has to hold the partial block. If that were the CLI
- * and the TUI separately, they would hold it differently, and the same answer
- * would break into blocks in two places — which is the drift this package
- * exists to prevent (§8.1).
+ * The buffering half of the split. No consumer holds a partial block itself, or
+ * a host would split the same answer into blocks differently. `formatEvent` is
+ * stateless and `text-delta` has no line boundaries, so something has to hold
+ * the partial block.
  */
 export function createProseStream(
   options: MarkdownOptions & DeferredTables,
@@ -185,10 +163,10 @@ export function createProseStream(
 }
 
 /**
- * What of the block in progress can be shown (§8.1): whole lines, the way Codex
- * and Claude Code stream, because a line cut mid-way can still change what it
- * is. A line that may be a table header waits one line more — until its
- * delimiter row arrives it lexes as a paragraph and would flash as raw pipes.
+ * What of the block in progress can be shown: whole lines, because a line cut
+ * mid-way can still change what it is. A line that may be a table header waits
+ * one line more: until its delimiter row arrives it lexes as a paragraph and
+ * would flash as raw pipes.
  */
 function showable(whole: string): string {
   const start = whole.lastIndexOf("\n", whole.length - 2) + 1;
@@ -316,8 +294,7 @@ function renderList(list: Tokens.List, options: MarkdownOptions): string[] {
     const box = item.task === true ? (item.checked === true ? "[x] " : "[ ] ") : "";
 
     // The lexer reports a task twice: as `task`/`checked` on the item, and as a
-    // `checkbox` token still sitting in front of its text. Rendering both puts
-    // the box on the line and then again on the next one.
+    // `checkbox` token. Rendering both draws the box twice.
     const content = item.tokens.filter((token) => token.type !== "checkbox");
 
     const body = renderTokens(content, {
@@ -326,9 +303,8 @@ function renderList(list: Tokens.List, options: MarkdownOptions): string[] {
     });
     while (body[body.length - 1] === "") body.pop();
 
-    // A tight list is written without blank lines and has to read back that
-    // way; the separators between an item's own blocks are what a nested list
-    // would otherwise inherit, pushing it a line away from its parent.
+    // A tight list drops the blank lines between an item's blocks: a nested
+    // list would otherwise inherit them and sit a line away from its parent.
     const compact = list.loose === true ? body : body.filter((line) => line !== "");
 
     // "150000." alone lexes as an empty item: the marker is then all the model
@@ -383,13 +359,13 @@ const MIN_COLUMN = 3;
 const WORD_CLAIM = 20;
 
 /**
- * A table's rows as the lines each takes at `width` (§8.1): header, rule, then
- * the data, one group per row, so a host can tell which lines are which row.
+ * A table's rows as the lines each takes at `width`: header, rule, then the
+ * data, one group per row, so a host can tell which lines are which row.
  *
  * Columns get what they need when it fits. When it does not, each keeps at
- * least its longest word and the rest is shared by how much more each wants —
- * the pi and gemini-cli layout — and cells wrap inside their column. When not
- * even the longest words fit, the rows become records.
+ * least its longest word, and the rest is shared by how much more each wants.
+ * Cells wrap inside their column. When not even the longest words fit, the
+ * rows become records.
  */
 function layoutTable(cells: TableCells, width: number, theme: Theme): string[][] {
   const { header, rows } = cells;
@@ -440,8 +416,8 @@ function columnWidths(table: readonly (readonly string[])[], width: number): num
   const floor = natural.map((size, column) =>
     Math.min(size, Math.max(MIN_COLUMN, Math.min(WORD_CLAIM, words[column] ?? 0))),
   );
-  // Short of that, cells break mid-word — "Użyteczno" over "ść" — and a record
-  // reads better than a column of fragments. Codex falls back at the same point.
+  // Short of that, cells break mid-word, and a record reads better than a
+  // column of fragments.
   if (sum(floor) > room) return undefined;
   return share(floor, natural, room);
 }
@@ -467,10 +443,8 @@ function share(from: readonly number[], to: readonly number[], room: number): nu
 }
 
 /**
- * Too narrow for columns: each row as a record, the header over its value, the
- * way Codex and Claude Code fall back. The decision is one threshold, the
- * longest words; Claude Code also weighs how tall the wrapped rows would get,
- * and people ask to switch its fallback off (#82950).
+ * Too narrow for columns: each row as a record, the header over its value.
+ * The decision is one threshold, the longest words.
  */
 function records(cells: TableCells, width: number, theme: Theme): string[][] {
   const { header, rows } = cells;
@@ -520,13 +494,9 @@ interface Span {
 }
 
 /**
- * Inline markup as painted pieces rather than one painted string.
- *
- * Wrapping a string that already carries escape codes means either measuring
- * around them or splitting one in half. Worse, a line break inside a styled run
- * relies on the terminal keeping its SGR state across lines — which it does,
- * and which Ink does not, because every line there is its own `<Text>`. Pieces
- * survive both.
+ * Inline markup as painted pieces rather than one painted string, so that both
+ * wrapping and a line break inside a styled run keep the style. Ink does not
+ * carry SGR state across lines, since every line is its own `<Text>`.
  */
 function inlineSpans(tokens: readonly Token[] | undefined, theme: Theme, paint: Paint): Span[] {
   if (tokens === undefined) return [];

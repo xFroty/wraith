@@ -4,22 +4,13 @@ import { withBackground } from "./plain";
 import { plainTheme, type Theme } from "./theme";
 
 /**
- * A unified diff for what a tool changed on disk (§8.1).
+ * A unified diff of what a tool changed on disk.
  *
- * Not markdown, and deliberately not part of that renderer: `write_file` and
- * `edit_file` are the calls a person most wants to see before approving, and
- * "here is the new file" is not an answer to "what will you change".
+ * Common head and tail lines are trimmed before the LCS runs on the middle.
+ * A middle longer than `LCS_LIMIT` on either side is summarised as line counts.
  *
- * The algorithm is ours rather than a dependency, which is affordable because
- * of the first two steps: identical head and tail are removed before anything
- * quadratic starts, and an edit to a large file usually differs in a handful of
- * lines. What is left is bounded, and when it is not, saying so beats spending
- * a second on a diff nobody will read line by line.
- *
- * Drawn the way Codex and Claude Code draw it: a line number on every line, the
- * sign in a column of its own, and — where the theme has backgrounds — the code
- * highlighted, with the change marked by a tint behind it rather than by a
- * colour that would drown the highlighting.
+ * Each line has a line number and a sign column. With diff backgrounds in the
+ * theme, the code is highlighted and a change gets a tint behind it.
  */
 
 export interface DiffOptions {
@@ -139,9 +130,8 @@ export interface ChangeOptions {
 const CHANGE_LINES = 24;
 
 /**
- * What a write did, the way every screen draws it: a `+n −m` count, then the
- * hunks, capped (§8.1). One function for the approval card, the live transcript
- * and a replayed one, so none of them can draw it differently.
+ * Formats a write as a `+n −m` count, then the hunks, capped at `maxLines`.
+ * The approval card, the live transcript and a replayed one all call it.
  */
 export function formatChange(change: FileChange, options: ChangeOptions = {}): string[] {
   const theme = options.theme ?? plainTheme;

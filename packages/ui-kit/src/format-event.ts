@@ -13,13 +13,9 @@ import { formatCost } from "./format-session";
 import type { Theme } from "./theme";
 
 /**
- * One event in, terminal output out. Pure, stateless, shared by the CLI and
- * the TUI so the two cannot drift.
- *
- * Two channels rather than one list of lines (§8.1): `text-delta` arrives in
- * fragments with no line boundaries, so a formatter that only returned lines
- * would push buffering onto every consumer — and two consumers buffering
- * separately is how the same stream ends up looking different in two places.
+ * One event in, terminal output out. Pure and stateless, shared by the CLI and
+ * the TUI so the two cannot drift. `text-delta` arrives in fragments with no
+ * line boundaries, so the result has an `inline` channel as well as `lines`.
  */
 
 export interface Rendered {
@@ -37,18 +33,15 @@ export interface FormatOptions {
   /** Step boundaries and token counts. Off by default for the same reason. */
   verbose?: boolean;
   /**
-   * A live prompt is already showing approvals, so rendering the events too
-   * would say everything twice — the question the user just answered, and the
-   * answer they just gave. A refusal decided by anything other than the person
-   * at the keyboard is still shown: nobody saw that one happen.
+   * Set when a live prompt already shows the approvals, so the events are not
+   * rendered again. A refusal decided by anything other than the user is still
+   * shown, since nobody saw it happen.
    */
   approvalsPromptedElsewhere?: boolean;
   /**
-   * How to put a tool call into words, from the host's registry (§8.1).
-   *
-   * Absent is not an error — the raw arguments are shown instead — but it is
-   * also not a state worth reaching: every front end has the tools in hand, and
-   * a call site that forgets this quietly falls back to JSON.
+   * How to put a tool call into words, from the host's registry. Absent is not
+   * an error: the raw arguments are shown instead. Every front end should pass
+   * it, since a call site that leaves it out shows JSON without saying so.
    */
   tools?: ToolDescriber;
   /**
@@ -83,14 +76,10 @@ export function formatEvent(
       return options.reasoning === true ? { inline: theme.reasoning(event.text) } : EMPTY;
 
     /**
-     * Everything about a tool belongs to `createToolStream`, not here.
-     *
-     * Not a copy left behind for convenience: the loop announces a step's calls
-     * before it runs any of them, so rendering these events one by one as they
-     * arrive puts every answer after every question. Getting that right needs
-     * memory of the calls still in flight, which a stateless formatter cannot
-     * have. Leaving a second, order-blind road here would mean a host that
-     * forgot to use the stream drew the old, wrong order and nothing said so.
+     * Every tool event is rendered by `createToolStream`, not here. The loop
+     * announces a step's calls before running any of them, so rendering each
+     * event as it arrives would put every answer after every question, and a
+     * host that skipped the stream would not notice.
      */
     case "tool-call":
     case "tool-start":
@@ -127,7 +116,7 @@ export function formatEvent(
       return { lines: [formatError(event.error, theme, options.hint)] };
 
     // An unknown event must never break a front end: adding one to the contract
-    // is not a breaking change (§5.1).
+    // is not a breaking change.
     default:
       return EMPTY;
   }
@@ -136,7 +125,7 @@ export function formatEvent(
 /*
  * The lines below are drawn by the live stream and by a conversation replayed
  * from its log. Kept here, once, so a resumed session cannot end its turns or
- * mark its verdicts differently from the one that produced it (§8.1).
+ * mark its verdicts differently from the one that produced it.
  */
 
 export function formatCompaction(
@@ -180,12 +169,9 @@ export function formatChangeUnder(change: FileChange, theme: Theme): string[] {
 }
 
 /**
- * A call as one painted line: `name(arguments)`.
- *
- * The two halves are coloured differently, so the shape is spelled out here as
- * well as in `callLine()` in the core — a single pre-joined string cannot carry
- * two paints. Only the arguments are shortened: the name is never the part
- * worth losing, and a reader scanning a transcript scans names.
+ * A call as one painted line: `name(arguments)`. A pre-joined string cannot
+ * carry two colours, so the shape is repeated here and in `callLine()` in the
+ * core. Only the arguments are shortened, never the name.
  */
 export function formatCall(
   toolName: string,
@@ -199,7 +185,7 @@ export function formatCall(
 /**
  * What came back, as the line under its call. Shared by the live stream and a
  * replayed session, so a resumed conversation cannot drift from the one that
- * produced it (§8.1).
+ * produced it.
  */
 export function formatResult(
   toolName: string,
@@ -236,25 +222,21 @@ export function oneLine(input: unknown, limit = 72): string {
 }
 
 /**
- * Tokens and money on one line — the only place either is rendered.
- *
- * `wraith sessions` used to carry a second version of this and it drifted in
- * the obvious way: the two agreed on input and output and disagreed about
- * everything added later. One function means a counter reaches every screen or
- * none of them (§5.16.1).
+ * Tokens and money on one line: the only place either is rendered. One
+ * function means a counter reaches every screen or none of them.
  */
 export function usageLine(usage: Usage): string {
   const parts: string[] = [];
   if (usage.inputTokens !== undefined) parts.push(`${String(usage.inputTokens)} in`);
   if (usage.outputTokens !== undefined) parts.push(`${String(usage.outputTokens)} out`);
   // Zero is worth printing: prompt caching fails silently, and a zero here is
-  // the only sign that a run which should have hit the cache did not (§5.12).
+  // the only sign that a run which should have hit the cache did not.
   if (usage.cacheReadTokens !== undefined) parts.push(`${String(usage.cacheReadTokens)} cached`);
   if (usage.cacheWriteTokens !== undefined) {
     parts.push(`${String(usage.cacheWriteTokens)} written`);
   }
   // Absent means unpriced, so nothing is printed at all — a `$0.00` here would
-  // be indistinguishable from a model that really is free (§5.16.4).
+  // be indistinguishable from a model that really is free.
   if (usage.costMicros !== undefined) {
     parts.push(formatCost(usage.costMicros, usage.costSource !== "provider"));
   }
