@@ -9,7 +9,7 @@
  * You need this only if your product reads configuration from disk, which means
  * you are building a CLI or a TUI. **Importing the core as a library needs none
  * of it:** a library host never calls `loadConfig`, builds its `Config` object
- * itself, and no directory of ours is ever created (§5.10).
+ * itself, and no directory of ours is ever created.
  *
  * Run it with:  bun run examples/custom-app-name.ts "list the files here"
  */

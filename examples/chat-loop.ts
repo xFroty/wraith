@@ -7,7 +7,7 @@
  * history looks right, the bill looks right, and the session behaves
  * differently after a restart.
  *
- * Our own TUI is this file with a frame around it (§8.3.1).
+ * Our own TUI is this file with a frame around it.
  *
  * Run it with:  bun run examples/chat-loop.ts "list the .ts files" "now count them"
  */
@@ -63,7 +63,7 @@ export function cycleMode(): void {
  *
  * A chat needs a *second* agent while it is running — a `/model` command, a new
  * session — and the model, the classifier and the compactor are tied to the
- * session through `cacheKey` (§5.12). Code shaped around "assemble once, on the
+ * session through `cacheKey`. Code shaped around "assemble once, on the
  * way to a renderer" has no second call to give.
  *
  * Changing the permission mode is deliberately *not* on that list: see rule (5).

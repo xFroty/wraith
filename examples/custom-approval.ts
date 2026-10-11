@@ -71,7 +71,7 @@ export async function main(prompt: string): Promise<void> {
    * name, a "provider:model", or `"inherit"` meaning whatever the run itself
    * uses. A local Ollama judging a run on OpenRouter is two references, not a
    * special mode. Its own `cacheKey` keeps its prompt prefix from evicting the
-   * conversation's (§5.12).
+   * conversation's.
    */
   const judge = createClassifierApproval({
     model: (

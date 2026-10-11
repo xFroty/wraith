@@ -4,5 +4,5 @@ executable for the target being compiled, then puts this file back.
 
 It is committed, and must stay committed, because `import … with { type: "file" }`
 is resolved at compile time: a path that does not exist is a build error, and a
-dynamic one does not bundle at all (§7.1.1). Running from source therefore sees
+dynamic one does not bundle at all. Running from source therefore sees
 this text, recognises the marker on the first line, and reports no bundled copy.

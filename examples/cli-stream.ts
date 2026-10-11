@@ -67,7 +67,7 @@ export async function runAgent(prompt: string, sessionId?: string): Promise<RunS
         process.stderr.write(`tool ${event.toolName}: ${event.error.code}\n`);
         break;
       // Required, and not a formality: new event types are additive, and a
-      // consumer that throws on an unknown one breaks on an upgrade (§5.1).
+      // consumer that throws on an unknown one breaks on an upgrade.
       default:
         break;
     }

@@ -1,12 +1,12 @@
 /**
  * A status bar built from nothing but the event stream.
  *
- * This is the test §M6.5 sets for the seam: a consumer outside this repository
+ * This is the test of the seam: a consumer outside this repository
  * has to be able to show what a run costs and how full the context is, without
  * reaching for the capability catalog, without a token counter of its own, and
  * without dividing anything by anything. If the example below had to compute a
  * threshold itself, the function computing it would be in the wrong package —
- * which is exactly the verdict `examples/custom-approval.ts` returned in M5.5.
+ * which is exactly the verdict `examples/custom-approval.ts` once returned.
  *
  * Three facts do the whole job:
  *

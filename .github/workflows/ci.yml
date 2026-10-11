@@ -69,7 +69,7 @@ jobs:
   # The job that makes "runs on a clean machine without Bun" a fact rather than
   # a claim: no setup-bun, no install, nothing but the downloaded artifact.
   # `doctor` is the assertion, because a binary that starts while two of its
-  # seven tools are dead would pass a `--version` check (§8.2.5).
+  # seven tools are dead would pass a `--version` check.
   smoke:
     needs: binaries
     strategy:
@@ -97,7 +97,7 @@ jobs:
       # An arm64 macOS binary must carry at least an ad-hoc signature or the
       # kernel refuses to run it, and one cross-compiled from another platform
       # has none. Real distribution needs `codesign --deep --sign <identity>`
-      # with JIT entitlements (§11); this is only enough to smoke-test it.
+      # with JIT entitlements; this is only enough to smoke-test it.
       - name: Ad-hoc sign
         if: runner.os == 'macOS'
         run: codesign --force --sign - bin/${{ matrix.artifact }}

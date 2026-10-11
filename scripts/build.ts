@@ -16,7 +16,7 @@ import { parseArgs } from "node:util";
 import { parseModelIndex } from "../packages/core/src/providers/models-dev";
 
 /**
- * Builds the binaries (§11).
+ * Builds the binaries.
  *
  * Three things happen here and only one of them is `bun build`.
  *
@@ -25,7 +25,7 @@ import { parseModelIndex } from "../packages/core/src/providers/models-dev";
  * fixed path when it runs, and a path chosen at runtime does not bundle at all.
  * So the loop is: fetch the right `rg` for this target, put it at
  * `src/vendor/rg`, *then* compile. Getting that order wrong is silent: the
- * build succeeds and the binary simply has no ripgrep in it (§7.1.1).
+ * build succeeds and the binary simply has no ripgrep in it.
  *
  * **The version arrives through `--define`.** `CORE_VERSION` reads a free
  * identifier for exactly this reason; a constant would not be substituted.
@@ -75,7 +75,7 @@ executable for the target being compiled, then puts this file back.
 
 It is committed, and must stay committed, because \`import … with { type: "file" }\`
 is resolved at compile time: a path that does not exist is a build error, and a
-dynamic one does not bundle at all (§7.1.1). Running from source therefore sees
+dynamic one does not bundle at all. Running from source therefore sees
 this text, recognises the marker on the first line, and reports no bundled copy.
 `;
 
@@ -271,7 +271,7 @@ async function placeRipgrep(target: Target): Promise<void> {
 }
 
 /**
- * The build's own copy of the catalog (§M6).
+ * The build's own copy of the catalog.
  *
  * `models.json` is the by-model view — 289 KB against the 4.3 MB of the
  * provider-keyed one — and it is projected by the same `toModelInfo` the
@@ -341,14 +341,14 @@ async function compile(
     "--define",
     'process.env.DEV="false"',
     // React ships a development build unless this is folded away, and the
-    // reconciler is the hottest thing in the TUI (§8.3.2).
+    // reconciler is the hottest thing in the TUI.
     "--define",
     'process.env.NODE_ENV="production"',
   ];
 
   if (target.windows) {
     // No --windows-icon: there is no .ico in the repository. Deliberately
-    // skipped rather than overlooked (§11). --windows-hide-console is wrong
+    // skipped rather than overlooked. --windows-hide-console is wrong
     // for a CLI and is not used.
     args.push(
       "--windows-title",
@@ -428,14 +428,14 @@ async function main(): Promise<number> {
         version,
         outDir,
         single: targets.length === 1 && values.targets === undefined,
-        // Off by default since M7, and the flag is opt-in rather than opt-out
+        // Off by default, and the flag is opt-in rather than opt-out
         // because it cannot currently succeed: `--bytecode` rejects top-level
         // await, and `yoga-layout` — which Ink hard-depends on — awaits its
         // WebAssembly at module scope. That one is not behind a flag the way
         // Ink's own two are, so no define can fold it away. Measured on Bun
         // 1.4.0 the loss is ~11 ms of a ~260 ms start, and the binary comes out
-        // 6.4 MB *smaller*, so this is a cheap fallback rather than a wound
-        // (§13, risk 7). Keep the flag: a future yoga or Bun may lift the limit.
+        // 6.4 MB *smaller*, so this is a cheap fallback rather than a wound.
+        // Keep the flag: a future yoga or Bun may lift the limit.
         bytecode: values.bytecode === true,
       });
     }
@@ -452,7 +452,7 @@ async function main(): Promise<number> {
 }
 
 // No top-level await: `--compile --bytecode` rejects a module that has one, and
-// this script is the reason that limit is known (§11).
+// this script is the reason that limit is known.
 main().then(
   (code) => {
     process.exit(code);
