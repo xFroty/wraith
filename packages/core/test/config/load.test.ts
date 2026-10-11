@@ -40,7 +40,7 @@ function files(contents: Record<string, unknown>) {
 }
 
 /**
- * §5.10.4 — a host's own settings, in the same files as the core's. Unknown
+ * A host's own settings, in the same files as the core's. Unknown
  * keys are stripped, so without this a host's setting is written and never
  * read back; with it the core validates what it never reads.
  */
@@ -130,7 +130,7 @@ describe("loadConfig precedence", () => {
     expect(configFiles).toEqual([]);
   });
 
-  /** On, and written out: it sends queries to a third party, so it has to be visible (§7.4). */
+  /** On, and written out: it sends queries to a third party, so it has to be visible. */
   test("web search is on by default, and a config file can turn it off", () => {
     expect(load().config.web).toEqual({ search: { enabled: true } });
     expect(
@@ -138,7 +138,7 @@ describe("loadConfig precedence", () => {
     ).toBe(false);
   });
 
-  /** §7.4: one list, read by the config default and by a classifier built by hand. */
+  /** One list, read by the config default and by a classifier built by hand. */
   test("the classifier settles writes, commands and network calls unless told otherwise", () => {
     expect(load().config.permissions.classifier.decides).toEqual(["write", "exec", "network"]);
   });
@@ -359,7 +359,7 @@ describe("credentials.json", () => {
   });
 
   /**
-   * Web search is not a provider, so its key has no entry to attach to (§7.4).
+   * Web search is not a provider, so its key has no entry to attach to.
    * Before it had a place of its own, `key set exa` stored a key that was then
    * listed as unused.
    */
@@ -437,7 +437,7 @@ describe("credentials.json", () => {
 /**
  * The rule is narrow: recognise the name, never read the value. A false
  * positive is a warning nobody can act on; a false negative is a key sitting
- * inside the workspace with nothing saying so (§5.14).
+ * inside the workspace with nothing saying so.
  */
 describe("keys declared by a .env inside the project", () => {
   const ENV_FILE = "/work/project/.env";
@@ -499,7 +499,7 @@ describe("keys declared by a .env inside the project", () => {
 });
 
 /**
- * §5.10.3. A cloned repository used to be able to switch the agent to yolo, point
+ * A cloned repository used to be able to switch the agent to yolo, point
  * `grep` at a program of its own and send the user's key to its own server — with
  * a config file, or with nothing but a `.env`.
  */
@@ -557,7 +557,7 @@ describe("a project's own settings", () => {
   /**
    * From the home directory the user's file was read a second time, as the
    * project's: reported as ignored, floored, and asked about as if it were a
-   * stranger's (§M7.6, point 10).
+   * stranger's.
    */
   test("from the home directory the user's own file is read once, as the user's", () => {
     const loaded = load({
@@ -650,7 +650,7 @@ describe("inspectProject", () => {
   /**
    * `config.local.json` is git-ignored, so `git worktree add` leaves it behind:
    * a worktree read only its own files and lost the personal layer without a
-   * word (§5.10).
+   * word.
    */
   test("a linked worktree is asked about, and loads, the main checkout's personal file", () => {
     const worktree = "/work/project-feature";
@@ -677,7 +677,7 @@ describe("inspectProject", () => {
     expect(loaded.paths.repoRoot).toBe("/work/project");
     expect(loaded.ignored).toEqual([]);
 
-    // One of its own is not read — and that is said, never dropped in silence (§5.10.1).
+    // One of its own is not read — and that is said, never dropped in silence.
     const own = `${worktree}/.wraith/config.local.json`;
     const withOwn = loadConfig({
       ...options,

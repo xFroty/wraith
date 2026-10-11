@@ -11,7 +11,7 @@ import { stripAnsi } from "../src/plain";
 import { ansiTheme, plainTheme } from "../src/theme";
 
 /**
- * L1 — markdown to lines (§8.1).
+ * L1 — markdown to lines.
  *
  * Assertions are on the plain theme wherever the shape is what matters, so a
  * line's `length` is what a person would see. The colour tests say so.
@@ -197,7 +197,7 @@ describe("markdownStream", () => {
   });
 });
 
-describe("tables and the width they are drawn at (§8.1)", () => {
+describe("tables and the width they are drawn at", () => {
   const WIDE = [
     "| Feature | Score | Why |",
     "|---|---|---|",
@@ -218,7 +218,7 @@ describe("tables and the width they are drawn at (§8.1)", () => {
   };
 
   /**
-   * §M7.6, point 24: at its natural width the rule wrapped into rows of `─`
+   * At its natural width the rule wrapped into rows of `─`
    * and the long cells ran back to column 0.
    */
   test("a table wider than the width is fitted to it, every line keeping its columns", () => {
@@ -324,7 +324,7 @@ describe("createProseStream", () => {
   });
 
   /**
-   * Line by line, not token by token (§8.1): until its line ends, a fragment
+   * Line by line, not token by token: until its line ends, a fragment
    * like `**wor` can still turn out to be bold, so it is held, not shown raw.
    */
   test("shows the block in progress a whole line at a time", () => {

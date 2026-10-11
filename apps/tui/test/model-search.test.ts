@@ -8,7 +8,7 @@ import { modelCaption } from "../src/state";
 import { fakeDeps } from "./fake-deps";
 
 /**
- * `/model` as a search and `/effort` (§5.9.1). What is worth holding: what the
+ * `/model` as a search and `/effort`. What is worth holding: what the
  * rows offer, what a chosen row does to the next build, and that a resumed
  * session carries on with what it ran on.
  */
@@ -151,7 +151,7 @@ describe("/model", () => {
     await controller.close();
   });
 
-  /** A save that changes nothing here is the one worth a line (§5.9.1). */
+  /** A save that changes nothing here is the one worth a line. */
   test("a project that pins its own model is said, not hidden", async () => {
     const workspace = await fakeDeps({ settingsAbove: { defaultModel: "local:pinned" } });
     const controller = await createController(workspace.deps, OPTIONS);
@@ -275,7 +275,7 @@ describe("/effort", () => {
     await controller.close();
   });
 
-  /** The profile's own effort wins over the default, so the save alone would mislead (§5.9.1). */
+  /** The profile's own effort wins over the default, so the save alone would mislead. */
   test("a profile with its own effort is said when the default is saved", async () => {
     const workspace = await fakeDeps({
       model: "fast",
@@ -386,7 +386,7 @@ describe("a resumed session", () => {
 /**
  * No model is a state of the front end, not a failed start: the search that
  * fixes it is on this side of the door, and exiting with "No model selected"
- * meant nobody ever reached it (§5.9.1).
+ * meant nobody ever reached it.
  */
 describe("starting without a model", () => {
   const unconfigured = new AgentError("model/not-configured", "No model selected.");

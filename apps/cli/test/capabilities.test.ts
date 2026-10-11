@@ -113,7 +113,7 @@ describe("loading for a run", () => {
     try {
       const { capabilities } = await loadCapabilities(config(), directory);
       // Age is deliberately not a condition of reading: fetchedAt is 0, which
-      // is as stale as a cache gets, and it is still used (§M5).
+      // is as stale as a cache gets, and it is still used.
       expect(capabilities.lookup("anything", "test-model")?.contextLimit).toBe(4_242);
       expect(called).toBe(false);
     } finally {

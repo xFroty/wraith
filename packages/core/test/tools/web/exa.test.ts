@@ -4,7 +4,7 @@ import { type ExaSearchOptions, exaSearch, parseExaResults } from "../../../src/
 import { type FakeWeb, type Page, type Seen, fakeWeb } from "./fake-web";
 
 /**
- * L3 — §7.4: the Exa backend against a local server that answers the way theirs
+ * L3 — the Exa backend against a local server that answers the way theirs
  * does. The texts and the framing below are copied from a real answer
  * (2026-10-05); the rate-limit shapes are from their server's source.
  */
@@ -126,7 +126,7 @@ describe("exaSearch", () => {
     expect(seen[0]?.headers.authorization).toBeUndefined();
   });
 
-  /** An address ends up in logs; a header does not (§9). */
+  /** An address ends up in logs; a header does not. */
   test("the key travels as a header and never in the address", async () => {
     const { run, seen } = await backend(sse(result(ANSWER)), { apiKey: "exa-secret-key" });
 

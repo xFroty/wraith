@@ -29,7 +29,7 @@ const linux = {
 };
 
 /**
- * A different product built on this core (§5.15). Its whole value is that the
+ * A different product built on this core. Its whole value is that the
  * branded name reaches every derived path — a constant left behind anywhere
  * would send that product to a directory belonging to this one.
  */
@@ -65,7 +65,7 @@ describe("another product's identity", () => {
   });
 
   /**
-   * The M5 bug, one rename away from coming back: the guard that stops the walk
+   * The bug, one rename away from coming back: the guard that stops the walk
    * upwards from calling the home directory a project has to test the *host's*
    * directory name. Guarding `.forge` against `.wraith` guards against nothing,
    * and fails the same silent way — every repository under the home directory
@@ -189,7 +189,7 @@ describe("finding the project root", () => {
    * The fallback, not the walk: started from the home directory itself, the walk
    * gives up at cwd, and cwd's `.wraith` is the user's own. As a project it was
    * read twice, asked about as a stranger's, and written to a local file nothing
-   * else reads (§M7.6, point 10).
+   * else reads.
    */
   test("started from the home directory, there is no project, only the user's files", () => {
     const paths = resolveAppPaths({
@@ -274,7 +274,7 @@ function linked(main: string, worktree: string, name = "wt"): Record<string, str
 }
 
 /**
- * Found by running the CLI, not by a test (§5.10). `.wraith/` exists only after
+ * Found by running the CLI, not by a test. `.wraith/` exists only after
  * `config init`, so asking for nothing else made every subdirectory of a fresh
  * clone its own project, every worktree a stranger, and told the model there
  * was no repository at all.
@@ -493,7 +493,7 @@ describe("a linked worktree", () => {
   });
 
   /**
-   * The reason for the proof (§5.10). Trust is keyed by the repository, so a
+   * The reason for the proof. Trust is keyed by the repository, so a
    * folder that could *claim* to be a worktree of one would borrow its trust —
    * and an unpacked archive can carry any `.git` file it likes. What it cannot
    * write is the pointer back, inside the other repository's `.git`.
@@ -570,7 +570,7 @@ describe("a linked worktree", () => {
 
 /**
  * The rule `--continue` runs on, kept beside the definition of a checkout so no
- * host writes it a second time and gets one of its three details wrong (§5.7).
+ * host writes it a second time and gets one of its three details wrong.
  */
 describe("which sessions belong to a checkout", () => {
   const main = { checkoutRoot: "/work/project", repoRoot: "/work/project" };
@@ -610,7 +610,7 @@ describe("user paths", () => {
   });
 
   /**
-   * The whole point of moving keys out of `.env` (§5.14): the project directory
+   * The whole point of moving keys out of `.env`: the project directory
    * is inside the workspace, and reads inside the workspace need no approval.
    * A credentials path that ever resolved under the project root would put the
    * key one `read_file` away from the model's transcript.

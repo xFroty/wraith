@@ -4,7 +4,7 @@ import { createController, type Controller } from "../src/controller";
 import { fakeDeps } from "./fake-deps";
 
 /**
- * `/config` and `/classifier` — two entry points into one list (§8.3.4).
+ * `/config` and `/classifier` — two entry points into one list.
  *
  * What is worth holding is not that a file was written. It is which file, and
  * what the screen then says about *this* session: most of these settings do

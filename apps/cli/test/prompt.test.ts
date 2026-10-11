@@ -96,7 +96,7 @@ describe("the environment block", () => {
   });
 
   /**
-   * Found by running the CLI in a worktree (§5.10): `.git` there is a file, so
+   * Found by running the CLI in a worktree: `.git` there is a file, so
    * reading `<root>/.git/HEAD` said "no repository" — and nested inside the
    * main checkout it found that checkout's HEAD and named somebody else's branch.
    */
@@ -143,7 +143,7 @@ describe("the environment block", () => {
   });
 });
 
-/** §5.18 — the two directories outside the workspace that are still ours. */
+/** The two directories outside the workspace that are still ours. */
 describe("what the session owns outside the workspace", () => {
   const outside = (session: string, alias?: string): SessionRoots => {
     const scratchpad = join(tmpdir(), "wraith", "project", session, "scratchpad");
@@ -171,7 +171,7 @@ describe("what the session owns outside the workspace", () => {
   /**
    * The path names the session, so it is the one line that differs between two
    * sessions of a project. Anywhere but last, it would cut the prefix a
-   * provider can reuse from one session to the next (§5.12).
+   * provider can reuse from one session to the next.
    */
   test("that is the last thing in the block, and all that differs between sessions", async () => {
     const root = workspace();
@@ -237,7 +237,7 @@ describe("the assembled prompt", () => {
   /**
    * An override changes the personality, not the contract: the tool guidance
    * and the environment are appended either way, or replacing the prompt would
-   * quietly remove the rule that stops a denied call being retried (§8.2.1).
+   * quietly remove the rule that stops a denied call being retried.
    */
   test("a project override replaces the product half and keeps the rest", async () => {
     const root = workspace();

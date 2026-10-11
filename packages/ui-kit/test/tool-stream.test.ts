@@ -28,7 +28,7 @@ const started = (toolCallId: string, toolName: string): AgentEvent =>
 
 /**
  * What the tools say about themselves, as a host supplies it. A real one comes
- * from the registry (§8.1); this is the same shape by hand.
+ * from the registry; this is the same shape by hand.
  */
 const describer = {
   call: (name: string, input: unknown) =>
@@ -66,7 +66,7 @@ describe("a single call", () => {
 
   /**
    * One drawing for both roads: the live stream and a conversation replayed
-   * from its log must put the same lines under a write (§8.1).
+   * from its log must put the same lines under a write.
    */
   test("a write shows what it changed under its result, exactly as a replay does", () => {
     const change = { path: "a.txt", startLine: 12, before: "x\nold\ny", after: "x\nnew\ny" };
@@ -169,7 +169,7 @@ describe("several calls in one step", () => {
   });
 
   /**
-   * Reads running side by side produce exactly this (§5.4.2), and the answer
+   * Reads running side by side produce exactly this, and the answer
    * must be an order that is late rather than an order that is wrong.
    */
   test("a result that overtakes the one in front waits for it", () => {

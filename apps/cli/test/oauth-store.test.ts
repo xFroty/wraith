@@ -6,7 +6,7 @@ import { isAgentError, type OAuthCredential } from "@wraith-ai/core";
 import { fileCredentialStore } from "../src/oauth-store";
 
 /**
- * The lock is the point of this file (§5.17): a refresh token is single-use,
+ * The lock is the point of this file: a refresh token is single-use,
  * so two processes refreshing at once lose the sign-in. Two stores on one
  * directory stand in for two processes — `open(..., "wx")` excludes by file,
  * not by process, so the race is the same one.
@@ -49,7 +49,7 @@ describe("fileCredentialStore", () => {
   });
 
   /**
-   * The race from §5.17, as it happens: both see a stale token, both want to
+   * The race, as it happens: both see a stale token, both want to
    * refresh. Under the lock the second finds the first one's token and keeps it.
    */
   test("two processes refreshing at once make one refresh between them", async () => {

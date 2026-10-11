@@ -59,7 +59,7 @@ describe("ruleMatches", () => {
 });
 
 /**
- * §7.4: a rule for a host. Compared with the host an address *names* — the text
+ * A rule for a host. Compared with the host an address *names* — the text
  * of an address is the one thing an attacker gets to write.
  */
 describe("a rule for a domain", () => {

@@ -8,7 +8,7 @@ import { toPosix } from "../../src/paths";
 import { builtinTools } from "../../src/tools/builtin";
 
 /**
- * L3 — §5.18 on a real disk: the seven tools, and two directories outside the
+ * L3 — on a real disk: the seven tools, and two directories outside the
  * workspace. One takes writes, one holds saved results and does not.
  */
 

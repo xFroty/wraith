@@ -113,7 +113,7 @@ describe("the store", () => {
 
   /**
    * `Shift+Tab` is the only route to the classifier for somebody who does not
-   * read flags (§8.3.1), so it has to reach `auto` and come back.
+   * read flags, so it has to reach `auto` and come back.
    */
   test("the permission key walks the reachable modes and wraps", () => {
     const pair: readonly ApprovalMode[] = ["ask", "auto"];
@@ -125,8 +125,7 @@ describe("the store", () => {
    * The rule the whole of step 4 rests on: `yolo` is reachable only where a
    * flag or the config file put it in the set. A cycle that walked the constant
    * would let a keystroke arrive at "approve everything" — and on the way back
-   * to `ask`, since the mode is now read live, it would do so in passing
-   * (§8.3.1).
+   * to `ask`, since the mode is now read live, it would do so in passing.
    */
   test("no keystroke reaches yolo unless the session was launched into it", () => {
     expect(nextApprovalMode("ask", ["ask", "auto"])).not.toBe("yolo");
@@ -152,7 +151,7 @@ describe("the context meter", () => {
   /**
    * The percentage is of the compaction threshold, not of the window: a bar
    * reading 60% at the moment half the history is taken away is worse than no
-   * bar at all (§5.16.6).
+   * bar at all.
    */
   test("measures against the compaction threshold, not the window", () => {
     const policy = { ...defaultCompactionPolicy, bufferTokens: 1_000, reserveOutputTokens: 1_000 };

@@ -51,7 +51,7 @@ describe("the override", () => {
   /**
    * The list is a guess, so it is wrong for somebody. These two settings are
    * what that person types instead of filing a bug — the same reason
-   * `tui.mouse` existed before anybody asked for it (§8.3.3).
+   * `tui.mouse` existed before anybody asked for it.
    */
   test("always and never beat the guess in both directions", () => {
     const previous = process.env.EDITOR;

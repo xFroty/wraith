@@ -151,7 +151,7 @@ describe("the fullscreen frame", () => {
   /**
    * The offset counts from the bottom, which makes following free at zero and
    * made every other value drift: a turn arriving below moved the text being
-   * read by exactly what it added (§M7.6, point 9).
+   * read by exactly what it added.
    */
   test("scrolled up, the view stays put while a turn adds lines below it", async () => {
     const next = Array.from({ length: 12 }, (_, index) => `next-${index + 1}`).join("\n\n");
@@ -224,7 +224,7 @@ describe("the fullscreen frame", () => {
  * they survive an Ink upgrade that changes the escapes.
  */
 /**
- * §M7.6, point 24, through the real frame. Rendered at its natural width, a
+ * The table fix, through the real frame. Rendered at its natural width, a
  * table wider than the screen was wrapped like prose: the rule broke into rows
  * of `─`, and the long cells ran back to column 0 under the first column.
  */
@@ -313,7 +313,7 @@ describe("what a keystroke costs", () => {
   });
 
   /**
-   * The invariant reversed, and deliberately (§8.3.2).
+   * The invariant reversed, and deliberately.
    *
    * This used to assert that one changed line cost far less than a whole
    * screen, which is what incremental rendering buys. That is precisely what
@@ -427,7 +427,7 @@ describe("clicking the composer", () => {
    * The regression for step 9: the frame gained a rule above and below the
    * composer's text, `hit.ts` kept the old arithmetic, and a click on the text
    * landed on the bottom rule and did nothing. Found while adding selection,
-   * by a probe run against the unchanged code (§8.3.5).
+   * by a probe run against the unchanged code.
    */
   test("puts the caret under the pointer", async () => {
     const running = await open(await fakeDeps(), { mouse: true });
@@ -641,7 +641,7 @@ describe("/tui", () => {
 
     // Unmount and mount again with the other alternate-screen setting — Ink
     // will not let that option change under a live instance. Nothing may be
-    // lost across the gap, because none of it ever lived in the tree (§8.3).
+    // lost across the gap, because none of it ever lived in the tree.
     const switched = running.mark();
     await press(running, "/tui fullscreen", RETURN);
     await until(

@@ -116,7 +116,7 @@ describe("the terminal prompt", () => {
  * Small enough to look obvious and load-bearing enough to be worth pinning: it
  * is the only place deciding that a keystroke can never arrive at `yolo`, and
  * the only place folding `classifier.enabled` into the mode so the status bar
- * cannot say `ask` while a model answers (§8.3.1).
+ * cannot say `ask` while a model answers.
  */
 describe("which modes a process can reach", () => {
   const configured = (permissions: Record<string, unknown> = {}): Config =>
@@ -135,7 +135,7 @@ describe("which modes a process can reach", () => {
     expect(modes.initial).toBe("yolo");
     // Leaving yolo has to be possible, and so does coming back: the deliberate
     // decision was made at the command line and returning to it is not a new
-    // one (§8.3.1).
+    // one.
     expect(modes.reachable).toEqual(["ask", "auto", "yolo"]);
   });
 

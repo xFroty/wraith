@@ -10,7 +10,7 @@ import {
 } from "../src/host-config";
 
 /**
- * The settings this application adds to the core's (§5.10.4): `tui.*` and
+ * The settings this application adds to the core's: `tui.*` and
  * `defaultEffort`. What is held here is that they are read back, defaulted and
  * refused when wrong — the three things a key the core does not declare loses.
  */
@@ -49,7 +49,7 @@ describe("this application's settings", () => {
     expect(config.tui.mouse).toBe(true);
   });
 
-  /** Absent is an answer of its own here: nobody chose, so the provider decides (§5.9.1). */
+  /** Absent is an answer of its own here: nobody chose, so the provider decides. */
   test("the default effort is absent until somebody sets one", () => {
     expect(load().config.defaultEffort).toBeUndefined();
     expect(load({ overrides: { defaultEffort: "high" } }).config.defaultEffort).toBe("high");
@@ -61,7 +61,7 @@ describe("this application's settings", () => {
 });
 
 /**
- * One read and one write for the whole application (§5.10.4, rule 3). A direct
+ * One read and one write for the whole application. A direct
  * `loadConfig` would read without the extension and strip what a write through
  * it had stored — and it would compile.
  */

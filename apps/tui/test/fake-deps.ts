@@ -59,13 +59,13 @@ export interface FakeDepsOptions {
   modelProfiles?: readonly string[];
   /**
    * A real compactor over a scripted summary, with thresholds small enough to
-   * fire. `/compact` is a button on the mechanism from M4, and a fake compactor
+   * fire. `/compact` is a button on the mechanism, and a fake compactor
    * would leave the interesting half — the records it writes — untested.
    */
   compaction?: { contextLimit: number; policy: CompactionPolicy; summary: string };
   /** Where the session starts. Defaults to `ask`, like a bare `wraith chat`. */
   permission?: ApprovalMode;
-  /** What `Shift+Tab` may reach. Defaults to the pair without `yolo` (§8.3.1). */
+  /** What `Shift+Tab` may reach. Defaults to the pair without `yolo`. */
   modes?: readonly ApprovalMode[];
   /**
    * Stands in for the classifier `assemble.ts` composes, and is consulted on
@@ -76,7 +76,7 @@ export interface FakeDepsOptions {
   classifier?: ApprovalHandler;
   /** A classifier that could not be composed, so the card row can say why. */
   classifierProblem?: string;
-  /** How this build's tools name their own calls (§8.1). */
+  /** How this build's tools name their own calls. */
   toolDescriber?: ToolDescriber;
   /** What `@` completion finds. Absent means a host that offers no paths. */
   paths?: readonly string[];
@@ -104,7 +104,7 @@ export interface FakeDepsOptions {
    * `false` means a host with no clipboard at all.
    */
   clipboard?: false | CopyReceipt;
-  /** What `/model` searches. Absent means a host with no catalog (§5.9.1). */
+  /** What `/model` searches. Absent means a host with no catalog. */
   models?: readonly ModelOption[];
   /** The levels the catalog lists for every model built. */
   efforts?: readonly string[];
@@ -137,7 +137,7 @@ export interface FakeDepsOptions {
   hint?: TuiDeps["hint"];
 }
 
-/** Who answered, per call. Asserted on instead of "did the tool run" (M5.5). */
+/** Who answered, per call. Asserted on instead of "did the tool run". */
 export interface FakeApproval {
   toolName: string;
   decision: ApprovalDecision;
@@ -212,7 +212,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
         /**
          * The chain `assemble.ts` composes, in miniature — and read the same
          * way: the mode is asked for *now*, never remembered from the moment
-         * this agent was built (§8.3.1, rule 6). A fake that captured it would
+         * this agent was built. A fake that captured it would
          * pass just as happily against a front end that rebuilds.
          */
         const mode = request.mode();

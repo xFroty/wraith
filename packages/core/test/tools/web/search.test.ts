@@ -8,7 +8,7 @@ import {
 } from "../../../src/tools/web/search";
 import { webToolSource, webTools } from "../../../src/tools/web/source";
 
-/** L1 — §7.4: `web_search` over a backend that is a plain function. No server, no network. */
+/** L1 — `web_search` over a backend that is a plain function. No server, no network. */
 
 const context = toolContext({ cwd: process.cwd() });
 

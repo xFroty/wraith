@@ -6,7 +6,7 @@ import { USAGE_KEYS, addUsage, type Usage } from "../../src/events/types";
  *
  * `costSource` is the reason this file exists: it rides inside `Usage` and is
  * the one field there that must not be summed, so the assertions below are
- * about what `addUsage` refuses to do as much as what it does (§5.16.1).
+ * about what `addUsage` refuses to do as much as what it does.
  */
 
 describe("addUsage", () => {

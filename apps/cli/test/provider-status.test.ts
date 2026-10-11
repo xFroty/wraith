@@ -10,7 +10,7 @@ import { providerStatus } from "../src/provider-status";
 
 /**
  * Which providers can answer, and that a key stored while the process runs
- * counts (§5.9.1).
+ * counts.
  *
  * The provider needing a key is called `router`, not `openrouter`, on purpose:
  * its variable is then `ROUTER_API_KEY`, which nobody's shell or `.env` sets.

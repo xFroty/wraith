@@ -171,7 +171,7 @@ describe("a session that was compacted", () => {
  * to its own second question, which is the failure the title exists to prevent.
  *
  * Nothing threw and no listing looked broken, so only a test that reopens the
- * store can see it (§5.7).
+ * store can see it.
  */
 describe("a session appended to after a restart", () => {
   test("keeps the title, model and provider it already had", async () => {

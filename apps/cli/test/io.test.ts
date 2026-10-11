@@ -3,7 +3,7 @@ import { colourDepthOf } from "../src/io";
 
 /**
  * L1 — how many colours the terminal admits to, which decides whether a diff
- * gets backgrounds or coloured lines (§8.1). The environment is passed in, so
+ * gets backgrounds or coloured lines. The environment is passed in, so
  * each case says what a real terminal sets.
  */
 describe("colourDepthOf", () => {

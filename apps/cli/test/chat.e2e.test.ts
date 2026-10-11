@@ -19,8 +19,8 @@ import { startFakeProvider, type FakeProvider, type ScriptedTurn } from "./fake-
  * L5 for `wraith chat`: the real command, the real workspace on disk, the real
  * SDK against a scripted endpoint, and the real Ink tree.
  *
- * Not a spawned process, and that was a decision rather than a shortcut
- * (§M7, step 6): `useInput` needs raw mode, raw mode needs a tty, and a pty is
+ * Not a spawned process, and that was a decision rather than a shortcut:
+ * `useInput` needs raw mode, raw mode needs a tty, and a pty is
  * a native dependency this project does not have on Windows. The command takes
  * its streams instead, so everything above them is genuine — including the
  * assembly in `chat.ts`, which is the part a test that rebuilt the wiring
@@ -53,7 +53,7 @@ interface HarnessOptions {
   /** Answers for the non-streaming calls — here, the session's name. */
   answers?: readonly string[];
   config?: Record<string, unknown>;
-  /** The reader lives in the frame that takes the screen away (§8.3.2). */
+  /** The reader lives in the frame that takes the screen away. */
   fullscreen?: boolean;
   /** What `$EDITOR` should be while the command runs. */
   editor?: string;
@@ -208,8 +208,7 @@ describe("wraith chat", () => {
     const log = active.records()[0] ?? [];
     const title = log.find((record) => record.type === "title");
     // The source, not just the text: a test on the text alone passes for the
-    // wrong reason when the model says nothing and the derived name survives
-    // (§5.7).
+    // wrong reason when the model says nothing and the derived name survives.
     expect(title).toMatchObject({ type: "title", source: "model" });
     expect(log.filter((record) => record.type === "message").length).toBe(2);
 
@@ -218,7 +217,7 @@ describe("wraith chat", () => {
   }, 30_000);
 
   /**
-   * `/effort` through the real host (§5.9.1): the level travels from the
+   * `/effort` through the real host: the level travels from the
    * command through `buildAgent` and the registry into the request, and the
    * log keeps it for a resume. The body is the only proof — every layer above
    * it holds the level whether or not it is ever sent.
@@ -263,7 +262,7 @@ describe("wraith chat", () => {
   /**
    * Started and left without a word, a chat used to leave a log with nothing
    * in it — and the id of that nothing on the way out, which `--session` then
-   * answered with "not found" (§5.7).
+   * answered with "not found".
    */
   test("leaving without a word leaves no session, and names none", async () => {
     active = await harness([{ text: "never asked" }]);
@@ -284,9 +283,9 @@ describe("wraith chat", () => {
    * one it picks.
    *
    * Writing to the wrong layer is silent and reads exactly like "the setting did
-   * not save" — the shape of the M5 bug where `config init` wrote to the home
+   * not save" — the shape of the bug where `config init` wrote to the home
    * directory. So the assertion is the *file*, and that the team's own
-   * `config.json` is still the file the team wrote (§5.10.2, rule 2).
+   * `config.json` is still the file the team wrote.
    */
   test("/config writes a permission to the project's personal file, not the team's", async () => {
     active = await harness([{ text: "unused" }]);
@@ -326,10 +325,10 @@ describe("wraith chat", () => {
   }, 30_000);
 
   /**
-   * The regression the whole of §M7 step 1 exists for. Switching the model has
+   * The regression a second assembly exists for. Switching the model has
    * to keep the conversation *and* go through a real second assembly, because
    * the model, the classifier and the compactor are bound to the session
-   * through `cacheKey` (§5.12).
+   * through `cacheKey`.
    */
   test("/model switches mid-session without losing the history", async () => {
     active = await harness([{ text: "first answer" }, { text: "second answer" }]);
@@ -339,7 +338,7 @@ describe("wraith chat", () => {
     await active.press("one", RETURN);
     await until(() => active?.screen().includes("first answer") === true, "the first answer");
     // Waiting for the answer is not waiting for the turn: the log is still
-    // being written and `/model` refuses mid-turn, on purpose (§8.3.1).
+    // being written and `/model` refuses mid-turn, on purpose.
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press("/model quick", RETURN);
@@ -347,7 +346,7 @@ describe("wraith chat", () => {
 
     await active.press("two", RETURN);
     await until(() => active?.screen().includes("second answer") === true, "the second answer");
-    // A running turn would take the first `Ctrl+C` for itself (§8.3.1).
+    // A running turn would take the first `Ctrl+C` for itself.
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
@@ -371,7 +370,7 @@ describe("wraith chat", () => {
   /**
    * Where a pick is kept, asserted on the files: the user's own, never the
    * project's. A default written into one repository was the bug — every other
-   * directory then started with "No model selected" (§5.9.1). And the project
+   * directory then started with "No model selected". And the project
    * here pins its own model, so the save changes nothing in this directory:
    * that has to be said, or it reads as "the setting did not save".
    */
@@ -459,7 +458,7 @@ describe("wraith chat", () => {
   }, 30_000);
 
   /**
-   * A fresh install, driven to its first answer in one process (§5.9.1).
+   * A fresh install, driven to its first answer in one process.
    *
    * Each step of this used to stop short: a model picked and an error about a
    * key, a key stored and "takes effect the next time wraith starts". So the
@@ -563,7 +562,7 @@ describe("wraith chat", () => {
    * The assertion is on **who decided**, not on whether the files appeared. A
    * test on the effect alone goes green for the wrong reason the moment a
    * handler falls silent instead of answering, which is exactly the shape of
-   * the M5.5 mistake. And it is asserted against the *log*, because a field in
+   * the mistake. And it is asserted against the *log*, because a field in
    * an event is not a field on disk — two sets of types with a road between
    * them, and nothing standing astride it but a test like this one.
    */
@@ -597,7 +596,7 @@ describe("wraith chat", () => {
     await until(() => active?.screen().includes("both written") === true, "the rest of the turn");
 
     // The same regression as in `run`, on the other front end: the tools reach
-    // the formatter, or every call reads as its arguments (§8.1). The result
+    // the formatter, or every call reads as its arguments. The result
     // line is the half a card never shows, so it can only come from the wire.
     expect(active.screen()).toContain("write_file(two.txt)");
     expect(active.screen()).toContain("created, 1 line");
@@ -619,7 +618,7 @@ describe("wraith chat", () => {
    *
    * The reader itself is covered next door; what only this level can show is
    * that `chat.ts` hands over an editor at all. `$EDITOR` and a temporary file
-   * are the disk and the environment, which `apps/tui` may not touch (§4), so
+   * are the disk and the environment, which `apps/tui` may not touch, so
    * the whole capability is one optional field — and an optional field nobody
    * fills is a key that silently says "not available in this front end".
    */

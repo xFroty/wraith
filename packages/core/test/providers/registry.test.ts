@@ -110,7 +110,7 @@ describe("model reference resolution", () => {
     expect(resolved.settings).toEqual({ reasoning: "high", temperature: 0.1 });
   });
 
-  /** §5.9.1: `/effort` over whatever the profile says, and on a bare ref too. */
+  /** `/effort` over whatever the profile says, and on a bare ref too. */
   test("an effort asked for wins over the profile's, and reaches a bare ref", async () => {
     const registry = registryFor({
       providers: { main: { type: "stub" } },
@@ -283,7 +283,7 @@ describe("api key resolution", () => {
     expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "from-custom" });
   });
 
-  // Reversed in M6 (§5.14). The old order silently ignored `KEY=… wraith run`
+  // Reversed. The old order silently ignored `KEY=… wraith run`
   // whenever a key sat in a config file, which is the one form CI reaches for.
   test("the environment wins over an inline key", async () => {
     const registry = registryFor(
@@ -298,7 +298,7 @@ describe("api key resolution", () => {
    * The multi-tenant case, and the reason the inline key stays in the order.
    *
    * A host that reads no environment keeps its own key whatever the operator's
-   * machine has exported — leaving `env` out is the defence (§5.14).
+   * machine has exported — leaving `env` out is the defence.
    */
   test("a host that reads no environment keeps its own key", async () => {
     const registry = createProviderRegistry(

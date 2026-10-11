@@ -8,7 +8,7 @@ import { createGrepTool, grepTool, parseRipgrepJson } from "../../../src/tools/f
 
 /**
  * L3 — parsing is tested against captured output so it runs everywhere, and the
- * end-to-end path runs only where ripgrep is installed. The point of §7.1 is
+ * end-to-end path runs only where ripgrep is installed. The point is
  * that we do not substitute something else when it is missing.
  */
 
@@ -95,7 +95,7 @@ describe("what the call says it touches", () => {
 
 describe("which ripgrep the tool actually runs", () => {
   /**
-   * Point 1 of §7.1.1, from the tool's side: a bundled copy that cannot be
+   * From the tool's side: a bundled copy that cannot be
    * executed must not end the search. The unpack has already succeeded by this
    * point — the file is simply not runnable — which is precisely the shape of
    * the reports comparable tools collect, and it is silent.

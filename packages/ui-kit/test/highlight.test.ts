@@ -3,7 +3,7 @@ import { highlight, languageForPath, noHighlight } from "../src/highlight";
 import { plainTheme, type Theme } from "../src/theme";
 
 /**
- * L1 — code colouring (§8.1).
+ * L1 — code colouring.
  *
  * Asserted through a theme that labels instead of colouring, so a test says
  * which category a piece of code landed in rather than which escape sequence it
@@ -40,7 +40,7 @@ describe("highlight", () => {
     expect(one("if x; then", "bash")).toBe("K(if) x; K(then)");
   });
 
-  /** The two the old lexer could not do, and the reason it was replaced (§8.1). */
+  /** The two the old lexer could not do, and the reason it was replaced. */
   test("knows markup and styles", () => {
     const html = one('<button class="a">Go</button>', "html");
     expect(html).toContain("G(button)");

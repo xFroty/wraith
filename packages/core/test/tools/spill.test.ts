@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { type TempDir, makeTempDir } from "@wraith-ai/testing";
 import { formatBytes, openSpill } from "../../src/tools/spill";
 
-/** L3 — §5.18: where the part of a result that does not fit goes, on a real disk. */
+/** L3 — where the part of a result that does not fit goes, on a real disk. */
 
 let tmp: TempDir | undefined;
 afterEach(() => {

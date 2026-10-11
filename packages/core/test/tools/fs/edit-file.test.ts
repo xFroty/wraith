@@ -47,7 +47,7 @@ describe("edit_file", () => {
       toolContext({ cwd: dir.path, showChange: (change) => shown.push(change) }),
     );
     expect(shown).toEqual([preview]);
-    // The model's answer stays one line; the file never rides in it (§8.1).
+    // The model's answer stays one line; the file never rides in it.
     expect(output).toEqual({ path: "unique.ts", replacements: 1 });
   });
 

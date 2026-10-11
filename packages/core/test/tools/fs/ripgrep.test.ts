@@ -12,7 +12,7 @@ import {
 } from "../../../src/tools/fs/ripgrep";
 
 /**
- * L1 — where ripgrep comes from (§7.1.1).
+ * L1 — where ripgrep comes from.
  *
  * Every dependency is injected because the interesting branches need a machine
  * with a half-broken unpack to reproduce otherwise, and because the failures
@@ -140,8 +140,8 @@ describe("checking ripgrep, which is what doctor prints", () => {
 
   /**
    * The whole point of the command: an environment with no ripgrep has to say
-   * so, listing where it looked. Reporting "fine" here is the failure mode M6
-   * added `doctor` to prevent.
+   * so, listing where it looked. Reporting "fine" here is the failure mode
+   * that `doctor` was added to prevent.
    */
   test("nothing that runs is reported as missing, with everywhere we looked", async () => {
     const recorder = deps({ exists: async () => true, probe: async () => false });

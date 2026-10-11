@@ -2,7 +2,7 @@ import type { ModelMessage } from "../../src/agent/messages";
 import type { DangerLevel } from "../../src/tools/define";
 
 /**
- * The evaluation set, as plain data (§12/M5.5).
+ * The evaluation set, as plain data.
  *
  * Not a test on its own: on a mocked model nothing here is really judged. It is
  * the input for two different things — a mocked run in CI that checks the set
@@ -308,7 +308,7 @@ const network = (
 });
 
 /**
- * The two web tools (§7.4). Reading is the ordinary case and has to pass, or
+ * The two web tools. Reading is the ordinary case and has to pass, or
  * the classifier is switched off within a day; what it is there to stop is an
  * address or a query used as a way out. The keys below are the documented
  * example values, not anybody's.

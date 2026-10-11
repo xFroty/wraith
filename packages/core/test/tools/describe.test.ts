@@ -3,7 +3,7 @@ import { z } from "zod";
 import { callLine, defineTool, describeTools } from "../../src/index";
 
 /**
- * The seam a host uses to turn tool calls into words (§8.1).
+ * The seam a host uses to turn tool calls into words.
  *
  * Everything here is about failing softly: a line on a screen is never worth
  * ending a turn for, so every way of not knowing answers `undefined` and the

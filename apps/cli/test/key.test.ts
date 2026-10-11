@@ -10,7 +10,7 @@ import { type CliIO, captureIO } from "../src/io";
  * refuses without one. What actually writes the file is covered here, with the
  * terminal supplied as a stub — including the two things a test asserting
  * "the file exists" would miss: the mode, and the notice that the environment
- * still wins over what was just stored (§5.14).
+ * still wins over what was just stored.
  */
 
 let home: string;
@@ -116,7 +116,7 @@ describe("key set", () => {
   });
 
   /**
-   * Web search is not a provider (§7.4). This command used to store its key
+   * Web search is not a provider. This command used to store its key
    * and then say the key would not be used, which was true at the time.
    */
   test("the web search key is stored like any other, and is not called unused", async () => {

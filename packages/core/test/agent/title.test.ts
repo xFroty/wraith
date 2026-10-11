@@ -4,7 +4,7 @@ import { userMessage } from "../../src/agent/messages";
 import { cleanTitle, createTitler } from "../../src/agent/title";
 
 /**
- * L1 — the model that names a session (§5.7).
+ * L1 — the model that names a session.
  *
  * Every assertion here is about the same rule: this only ever improves on the
  * title the log fold already derived, so every way it can go wrong has to end
@@ -70,7 +70,7 @@ describe("createTitler", () => {
     expect(suggestion?.title).toBe("Add a --dry-run flag to the build script");
     expect(suggestion?.usage.inputTokens).toBe(120);
     // Priced with the titler's own rates, not the conversation's — a cheap
-    // model billed at the run's rate is invisible to every test (§5.16).
+    // model billed at the run's rate is invisible to every test.
     expect(suggestion?.usage.costMicros).toBe(129);
   });
 

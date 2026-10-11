@@ -42,7 +42,7 @@ describe("write_file", () => {
 
   /**
    * The screen gets the diff; the model gets `output` alone, so the file must
-   * not travel in it (§8.1).
+   * not travel in it.
    */
   test("reports what it did for the screen, and keeps it out of the output", async () => {
     await write({ path: "shown.txt", content: "one\ntwo\n" });
@@ -97,7 +97,7 @@ describe("write_file", () => {
     expect(writeFileTool.danger).toBe("write");
     expect(writeFileTool.resources({ path: "a.txt", content: "" })).toEqual({ paths: ["a.txt"] });
     // The path, and never the content: this line goes to a screen and into an
-    // event, so a file body here would travel to both (§5.4).
+    // event, so a file body here would travel to both.
     expect(writeFileTool.describe({ path: "a.txt", content: "hello" })).toBe("a.txt");
     expect(writeFileTool.describeResult({ path: "a.txt", lines: 38, created: true })).toBe(
       "created, 38 lines",

@@ -12,7 +12,7 @@ import type { TranscriptLine, TuiState } from "../src/state";
 import { tuiTheme } from "../src/theme";
 
 /**
- * The fullscreen chrome (§M7, step 9).
+ * The fullscreen chrome.
  *
  * Colour itself is guarded rather than asserted (`theme.test.ts`): Ink emits
  * none without a TTY. What is assertable is everything that is not colour — the

@@ -18,7 +18,7 @@ import { userMessage } from "../../src/agent/messages";
  *
  * The cut is the part worth testing hardest: splitting a tool call from its
  * result does not make the answer worse, it makes the provider reject the
- * request (§5.11).
+ * request.
  */
 
 const assistantWithCall = (id: string): ModelMessage => ({
@@ -163,7 +163,7 @@ describe("renderTranscript", () => {
 });
 
 /**
- * L1 — the one sum a status bar and the compactor must agree on (§5.16.6).
+ * L1 — the one sum a status bar and the compactor must agree on.
  */
 describe("contextUsage", () => {
   const policy = { ...defaultCompactionPolicy, bufferTokens: 100, reserveOutputTokens: 100 };
@@ -317,7 +317,7 @@ describe("createCompactor", () => {
   });
 
   /**
-   * `/compact` (§5.11): the same summary, asked for. One line separates it from
+   * `/compact`: the same summary, asked for. One line separates it from
    * the automatic road — the threshold — and these hold that it is only one.
    */
   describe("compactNow", () => {

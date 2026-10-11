@@ -12,7 +12,7 @@ import {
 } from "../../src/providers/turn-effort";
 
 /**
- * L1 — effort per turn (§5.9.1). The render has to be a pure function of the
+ * L1 — effort per turn. The render has to be a pure function of the
  * history: the prefix of every request must be the prefix of the next one, or
  * the change that was meant to keep the cache restarts it.
  */

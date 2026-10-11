@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
 /**
- * L0 — architectural guard (ARCHITECTURE.md §4, §10).
+ * L0 — architectural guard.
  *
  * These rules decide the price of every future migration, so they are enforced
  * by the test suite instead of being left to discipline.
@@ -49,7 +49,7 @@ interface Rule {
   exempt?: (relativePath: string) => boolean;
 }
 
-/** Everything in the core that a non-Node host cannot run (§4). */
+/** Everything in the core that a non-Node host cannot run. */
 const NODE_ONLY = [
   "packages/core/src/tools/",
   "packages/core/src/config/",
@@ -66,7 +66,7 @@ const rules: Rule[] = [
       path.startsWith("packages/core/src/providers/"),
   },
   {
-    name: "packages/* stay runtime-portable (no Bun.* — §1.7)",
+    name: "packages/* stay runtime-portable (no Bun.*)",
     roots: ["packages/core/src", "packages/ui-kit/src", "packages/testing/src"],
     pattern: /\bBun\s*\./,
   },
@@ -90,7 +90,7 @@ const rules: Rule[] = [
     // The filesystem and the process table are the two APIs a non-Node host
     // (an Edge runtime, a browser worker) does not have. The list below is
     // exactly what a portable build drops, which is what makes that split a
-    // package.json change one day instead of an archaeology project (§5.10).
+    // package.json change one day instead of an archaeology project.
     name: "the filesystem and child processes stay on the allowed list",
     roots: ["packages/core/src"],
     pattern: /(?:from|import)\s*\(?\s*["']node:(?:fs|fs\/promises|child_process)["']/,

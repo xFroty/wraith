@@ -7,7 +7,7 @@ import { fakeDeps } from "./fake-deps";
 
 /**
  * Getting from "nothing is connected" to a conversation without leaving the
- * front end (§5.9.1).
+ * front end.
  *
  * What these hold is the *road*, end to end: each step used to exist and stop —
  * a model picked and an error about a key, a key stored and a line about the
@@ -213,7 +213,7 @@ describe("a start with a model nobody is signed in behind", () => {
     await controller.close();
   });
 
-  /** Which command fixes an error is the host's to say; this side only shows it (§5.15). */
+  /** Which command fixes an error is the host's to say; this side only shows it. */
   test("an error is shown with the host's advice after it", async () => {
     const workspace = await fakeDeps({
       turnFails: new AgentError("config/not-signed-in", 'Provider "stub" is not signed in.', {

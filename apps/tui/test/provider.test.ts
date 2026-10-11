@@ -4,7 +4,7 @@ import { createController, type Controller } from "../src/controller";
 import { fakeDeps } from "./fake-deps";
 
 /**
- * `/provider` — the one screen that handles a secret (§5.14).
+ * `/provider` — the one screen that handles a secret.
  *
  * Half of these assert where the key did *not* go. A key typed into the
  * composer would be in `draft`, in the prompt history `↑` walks, and in the
@@ -156,7 +156,7 @@ describe("the provider screen", () => {
     await until(() => workspace.saved.length === 1, "the entry to be written");
     expect(workspace.keys).toEqual([]);
     // Written and in force: the next thing on screen is that provider's models,
-    // not a line about the next start (§5.9.1).
+    // not a line about the next start.
     await until(() => controller.store.get().draft === "/model or:", "the model search");
     expect(transcript(controller)).not.toContain("next time");
 

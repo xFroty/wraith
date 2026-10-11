@@ -5,7 +5,7 @@ import { surprisingKeySources } from "../src/key-notice";
 /**
  * Silence is the assertion that matters most here. A note printed on every run
  * is a note nobody reads, and the ordinary case — one key, exported in a
- * shell — has to stay quiet (§5.14).
+ * shell — has to stay quiet.
  */
 
 const previousKey = process.env.OPENROUTER_API_KEY;
@@ -91,7 +91,7 @@ describe("surprisingKeySources", () => {
     expect(notes.join("\n")).not.toContain("sk-must-not-appear");
   });
 
-  /** Web search's key is nobody's provider, and surprises in the same two ways (§7.4). */
+  /** Web search's key is nobody's provider, and surprises in the same two ways. */
   describe("the web search key", () => {
     test("exported in the shell, with no competitor, says nothing", () => {
       process.env.EXA_API_KEY = "exa-from-shell";

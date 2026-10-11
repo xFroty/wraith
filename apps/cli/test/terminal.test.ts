@@ -8,7 +8,7 @@ import {
 
 /**
  * The questions the front end may not ask itself, because `apps/tui` reads no
- * environment (§4).
+ * environment.
  */
 
 describe("the directory as a person writes it", () => {

@@ -80,7 +80,7 @@ describe("workspaceWrites", () => {
   });
 });
 
-/** §7.4: what a rule for a host does to the two web tools. */
+/** What a rule for a host does to the two web tools. */
 describe("rules for a domain", () => {
   const fetch = (url: string): PermissionQuery => ({
     toolName: "web_fetch",
@@ -281,7 +281,7 @@ describe("rules", () => {
   });
 });
 
-/** §5.18 — a scratch directory that takes writes, and a results directory that does not. */
+/** A scratch directory that takes writes, and a results directory that does not. */
 describe("roots outside the workspace", () => {
   const scratch = resolve("/tmp/scratch");
   const results = resolve("/data/results");

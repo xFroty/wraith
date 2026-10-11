@@ -3,7 +3,7 @@ import { diffStat, formatChange, formatDiff } from "../src/diff";
 import { plainTheme, themeFor, type Theme } from "../src/theme";
 
 /**
- * L1 — the unified diff (§8.1).
+ * L1 — the unified diff.
  *
  * The plain theme throughout, so a line is what a person would read.
  */
@@ -126,7 +126,7 @@ describe("formatDiff", () => {
 
   /**
    * Where the terminal can tint, the change is marked by a background and the
-   * code keeps its highlighting; a coloured line would drown it (§8.1).
+   * code keeps its highlighting; a coloured line would drown it.
    */
   test("with backgrounds the code is highlighted and the change is tinted", () => {
     const theme: Theme = {

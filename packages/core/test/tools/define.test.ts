@@ -50,7 +50,7 @@ describe("defineTool", () => {
     });
 
     // The name belongs to whoever draws the line, so `write_thing(src/a.ts)`
-    // is composed by the caller — putting it here too gives it twice (§5.4).
+    // is composed by the caller — putting it here too gives it twice.
     expect(writer.describe({ path: "src/a.ts" })).toBe("src/a.ts");
   });
 
@@ -78,7 +78,7 @@ describe("defineTool", () => {
       danger: "safe",
       inputSchema: z.object({ n: z.number() }),
       execute: async (input) => ({ total: input.n }),
-      // After `execute`, which is where the output type comes from (§5.4).
+      // After `execute`, which is where the output type comes from.
       describeResult: (output) => `${String(output.total)} found`,
     });
 

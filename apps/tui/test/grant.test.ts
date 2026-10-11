@@ -4,7 +4,7 @@ import { approvalRows } from "../src/approval";
 import { standingGrant } from "../src/grant";
 
 /**
- * What "stop asking me about this" is allowed to mean (§8.2.3).
+ * What "stop asking me about this" is allowed to mean.
  *
  * Half of these assert an *absent* offer, and that is the half worth having:
  * a row that promises to stop the asking and does not is the failure mode this
@@ -77,7 +77,7 @@ describe("standing grants", () => {
     ).toBeUndefined();
   });
 
-  /** §7.4: for a call that leaves the machine the grant is for the host, not the page. */
+  /** For a call that leaves the machine the grant is for the host, not the page. */
   describe("a network call", () => {
     const fetching = (url: string) =>
       request({ toolName: "web_fetch", danger: "network", claim: { url } });

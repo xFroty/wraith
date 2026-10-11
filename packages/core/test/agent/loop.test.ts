@@ -192,7 +192,7 @@ describe("parallel tool calls", () => {
     expect(sent.filter((message) => message.role === "tool")).toHaveLength(1);
   });
 
-  // A deadlock (§5.4.2): each read finishes only once the other has started, so one-at-a-time hangs.
+  // A deadlock: each read finishes only once the other has started, so one-at-a-time hangs.
   test("reads the runner lets through run side by side", async () => {
     const started = new Set<string>();
     let openBoth = (): void => undefined;
@@ -735,7 +735,7 @@ describe("prompt caching", () => {
 
     // Nothing may be inserted before existing messages and nothing rewritten:
     // a provider caches a prefix, and a changed prefix is a cache thrown away
-    // without a single error message (§5.12).
+    // without a single error message.
     expect(after.length).toBeGreaterThan(before.length);
     expect(after.slice(0, before.length)).toEqual(before);
     expect(second?.tools).toEqual(first?.tools);
@@ -743,7 +743,7 @@ describe("prompt caching", () => {
 });
 
 /**
- * §5.9.1. Each answer carries the effort it was produced at — a factory places
+ * Each answer carries the effort it was produced at — a factory places
  * later changes from those stamps — and the session remembers the level, beside
  * the model's identity and never in it: an identity change sends a fresh
  * prompt, which is exactly what an effort change must not do.
@@ -815,7 +815,7 @@ describe("effort", () => {
 /**
  * The host rebuilds its prompt on every start, and the prompt carries the date
  * and a directory listing. Sent as rebuilt, a resume the next day misses the
- * cache for the whole history (§5.12, rule 6).
+ * cache for the whole history.
  */
 describe("a session keeps the system prompt it was sent", () => {
   const systemOf = (prompt: unknown): unknown =>
@@ -943,7 +943,7 @@ describe("cancellation", () => {
 });
 
 /**
- * L2 — what the loop reads out of `finish-step` (§5.16.5).
+ * L2 — what the loop reads out of `finish-step`.
  *
  * The counters were always there; what is new is that the same part carries the
  * provider's own bookkeeping, so both arrive by one route instead of the usage
@@ -981,7 +981,7 @@ describe("cost and context", () => {
     const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     // Deliberately not 4_500: with the same number on both sides this test
-    // would pass whichever route the code took (§5.16, decision 8).
+    // would pass whichever route the code took.
     expect(result.usage.costMicros).toBe(20_000);
     expect(result.usage.costSource).toBe("provider");
   });
@@ -1069,7 +1069,7 @@ describe("cost and context", () => {
     );
 
     // One record, not one per step: this exists to answer "why did the cache
-    // miss", and a line repeated every turn answers nothing (§5.16.7).
+    // miss", and a line repeated every turn answers nothing.
     expect(routed).toHaveLength(1);
     expect(routed[0]).toMatchObject({ meta: { routedProvider: "Fireworks" } });
   });

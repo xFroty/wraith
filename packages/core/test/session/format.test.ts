@@ -491,7 +491,7 @@ describe("advanceStats", () => {
   });
 
   /**
-   * The precedence rule from §5.7, checked as behaviour rather than trusted to
+   * The precedence rule, checked as behaviour rather than trusted to
    * whoever appends the record. A front end that forgot it would otherwise let
    * an auto-title quietly undo a rename, and nothing would look broken.
    */

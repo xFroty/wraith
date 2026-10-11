@@ -4,7 +4,7 @@ import { drainAll, planGroups, type GroupHooks } from "../../src/agent/tool-grou
 import type { ToolCall, ToolOutcome, ToolRunner } from "../../src/agent/tools";
 import type { AgentEvent, AgentEventPayload } from "../../src/events/types";
 
-// L1 — §5.4.2 scheduling. Concurrency is asserted as a deadlock: a sequential loop hangs,
+// L1 — scheduling. Concurrency is asserted as a deadlock: a sequential loop hangs,
 // whereas a timer-based overlap count would pass on a fast machine either way.
 
 const call = (toolCallId: string, toolName = "read_file"): ToolCall => ({

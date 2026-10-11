@@ -43,7 +43,7 @@ export interface FakeProviderOptions {
   /**
    * A cost in the usage block, the way OpenRouter reports one.
    *
-   * Added here rather than stubbed further up on purpose (§5.16, decision 8):
+   * Added here rather than stubbed further up on purpose:
    * the number then travels through the vendor's own metadata parser, so the
    * test answers "can we read a real one" instead of checking our arithmetic
    * against itself.
@@ -59,7 +59,7 @@ export interface FakeProviderOptions {
   upstreamCost?: number;
   /** `usage.is_byok`, the only field that tells the two billings apart. */
   isByok?: boolean;
-  /** Which upstream OpenRouter says it routed to (§5.16.7). */
+  /** Which upstream OpenRouter says it routed to. */
   routedProvider?: string;
 }
 

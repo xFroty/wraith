@@ -17,8 +17,7 @@ import { startFakeProvider, type FakeProvider } from "./fake-provider";
  *
  * Skipped when `bin/` is empty, because building takes a minute and `bun test`
  * has to stay fast. CI builds first and then runs this **in a job without
- * `setup-bun`** — otherwise "works without Bun" is declared rather than tested
- * (§11).
+ * `setup-bun`** — otherwise "works without Bun" is declared rather than tested.
  */
 
 function binaryPath(): string | undefined {
@@ -63,7 +62,7 @@ async function harness(): Promise<Harness> {
     }),
     "utf8",
   );
-  // The fixture's config is the user's own; an untrusted one is not loaded (§5.10.3).
+  // The fixture's config is the user's own; an untrusted one is not loaded.
   writeTrust(home, workspace, "trusted");
 
   return {
@@ -147,7 +146,7 @@ describe.if(binary !== undefined)("the compiled binary", () => {
 
   /**
    * The guard that stands between a pipe and Ink's own "Raw mode is not
-   * supported", which is what a user would otherwise see (§M7).
+   * supported", which is what a user would otherwise see.
    */
   test("refuses to chat into a pipe, in words rather than a stack trace", async () => {
     active = await harness();
@@ -160,8 +159,8 @@ describe.if(binary !== undefined)("the compiled binary", () => {
 
   /**
    * `wraith chat` imports the front end dynamically so a non-interactive run
-   * does not pay for React, and the bundler has to pull it in statically anyway
-   * (§13, risk 6). Nothing this suite can run proves that — the guard above
+   * does not pay for React, and the bundler has to pull it in statically anyway.
+   * Nothing this suite can run proves that — the guard above
    * refuses before the import — so the check is on the artifact: if the bundler
    * ever stops following that import, these markers leave with it and `chat`
    * fails on a user's machine and nowhere else.

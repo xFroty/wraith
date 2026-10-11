@@ -271,7 +271,7 @@ describe("createModelsDevCapabilities", () => {
 
   /**
    * The snapshot is a floor, and the whole difference between a floor and the
-   * "snapshot as a source" M1.5 warns against is the order of the levels. So
+   * "snapshot as a source" that is ruled out is the order of the levels. So
    * the order is what is asserted, in both directions.
    */
   describe("the baked-in snapshot", () => {
@@ -321,7 +321,7 @@ describe("createModelsDevCapabilities", () => {
   });
 
   /**
-   * §5.9.1. The table follows the provider's type — models.dev calls Codex's
+   * The table follows the provider's type — models.dev calls Codex's
    * catalog `openai` — and a cache remembers which tables it was cut for,
    * because a 304 says the catalog is unchanged, not that our filter is.
    */

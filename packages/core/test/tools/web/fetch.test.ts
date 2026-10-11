@@ -6,7 +6,7 @@ import { createWebFetchTool } from "../../../src/tools/web/fetch";
 import { type FakeWeb, type Page, type Seen, fakeWeb } from "./fake-web";
 
 /**
- * L3 — §7.4: `web_fetch` against a real HTTP server on this machine. Nothing
+ * L3 — `web_fetch` against a real HTTP server on this machine. Nothing
  * here reaches the network: every host is sent to the local server, and the
  * resolver is a table.
  */
@@ -100,7 +100,7 @@ describe("web_fetch — reading a page", () => {
     expect(seen[0]?.headers["user-agent"]).toBe("wraith-test/1");
   });
 
-  /** Its own name by default — never a browser's (§7.4). */
+  /** Its own name by default — never a browser's. */
   test("the default User-Agent is the application's own name", async () => {
     const started = await fakeWeb({ "docs.test/": html("<p>x</p>") });
     web = started;

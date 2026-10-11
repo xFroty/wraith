@@ -74,7 +74,7 @@ describe("wrapping one logical line", () => {
   });
 
   /**
-   * What a selection stands on (§8.3.5): the rows of a line, joined, are the
+   * What a selection stands on: the rows of a line, joined, are the
    * line. A wrap that dropped the space it broke on would shift every offset
    * after it by one, and a copied paragraph would lose a character per row.
    */
@@ -181,7 +181,7 @@ describe("the wrap cache", () => {
   });
 
   /**
-   * The transcript only grows (§M7, session 1, note 9), so this is a guard
+   * The transcript only grows, so this is a guard
    * against a future that forgets: a cache trusting an index it never checks is
    * how a frame ends up drawing the previous conversation.
    */
@@ -244,7 +244,7 @@ describe("the wrap cache", () => {
   });
 });
 
-describe("a table in the transcript (§8.1)", () => {
+describe("a table in the transcript", () => {
   const source = [
     "| name | why |",
     "|---|---|",
@@ -263,7 +263,7 @@ describe("a table in the transcript (§8.1)", () => {
   }));
 
   /**
-   * §M7.6, point 24. Wrapped like prose, the rule broke into rows of `─` and
+   * The table fix. Wrapped like prose, the rule broke into rows of `─` and
    * the long cell ran back to column 0; fitted, it stays a table.
    */
   test("is fitted to the width rather than wrapped, and fitted again when that changes", () => {

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 /**
  * L5 — the CLI is exercised as a real process, the way a user runs it.
- * Once M6 produces a binary, the same assertions run against bin/agent.
+ * Once the build produces a binary, the same assertions run against bin/agent.
  *
  * Every invocation runs in a throwaway project with a throwaway home, because
  * the CLI reads configuration from the working directory upwards and from the
@@ -80,8 +80,8 @@ describe("agent CLI", () => {
 
   /**
    * The command exists because "the binary starts" is true on a machine where
-   * two of the seven tools are dead — and both of those failures are silent
-   * (§8.2.5). So the test that matters is the negative one: an environment with
+   * two of the seven tools are dead — and both of those failures are silent.
+   * So the test that matters is the negative one: an environment with
    * nothing on PATH has to *say* so, not pass.
    */
   describe("doctor", () => {
@@ -141,7 +141,7 @@ describe("agent CLI", () => {
   /**
    * The order lives in one place, but only a run with two sources set proves
    * which one that place picked. A test with a single source passes whichever
-   * way round the code has it (§5.14).
+   * way round the code has it.
    */
   describe("provider keys", () => {
     const credentialsFile = join(home, "credentials.json");
@@ -240,7 +240,8 @@ describe("agent CLI", () => {
     /**
      * The finding that made this warning exist: `key list` said
      * OPENROUTER_API_KEY and gave no hint the value came from a file inside the
-     * workspace, which is the exact arrangement M6 exists to move away from.
+     * workspace, which is the exact arrangement `credentials.json` exists to move
+     * away from.
      */
     test("a key coming from .env inside the workspace is called out", async () => {
       rmSync(credentialsFile, { force: true });
@@ -277,7 +278,7 @@ describe("agent CLI", () => {
 
   /**
    * Search is not a provider, so its key has a row of its own — and "no key" is
-   * not a fault there, because the tool runs without one (§7.4).
+   * not a fault there, because the tool runs without one.
    */
   describe("the web search key", () => {
     const credentialsFile = join(home, "credentials.json");
@@ -375,14 +376,14 @@ describe("agent CLI", () => {
       expect(called.stderr).not.toContain("tool/denied");
     });
 
-    /** `mode: ask` stops for `network` as it does for a write (§5.6). */
+    /** `mode: ask` stops for `network` as it does for a write. */
     test("a fetch is asked about, and refused when nobody can answer", async () => {
       const { stderr, code } = await runAgent(["tools", "call", "web_fetch", '{"url":"https://docs.test/"}']);
       expect(code).toBe(1);
       expect(stderr).toContain("tool/denied");
     });
 
-    /** No permission mode opens this: the refusal is the tool's own (§7.4). */
+    /** No permission mode opens this: the refusal is the tool's own. */
     test("localhost is refused by the tool itself, even with --yolo", async () => {
       const { stderr, code } = await runAgent([
         "tools",
@@ -452,7 +453,7 @@ describe("agent CLI", () => {
   });
 
   /**
-   * `config set` is the first consumer of `setConfigValue` (§5.10.2) and the
+   * `config set` is the first consumer of `setConfigValue` and the
    * one `/model` will lean on, so it is exercised as a process: the value
    * arrives as an argv string, and everything about whether it lands correctly
    * happens between there and the file.
@@ -562,8 +563,7 @@ describe("agent CLI", () => {
    * Windows Terminal starts in the home directory, which is where people run
    * `login` and then `config set defaultModel` as it suggests. That landed in
    * `.wraith/config.local.json` beside the user's own file, which no other
-   * directory reads, and every repository said "No model selected"
-   * (§M7.6, point 10).
+   * directory reads, and every repository said "No model selected".
    *
    * Driven through a relocated home whose parent is the working directory: the
    * same fallback, and the real home stays the one the walk upwards is shielded
@@ -609,7 +609,7 @@ describe("agent CLI", () => {
   });
 
   /**
-   * The whole way through a real process and the real disk (§5.10). The
+   * The whole way through a real process and the real disk. The
    * repository is laid out by hand — a `.git` with a HEAD, and the three files
    * `git worktree add` writes — because that is all the CLI ever reads of it.
    */

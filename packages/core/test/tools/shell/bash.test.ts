@@ -6,7 +6,7 @@ import { runProcess, stopRunningProcesses } from "../../../src/tools/bin";
 import { bashTool, createBashTool } from "../../../src/tools/shell/bash";
 import { findBash } from "../../../src/tools/shell/find-bash";
 
-/** L3 — harmless commands only, and the same shell everywhere: bash (§7.2). */
+/** L3 — harmless commands only, and the same shell everywhere: bash. */
 
 const dir = makeTempDir("wraith-bash-");
 afterAll(() => dir.cleanup());
@@ -97,7 +97,7 @@ describe("bash", () => {
 
   /**
    * Where WSL is enabled, `bash` on PATH is its launcher and runs the command in
-   * Linux (§7.2.1). So a PATH bash that works still has to lose to git's.
+   * Linux. So a PATH bash that works still has to lose to git's.
    */
   test("on Windows git's bash wins even over one PATH has", async () => {
     const tool = createBashTool({
@@ -319,7 +319,7 @@ describe("bash", () => {
 });
 
 /**
- * §5.18 — until M7.7 everything past the cap was gone. `seq 1 20000` writes
+ * Before output spilled to a file, everything past the cap was gone. `seq 1 20000` writes
  * about 109 KB, comfortably over the 64 KB a stream may return.
  */
 describe("output too big to return", () => {
@@ -382,7 +382,7 @@ describe("output too big to return", () => {
 
   /**
    * `read_file` gives 2000 characters of a line and no way past them, so for
-   * a JSON response on one line the file tools alone are a dead end (§M7.7).
+   * a JSON response on one line the file tools alone are a dead end.
    */
   test("one very long line comes back as its end, and the notice names the shell", async () => {
     const result = await run({ command: "head -c 200000 /dev/zero | tr '\\0' 'x'; printf END" });

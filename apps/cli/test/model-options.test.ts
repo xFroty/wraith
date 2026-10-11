@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { capabilitiesFromTable, configSchema } from "@wraith-ai/core";
 import { modelOptions } from "../src/model-options";
 
-/** What the `/model` search offers (§5.9.1). */
+/** What the `/model` search offers. */
 
 describe("modelOptions", () => {
   const config = configSchema.parse({

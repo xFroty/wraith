@@ -143,7 +143,7 @@ describe("the transcript reader", () => {
   });
 
   // A paste reaches `usePaste` and never `useInput`, so the box only gets it if
-  // the paste is routed the way typing is (§M7.6, point 7).
+  // the paste is routed the way typing is.
   test("a pasted query lands in the search box, not in the composer under it", async () => {
     const running = await withLongAnswer();
 
@@ -341,7 +341,7 @@ describe("a question outranks the reader", () => {
     await press(running, CTRL_O);
     await press(running, RETURN);
     // The footer's quit key, not the answer: a running turn would take the
-    // first `Ctrl+C` for itself (§8.3.1).
+    // first `Ctrl+C` for itself.
     await until(() => running.since(asked).includes("Ctrl+C:quit"), "the turn to finish", () =>
       running.since(asked),
     );

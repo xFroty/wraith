@@ -72,7 +72,7 @@ describe("the workspace boundary", () => {
   });
 });
 
-/** §5.18 — two directories outside the workspace, one of which takes writes. */
+/** Two directories outside the workspace, one of which takes writes. */
 describe("roots a host opened", () => {
   const scratch = resolve("/tmp/scratch");
   const results = resolve("/data/results");
@@ -156,7 +156,7 @@ describe("roots a host opened", () => {
 });
 
 /**
- * §5.18 — the shell prints paths its own way, and the model hands them back.
+ * The shell prints paths its own way, and the model hands them back.
  * `pwd` in a scratch directory under the Windows temp says `/tmp/…`.
  */
 describe("a path as the shell spells it", () => {

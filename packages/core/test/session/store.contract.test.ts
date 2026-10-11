@@ -7,7 +7,7 @@ import { createMemorySessionStore } from "../../src/session/memory-store";
 import type { SessionStore } from "../../src/session/store";
 
 /**
- * L4 — the storage contract (ARCHITECTURE.md §10).
+ * L4 — the storage contract.
  *
  * One suite, every implementation. A store that passes is interchangeable with
  * the others as far as the loop is concerned, which is the whole point of the
@@ -177,7 +177,7 @@ for (const [name, make] of implementations) {
     });
 
     // Every listed session has said something: whether one that has not is
-    // listed at all belongs to the implementation (§5.7).
+    // listed at all belongs to the implementation.
     test("lists most recently updated first, and honours a limit", async () => {
       const store = open();
       const first = await store.create();
@@ -195,7 +195,7 @@ for (const [name, make] of implementations) {
     });
 
     /**
-     * `--continue` picks the newest session of one kind (§8.2.2), so the kind
+     * `--continue` picks the newest session of one kind, so the kind
      * has to survive the trip through a listing. Reading it from the log
      * instead would mean opening every session on disk to answer one flag.
      */
@@ -212,7 +212,7 @@ for (const [name, make] of implementations) {
 
     /**
      * Worktrees of one repository share a session directory, so `--continue`
-     * has to tell their sessions apart from the listing alone (§5.7).
+     * has to tell their sessions apart from the listing alone.
      */
     test("carries the session's checkout into the listing", async () => {
       const store = open();
@@ -228,7 +228,7 @@ for (const [name, make] of implementations) {
 
     /**
      * A picker shows a title, a model and a spend without opening anything
-     * (§5.7, format 3). Both stores answer from their running totals — the file
+     * (format 3). Both stores answer from their running totals — the file
      * one from the checkpoint at the back of the file — so this is the test that
      * would have caught them drifting apart.
      */

@@ -8,7 +8,7 @@ import { resolveAppPaths, type AppPaths } from "../../src/config/paths";
 import { setConfigValue, targetFor, withValueAt } from "../../src/config/write";
 
 /**
- * L1/L3 — writing one setting (§5.10.2).
+ * L1/L3 — writing one setting.
  *
  * The assertions that matter are about *where* and *whether*: a write that
  * lands in the team's file, or one that stores a string where the schema wants
@@ -62,7 +62,7 @@ describe("targetFor", () => {
   test("writes the personal project layer, never the team's file", () => {
     const { paths, team, local } = fixture({ withProjectDir: true });
     // `.wraith/config.json` is committed; a model switched from a status bar has
-    // no business travelling into somebody else's checkout (§5.10.2, rule 2).
+    // no business travelling into somebody else's checkout.
     expect(targetFor(paths)).toBe(local);
     expect(targetFor(paths)).not.toBe(team);
   });
@@ -81,7 +81,7 @@ describe("targetFor", () => {
    * Read and write have to meet in one file. A worktree reads the main
    * checkout's personal layer, and usually has no `.wraith` of its own — asking
    * whether *its* directory exists sent `config set` to the user's file, where
-   * it changed every project instead of this one (§5.10).
+   * it changed every project instead of this one.
    */
   test("from a worktree, the main checkout's personal layer — the file it reads", () => {
     temp = makeTempDir("wraith-config-write-");
@@ -125,7 +125,7 @@ describe("targetFor", () => {
   /**
    * From the home directory `~/.wraith` exists, so this used to pick
    * `~/.wraith/config.local.json` — a file no other directory reads, which is
-   * how `config set defaultModel` worked there and nowhere else (§M7.6, point 10).
+   * how `config set defaultModel` worked there and nowhere else.
    */
   test("from the home directory, the user's own file, and no project file on request", () => {
     temp = makeTempDir("wraith-config-write-");
@@ -282,7 +282,7 @@ describe("setConfigValue", () => {
   });
 
   /**
-   * §5.10.4: a host's setting exists for a write only when the write is given
+   * A host's setting exists for a write only when the write is given
    * the host's extension — which is why a host wraps this function once.
    */
   test("a host's setting is validated with the extension, and unknown without it", async () => {
@@ -327,7 +327,7 @@ describe("setConfigValue", () => {
       keyFor: "openrouter",
     });
     // The refusal is the point: nothing may write a secret into a file whose
-    // whole purpose is being readable and shareable (§5.14).
+    // whole purpose is being readable and shareable.
     expect(() => readFileSync(local, "utf8")).toThrow();
   });
 

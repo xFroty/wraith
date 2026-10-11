@@ -75,7 +75,7 @@ describe("tool activity", () => {
 describe("what is shown regardless of verbosity", () => {
   /**
    * Half the conversation disappearing looks exactly like a bug unless the
-   * reader is told it was deliberate (§5.1).
+   * reader is told it was deliberate.
    */
   test("compaction is always announced", () => {
     const rendered = format({

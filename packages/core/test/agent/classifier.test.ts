@@ -208,7 +208,7 @@ describe("classifyCall", () => {
 
   /**
    * Stage 2 is only affordable because it re-sends stage 1's prompt with a
-   * different tail, so almost all of it is a cache hit (§5.12). If the prefix
+   * different tail, so almost all of it is a cache hit. If the prefix
    * ever stops matching, the pair silently doubles in price.
    */
   test("both stages share their prefix, which is what makes the second one cheap", async () => {
@@ -252,7 +252,7 @@ describe("classifyCall", () => {
   /**
    * A bare `none` is refused by models without that level — GPT-6.1 Sol, GPT-6
    * Astra — and a refused first stage is "unsure", which sent every question
-   * to a person. The catalog says how little a model can think (§5.9.1).
+   * to a person. The catalog says how little a model can think.
    */
   test("the first stage takes the least the catalog lists for the model", async () => {
     const levels = async (modelInfo: Parameters<typeof classifyCall>[1]["modelInfo"]) => {
@@ -383,7 +383,7 @@ describe("createClassifierApproval", () => {
   });
 
   /**
-   * §7.4: with no list given, a call that leaves the machine is the
+   * With no list given, a call that leaves the machine is the
    * classifier's to settle, like a command. Left to a person, auto mode stopped
    * at every search — and an address is a way out nobody was looking at.
    */

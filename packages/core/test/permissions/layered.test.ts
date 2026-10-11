@@ -7,7 +7,7 @@ import type {
 } from "../../src/index";
 
 /**
- * The file's permissions, plus what a session changed, chosen per call (§8.2.3).
+ * The file's permissions, plus what a session changed, chosen per call.
  *
  * Every rule here is one whose reversal compiles, passes the rest of the suite,
  * and shows up only as a refusal that stops happening — which is the whole

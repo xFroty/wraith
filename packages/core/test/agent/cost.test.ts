@@ -17,12 +17,12 @@ import type { Usage } from "../../src/events/types";
  *
  * The first test is the one this file exists for: an implementation that prices
  * `inputTokens` compiles, returns a number, and is seven times too expensive on
- * exactly the turns the cache was supposed to make cheap (§5.16.1).
+ * exactly the turns the cache was supposed to make cheap.
  */
 
 const prices: ModelPrices = { input: 3, output: 15 };
 
-/** The measured turn from M4.5: 6071 = 5852 read + 216 written + 3 fresh. */
+/** The measured turn: 6071 = 5852 read + 216 written + 3 fresh. */
 const cachedTurn: Usage = {
   inputTokens: 6_071,
   cacheReadTokens: 5_852,
@@ -48,7 +48,7 @@ describe("estimateCost", () => {
     expect(estimateCost(cachedTurn, withRates)).toBe(5_731);
   });
 
-  test("falls back to the §5.12 multipliers, and says so by staying an estimate", () => {
+  test("falls back to the cache multipliers, and says so by staying an estimate", () => {
     const usage: Usage = { inputTokens: 1_000, cacheReadTokens: 800, cacheWriteTokens: 100 };
     const expected =
       100 * prices.input +
@@ -93,7 +93,7 @@ describe("costOf", () => {
 
   test("a model priced at zero does cost zero", () => {
     // True for a local Ollama and a lie for a company gateway; the difference is
-    // whether somebody wrote the price down (§5.16.4).
+    // whether somebody wrote the price down.
     expect(costOf({ inputTokens: 1_000 }, { input: 0, output: 0 })).toEqual({
       costMicros: 0,
       costSource: "estimate",
@@ -135,7 +135,7 @@ describe("providerCostMicros", () => {
    * The bug this test exists for, measured on a live call: `is_byok: false`,
    * `cost: 7.78e-6`, `cost_details.upstream_inference_cost: 7.78e-6` — the same
    * money reported twice. Adding them doubled every bill, and the only symptom
-   * was a number that looked plausible (§5.16.2).
+   * was a number that looked plausible.
    */
   test("does not add the upstream figure on an ordinary account", () => {
     const usage = {

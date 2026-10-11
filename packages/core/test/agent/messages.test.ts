@@ -91,7 +91,7 @@ describe("toolResultMessage", () => {
   /**
    * The round trip a transcript depends on: what the loop stored has to come
    * back as what the tool returned, or anything describing it reads a wrapper
-   * and answers about fields that are not there (§8.1).
+   * and answers about fields that are not there.
    */
   test("what was stored comes back as what the tool returned", () => {
     const stored = toolResultMessage([

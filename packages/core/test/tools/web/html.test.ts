@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { htmlToMarkdown } from "../../../src/tools/web/html";
 
-/** L1 — §7.4: what a page looks like once it is markdown. Every case here came out wrong on a real page first. */
+/** L1 — what a page looks like once it is markdown. Every case here came out wrong on a real page first. */
 
 const page = (body: string, head = ""): string =>
   `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;

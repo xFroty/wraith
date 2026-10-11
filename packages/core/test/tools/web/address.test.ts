@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { assertPublicHost, isLocalAddress } from "../../../src/tools/web/address";
 
-/** L1 — §7.4: which addresses `web_fetch` refuses, with no resolver and no network. */
+/** L1 — which addresses `web_fetch` refuses, with no resolver and no network. */
 
 const publicLookup = async (): Promise<string[]> => ["203.0.113.10"];
 

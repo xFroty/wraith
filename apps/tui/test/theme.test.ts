@@ -12,9 +12,9 @@ import { contextStyle, tuiTheme } from "../src/theme";
  * process is: `renderToString(<Text color="cyan">x</Text>)` gives back `"x"`.
  * So a test claiming the model is teal has nothing to look at and passes
  * whatever the component does — the same shape of green test as the classifier
- * one from M5.5, which passed because the model stayed silent.
+ * one, which passed because the model stayed silent.
  *
- * What holds the decision instead is the guard below, in the shape of L0 (§10):
+ * What holds the decision instead is the guard below, in the shape of L0:
  * chrome takes its colour from `theme.ts` or from nowhere. Without it, step 8
  * adds the seventh component with its own private map and nobody sees it.
  */

@@ -115,7 +115,7 @@ describe("naming a session", () => {
     const records = await workspace.store.records(workspace.deps.session.id);
     const title = records?.find((record) => record.type === "title");
     // `source` is the assertion, not the text: a title written as the model's
-    // would be replaced by the next one it suggests (§5.7).
+    // would be replaced by the next one it suggests.
     expect(title).toMatchObject({ title: "the parser bug", source: "user" });
     await controller.close();
   });

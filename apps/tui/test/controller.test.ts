@@ -5,7 +5,7 @@ import { createController, type Controller } from "../src/controller";
 import { fakeDeps, titleAs, type FakeWorkspace } from "./fake-deps";
 
 /**
- * L2 for the front end: the turn loop, which is where §8.3.1's five rules
+ * L2 for the front end: the turn loop, which is where the five rules
  * either hold or fail silently.
  *
  * Assertions are on what the store and the state say afterwards, never on a
@@ -48,7 +48,7 @@ describe("a turn", () => {
     expect(transcript(controller)).toContain("say hello");
     expect(transcript(controller)).toContain("hello there");
 
-    // Rule 1 (§8.3.1): the next turn continues from what the run returned, not
+    // The next turn continues from what the run returned, not
     // from a second reading of the log.
     const messages = controller.store.get().session.messages;
     expect(messages.length).toBeGreaterThan(0);
@@ -60,7 +60,7 @@ describe("a turn", () => {
   });
 
   /**
-   * §M7.6, point 16. The session took only the messages from a turn, so its
+   * The session took only the messages from a turn, so its
    * meta never learned the model: every turn looked like a model change, wrote
    * the identity again and — with a prompt — sent a fresh one, losing the cache.
    */
@@ -107,7 +107,7 @@ describe("a turn", () => {
     expect(answer).toBeGreaterThan(call);
     expect(text[answer - 1]).toBe("");
     expect(text.filter((line) => line.startsWith("●"))).toHaveLength(3);
-    // The mark is not what was done, so a selection starts after it (§8.3.5).
+    // The mark is not what was done, so a selection starts after it.
     expect(controller.store.get().transcript[call]?.lead).toBe(2);
     await controller.close();
   });
@@ -144,7 +144,7 @@ describe("a turn", () => {
    * and runs them one at a time afterwards, so drawing each event as it arrives
    * put every answer below every question. The transcript only ever grows, so
    * the fix cannot be to go back and move a line: what is not settled yet waits
-   * in the live tail instead (§8.1).
+   * in the live tail instead.
    */
   test("each result lands under its own call, and the rest wait in the tail", async () => {
     const workspace = await fakeDeps({
@@ -187,7 +187,7 @@ describe("a turn", () => {
   });
 
   /**
-   * Line by line, the way Codex and Claude Code stream (§8.1). The tail never
+   * Line by line, the way Codex and Claude Code stream. The tail never
    * shows half a line, which is what a fragment like `**wor` or `| fl` would be,
    * and before anything of a block is there it shows that something is coming.
    */
@@ -250,7 +250,7 @@ describe("a turn", () => {
 
     expect(controller.cancel()).toBe(true);
     // Already on its way out: a second press must fall through to the way out
-    // of the application, or a turn that never ends traps `Ctrl+C` (§8.3.1).
+    // of the application, or a turn that never ends traps `Ctrl+C`.
     expect(controller.cancel()).toBe(false);
     await idle(controller);
 
@@ -338,7 +338,7 @@ describe("/model", () => {
   /**
    * The regression the whole of step 1 exists for: switching a model in the
    * middle of a session must keep the conversation and must go through a real
-   * second build, because the cache routing key is bound to the session (§5.12).
+   * second build, because the cache routing key is bound to the session.
    */
   test("switches without losing the history, and closes the agent it replaced", async () => {
     const workspace = await fakeDeps({ steps: [{ text: "first" }, { text: "second" }] });
@@ -401,7 +401,7 @@ describe("permissions and sessions", () => {
    * build. It used to be one, which is why it had to wait for the turn to end —
    * a second build closes the tool registry the running turn is using. If
    * somebody puts `rebuild()` back into `cycleApprovalMode`, everything else
-   * still passes and only this fails (§8.3.1, rule 6).
+   * still passes and only this fails.
    */
   test("Shift+Tab changes the mode without building anything", async () => {
     const workspace = await fakeDeps();
@@ -436,7 +436,7 @@ describe("permissions and sessions", () => {
    * turn is running**, with a card already on screen, and the assertion is on
    * *who decided* the next call rather than on whether it ran — a test on the
    * effect alone passes for the wrong reason when the handler simply falls
-   * silent (M5.5).
+   * silent.
    */
   test("a mode change mid-turn sends the next question to the classifier", async () => {
     const workspace = await fakeDeps({
@@ -454,7 +454,7 @@ describe("permissions and sessions", () => {
     controller.cycleApprovalMode();
     expect(controller.store.get().permission).toBe("auto");
     // The open card is not answered by the key: it was asked under the old
-    // mode, and the new one governs the next question (§M7, step 4).
+    // mode, and the new one governs the next question.
     expect(controller.store.get().approval).toBeDefined();
 
     controller.answerApproval({ decision: "approved" });
@@ -638,7 +638,7 @@ describe("the other commands", () => {
   ];
 
   /**
-   * The point of the command (§5.11): the window is a thousand times larger
+   * The point of the command: the window is a thousand times larger
    * than the history, so the loop would never compact this — and it is asked for.
    */
   test("/compact summarizes far below the threshold, because it was asked to", async () => {
@@ -696,7 +696,7 @@ describe("the other commands", () => {
     controller.submit("/compact");
     await until(() => notes.length === 2, "the second call");
 
-    // Blank is the compactor's to ignore (§5.11); the host passes what was typed.
+    // Blank is the compactor's to ignore; the host passes what was typed.
     expect(notes).toEqual(["keep the file list", ""]);
     await controller.close();
   });
@@ -746,7 +746,7 @@ describe("the other commands", () => {
    * The half worth testing is what it writes. History is rebuilt from the
    * decision through the one function that defines it, and the records have to
    * be the pair the loop writes — a `compaction` record and the `usage` the
-   * summarizing call cost, in that order (§5.11, §5.16.4).
+   * summarizing call cost, in that order.
    */
   test("/compact summarizes, and writes what a reload would replay", async () => {
     const store = createMemorySessionStore({ newId: () => "seeded" });
@@ -791,7 +791,7 @@ describe("the other commands", () => {
     await controller.close();
   });
 
-  /** Tens of silent seconds read as a hang, and a hang gets Esc (§5.11). */
+  /** Tens of silent seconds read as a hang, and a hang gets Esc. */
   test("a summary written mid-turn shows while it runs and goes when it lands", async () => {
     const store = createMemorySessionStore({ newId: () => "seeded" });
     const seeded = await store.create({
@@ -852,8 +852,8 @@ describe("the other commands", () => {
    *
    * The complaint: a conversation came back as its own source — `##`, `**`,
    * backticks — while the very same words had arrived rendered when they were
-   * streaming. Two roads to one look, and only one of them had a renderer on it
-   * (§8.1). Asserted through the controller rather than the formatter because
+   * streaming. Two roads to one look, and only one of them had a renderer on it.
+   * Asserted through the controller rather than the formatter because
    * the bug was in the wiring, not in the markdown.
    */
   test("a resumed conversation reads like the turn that produced it", async () => {
@@ -891,7 +891,7 @@ describe("the other commands", () => {
   /**
    * A table is fitted to the width it is drawn at, so it has to reach the frame
    * as a table — live and after a restart alike, or a resumed one would come
-   * back fitted to nothing and scatter the way §M7.6's point 24 did.
+   * back fitted to nothing and scatter the way it once did.
    */
   test("a table stays a table in the transcript, live and replayed", async () => {
     const answer = "Scores:\n\n| name | score |\n|---|---|\n| first | 8 |\n\nDone.";
@@ -988,7 +988,7 @@ describe("the other commands", () => {
   /**
    * What the stream drew besides the messages lives in records of its own — the
    * clock in `ts`, the verdict, the diff, how the turn ended — and a replay that
-   * read only messages lost all four (§8.1).
+   * read only messages lost all four.
    */
   test("a replay draws what the log kept beside the messages", async () => {
     const store = createMemorySessionStore({ newId: () => "seeded" });

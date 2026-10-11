@@ -92,7 +92,7 @@ describe("building a registry", () => {
   test("declares tools in name order, whatever order the sources listed them", async () => {
     // Tool declarations open every request, so they are part of the cached
     // prefix. Insertion order would mean a resumed session sends a different
-    // prefix than the live one did and pays full price for it (§5.12).
+    // prefix than the live one did and pays full price for it.
     const registry = await registryWith({
       sources: [source("builtin", [noteTool, lookTool])],
     });
@@ -211,7 +211,7 @@ describe("an approval", () => {
     ]);
     expect(outcome.output).toEqual({ wrote: "src/a.ts" });
     // The line the transcript shows, built by the same rule, so the question
-    // and the record of it cannot read differently (§8.1).
+    // and the record of it cannot read differently.
     expect(approval.seen).toEqual(["note(src/a.ts)"]);
   });
 
@@ -237,7 +237,7 @@ describe("an approval", () => {
 
   /**
    * The handler has to be able to tell "somebody wrote that a person decides
-   * this" from the policy's own default, or a model answers both (§5.13).
+   * this" from the policy's own default, or a model answers both.
    */
   test("the question says which rule asked it, and nothing when none did", async () => {
     const rules: (PermissionRule | undefined)[] = [];
@@ -290,7 +290,7 @@ describe("an approval", () => {
   /**
    * Silence is not a verdict. A handler that could not decide has decided
    * nothing, so it is refused the way an absent handler is — and the message
-   * says as much, rather than blaming a user who was never asked (§5.13).
+   * says as much, rather than blaming a user who was never asked.
    */
   test("a handler that answers with nothing is treated as nobody having answered", async () => {
     const registry = await registryWith({ approval: async () => undefined });
@@ -376,7 +376,7 @@ describe("an approval", () => {
 });
 
 describe("running the tool", () => {
-  /** §5.18 — the registry is the only way a host's roots reach a tool. */
+  /** The registry is the only way a host's roots reach a tool. */
   test("the roots a host opened travel in the tool's context", async () => {
     const telling = defineTool({
       name: "telling",
@@ -523,7 +523,7 @@ describe("running the tool", () => {
 
 /**
  * A diff is for the screen: it travels beside `output` in the outcome and the
- * approval request, cut to what changed, and never inside `output` (§8.1).
+ * approval request, cut to what changed, and never inside `output`.
  */
 describe("what a write changes", () => {
   const before = `${Array.from({ length: 20 }, (_, index) => `line ${String(index + 1)}`).join("\n")}\n`;
@@ -605,7 +605,7 @@ describe("preflight", () => {
 
   test("a write runs alone even when nobody would be asked about it", async () => {
     // Two edits of one file in one message are two read-modify-writes the model
-    // meant in order (§5.4.2).
+    // meant in order.
     const registry = await registryWith({}, { mode: "yolo" });
     expect(registry.preflight(call("note"))).toBe("serial");
   });

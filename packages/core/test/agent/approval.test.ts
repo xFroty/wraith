@@ -29,7 +29,7 @@ import { createToolRegistry } from "../../src/tools/registry";
  * L2 — the milestone's real subject: a scripted model, the real registry and
  * the real file tools, asserting on the event stream.
  *
- * The scenarios are the mandatory ones from §10: approval, refusal, auto, deny,
+ * The scenarios are the mandatory ones: approval, refusal, auto, deny,
  * a path rule stopping a write, and — the one that matters most — a refusal
  * reaching the model as a tool result so the run carries on.
  */
@@ -362,7 +362,7 @@ describe("the workspace boundary", () => {
  * the test has seen the request come out of the stream.
  *
  * If approvals were collected and handed over with the outcome — which is how
- * this worked until §5.4.1 — the stream could not yield the request until
+ * this once worked — the stream could not yield the request until
  * `execute` returned, and `execute` could not return until the handler answered.
  * The test would hang and fail on the timeout. Passing is the proof.
  */
@@ -473,7 +473,7 @@ describe("an approval in flight", () => {
   });
 });
 
-// §5.4.2 through the real registry and file tools: a read behind the write sees what it wrote.
+// Through the real registry and file tools: a read behind the write sees what it wrote.
 describe("several calls in one step", () => {
   test("reads run as a group, the write alone, and a read after it sees the write", async () => {
     const dir = makeTempDir("wraith-groups-");

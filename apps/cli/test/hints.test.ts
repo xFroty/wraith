@@ -3,7 +3,7 @@ import { APP_NAME } from "@wraith-ai/core";
 import { hintFor } from "../src/hints";
 
 /**
- * The advice this application adds to the core's errors (§5.15). The core says
+ * The advice this application adds to the core's errors. The core says
  * what is wrong and names no command, so what is held here is that each error
  * a command of ours can fix gets that command, built from `details`.
  */

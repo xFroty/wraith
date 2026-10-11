@@ -43,8 +43,7 @@ interface HarnessOptions {
    *
    * `openrouter` matters for anything about cost: that vendor's metadata parser
    * is the thing under test, and reaching the same endpoint through the generic
-   * factory would prove only that our own arithmetic agrees with itself
-   * (§5.16, decision 8).
+   * factory would prove only that our own arithmetic agrees with itself.
    */
   providerType?: "openai-compatible" | "openrouter";
   /** Cost fields the endpoint puts in its usage block, as OpenRouter does. */
@@ -54,8 +53,8 @@ interface HarnessOptions {
   routedProvider?: string;
   /**
    * Whether the user already trusted this workspace. On by default: the fixture's
-   * config is the user's own, and a run with nobody at the terminal cannot be asked
-   * (§5.10.3). Off is the stranger's repository.
+   * config is the user's own, and a run with nobody at the terminal cannot be asked.
+   * Off is the stranger's repository.
    */
   trusted?: boolean;
 }
@@ -136,7 +135,7 @@ describe("wraith run", () => {
 
     expect(stdout).toContain("hello from the fake");
     // stdout is the document, stderr is the metadata: redirecting one must not
-    // swallow the other (§8.2.2).
+    // swallow the other.
     expect(stdout).not.toContain("session ");
     expect(stderr).toMatch(/session \S+/);
     expect(code).toBe(0);
@@ -189,7 +188,7 @@ describe("wraith run", () => {
   });
 
   /**
-   * §5.12, rule 6, across two real processes. The host rebuilds its prompt on
+   * Across two real processes. The host rebuilds its prompt on
    * every start, and the prompt lists the top level of the workspace — so a
    * file created between two runs used to change the system prompt, and with it
    * the prefix of every cached token in the history.
@@ -215,7 +214,7 @@ describe("wraith run", () => {
   });
 
   /**
-   * The diff is drawn for the person and kept from the model (§8.1): it rides
+   * The diff is drawn for the person and kept from the model: it rides
    * beside the output, in the event and the log, and the request that carries
    * the tool's answer back must not contain the file.
    */
@@ -248,7 +247,7 @@ describe("wraith run", () => {
   });
 
   /**
-   * §5.18, the whole way: what the model was told, what is on disk, what the
+   * The whole way: what the model was told, what is on disk, what the
    * log says, and what a later process can still do with it. Each of those is
    * a different layer, and a field in one is not a field in the next.
    */
@@ -298,7 +297,7 @@ describe("wraith run", () => {
   }, 60_000);
 
   /**
-   * §5.18, the scratch directory through real processes: what the model is
+   * The scratch directory through real processes: what the model is
    * told, what is on disk before and after, the name bash gives the place, and
    * who else is let into it.
    */
@@ -389,7 +388,7 @@ describe("wraith run", () => {
     expect(listed.stdout).toContain("run");
     expect(listed.stdout).toContain("msg");
     // The row a picker is built from: the prompt is what a person recognises a
-    // session by, and it reaches the listing off the checkpoint (§5.7).
+    // session by, and it reaches the listing off the checkpoint.
     expect(listed.stdout).toContain("remember this");
 
     const filtered = await active.run(["sessions", "--source", "chat"]);
@@ -399,7 +398,7 @@ describe("wraith run", () => {
   /**
    * With stdin not a terminal there is nobody to answer, so no handler is
    * installed and the core refuses on its own — with a message that says
-   * nobody was asked rather than blaming the user (§8.2.3).
+   * nobody was asked rather than blaming the user.
    */
   test("a tool needing approval is refused when nothing can ask", async () => {
     active = await harness([
@@ -440,7 +439,7 @@ describe("wraith run", () => {
   });
 
   /**
-   * The regression that holds §8.1, and it has to run the whole way.
+   * The regression for how a call reads, and it has to run the whole way.
    *
    * Every part of this works in isolation while the screen still shows JSON:
    * the tools describe themselves, the formatter paints what it is given, and
@@ -515,7 +514,7 @@ describe("wraith run", () => {
 });
 
 /**
- * L5 for the network tools (§7.4): what the model is offered and what it is
+ * L5 for the network tools: what the model is offered and what it is
  * told, through the real process. Nothing here reaches the network — every call
  * is refused before it runs, by the policy or by the tool itself.
  */
@@ -808,16 +807,16 @@ describe("wraith run --auto", () => {
 });
 
 /**
- * L5 for the bill (§5.16).
+ * L5 for the bill.
  *
  * Through the `openrouter` factory, so the cost is read by that vendor's own
  * metadata parser rather than handed to us pre-parsed. A run against the
  * generic factory with the same numbers on both sides would pass whichever way
- * the code went, which is the M5.5 lesson about a test green for the wrong
- * reason, in its cost-shaped variant (decision 8).
+ * the code went, which is the lesson about a test green for the wrong
+ * reason, in its cost-shaped variant.
  */
 /**
- * §5.9.1, through the real OpenRouter SDK and a real body. Every half of this
+ * Through the real OpenRouter SDK and a real body. Every half of this
  * was green at its own layer while the request carried nothing: the vendor's
  * SDK never reads the portable `reasoning`, so the only proof is the body.
  */
@@ -857,7 +856,7 @@ describe("wraith run — effort", () => {
   /**
    * The judge's first stage asks for one word and as little thinking as the
    * model takes. On OpenRouter the level used to be dropped on the way, so the
-   * stage thought anyway — and the M5.5 evaluation was measured like that. The
+   * stage thought anyway — and the evaluation was measured like that. The
    * catalog is off here, so the model is unknown and the least is `low`.
    */
   test("the classifier's first stage really asks for the least effort", async () => {
@@ -1094,7 +1093,7 @@ describe("wraith run — cost", () => {
   /**
    * The road between an event field and a stored one, walked end to end.
    *
-   * "It shows up in `sessions show`" survived the whole of M5.5 in the document
+   * "It shows up in `sessions show`" survived the whole of the auto-mode work in the document
    * as a truth, because it reads like a consequence of adding a field to an
    * event — and it was a separate piece of work. This is the test that stands
    * astride both.
@@ -1135,13 +1134,13 @@ describe("wraith run — cost", () => {
     const start = eventsOf(stdout).find((event) => event.type === "run-start");
 
     // No catalog here, so there is no window to report — and the field is
-    // absent rather than guessed (§5.16.6).
+    // absent rather than guessed.
     expect(start?.contextLimit).toBeUndefined();
   });
 });
 
 /**
- * §5.10.3, the way it was found: a stranger's repository whose config turns yolo
+ * The way it was found: a stranger's repository whose config turns yolo
  * on and points ripgrep at a program of its own.
  */
 describe("a project nobody trusted yet", () => {

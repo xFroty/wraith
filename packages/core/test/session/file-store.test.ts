@@ -195,7 +195,7 @@ describe("createFileSessionStore", () => {
 });
 
 /**
- * A file opens with the first message (§5.7). `wraith chat` creates a session
+ * A file opens with the first message. `wraith chat` creates a session
  * on start and on every `/new`, so starting one and leaving used to leave a log
  * with nothing in it — 28 of 72 on one disk — and `--continue` picked that over
  * the last real conversation.
@@ -256,7 +256,7 @@ describe("a session nobody has written in", () => {
     expect(isAgentError(failure) && failure.code).toBe("session/not-found");
   });
 
-  /** §5.18 — the log names these files, so they go when it goes. */
+  /** The log names these files, so they go when it goes. */
   test("deleting a session takes what was kept beside its log", async () => {
     const { dir, open } = store();
     const sessions = open();

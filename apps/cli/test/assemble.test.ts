@@ -23,7 +23,7 @@ import {
 } from "../src/assemble";
 
 /**
- * Permission settings a session changes without being rebuilt (§8.2.3).
+ * Permission settings a session changes without being rebuilt.
  *
  * Everything here asks the same question twice with one build in between
  * nothing at all — because "without a rebuild" is the entire claim. A test that
@@ -110,7 +110,7 @@ async function harness(
     },
     async cleanup() {
       await build.close();
-      // In the real temp directory, under this fixture's own name (§5.18).
+      // In the real temp directory, under this fixture's own name.
       rmSync(dirname(dirname(sessionRoots(workspace.config, workspace.paths, "s1").scratchpad)), {
         recursive: true,
         force: true,
@@ -173,7 +173,7 @@ describe("session permissions", () => {
 
     const outcome = await harnessed.call("bash", { command: "echo one" });
     // Refused outright rather than put to the human: a session may widen what
-    // it is asked about, never what it may do (§5.6).
+    // it is asked about, never what it may do.
     expect(outcome.asked).toBe(false);
     expect(outcome.failed).toBe(true);
   });
@@ -193,7 +193,7 @@ describe("session permissions", () => {
 });
 
 /**
- * §5.18, through the assembled agent: the policy and the registry are built
+ * Through the assembled agent: the policy and the registry are built
  * here from the same roots, and that agreement is the thing under test.
  */
 describe("a result too big to return", () => {
@@ -243,7 +243,7 @@ describe("a result too big to return", () => {
 });
 
 /**
- * §5.18, the scratch directory through the assembled agent: named by the
+ * The scratch directory through the assembled agent: named by the
  * build, made by the first tool call, and reachable by the name bash prints.
  */
 describe("the scratch directory", () => {
@@ -323,7 +323,7 @@ describe("the scratch directory", () => {
 });
 
 /**
- * Which effort a build ends up with (§5.9.1): this build's, the profile's, then
+ * Which effort a build ends up with: this build's, the profile's, then
  * `defaultEffort`. Asserted on what `resolve()` was left holding, because every
  * layer above it carries a level whether or not it is the one that wins.
  */
@@ -407,7 +407,7 @@ describe("--continue", () => {
   /**
    * A chat started and left without a word used to be the newest session of
    * its kind, so the next `--continue` resumed nothing instead of the last real
-   * conversation (§5.7).
+   * conversation.
    */
   test("resumes the last conversation, not a chat that was left without a word", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wraith-continue-"));
@@ -435,7 +435,7 @@ describe("--continue", () => {
   });
 
   /**
-   * Worktrees of one repository share a session directory (§5.7), and the
+   * Worktrees of one repository share a session directory, and the
    * newest conversation in it may be about files that exist only in another
    * checkout. The assertion is on *which* session, never on "one was resumed".
    */

@@ -50,7 +50,7 @@ describe("the status bar", () => {
     expect(bar).toContain("ask");
     expect(bar).toContain("ready");
     // No window size and no price: a dash rather than a percentage or a zero,
-    // because zero is true for Ollama and a lie for a company gateway (§5.16.4).
+    // because zero is true for Ollama and a lie for a company gateway.
     expect(bar).not.toContain("ctx");
     expect(bar).toContain("—");
   });
@@ -80,7 +80,7 @@ describe("the status bar", () => {
    * Always marked as an estimate: the session total is a sum over turns and the
    * summary does not say where each figure came from. Understating confidence
    * in a real invoice is the harmless half of that trade; presenting an
-   * estimate as one is the half §5.16 is about.
+   * estimate as one is the half that matters.
    */
   test("marks the running cost as an estimate", () => {
     expect(drawn(<StatusBar state={state({ costMicros: 12_345 })} />)).toContain("~$0.0123");
@@ -139,7 +139,7 @@ describe("the approval card", () => {
     expect(card).toContain("list the workspace");
   });
 
-  /** A write's arguments are a file body in JSON; the diff is the answer to "what changes" (§8.1). */
+  /** A write's arguments are a file body in JSON; the diff is the answer to "what changes". */
   test("a write shows its diff instead of its arguments", () => {
     const card = drawn(
       <ApprovalCard
@@ -181,7 +181,7 @@ describe("the approval card", () => {
 
   /**
    * A row that would hand the next decision to a classifier there is none of
-   * has to say so, not disappear and not silently do nothing (§5.10.1).
+   * has to say so, not disappear and not silently do nothing.
    */
   test("says why the classifier row cannot be chosen", () => {
     // Short on purpose: a longer reason wraps inside the box and the assertion
@@ -209,7 +209,7 @@ describe("the approval card", () => {
   /**
    * No row enters `yolo`, and this is the assertion that keeps it that way: a
    * blanket approval one keystroke from a question is `--yolo` reached by
-   * accident, and the flag exists so that decision leaves a trace (§8.3.1).
+   * accident, and the flag exists so that decision leaves a trace.
    */
   test("no row offers to skip the checks", () => {
     const card = drawn(<ApprovalCard state={asking({ modes: ["ask", "auto", "yolo"] })} />);

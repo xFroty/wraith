@@ -9,7 +9,7 @@ import { fakeDeps, type FakeWorkspace } from "./fake-deps";
  *
  * `useInput` needs raw mode and raw mode needs a tty, so this either spawns a
  * pty — a native dependency we do not have here — or is handed its streams.
- * The second was the decision (§M7, step 6), and it buys assertions on the real
+ * The second was the decision, and it buys assertions on the real
  * component tree rather than on a state object nobody can see.
  */
 
@@ -76,7 +76,7 @@ async function open(
 }
 
 async function leave(running: Running): Promise<number> {
-  // A running turn takes the first `Ctrl+C` for itself (§8.3.1), and the answer
+  // A running turn takes the first `Ctrl+C` for itself, and the answer
   // on screen is not the end of the turn: the log is still being written.
   await until(() => running.frame().includes("· ready"), "the turn to finish");
   await press(running, ETX, ETX);
@@ -191,7 +191,7 @@ describe("the classic frame", () => {
   });
 
   /**
-   * The standing grant, both halves of it (§8.2.3).
+   * The standing grant, both halves of it.
    *
    * The half that matters is the one that lands *now*: the build was handed a
    * question about permissions, so the rule reaches the policy through that
@@ -232,7 +232,7 @@ describe("the classic frame", () => {
   });
 
   /**
-   * The same row for a call that leaves the machine (§7.4): what it grants is
+   * The same row for a call that leaves the machine: what it grants is
    * the host, read out of the address, and the row says which before it is
    * pressed.
    */
@@ -293,7 +293,7 @@ describe("the classic frame", () => {
   /**
    * `Ctrl+C` used to be swallowed by the card, which is to say it stopped
    * working at exactly the moment somebody reaches for it: the application is
-   * waiting and will not go on until they answer (§8.3.1). Now its first press
+   * waiting and will not go on until they answer. Now its first press
    * stops the turn and refuses the card, and the next two still leave.
    */
   test("Ctrl+C at a card stops the turn, and then leaves", async () => {
@@ -320,7 +320,7 @@ describe("the classic frame", () => {
     expect(await leave(running)).toBe(130);
   });
 
-  /** The mode key outranks the card, and does not answer it (§M7, step 4). */
+  /** The mode key outranks the card, and does not answer it. */
   test("Shift+Tab works while a card is open, without answering it", async () => {
     const running = await open(
       await fakeDeps({
@@ -362,7 +362,7 @@ describe("the classic frame", () => {
   /**
    * The first `Ctrl+C` clears the composer and the second leaves: in a terminal
    * `Ctrl+C` means "get me out" at the level of reflex, and the moment somebody
-   * reaches for it is the moment it must not be a gesture with no exit (§8.3.1).
+   * reaches for it is the moment it must not be a gesture with no exit.
    */
   test("the first Ctrl+C clears the line, the second leaves with 130", async () => {
     const running = await open(await fakeDeps());
@@ -498,7 +498,7 @@ describe("the classic frame", () => {
     );
 
     // A window size means the bar can draw a meter; without one it draws none
-    // rather than one against a guess (§5.16.6).
+    // rather than one against a guess.
     expect(running.frame()).toContain("ctx");
 
     await press(running, "go", RETURN);
@@ -540,7 +540,7 @@ describe("the menus over the composer", () => {
 
     await press(running, TAB);
     await until(() => running.frame().includes("/model "), "the completed word");
-    // Taking the command opens the search its argument has (§5.9.1).
+    // Taking the command opens the search its argument has.
     await until(() => running.frame().includes("profile"), "the model search");
 
     expect(await leave(running)).toBe(130);
@@ -646,7 +646,7 @@ describe("the menus over the composer", () => {
 /**
  * A card takes the keyboard, and it arrives whenever the model asks. Typed into
  * as it appeared, a digit picked a row and `Enter` took the first: "then fix 2
- * tests" approved the rest of the turn and left " tests" behind (§M7.6, point 8).
+ * tests" approved the rest of the turn and left " tests" behind.
  */
 describe("a card and somebody typing", () => {
   const probeThenDone = [
@@ -717,7 +717,7 @@ describe("a card and somebody typing", () => {
  * Ink hands a bracketed paste to `usePaste` and never to `useInput`, so a paste
  * is routed on its own. It used to know about the card and nothing else: a key
  * pasted into the `/provider` field sat in the composer, one `Enter` from being
- * sent to the model, written to the log and kept under `↑` (§M7.6, point 7).
+ * sent to the model, written to the log and kept under `↑`.
  */
 describe("a paste goes where a typed key would", () => {
   const SECRET = "sk-or-test-0123456789";

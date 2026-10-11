@@ -53,7 +53,7 @@ describe("text output", () => {
     expect(io.stdout()).toBe("done\n");
   });
 
-  /** §M7.6, point 24: at its natural width it outgrew the terminal and scattered. */
+  /** At its natural width it outgrew the terminal and scattered. */
   test("a table wider than the terminal is fitted to it", () => {
     const io = captureIO();
     const renderer = createRenderer(io, { json: false, width: 40 });

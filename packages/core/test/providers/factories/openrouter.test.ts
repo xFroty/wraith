@@ -4,7 +4,7 @@ import { openrouterEffort, withTurnUpdates } from "../../../src/providers/factor
 import { TURN_EFFORT_MODELS, TURN_OPTIONS_KEY } from "../../../src/providers/turn-effort";
 
 /**
- * L1 — effort on OpenRouter (§5.9.1). The vendor's SDK never reads the
+ * L1 — effort on OpenRouter. The vendor's SDK never reads the
  * portable `reasoning`, so what reaches the request is decided here; the
  * end-to-end half, through the real SDK and a real body, is in `run.e2e`.
  */

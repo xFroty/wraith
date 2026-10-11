@@ -19,7 +19,7 @@ const ESC = String.fromCharCode(27);
  * L1 — the session formatters, shared by `wraith sessions` and the TUI picker.
  *
  * The money assertions carry the weight: `$0.00` where a price is unknown is
- * the failure mode this whole area exists to avoid (§5.16.4).
+ * the failure mode this whole area exists to avoid.
  */
 
 describe("formatCost", () => {
@@ -85,7 +85,7 @@ describe("formatMessage", () => {
 
   /**
    * The same seam the live stream uses, so a session reads the same whether it
-   * is being had or being re-read (§8.1). Without it the history stays on raw
+   * is being had or being re-read. Without it the history stays on raw
    * arguments — which is what the test above shows.
    */
   test("a resumed conversation reads like the turn that produced it", () => {
@@ -113,7 +113,7 @@ describe("formatMessage", () => {
 
     // Stored the way the loop stores it: the text a model reads, not the value
     // the tool returned. Describing the wrapper instead would answer with
-    // confident nonsense, so the formatter unwraps first (§8.1).
+    // confident nonsense, so the formatter unwraps first.
     const result = {
       type: "tool-result",
       toolCallId: "c1",
@@ -192,7 +192,7 @@ describe("formatMessage", () => {
  * The complaint this answers: `chat --continue` replayed the conversation as
  * its own source — `## heading`, `**bold**`, backticks — while the very same
  * words had arrived as rendered prose while they were streaming. Two roads to
- * one look, which is the illness this project keeps naming (§8.1).
+ * one look, which is the illness this project keeps naming.
  */
 describe("a replayed answer reads like the one that streamed", () => {
   const answer = "## Heading\n\nSome **bold** words.";
@@ -400,7 +400,7 @@ describe("formatModelIdentity", () => {
   });
 
   test("shows which upstream actually served it, when the log knows", () => {
-    // The answer to "why is cacheReadTokens zero" (§5.16.7).
+    // The answer to "why is cacheReadTokens zero".
     expect(formatModelIdentity({ model: "m", routedProvider: "Fireworks" })).toContain(
       "via Fireworks",
     );

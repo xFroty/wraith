@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { resumeModel, sessionModel, createSession } from "../../src/session/session";
 
 /**
- * What a resume carries on with (§5.9.1), read from the meta keys the loop
+ * What a resume carries on with, read from the meta keys the loop
  * writes. Two readers of one format are two chances to read it differently,
  * which is why this lives beside the format and not in each host.
  */

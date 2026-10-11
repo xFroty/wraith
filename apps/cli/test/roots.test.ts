@@ -12,7 +12,7 @@ import {
 } from "../src/roots";
 
 /**
- * L1/L3 — §5.18: the scratch directory a session gets in temp, when it comes to
+ * L1/L3 — the scratch directory a session gets in temp, when it comes to
  * exist, and when it goes away again.
  *
  * Every test names its own temp directory. The real one is the developer's, and

@@ -20,7 +20,7 @@ import { createWrapCache, type Row } from "../src/viewport";
 /**
  * A selection is a range of places in the text, and every test below is about
  * the one thing that distinguishes it from a terminal's own: what lands in the
- * clipboard is the text, not the cells it was drawn in (§8.3.5).
+ * clipboard is the text, not the cells it was drawn in.
  */
 
 const ESC = String.fromCharCode(27);
@@ -195,7 +195,7 @@ describe("what lands in the clipboard", () => {
 /**
  * A fitted table's screen rows are not slices of its lines — a wrapped cell
  * interleaves with its neighbours — so a row of a table goes as one piece, the
- * way it reads at full width (§8.1).
+ * way it reads at full width.
  */
 describe("a row of a table", () => {
   const source = "| name | why |\n|---|---|\n| first | a cell much longer than the column |\n| second | short |";

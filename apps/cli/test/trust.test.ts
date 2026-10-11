@@ -6,7 +6,7 @@ import { loadConfig } from "@wraith-ai/core";
 import { captureIO } from "../src/io";
 import { decideTrust, providerEnv, readTrust, trustCommand, trustFilePath } from "../src/trust";
 
-// §5.10.3: the question lives here, in the host. Each test gets its own home and workspace.
+// The question lives here, in the host. Each test gets its own home and workspace.
 
 let home: string;
 let workspace: string;
@@ -136,7 +136,7 @@ describe("trust across a repository's worktrees", () => {
   });
 
   /**
-   * The other half, and the reason the link is checked both ways (§5.10): a
+   * The other half, and the reason the link is checked both ways: a
    * folder whose `.git` file merely points into a trusted repository — any
    * unpacked archive can carry one — must still be asked about as a stranger.
    */
