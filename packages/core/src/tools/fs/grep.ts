@@ -87,8 +87,9 @@ export function createGrepTool(options: GrepToolOptions = {}) {
       const limit = input.limit ?? DEFAULT_LIMIT;
 
       // Without --no-require-git, ripgrep ignores .gitignore outside a git
-      // repo, so the same search would answer differently there.
-      const args = ["--json", "--no-require-git", `--max-count=${limit}`];
+      // repo, so the same search would answer differently there. --max-count
+      // is per file: one more than the limit lets a single file show the cut.
+      const args = ["--json", "--no-require-git", `--max-count=${limit + 1}`];
       if (input.case_insensitive === true) args.push("--ignore-case");
       if (input.hidden === true) args.push("--hidden");
       if (input.no_ignore === true) args.push("--no-ignore");

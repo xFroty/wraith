@@ -29,6 +29,7 @@ dir.write({
   "src/b.ts": "// no match here\n",
   "src/deep/c.ts": "const needle = 3;\n",
   "ignored/d.ts": "const needle = 4;\n",
+  "src/many.ts": Array.from({ length: 30 }, (_, index) => `const repeated${String(index)} = 0;\n`).join(""),
 });
 
 const context = toolContext({ cwd: dir.path });
@@ -181,6 +182,17 @@ describe.if(hasRipgrep)("grep against ripgrep", () => {
     const result = await grep({ pattern: "haystack" });
     expect(result.matches).toEqual([]);
     expect(result.truncated).toBe(false);
+  });
+
+  // ripgrep counts its limit per file, so one file can use it up exactly.
+  test("says it stopped early when a single file holds more than the limit", async () => {
+    const cut = await grep({ pattern: "repeated", limit: 10 });
+    expect(cut.matchCount).toBe(10);
+    expect(cut.truncated).toBe(true);
+
+    const whole = await grep({ pattern: "repeated", limit: 30 });
+    expect(whole.matchCount).toBe(30);
+    expect(whole.truncated).toBe(false);
   });
 
   test("a broken pattern fails with the reason ripgrep gave", async () => {
