@@ -62,6 +62,15 @@ describe("surprisingKeySources", () => {
     expect(notes[0]).toContain("without asking");
   });
 
+  // The run withholds that key, so a note about using it would be untrue.
+  test("says nothing about a key in a distrusted project's .env, which is not used", () => {
+    process.env.OPENROUTER_API_KEY = "sk-in-workspace";
+    const notes = surprisingKeySources(
+      loaded({ project: "untrusted", workspaceEnvKeys: ["OPENROUTER_API_KEY"] }),
+    );
+    expect(notes).toEqual([]);
+  });
+
   test("says the stored key is being ignored, which is the one that reads as a bug", () => {
     process.env.OPENROUTER_API_KEY = "sk-from-shell";
     const notes = surprisingKeySources(loaded({ credentialProviders: ["openrouter"] }));

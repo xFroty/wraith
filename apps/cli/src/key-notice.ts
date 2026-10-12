@@ -4,7 +4,7 @@ import {
   createProviderRegistry,
   type LoadedConfig,
 } from "@wraith-ai/core";
-import { loadsDotEnv } from "./trust";
+import { loadsDotEnv, providerEnv } from "./trust";
 
 /**
  * The two ways a key source surprises somebody, said once at a run's start.
@@ -15,7 +15,10 @@ import { loadsDotEnv } from "./trust";
  */
 export function surprisingKeySources(loaded: LoadedConfig): string[] {
   const { config, paths, credentialProviders, workspaceEnvKeys } = loaded;
-  const registry = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  // The same environment the run resolves keys from, or a note names a key
+  // the run does not use.
+  const env = providerEnv(loaded);
+  const registry = createProviderRegistry(config, { env });
   const stored = new Set(credentialProviders);
   const declaredInWorkspace = new Set(loadsDotEnv() ? workspaceEnvKeys : []);
 
@@ -29,7 +32,7 @@ export function surprisingKeySources(loaded: LoadedConfig): string[] {
     fromEnv.push({ name, variable: origin.variable, stored: stored.has(name) });
   }
   const search = SERVICE_KEY_ENV.exa;
-  if (config.web.search.enabled && (process.env[search] ?? "") !== "") {
+  if (config.web.search.enabled && (env(search) ?? "") !== "") {
     fromEnv.push({ name: "exa", variable: search, stored: loaded.serviceKeys.exa !== undefined });
   }
 
