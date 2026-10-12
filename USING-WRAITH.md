@@ -962,10 +962,13 @@ Five rules that are not obvious from the output:
    answers live in `~/.wraith/trusted.json`, one per repository, so a worktree
    of a trusted repository is not asked about again.
 
-Two sessions must not be written at once. `--session <id>` makes that a single
-`&` away, and the file store detects it: the second writer fails with
-`session/concurrent-write` rather than interleaving two conversations into one
-log.
+Two processes must not write one session at once, and `--session <id>` makes
+that a single `&` away. The file store detects it for a process that has
+already written to the session, such as a chat that stays open: its next
+append fails with `session/concurrent-write` rather than interleaving two
+conversations into one log. A process that appends once, as `wraith run` does,
+has nothing to compare against. Its turn lands after the other one, complete,
+but built on a history that did not include it.
 
 ### Checking the environment before trusting it
 
