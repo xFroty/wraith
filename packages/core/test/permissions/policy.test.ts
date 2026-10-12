@@ -178,6 +178,21 @@ describe("rules", () => {
     expect(policy.decide(query({ claim: { paths: ["docs/x.md"] } })).decision).toBe("ask");
   });
 
+  // How Claude Code's own examples spell a path rule, so people bring it along.
+  test("a path rule written with a leading ./ matches like one without", () => {
+    const policy = policyOf({
+      workspaceWrites: "allow",
+      rules: [
+        { tool: "write_file", path: "./secrets/**", decision: "deny" },
+        { tool: "write_file", path: "!./src/**", decision: "ask" },
+      ],
+    });
+
+    expect(policy.decide(query({ claim: { paths: ["secrets/key.txt"] } })).decision).toBe("deny");
+    expect(policy.decide(query({ claim: { paths: ["docs/x.md"] } })).decision).toBe("ask");
+    expect(policy.decide(query()).decision).toBe("allow");
+  });
+
   test("an absolute path is matched in its workspace-relative form", () => {
     const policy = policyOf({ rules: [{ path: "src/**", decision: "allow" }] });
     const claim = { paths: [resolve(cwd, "src/deep/a.ts")] };

@@ -54,7 +54,9 @@ export function ruleMatches(rule: PermissionRule, target: RuleTarget): boolean {
 
   if (rule.path !== undefined) {
     if (target.paths.length === 0) return false;
-    const matches = target.paths.filter((path) => matchPattern(rule.path as string, path));
+    // Claimed paths are workspace-relative, so `./secrets/**` would match nothing.
+    const pattern = rule.path.replace(/^(!?)(?:\.\/)+/, "$1");
+    const matches = target.paths.filter((path) => matchPattern(pattern, path));
     const needsAll = rule.decision === "allow";
     if (needsAll ? matches.length !== target.paths.length : matches.length === 0) return false;
   }
