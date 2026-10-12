@@ -392,6 +392,33 @@ describe("createModelsDevCapabilities", () => {
       ]);
     });
 
+    // The table lists the API's window; a ChatGPT login is given far less.
+    test("codex gets its backend's window, not the API's from the table", async () => {
+      const api = {
+        openai: {
+          id: "openai",
+          models: {
+            "gpt-6-luna": { id: "gpt-6-luna", limit: { context: 1_050_000 } },
+            "gpt-6.1-sol": { id: "gpt-6.1-sol", limit: { context: 1_050_000 } },
+          },
+        },
+      };
+      const models = createModelsDevCapabilities({
+        cache: memoryCache(),
+        providers: { codex: { type: "openai-codex" }, openai: { type: "openai-compatible" } },
+        fetchImpl: asFetch(async () => respond(api)),
+      });
+      await models.refresh();
+
+      expect(models.lookup("codex", "gpt-6-luna")?.contextLimit).toBe(272_000);
+      expect(models.lookup("codex", "gpt-6.1-sol")?.contextLimit).toBe(500_000);
+      expect(models.list("codex").map((listing) => listing.info.contextLimit)).toEqual([
+        272_000, 500_000,
+      ]);
+      // The same rows reached with an API key keep the table's number.
+      expect(models.lookup("openai", "gpt-6-luna")?.contextLimit).toBe(1_050_000);
+    });
+
     test("a provider the catalog does not know has no list, and lookup still falls back", async () => {
       const models = createModelsDevCapabilities({
         cache: memoryCache(),

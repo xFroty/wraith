@@ -41,16 +41,36 @@ export const CODEX_MODELS: ReadonlySet<string> = new Set([
   "gpt-5.3-codex-spark",
 ]);
 
+/**
+ * The input window that backend gives on a ChatGPT login. The `openai` table
+ * lists the API's, several times larger, so these are kept by hand too.
+ */
+const CODEX_WINDOW = 272_000;
+const CODEX_WINDOWS: Readonly<Record<string, number>> = {
+  "gpt-6.1-sol": 500_000,
+  "gpt-5.3-codex-spark": 128_000,
+};
+
 /** Which catalog table a provider reads, and which of its rows it may offer. */
 export interface CatalogView {
   key: string;
   only?: ReadonlySet<string>;
+  /** This backend's own window for a model, where the table's is not it. */
+  contextLimit?: (modelId: string) => number;
 }
 
 const VIEWS_BY_TYPE: Readonly<Record<string, CatalogView>> = {
   openrouter: { key: "openrouter" },
-  "openai-codex": { key: "openai", only: CODEX_MODELS },
+  "openai-codex": {
+    key: "openai",
+    only: CODEX_MODELS,
+    contextLimit: (modelId) => CODEX_WINDOWS[modelId] ?? CODEX_WINDOW,
+  },
 };
+
+function seenThrough(view: CatalogView, modelId: string, info: ModelInfo): ModelInfo {
+  return view.contextLimit === undefined ? info : { ...info, contextLimit: view.contextLimit(modelId) };
+}
 
 /**
  * The table follows the provider's **type**, not its name: `codex` is what a
@@ -338,14 +358,16 @@ export function createModelsDevCapabilities(
     },
 
     lookup(providerName: string, modelId: string): ModelInfo | null {
-      return index.byProvider[viewFor(providerName).key]?.[modelId] ?? index.byModel[modelId] ?? null;
+      const view = viewFor(providerName);
+      const info = index.byProvider[view.key]?.[modelId] ?? index.byModel[modelId];
+      return info === undefined ? null : seenThrough(view, modelId, info);
     },
 
     list(providerName: string): readonly ModelListing[] {
       const view = viewFor(providerName);
       return Object.entries(index.byProvider[view.key] ?? {})
         .filter(([id]) => view.only === undefined || view.only.has(id))
-        .map(([id, info]) => ({ id, info }));
+        .map(([id, info]) => ({ id, info: seenThrough(view, id, info) }));
     },
 
     isStale(): boolean {
