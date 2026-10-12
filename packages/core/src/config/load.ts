@@ -231,7 +231,7 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
     variables = variablesIn([cwd, paths.projectRoot]);
   }
 
-  const files = [paths.projectConfig, paths.projectLocalConfig].filter(
+  const files = [paths.projectConfig, paths.projectLocalConfig, paths.projectPrompt].filter(
     (file): file is string => file !== undefined && readFile(file) !== null,
   );
   return { paths, files, variables };
@@ -441,6 +441,15 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     });
   }
 
+  // A project's prompt is its instructions to the agent: settings like the rest.
+  const refusedPrompt =
+    !trusted && paths.projectPrompt !== undefined && readFile(paths.projectPrompt) !== null
+      ? paths.projectPrompt
+      : undefined;
+  if (refusedPrompt !== undefined) {
+    ignored.push({ source: refusedPrompt, setting: "*", reason: "the project is not trusted" });
+  }
+
   // Variables a workspace `.env` declared arrive through `process.env` looking
   // exactly like the shell's, so they are sorted out by name.
   const settingsEnv: Record<string, string | undefined> = { ...env };
@@ -521,7 +530,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
 
   return {
     config: { ...data, providers },
-    paths,
+    paths: refusedPrompt === undefined ? paths : { ...paths, projectPrompt: undefined },
     project: options.project,
     ignored,
     origins,

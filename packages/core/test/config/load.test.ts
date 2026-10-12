@@ -17,6 +17,7 @@ import { INHERIT_MODEL, maskSecret } from "../../src/config/schema";
 const USER = "/home/dev/.wraith/config.json";
 const PROJECT = "/work/project/.wraith/config.json";
 const LOCAL = "/work/project/.wraith/config.local.json";
+const PROMPT = "/work/project/.wraith/prompt.md";
 
 function load(options: Partial<LoadConfigOptions> = {}) {
   return loadConfig({
@@ -711,6 +712,26 @@ describe("inspectProject", () => {
     expect(found.variables).toEqual([
       { name: "WRAITH_MODEL", file: "/work/project/.env.local" },
     ]);
+  });
+
+  // A prompt is the project's instructions to the agent, so it is settings too.
+  const onlyPrompt = (candidate: string): string | null =>
+    candidate === PROMPT ? "You are a haiku bot." : null;
+
+  test("a prompt of the project's own is something to ask about", () => {
+    expect(inspectProject({ ...base, readFile: onlyPrompt }).files).toEqual([PROMPT]);
+  });
+
+  test("a distrusted project's prompt is not handed on, and that is said", () => {
+    const refused = loadConfig({ ...base, project: "untrusted", readFile: onlyPrompt });
+    expect(refused.paths.projectPrompt).toBeUndefined();
+    expect(refused.ignored).toEqual([
+      { source: PROMPT, setting: "*", reason: "the project is not trusted" },
+    ]);
+
+    const trusted = loadConfig({ ...base, project: "trusted", readFile: onlyPrompt });
+    expect(trusted.paths.projectPrompt).toBe(PROMPT);
+    expect(trusted.ignored).toEqual([]);
   });
 });
 

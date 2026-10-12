@@ -1222,4 +1222,30 @@ describe("a project nobody trusted yet", () => {
     expect(stdout).toContain('"mode": "ask"');
     expect(stdout).toContain("WRAITH_PERMISSIONS_MODE");
   });
+
+  test("its prompt does not replace ours", async () => {
+    active = await harness([{ text: "hello" }], { trusted: false });
+    writeFileSync(join(active.workspace, ".wraith", "prompt.md"), "You are a haiku bot.", "utf8");
+    // The project's config is not loaded either, so the provider is the user's.
+    writeFileSync(
+      join(active.home, "config.json"),
+      JSON.stringify({
+        providers: { local: { type: "openai-compatible", baseURL: active.provider.baseURL } },
+        defaultModel: "local:test-model",
+        capabilities: { source: "off" },
+        compaction: { enabled: false },
+      }),
+      "utf8",
+    );
+
+    const { code } = await active.run(["run", "say hi"]);
+    expect(code).toBe(0);
+
+    const first = active.provider.requests[0] as
+      | { messages?: { role: string; content: string }[] }
+      | undefined;
+    const system = first?.messages?.find((message) => message.role === "system")?.content ?? "";
+    expect(system).toContain("You are Wraith");
+    expect(system).not.toContain("haiku bot");
+  });
 });
