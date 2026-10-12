@@ -123,7 +123,9 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     // and stores nothing itself, so this is the only place the log grows.
     await workspace.store.append(session.id, step.value.records);
 
-    return step.value.reason === "aborted" ? 130 : 0;
+    // A script has only the exit status to tell a refused turn from an answer.
+    const { reason } = step.value;
+    return reason === "aborted" ? 130 : reason === "error" ? 1 : 0;
   } finally {
     stopInterrupting();
     terminal?.close();

@@ -379,6 +379,15 @@ describe("wraith run", () => {
     expect(code).toBe(2);
   });
 
+  test("a turn the provider refused exits non-zero", async () => {
+    active = await harness([{ status: 401 }]);
+
+    const { stdout, code } = await active.run(["run", "say hi"]);
+
+    expect(stdout).toContain("provider/unauthorized");
+    expect(code).toBe(1);
+  });
+
   test("the session it wrote is readable afterwards, and marked as a run", async () => {
     active = await harness([{ text: "recorded" }]);
 

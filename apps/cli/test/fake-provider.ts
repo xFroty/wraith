@@ -28,6 +28,8 @@ export interface ScriptedTurn {
    * with one call the order is right whatever the code does.
    */
   toolCalls?: readonly ScriptedToolCall[];
+  /** Refuse the request with this HTTP status instead of answering. */
+  status?: number;
 }
 
 export interface FakeProviderOptions {
@@ -179,6 +181,14 @@ export async function startFakeProvider(
 
       const scripted = script[Math.min(turn, script.length - 1)] ?? { text: "done" };
       turn += 1;
+
+      if (scripted.status !== undefined) {
+        response.writeHead(scripted.status, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({ error: { message: "Invalid API key provided.", type: "invalid_request_error" } }),
+        );
+        return;
+      }
 
       response.writeHead(200, {
         "content-type": "text/event-stream",
