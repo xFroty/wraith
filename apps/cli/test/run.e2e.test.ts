@@ -1249,3 +1249,16 @@ describe("a project nobody trusted yet", () => {
     expect(system).not.toContain("haiku bot");
   });
 });
+
+describe("wraith chat", () => {
+  // Options are parsed for every command, so chat took these and did nothing.
+  test("refuses the options only run acts on", async () => {
+    active = await harness([{ text: "unused" }]);
+
+    const { stderr, code } = await active.run(["chat", "--max-steps", "3", "--reasoning"]);
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("--max-steps, --reasoning");
+    expect(stderr).toContain('"wraith run"');
+  });
+});

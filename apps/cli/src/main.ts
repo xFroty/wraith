@@ -86,11 +86,11 @@ Options:
       --fullscreen      With "chat": take the screen, even after a failed start
       --json            With "run": one AgentEvent per line (NDJSON)
       --model <ref>     Profile name or "provider:model" for this run or chat
-      --max-steps <n>   Stop the run after this many steps
+      --max-steps <n>   With "run": stop after this many steps
   -c, --continue        Continue this project's most recent run or chat
       --session <id>    Continue a specific session; it has to exist
-      --reasoning       Show the model's reasoning, when it emits any
-      --verbose         Show steps and token counts
+      --reasoning       With "run": show the model's reasoning, when it emits any
+      --verbose         With "run": show steps and token counts
       --source <kind>   With "sessions": show only "run" or "chat" sessions
       --raw             With "sessions show": print the stored records
       --user            With "config set": write ~/.wraith/config.json
@@ -166,6 +166,17 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
     }
 
     case "chat": {
+      // Options are parsed for every command, so these would be taken and do nothing.
+      const runOnly = [
+        ...(text("max-steps") === undefined ? [] : ["--max-steps"]),
+        ...["reasoning", "verbose", "json"].filter(flag).map((name) => `--${name}`),
+      ];
+      if (runOnly.length > 0) {
+        return answer(
+          `${runOnly.join(", ")} only apply to "${APP_NAME} run"; chat does not take them.`,
+          EXIT.usageError,
+        );
+      }
       // Refused here, not in the command: a wrong invocation is a usage error,
       // and the dispatcher owns those.
       if (!io.interactive) {
