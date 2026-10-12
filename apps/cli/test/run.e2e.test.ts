@@ -388,6 +388,16 @@ describe("wraith run", () => {
     expect(code).toBe(1);
   });
 
+  test("a provider error is reported once, in our words", async () => {
+    active = await harness([{ status: 401 }]);
+
+    const { stdout, stderr } = await active.run(["run", "say hi"]);
+
+    expect(stdout).toContain("provider/unauthorized");
+    expect(stderr).not.toContain("AI_APICallError");
+    expect(stderr).not.toContain("node_modules");
+  });
+
   test("the session it wrote is readable afterwards, and marked as a run", async () => {
     active = await harness([{ text: "recorded" }]);
 

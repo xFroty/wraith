@@ -209,6 +209,8 @@ export async function* run(
       messages,
       tools: agent.tools.modelTools,
       abortSignal: signal,
+      // The error is read off the stream below; the SDK's default prints it.
+      onError: () => {},
       ...agent.settings,
     } as Parameters<typeof streamText>[0];
 
