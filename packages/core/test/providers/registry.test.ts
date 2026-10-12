@@ -158,8 +158,8 @@ describe("model reference resolution", () => {
     expect((await registry.resolve("vendor/model")).providerName).toBe("only");
   });
 
-  // `vendor/model:free` on OpenRouter, `qwen2.5-coder:7b` on Ollama.
-  test("a colon inside a bare model id is not taken for a provider", async () => {
+  // `vendor/model:free` on OpenRouter.
+  test("a colon after a slash belongs to the model id", async () => {
     const registry = registryFor({ providers: { only: { type: "stub" } } });
 
     const variant = await registry.resolve("vendor/model:free");
@@ -167,6 +167,13 @@ describe("model reference resolution", () => {
     expect(variant.modelId).toBe("vendor/model:free");
 
     expect((await registry.resolve("only:qwen2.5-coder:7b")).modelId).toBe("qwen2.5-coder:7b");
+    expect(registryFor(twoProviders).resolve("vendor/model:free")).rejects.toThrow("Ambiguous model");
+  });
+
+  // A session resumed on a provider the config no longer has relies on this.
+  test("a prefix without a slash is a provider, also when it is not configured", () => {
+    const registry = registryFor({ providers: { only: { type: "stub" } } });
+    expect(registry.resolve("gone:model")).rejects.toThrow("Unknown provider");
   });
 
   test("a bare model id is rejected when several providers exist", async () => {

@@ -231,17 +231,17 @@ export function createProviderRegistry(
 
   function splitRef(ref: string): { providerName: string; modelId: string } {
     const separatorAt = ref.indexOf(PROVIDER_SEPARATOR);
-    const only = providerNames[0];
     const prefix = separatorAt > 0 ? ref.slice(0, separatorAt) : undefined;
-    // Model ids carry the separator too (`:free`, an Ollama tag). With one
-    // provider, a prefix that is not its name is part of the id.
-    if (prefix !== undefined && (providerNames.length !== 1 || prefix === only)) {
+    // `vendor/model:free` is a model id with the separator in it. A prefix
+    // without a slash stays a provider, so one since removed is still an error.
+    if (prefix !== undefined && (!prefix.includes("/") || providerNames.includes(prefix))) {
       return {
         providerName: prefix,
         modelId: ref.slice(separatorAt + PROVIDER_SEPARATOR.length),
       };
     }
 
+    const only = providerNames[0];
     if (providerNames.length === 1 && only !== undefined) {
       return { providerName: only, modelId: ref };
     }
