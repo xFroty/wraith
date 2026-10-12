@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PassThrough } from "node:stream";
 import {
   configSchema,
   type ApprovalContext,
@@ -63,6 +64,48 @@ describe("the terminal prompt", () => {
   test("is case- and whitespace-insensitive about yes", async () => {
     const { approval } = answering("  YES  ");
     expect(await approval.handler(request, context)).toMatchObject({ decision: "approved" });
+  });
+
+  // A real stream with the two things readline asks a terminal for; a
+  // hand-written emitter would not be read the way stdin is.
+  const fakeTerminal = () => {
+    const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => input });
+    const output = Object.assign(new PassThrough(), { isTTY: true, columns: 80, rows: 24 });
+    let written = "";
+    output.on("data", (chunk: Buffer) => {
+      written += chunk.toString("utf8");
+    });
+    const prompts = (): number => written.split("allow?").length - 1;
+    const asked = async (count: number): Promise<void> => {
+      for (let waited = 0; prompts() < count; waited += 5) {
+        if (waited > 2_000) throw new Error(`prompt ${String(count)} never appeared: ${written}`);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    return { input, output, asked };
+  };
+
+  test("Ctrl+C at the prompt refuses, interrupts the run, and the next question still asks", async () => {
+    const terminal = fakeTerminal();
+    let interrupts = 0;
+    const approval = terminalApproval(captureIO({ interactive: true }), {
+      streams: terminal,
+      interrupt: () => {
+        interrupts += 1;
+      },
+    });
+
+    const first = approval.handler(request, context);
+    await terminal.asked(1);
+    terminal.input.write("\x03");
+    expect(await first).toMatchObject({ decision: "denied", reason: "interrupted at the prompt" });
+    expect(interrupts).toBe(1);
+
+    const second = approval.handler(request, context);
+    await terminal.asked(2);
+    terminal.input.write("y\r");
+    expect(await second).toMatchObject({ decision: "approved" });
+    approval.close();
   });
 
   test("'a' approves the rest of the run without asking again", async () => {

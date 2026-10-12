@@ -29,6 +29,10 @@ export interface TerminalApprovalOptions {
    * needs a real terminal.
    */
   question?: (prompt: string) => Promise<string>;
+  /** The terminal to ask on; stdin and stderr when left out. */
+  streams?: { input: NodeJS.ReadableStream; output: NodeJS.WritableStream };
+  /** What Ctrl+C at the prompt does besides refusing; raises SIGINT when left out. */
+  interrupt?: () => void;
 }
 
 const ALWAYS = "a";
@@ -42,10 +46,24 @@ export function terminalApproval(
   let readline: Interface | undefined;
   let approveEverything = false;
 
-  const askQuestion = async (prompt: string): Promise<string> => {
+  // One interface per question: Ctrl+C closes it, and a closed one kept
+  // around would fail every question after. No answer means Ctrl+C.
+  const askQuestion = async (prompt: string): Promise<string | undefined> => {
     if (options.question !== undefined) return options.question(prompt);
-    readline ??= createInterface({ input: process.stdin, output: process.stderr });
-    return readline.question(prompt);
+    const asking = createInterface({
+      input: options.streams?.input ?? process.stdin,
+      output: options.streams?.output ?? process.stderr,
+    });
+    readline = asking;
+    try {
+      return await new Promise<string | undefined>((resolve, reject) => {
+        asking.once("SIGINT", () => resolve(undefined));
+        asking.question(prompt).then(resolve, reject);
+      });
+    } finally {
+      asking.close();
+      readline = undefined;
+    }
   };
 
   const ask = async (request: ApprovalRequest): Promise<ApprovalResolution> => {
@@ -65,7 +83,13 @@ export function terminalApproval(
       if (input !== "") writeLine(io.err, theme.dim(`  ${input}`));
     }
 
-    const answer = (await askQuestion(`allow? [y/N/${ALWAYS}=always] `)).trim().toLowerCase();
+    const typed = await askQuestion(`allow? [y/N/${ALWAYS}=always] `);
+    if (typed === undefined) {
+      // Raw mode kept Ctrl+C from becoming a signal, so it is passed on by hand.
+      (options.interrupt ?? (() => process.emit("SIGINT")))();
+      return { decision: "denied", reason: "interrupted at the prompt" };
+    }
+    const answer = typed.trim().toLowerCase();
 
     if (answer === ALWAYS) {
       approveEverything = true;
