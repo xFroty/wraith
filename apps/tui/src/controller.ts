@@ -658,7 +658,8 @@ export async function createController(
   const refreshTotals = async (id: string): Promise<void> => {
     try {
       const summary = (await deps.store.list()).find((entry) => entry.id === id);
-      if (summary === undefined) return;
+      // A name for the first turn can land after `/new`: not this session's then.
+      if (summary === undefined || store.get().session.id !== id) return;
       store.update({ costMicros: summary.costMicros, title: summary.title });
     } catch {
       /* the totals are decoration; the conversation is not */

@@ -538,6 +538,35 @@ describe("naming the session", () => {
     await controller.close();
   });
 
+  // The name lands after its turn, by which time the chat may be elsewhere.
+  test("a name that arrives after /new stays with the session it names", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const workspace = await fakeDeps({
+      steps: [{ text: "one" }],
+      titleRecords: async () => {
+        await held;
+        return [{ type: "title", title: "The first session", source: "model" }];
+      },
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+    const first = workspace.deps.session.id;
+
+    controller.submit("first question");
+    await idle(controller);
+    controller.submit("/new");
+    await until(() => controller.store.get().session.id !== first, "the new session");
+
+    release();
+    await untilTitled(workspace, first, "The first session");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(controller.store.get().title).not.toBe("The first session");
+    await controller.close();
+  });
+
   test("a second turn does not pay for a second name", async () => {
     let asked = 0;
     const workspace = await fakeDeps({
