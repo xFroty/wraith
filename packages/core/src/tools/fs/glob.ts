@@ -32,6 +32,8 @@ export const globTool = defineTool({
   execute: async (input, context) => {
     const base = resolveInWorkspace(context, pathOrRoot(input.path));
     const limit = input.limit ?? DEFAULT_LIMIT;
+    // Walked paths never start with `./`, so a pattern that does matches nothing.
+    const pattern = input.pattern.replace(/^(?:\.\/)+/, "");
     const found: string[] = [];
     let truncated = false;
 
@@ -44,13 +46,13 @@ export const globTool = defineTool({
         const childRelative = relative === "" ? entry.name : `${relative}/${entry.name}`;
 
         if (entry.isDirectory()) {
-          if (NOISY_DIRECTORIES.has(entry.name) && !input.pattern.includes(entry.name)) continue;
-          if (!couldMatchInside(input.pattern, childRelative)) continue;
+          if (NOISY_DIRECTORIES.has(entry.name) && !pattern.includes(entry.name)) continue;
+          if (!couldMatchInside(pattern, childRelative)) continue;
           await visit(join(directory, entry.name), childRelative);
           continue;
         }
 
-        if (!matchGlob(input.pattern, childRelative)) continue;
+        if (!matchGlob(pattern, childRelative)) continue;
         if (found.length >= limit) {
           truncated = true;
           return;
