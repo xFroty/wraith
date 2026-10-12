@@ -158,6 +158,17 @@ describe("model reference resolution", () => {
     expect((await registry.resolve("vendor/model")).providerName).toBe("only");
   });
 
+  // `vendor/model:free` on OpenRouter, `qwen2.5-coder:7b` on Ollama.
+  test("a colon inside a bare model id is not taken for a provider", async () => {
+    const registry = registryFor({ providers: { only: { type: "stub" } } });
+
+    const variant = await registry.resolve("vendor/model:free");
+    expect(variant.providerName).toBe("only");
+    expect(variant.modelId).toBe("vendor/model:free");
+
+    expect((await registry.resolve("only:qwen2.5-coder:7b")).modelId).toBe("qwen2.5-coder:7b");
+  });
+
   test("a bare model id is rejected when several providers exist", async () => {
     try {
       await registryFor(twoProviders).resolve("vendor/model");
