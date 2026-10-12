@@ -14,7 +14,7 @@ import { loadHostConfig } from "../host-config";
 import { fileCredentialStore } from "../oauth-store";
 import { bundledRipgrep } from "../ripgrep";
 import { describeSearch } from "../tool-options";
-import { providerEnv, type Scope, trustReport } from "../trust";
+import { loadsDotEnv, providerEnv, type Scope, trustReport } from "../trust";
 
 /**
  * `wraith doctor` — what works here, before the model finds out.
@@ -165,12 +165,14 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   if (ignored.length > 0) lines.push("", "project settings not applied:", ...ignored);
 
   if (workspaceEnvKeys.length > 0) {
-    // A warning, not a failure: the binary loads this .env, which sits in the
-    // workspace the agent reads without asking, so a key reaches the model.
+    // A warning, not a failure: read or not, the file sits in the workspace
+    // the agent reads without asking, so a key in it reaches the model.
     lines.push(
       "",
       `warning: a .env file in ${paths.projectRoot} declares ${workspaceEnvKeys.join(", ")}.`,
-      "  That file is inside the workspace, where the agent reads without asking.",
+      loadsDotEnv()
+        ? "  That file is inside the workspace, where the agent reads without asking."
+        : "  This build does not read .env files, and the agent reads that one without asking.",
       `  Run "${APP_NAME} key set <provider>" to store the key outside it instead.`,
     );
   }

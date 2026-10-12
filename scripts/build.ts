@@ -328,6 +328,10 @@ async function compile(
     `--target=${target.target}`,
     "--outfile",
     outfile,
+    // Both default to on, and both read the directory the binary is started
+    // in: a cloned repository would run its preload and set our proxy.
+    "--no-compile-autoload-bunfig",
+    "--no-compile-autoload-dotenv",
     "--define",
     `WRAITH_VERSION=${JSON.stringify(options.version)}`,
     "--define",

@@ -131,12 +131,21 @@ export function trustCommand(cwd: string, revoke: boolean): string {
 }
 
 /**
+ * Whether Bun put the working directory's `.env` files into `process.env`.
+ * Only a run from source does; the binary is built without it.
+ */
+export function loadsDotEnv(): boolean {
+  return Bun.embeddedFiles.length === 0;
+}
+
+/**
  * Provider keys for the registry. A key that a distrusted project's `.env`
  * declares is withheld: it is somebody else's account, one on which our
  * conversation would be visible.
  */
 export function providerEnv(loaded: LoadedConfig): (variable: string) => string | undefined {
-  const refused = loaded.project === "untrusted" ? new Set(loaded.workspaceEnvKeys) : new Set<string>();
+  const refused =
+    loaded.project === "untrusted" && loadsDotEnv() ? new Set(loaded.workspaceEnvKeys) : new Set<string>();
   return (variable) => (refused.has(variable) ? undefined : process.env[variable]);
 }
 

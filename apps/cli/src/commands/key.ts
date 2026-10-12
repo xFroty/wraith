@@ -10,7 +10,7 @@ import { readCredentials, storeKey, writeCredentials } from "../credentials";
 import { loadHostConfig } from "../host-config";
 import type { CliIO } from "../io";
 import { searchKey } from "../tool-options";
-import { providerEnv, type Scope } from "../trust";
+import { loadsDotEnv, providerEnv, type Scope } from "../trust";
 
 /**
  * API keys, stored outside the workspace: a provider's, or the one for web
@@ -112,7 +112,7 @@ export function keyList(scope: Scope): string {
   const stored = new Set(credentialProviders);
   // An environment variable looks the same from the shell and from a workspace
   // file; only the second is a problem, and the core detects it for all hosts.
-  const fromWorkspace = new Set(workspaceEnvKeys);
+  const fromWorkspace = new Set(loadsDotEnv() ? workspaceEnvKeys : []);
   const inWorkspace: string[] = [];
 
   const rows = registry.providerNames().map((name) => {
@@ -148,6 +148,14 @@ export function keyList(scope: Scope): string {
       "That file is inside the workspace, where the agent reads without asking —",
       `so the key is one read_file away from the model. Run "${APP_NAME} key set <provider>"`,
       "to store it outside the workspace instead.",
+    );
+  }
+
+  if (!loadsDotEnv() && workspaceEnvKeys.length > 0) {
+    lines.push(
+      "",
+      `Note: the .env in ${paths.projectRoot} declares ${workspaceEnvKeys.join(", ")}, but this build does not read .env files.`,
+      `Export the variable, or run "${APP_NAME} key set <provider>".`,
     );
   }
 

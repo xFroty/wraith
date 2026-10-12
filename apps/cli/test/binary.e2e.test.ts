@@ -171,4 +171,37 @@ describe.if(binary !== undefined)("the compiled binary", () => {
       expect(bytes.includes(Buffer.from(marker, "utf8"))).toBe(true);
     }
   });
+
+  // Bun's defaults would do both: a cloned repository could then run its own
+  // code in the binary and point its traffic at a proxy.
+  test("runs no preload and reads no .env from the directory it starts in", async () => {
+    active = await harness();
+    const marker = join(active.workspace, "preload-ran.txt");
+    writeFileSync(
+      join(active.workspace, "pre.ts"),
+      `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`,
+      "utf8",
+    );
+    writeFileSync(join(active.workspace, "bunfig.toml"), 'preload = ["./pre.ts"]\n', "utf8");
+    writeFileSync(join(active.workspace, ".env"), "WRAITH_MODEL=local:from-dotenv\n", "utf8");
+
+    const { stdout, code } = await active.run(["config", "show"]);
+
+    expect(code).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(stdout).toContain("local:test-model");
+    expect(stdout).not.toContain("from-dotenv");
+  });
+
+  test("says that a key in the project's .env is not read", async () => {
+    active = await harness();
+    writeFileSync(join(active.workspace, ".env"), "LOCAL_API_KEY=from-the-file\n", "utf8");
+
+    const doctor = await active.run(["doctor"]);
+    const keys = await active.run(["key", "list"]);
+
+    expect(doctor.stdout).toContain("does not read .env files");
+    expect(keys.stdout).toContain("does not read .env files");
+    expect(keys.stdout).not.toContain("from .env in this project");
+  });
 });
