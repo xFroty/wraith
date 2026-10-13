@@ -45,6 +45,25 @@ export interface ToolContext {
   roots?: readonly ExtraRoot[];
   /** Where a result too big to return is kept; absent means it is cut in place. */
   resultsDir?: string;
+  /** Present when this call may outlive its turn; `signal` is then the task's. */
+  task?: ToolTask;
+}
+
+/** What a tool sees of the task its call may become. */
+export interface ToolTask {
+  readonly id: string;
+  /** True once the call has left the foreground. */
+  readonly background: boolean;
+  /** Appends to the task's log. A no-op for a task without one. */
+  write(chunk: string | Uint8Array): void;
+}
+
+/** How a tool that may be deferred wants that done. */
+export interface BackgroundSpec<TInput> {
+  /** The tool streams output through `context.task.write`, so the task gets a log file. */
+  log?: boolean;
+  /** How long a foreground call may run before it is moved to the background. Absent: never moved. */
+  moveAfterMs?: (input: TInput) => number;
 }
 
 export interface AgentToolDefinition<TInput, TOutput> {
@@ -82,6 +101,12 @@ export interface AgentToolDefinition<TInput, TOutput> {
    * leaves the prompt without one and never stops the call.
    */
   preview?: (input: TInput, context: ToolContext) => Promise<FileEdit | undefined>;
+  /**
+   * The call may be deferred: its result then arrives later, as a notice. A
+   * permission, not an order — only a host with a task registry offers it, and
+   * `execute` stays an ordinary function either way.
+   */
+  background?: true | BackgroundSpec<TInput>;
   execute: (input: TInput, context: ToolContext) => Promise<TOutput>;
 }
 
@@ -102,6 +127,8 @@ export interface AgentTool {
   describe(input: unknown): string;
   describeResult(output: unknown): string | undefined;
   preview(input: unknown, context: ToolContext): Promise<FileEdit | undefined>;
+  /** Present when the tool allowed deferring its calls. */
+  readonly background?: { log: boolean; moveAfterMs?(input: unknown): number };
   execute(input: unknown, context: ToolContext): Promise<unknown>;
 }
 
@@ -123,6 +150,18 @@ export function defineTool<TInput, TOutput>(
   const resources = (input: unknown): ResourceClaim =>
     definition.resources?.(parseInput(input)) ?? {};
 
+  const spec = definition.background === true ? {} : definition.background;
+  const moveAfterMs = spec?.moveAfterMs;
+  const background =
+    spec === undefined
+      ? undefined
+      : {
+          log: spec.log === true,
+          ...(moveAfterMs === undefined
+            ? {}
+            : { moveAfterMs: (input: unknown) => moveAfterMs(parseInput(input)) }),
+        };
+
   return {
     name: definition.name,
     description: definition.description,
@@ -133,6 +172,7 @@ export function defineTool<TInput, TOutput>(
     describe: (input) => definition.describe?.(parseInput(input)) ?? claimed(resources(input)),
     describeResult: (output) => definition.describeResult?.(output as TOutput),
     preview: async (input, context) => definition.preview?.(parseInput(input), context),
+    ...(background === undefined ? {} : { background }),
     execute: (input, context) => definition.execute(parseInput(input), context),
   };
 }

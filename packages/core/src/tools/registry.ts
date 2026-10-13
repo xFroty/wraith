@@ -17,10 +17,12 @@ import {
   type PermissionPolicy,
   type PermissionVerdict,
 } from "../permissions/types";
+import { z } from "zod";
 import { compactChange, type FileChange, type FileEdit } from "./change";
-import type { AgentTool, ResourceClaim, ToolContext } from "./define";
+import type { AgentTool, ResourceClaim, ToolContext, ToolTask } from "./define";
 import { callLine, describeCall } from "./describe";
 import { exposedName, type ToolSource } from "./source";
+import { TASKS_SOURCE_ID, taskStopTool, type OpenTask, type TaskRegistry } from "./tasks";
 import { toModelTools } from "./to-model";
 
 /**
@@ -57,6 +59,12 @@ export interface ToolRegistryOptions {
   policy: PermissionPolicy;
   /** Missing handler means an "ask" verdict resolves to a refusal. */
   approval?: ApprovalHandler;
+  /**
+   * Lets calls outlive their turn. With it, a tool that allows deferring gets a
+   * `run_in_background` parameter and `task_stop` joins the tools. Without it
+   * nothing changes.
+   */
+  tasks?: TaskRegistry;
   logger?: Logger;
   /** Name globs; deny wins, and an allow list makes everything else invisible. */
   allow?: readonly string[];
@@ -78,9 +86,48 @@ type Assessment =
   | {
       kind: "ready";
       entry: ToolRegistryEntry;
+      /** The tool's own input: what the model sent, without the background flag. */
+      input: unknown;
+      /** The model asked for this call to be deferred. */
+      wantsBackground: boolean;
       claim: ResourceClaim;
       verdict: PermissionVerdict;
     };
+
+/** Both texts open every request as part of the cached prefix, so they are fixed. */
+const RUN_IN_BACKGROUND =
+  "Return at once and be told when it ends. Use it for servers, watchers and anything " +
+  "that runs for minutes. Do not use it for quick commands, and never end a command with '&' instead.";
+
+const BACKGROUND_NOTE =
+  " It can run in the background: set run_in_background and you are told when it ends.";
+
+/** What the model is shown for a tool that may be deferred. The tool itself is left as it is. */
+function withBackgroundFlag(tool: AgentTool): AgentTool {
+  if (!(tool.inputSchema instanceof z.ZodObject)) {
+    throw new AgentError(
+      "config/invalid",
+      `${tool.name} is marked background, so its input schema has to be an object.`,
+      { details: { toolName: tool.name } },
+    );
+  }
+  return {
+    ...tool,
+    description: tool.description + BACKGROUND_NOTE,
+    inputSchema: tool.inputSchema.extend({
+      run_in_background: z.boolean().optional().describe(RUN_IN_BACKGROUND),
+    }),
+  };
+}
+
+/** Splits what the model sent into the tool's own input and the flag. */
+function splitBackground(input: unknown): { input: unknown; background: boolean } {
+  if (typeof input !== "object" || input === null || !("run_in_background" in input)) {
+    return { input, background: false };
+  }
+  const { run_in_background: flag, ...rest } = input as Record<string, unknown>;
+  return { input: rest, background: flag === true };
+}
 
 /** Only what reads: a write never joins a group, even when the policy would allow it. */
 function concurrencySafe(tool: AgentTool): boolean {
@@ -124,8 +171,35 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     }
   }
 
+  const tasks = options.tasks;
+  // A task nobody can stop is worse than no tasks, so the tool comes with the registry.
+  if (tasks !== undefined) {
+    const tool = taskStopTool(tasks);
+    const clash = tools.get(tool.name);
+    if (clash !== undefined) {
+      throw new AgentError(
+        "tool/duplicate-name",
+        `Two tool sources both provide "${tool.name}" ("${clash.sourceId}" and "${TASKS_SOURCE_ID}").`,
+        { details: { tool: tool.name } },
+      );
+    }
+    if (isVisible(tool.name, options)) {
+      tools.set(tool.name, { name: tool.name, sourceId: TASKS_SOURCE_ID, tool });
+    }
+  }
+
+  /** Whether calls to this tool may be deferred here: the tool allows it and the host can hold tasks. */
+  const deferrable = (tool: AgentTool): boolean => tasks !== undefined && tool.background !== undefined;
+
+  // The model sees the flag; the map keeps the tool as written, so its own
+  // schema, claims and description never meet it.
   const modelTools = toModelTools(
-    new Map([...tools].map(([name, entry]) => [name, entry.tool] as const)),
+    new Map(
+      [...tools].map(
+        ([name, entry]) =>
+          [name, deferrable(entry.tool) ? withBackgroundFlag(entry.tool) : entry.tool] as const,
+      ),
+    ),
   );
 
   // Shared by `preflight` and `execute`: two copies of this sequence would
@@ -134,14 +208,18 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     const entry = tools.get(call.toolName);
     if (entry === undefined) return { kind: "not-found" };
     try {
-      entry.tool.parseInput(call.input);
-      const claim = entry.tool.resources(call.input);
+      // Only where we added the flag: another tool may have a field of that name.
+      const { input, background } = deferrable(entry.tool)
+        ? splitBackground(call.input)
+        : { input: call.input, background: false };
+      entry.tool.parseInput(input);
+      const claim = entry.tool.resources(input);
       const verdict = options.policy.decide({
         toolName: entry.name,
         danger: entry.tool.danger,
         claim,
       });
-      return { kind: "ready", entry, claim, verdict };
+      return { kind: "ready", entry, input, wantsBackground: background, claim, verdict };
     } catch (error) {
       return { kind: "invalid", entry, error };
     }
@@ -162,6 +240,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   const askFor = async (
     entry: ToolRegistryEntry,
     call: ToolCall,
+    input: unknown,
     claim: ResourceClaim,
     verdict: PermissionVerdict,
     context: ToolRunContext,
@@ -176,9 +255,10 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
     const approvalId = newId("approval");
     // Built the same way as the transcript's line, so the two match.
-    // Full arguments go in `input`: the drawer shortens, the prompt never does.
-    const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
-    const change = await previewOf(entry.tool, call.input, context);
+    // Full arguments go in `input`, the background flag included: whoever
+    // answers should see that the call is meant to keep running.
+    const summary = callLine(entry.name, describeCall(entry.tool, input) ?? "");
+    const change = await previewOf(entry.tool, input, context);
 
     publish({
       type: "tool-approval-request",
@@ -259,6 +339,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     context: ToolRunContext,
     signal: AbortSignal,
     showChange: (edit: FileEdit) => void,
+    task?: ToolTask,
   ): ToolContext => ({
     cwd: options.cwd,
     signal,
@@ -268,6 +349,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     showChange,
     ...(options.roots === undefined ? {} : { roots: options.roots }),
     ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
+    ...(task === undefined ? {} : { task }),
   });
 
   return {
@@ -318,7 +400,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         return failure(call, assessment.error, events);
       }
 
-      const { entry, claim, verdict } = assessment;
+      const { entry, input, wantsBackground, claim, verdict } = assessment;
 
       try {
         if (verdict.decision === "deny") {
@@ -336,7 +418,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
         if (verdict.decision === "ask") {
           const outcome = await oneAtATime(() =>
-            askFor(entry, call, claim, verdict, context, publish),
+            askFor(entry, call, input, claim, verdict, context, publish),
           );
 
           if (outcome.decision === "denied") {
@@ -356,14 +438,15 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
         // The last report wins: a tool that writes twice means the file as it was left.
         let change: FileChange | undefined;
-        const output = await runTool(
-          entry,
-          call.input,
-          context,
-          toolContextFor(context, context.signal, (edit) => {
-            change = compactChange(edit);
-          }),
-        );
+        const showChange = (edit: FileEdit): void => {
+          change = compactChange(edit);
+        };
+        const output =
+          tasks !== undefined && entry.tool.background !== undefined
+            ? await runDeferrable(entry, input, wantsBackground, call, context, tasks, (signal, task) =>
+                toolContextFor(context, signal, showChange, task),
+              )
+            : await runTool(entry, input, context, toolContextFor(context, context.signal, showChange));
 
         const outcome: ToolOutcome = {
           toolCallId: call.toolCallId,
@@ -416,6 +499,130 @@ async function runTool(
     // The run's signal outlives this call; a listener left on it per call adds up.
     context.signal.removeEventListener("abort", onAbort);
   }
+}
+
+type Waited<T> = { kind: "done"; output: T } | { kind: "waited" } | { kind: "aborted" };
+
+/** Whichever comes first: the call ending, the wait running out, or the turn being cancelled. */
+function raceOf<T>(
+  done: Promise<T>,
+  waitMs: number | undefined,
+  signal: AbortSignal,
+): Promise<Waited<T>> {
+  return new Promise((resolve, reject) => {
+    const tidy = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      tidy();
+      resolve({ kind: "aborted" });
+    };
+    const timer =
+      waitMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            tidy();
+            resolve({ kind: "waited" });
+          }, waitMs);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+    done.then(
+      (output) => {
+        tidy();
+        resolve({ kind: "done", output });
+      },
+      (error: unknown) => {
+        tidy();
+        reject(error);
+      },
+    );
+  });
+}
+
+const TOLD_WHEN_DONE =
+  "You will be told when it ends, so do not wait, sleep or poll for that. Stop it with task_stop.";
+
+/** What the model reads in place of a result, for a call that is still running. */
+function runningNotice(task: OpenTask, movedAfterMs?: number): string {
+  const waited =
+    movedAfterMs === undefined || movedAfterMs >= 1_000
+      ? `${String(Math.round((movedAfterMs ?? 0) / 1_000))} s`
+      : `${String(movedAfterMs)} ms`;
+  const head =
+    movedAfterMs === undefined
+      ? `Running in the background as ${task.id}.`
+      : `It did not finish in ${waited} and was moved to the background as ${task.id}.`;
+  const log =
+    task.outputPath === undefined
+      ? ""
+      : " Its output is written to outputPath: read it with read_file or grep when you need it.";
+  return `${head}${log} ${TOLD_WHEN_DONE}`;
+}
+
+/**
+ * Runs a call that may outlive its turn. The tool gets the task's signal, not
+ * the turn's: once the call is in the background, cancelling the turn must not
+ * touch it.
+ */
+async function runDeferrable(
+  entry: ToolRegistryEntry,
+  input: unknown,
+  wantsBackground: boolean,
+  call: ToolCall,
+  context: ToolRunContext,
+  tasks: TaskRegistry,
+  contextFor: (signal: AbortSignal, task: ToolTask) => ToolContext,
+): Promise<unknown> {
+  const cancelled = (): AgentError =>
+    new AgentError("run/aborted", `${entry.name} was cancelled.`, {
+      details: { toolName: entry.name },
+    });
+  if (context.signal.aborted) throw cancelled();
+
+  const spec = entry.tool.background ?? { log: false };
+  const task = tasks.open({
+    toolName: entry.name,
+    toolCallId: call.toolCallId,
+    label: callLine(entry.name, describeCall(entry.tool, input) ?? ""),
+    log: spec.log,
+  });
+  const done = entry.tool.execute(input, contextFor(task.signal, task.context));
+  // Nobody may be waiting for it yet, and an unheard rejection ends the process.
+  done.catch(() => {});
+
+  // Asked into the background, a call gets a moment to fail fast; any other
+  // waits as long as the tool says, or for ever.
+  const wait = wantsBackground ? tasks.graceMs : spec.moveAfterMs?.(input);
+
+  let outcome: Waited<unknown>;
+  try {
+    outcome = await raceOf(done, wait, context.signal);
+  } catch (error) {
+    // It failed while we were still waiting: an ordinary error of an ordinary call.
+    task.discard();
+    throw error;
+  }
+
+  if (outcome.kind === "done") {
+    task.discard();
+    return outcome.output;
+  }
+  if (outcome.kind === "aborted") {
+    task.stop("host");
+    task.discard();
+    throw cancelled();
+  }
+
+  task.background(done);
+  const output = task.output();
+  return {
+    status: "running",
+    taskId: task.id,
+    ...(task.outputPath === undefined ? {} : { outputPath: task.outputPath }),
+    ...(output === "" ? {} : { output }),
+    notice: runningNotice(task, wantsBackground ? undefined : wait),
+  };
 }
 
 function isVisible(name: string, options: ToolRegistryOptions): boolean {

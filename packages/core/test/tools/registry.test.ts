@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sequentialIds } from "@wraith-ai/testing";
 import { z } from "zod";
+import { createInbox } from "../../src/agent/inbox";
 import { AgentError, isAgentError } from "../../src/errors";
 import type { ToolRunContext } from "../../src/agent/tools";
 import { createPermissionPolicy } from "../../src/permissions/policy";
@@ -11,9 +14,10 @@ import type {
   PermissionPolicyConfig,
   PermissionRule,
 } from "../../src/permissions/types";
-import { defineTool, type AgentTool } from "../../src/tools/define";
+import { defineTool, type AgentTool, type ToolContext } from "../../src/tools/define";
 import { createToolRegistry, type ToolRegistryOptions } from "../../src/tools/registry";
 import type { ToolSource } from "../../src/tools/source";
+import { createTaskRegistry } from "../../src/tools/tasks";
 
 /**
  * L1/L3 — the registry is where a refusal becomes a tool result instead of an
@@ -741,6 +745,280 @@ describe("approvals asked by calls running at once", () => {
 
     expect(asked).toEqual(["note(a)"]);
     expect(outcomes.map((outcome) => outcome.error?.code)).toEqual(["run/aborted", "run/aborted"]);
+  });
+});
+
+/**
+ * Deferring is the registry's doing, not the tool's: the tool below is an
+ * ordinary `execute` whose promise the test settles when it chooses.
+ */
+describe("a call that may run in the background", () => {
+  function slowTool(over: Partial<Parameters<typeof defineTool<{ environment: string }, unknown>>[0]> = {}) {
+    let finish!: (output: unknown) => void;
+    let fail!: (error: unknown) => void;
+    const work = new Promise<unknown>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    });
+    const seen: { input?: unknown; context?: ToolContext } = {};
+    const tool = defineTool({
+      name: "deploy",
+      description: "Deploy to an environment.",
+      danger: "safe",
+      inputSchema: z.object({ environment: z.string() }),
+      describe: (input) => input.environment,
+      background: true,
+      execute: (input, context) => {
+        seen.input = input;
+        seen.context = context;
+        return work;
+      },
+      ...over,
+    });
+    return { tool, seen, finish, fail };
+  }
+
+  function background(graceMs = 20) {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({
+      dir: join(tmpdir(), "wraith-registry-tasks-never-written"),
+      inbox,
+      graceMs,
+      newId: sequentialIds(),
+    });
+    return { inbox, tasks };
+  }
+
+  const shapeOf = (registry: { modelTools: Record<string, unknown> }, name: string): string[] =>
+    Object.keys((registry.modelTools[name] as { inputSchema: z.ZodObject }).inputSchema.shape);
+
+  const deployCall = (extra: Record<string, unknown> = {}) =>
+    call("deploy", { environment: "staging", ...extra });
+
+  test("without a task registry the model is offered nothing new", async () => {
+    const { tool } = slowTool();
+    const registry = await registryWith({ sources: [source("builtin", [tool])] });
+
+    expect(shapeOf(registry, "deploy")).toEqual(["environment"]);
+    expect(registry.entries.map((entry) => entry.name)).toEqual(["deploy"]);
+  });
+
+  test("with one, the model sees the flag and a way to stop a task; the tool itself is untouched", async () => {
+    const { tool } = slowTool();
+    const { tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool, lookTool])], tasks });
+    const shown = registry.modelTools.deploy as { description: string };
+
+    expect(shapeOf(registry, "deploy")).toEqual(["environment", "run_in_background"]);
+    expect(shown.description).toStartWith("Deploy to an environment.");
+    expect(shown.description).toContain("run_in_background");
+    // A tool that did not allow it is shown as it always was.
+    expect(shapeOf(registry, "look")).toEqual([]);
+    expect(registry.entries.find((entry) => entry.name === "task_stop")?.sourceId).toBe("tasks");
+    expect(Object.keys((tool.inputSchema as z.ZodObject).shape)).toEqual(["environment"]);
+  });
+
+  test("the tool to stop tasks can be hidden like any other", async () => {
+    const { tasks } = background();
+    const registry = await registryWith({ tasks, deny: ["task_stop"] });
+    expect(Object.keys(registry.modelTools)).not.toContain("task_stop");
+  });
+
+  test("a tool that allows deferring needs a schema the flag can be added to", async () => {
+    const loose = defineTool({
+      name: "loose",
+      description: "Takes anything.",
+      danger: "safe",
+      inputSchema: z.record(z.string(), z.unknown()),
+      background: true,
+      execute: async () => null,
+    });
+    const { tasks } = background();
+
+    const failure = await registryWith({ sources: [source("builtin", [loose])], tasks }).catch(
+      (error: unknown) => error,
+    );
+    expect(isAgentError(failure) && failure.code).toBe("config/invalid");
+  });
+
+  test("asked into the background, a call that ends at once is an ordinary result and no task", async () => {
+    const { tool, seen, finish } = slowTool();
+    const { inbox, tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(deployCall({ run_in_background: true }), runContext);
+    finish({ deployed: "staging" });
+    const outcome = await running;
+
+    expect(outcome.output).toEqual({ deployed: "staging" });
+    // The flag is the registry's: the tool is handed its own input and nothing else.
+    expect(seen.input).toEqual({ environment: "staging" });
+    expect(tasks.list()).toEqual([]);
+    expect(inbox.take()).toEqual([]);
+  });
+
+  test("one that runs on is answered with `running`, and its ending arrives through the inbox", async () => {
+    const { tool, finish } = slowTool();
+    const { inbox, tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const outcome = await registry.execute(deployCall({ run_in_background: true }), runContext);
+
+    expect(outcome.output).toEqual({
+      status: "running",
+      taskId: "task-1",
+      notice:
+        "Running in the background as task-1. You will be told when it ends, so do not wait, sleep or poll for that. Stop it with task_stop.",
+    });
+    expect(inbox.take()).toMatchObject([
+      { state: "started", id: "task-1", label: "deploy(staging)", toolName: "deploy", toolCallId: "c1" },
+    ]);
+
+    finish({ deployed: "staging" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(inbox.wakes()).toBe(true);
+    expect(inbox.take()).toMatchObject([{ state: "finished", output: { deployed: "staging" } }]);
+  });
+
+  test("a failure while the registry still waits is an ordinary tool error", async () => {
+    const { tool, fail } = slowTool();
+    const { inbox, tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(deployCall({ run_in_background: true }), runContext);
+    fail(new AgentError("tool/failed", "no such environment"));
+    const outcome = await running;
+
+    expect(outcome.error?.code).toBe("tool/failed");
+    expect(tasks.list()).toEqual([]);
+    expect(inbox.take()).toEqual([]);
+  });
+
+  test("a foreground call past the wait its tool declared is moved, and told so", async () => {
+    const { tool } = slowTool({ background: { moveAfterMs: () => 30 } });
+    const { inbox, tasks } = background(5_000);
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const outcome = await registry.execute(deployCall(), runContext);
+
+    expect(outcome.output).toMatchObject({ status: "running", taskId: "task-1" });
+    expect((outcome.output as { notice: string }).notice).toStartWith(
+      "It did not finish in 30 ms and was moved to the background as task-1.",
+    );
+    expect(inbox.take()).toMatchObject([{ state: "started" }]);
+  });
+
+  test("a foreground call whose tool declared no wait is never moved", async () => {
+    const { tool, finish } = slowTool();
+    const { tasks } = background(10);
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(deployCall(), runContext);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(tasks.list()).toEqual([]);
+
+    finish("done");
+    expect((await running).output).toBe("done");
+  });
+
+  test("cancelling the turn stops a call still in the foreground, through the task's own signal", async () => {
+    const { tool, seen } = slowTool();
+    const { inbox, tasks } = background(5_000);
+    const controller = new AbortController();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(deployCall({ run_in_background: true }), {
+      ...runContext,
+      signal: controller.signal,
+    });
+    controller.abort();
+    const outcome = await running;
+
+    expect(outcome.error?.code).toBe("run/aborted");
+    expect(seen.context?.signal.aborted).toBe(true);
+    // Not the turn's signal: that one is cut loose the moment the call is deferred.
+    expect(seen.context?.signal).not.toBe(controller.signal);
+    expect(inbox.take()).toEqual([]);
+    expect(tasks.list()).toEqual([]);
+  });
+
+  test("cancelling the turn leaves a call in the background alone; stopping it is said by who did", async () => {
+    const { tool, seen } = slowTool();
+    const { inbox, tasks } = background();
+    const controller = new AbortController();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    await registry.execute(deployCall({ run_in_background: true }), {
+      ...runContext,
+      signal: controller.signal,
+    });
+    controller.abort();
+    inbox.take();
+
+    expect(seen.context?.signal.aborted).toBe(false);
+    expect(seen.context?.task?.background).toBe(true);
+    expect(tasks.list().map((entry) => entry.status)).toEqual(["running"]);
+
+    const stopped = await registry.execute(call("task_stop", { task_id: "task-1" }), runContext);
+
+    expect(stopped.output).toEqual({ taskId: "task-1", stopped: true });
+    expect(seen.context?.signal.aborted).toBe(true);
+    expect(inbox.take()).toMatchObject([{ state: "stopped", by: "model" }]);
+  });
+
+  test("the question about such a call shows the flag, and its one-line summary does not", async () => {
+    const { tool, finish } = slowTool({ danger: "exec" });
+    const { tasks } = background();
+    const asked: ApprovalRequest[] = [];
+    const registry = await registryWith({
+      sources: [source("builtin", [tool])],
+      tasks,
+      approval: async (request) => {
+        asked.push(request);
+        return "approved";
+      },
+    });
+
+    const running = registry.execute(deployCall({ run_in_background: true }), runContext);
+    finish("done");
+    await running;
+
+    expect(asked[0]?.summary).toBe("deploy(staging)");
+    expect(asked[0]?.input).toEqual({ environment: "staging", run_in_background: true });
+  });
+
+  test("a tool with a field of that name of its own keeps it", async () => {
+    let seen: unknown;
+    const own = defineTool({
+      name: "own",
+      description: "Has its own idea of a background.",
+      danger: "safe",
+      inputSchema: z.object({ run_in_background: z.boolean() }),
+      execute: async (input) => {
+        seen = input;
+        return null;
+      },
+    });
+    const { tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [own])], tasks });
+
+    await registry.execute(call("own", { run_in_background: true }), runContext);
+
+    expect(seen).toEqual({ run_in_background: true });
+    expect(tasks.list()).toEqual([]);
+  });
+
+  test("with no task registry, a tool that allows deferring runs the way every tool does", async () => {
+    const { tool, seen, finish } = slowTool({ background: { moveAfterMs: () => 10 } });
+    const registry = await registryWith({ sources: [source("builtin", [tool])] });
+
+    const running = registry.execute(deployCall(), runContext);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    finish("done");
+
+    expect((await running).output).toBe("done");
+    expect(seen.context?.task).toBeUndefined();
+    expect(seen.context?.signal).toBe(runContext.signal);
   });
 });
 

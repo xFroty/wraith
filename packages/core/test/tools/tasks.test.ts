@@ -1,0 +1,357 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { makeTempDir, sequentialIds, type TempDir } from "@wraith-ai/testing";
+import { createInbox } from "../../src/agent/inbox";
+import { isAgentError } from "../../src/errors";
+import { toPosix } from "../../src/paths";
+import {
+  TASK_TAIL_BYTES,
+  createTaskRegistry,
+  taskStopTool,
+  type TaskRegistryOptions,
+} from "../../src/tools/tasks";
+
+/**
+ * L3 — calls that outlive their turn, on a real directory.
+ *
+ * The assertions are on the record a task leaves, and on who it says ended
+ * the task: "it is no longer running" is true of every ending alike.
+ */
+
+let tmp: TempDir | undefined;
+
+afterEach(() => {
+  tmp?.cleanup();
+  tmp = undefined;
+});
+
+/** A promise the test settles when it chooses, standing in for a slow tool. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Long enough for a settled promise's handlers to have run. */
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+function harness(over: Partial<TaskRegistryOptions> = {}) {
+  tmp = makeTempDir("wraith-tasks-");
+  let clock = 1_000;
+  const inbox = createInbox();
+  const tasks = createTaskRegistry({
+    dir: tmp.file("tasks"),
+    inbox,
+    newId: sequentialIds(),
+    now: () => clock,
+    ...over,
+  });
+  return {
+    inbox,
+    tasks,
+    dir: tmp.file("tasks"),
+    results: tmp.file("results"),
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
+}
+
+const spec = { toolName: "bash", toolCallId: "c1", label: "bash(bun test)", log: false };
+
+describe("a call that may outlive its turn", () => {
+  test("is nobody's business until it leaves the foreground", () => {
+    const { inbox, tasks } = harness();
+    tasks.open(spec);
+
+    expect(tasks.list()).toEqual([]);
+    expect(inbox.take()).toEqual([]);
+  });
+
+  test("going to the background is recorded, and is not worth a run by itself", () => {
+    const { inbox, tasks } = harness();
+    const task = tasks.open(spec);
+    task.background(deferred().promise);
+
+    expect(inbox.wakes()).toBe(false);
+    expect(inbox.take()).toEqual([
+      {
+        type: "task",
+        id: "task-1",
+        state: "started",
+        label: "bash(bun test)",
+        toolName: "bash",
+        toolCallId: "c1",
+      },
+    ]);
+    expect(tasks.list().map((entry) => [entry.id, entry.status])).toEqual([["task-1", "running"]]);
+    expect(task.context.background).toBe(true);
+  });
+
+  test("ended in the foreground, it is forgotten", () => {
+    const { inbox, tasks } = harness();
+    const task = tasks.open(spec);
+    task.discard();
+    task.background(deferred().promise);
+
+    expect(tasks.list()).toEqual([]);
+    expect(inbox.take()).toEqual([]);
+  });
+});
+
+describe("a task ending", () => {
+  test("with a result: recorded with what came back and how long it took, and worth a run", async () => {
+    const { inbox, tasks, advance } = harness();
+    const work = deferred<unknown>();
+    tasks.open(spec).background(work.promise);
+    inbox.take();
+
+    advance(2_500);
+    work.resolve({ exitCode: 0 });
+    await settled();
+
+    expect(inbox.wakes()).toBe(true);
+    expect(inbox.take()).toEqual([
+      {
+        type: "task",
+        id: "task-1",
+        state: "finished",
+        label: "bash(bun test)",
+        durationMs: 2_500,
+        output: { exitCode: 0 },
+      },
+    ]);
+    expect(tasks.list().map((entry) => entry.status)).toEqual(["finished"]);
+  });
+
+  test("with an error: recorded as a failure, with the error as the model will read it", async () => {
+    const { inbox, tasks } = harness();
+    const work = deferred<unknown>();
+    tasks.open(spec).background(work.promise);
+    inbox.take();
+
+    work.reject(new Error("the cluster refused"));
+    await settled();
+
+    expect(inbox.wakes()).toBe(true);
+    expect(inbox.take()).toMatchObject([
+      { state: "failed", error: { code: "unknown", message: "the cluster refused" } },
+    ]);
+  });
+
+  test("stopped: recorded at once with who stopped it, and what it does afterwards adds nothing", async () => {
+    const { inbox, tasks } = harness();
+    const work = deferred<unknown>();
+    const task = tasks.open(spec);
+    task.background(work.promise);
+    inbox.take();
+
+    expect(tasks.stop("task-1", "user")).toBe(true);
+
+    expect(task.signal.aborted).toBe(true);
+    // No waiting for the tool to notice: a host can empty the inbox right away.
+    expect(inbox.take()).toMatchObject([{ state: "stopped", by: "user" }]);
+    expect(inbox.wakes()).toBe(false);
+
+    work.reject(new Error("killed"));
+    await settled();
+    expect(inbox.take()).toEqual([]);
+    expect(tasks.list().map((entry) => entry.status)).toEqual(["stopped"]);
+  });
+
+  test("only what is running in the background can be stopped by its id", async () => {
+    const { tasks } = harness();
+    const work = deferred<unknown>();
+    tasks.open(spec);
+    expect(tasks.stop("task-1", "model")).toBe(false);
+
+    tasks.open(spec).background(work.promise);
+    work.resolve("done");
+    await settled();
+
+    expect(tasks.stop("task-2", "model")).toBe(false);
+    expect(tasks.stop("nope", "model")).toBe(false);
+  });
+
+  test("closing stops what is left, on the host's account, and leaves the records waiting", () => {
+    const { inbox, tasks } = harness();
+    const first = tasks.open(spec);
+    const second = tasks.open({ ...spec, label: "bash(bun run dev)" });
+    const foreground = tasks.open(spec);
+    first.background(deferred().promise);
+    second.background(deferred().promise);
+    inbox.take();
+
+    tasks.close();
+
+    expect(inbox.take()).toMatchObject([
+      { id: "task-1", state: "stopped", by: "host" },
+      { id: "task-2", state: "stopped", by: "host" },
+    ]);
+    expect([first, second, foreground].map((task) => task.signal.aborted)).toEqual([true, true, true]);
+  });
+
+  test("tells whoever is watching the list each time it changes", async () => {
+    const { tasks } = harness();
+    let changes = 0;
+    const leave = tasks.subscribe(() => {
+      changes += 1;
+    });
+    const work = deferred<unknown>();
+
+    tasks.open(spec).background(work.promise);
+    work.resolve("done");
+    await settled();
+    expect(changes).toBe(2);
+
+    leave();
+    tasks.open(spec).background(deferred().promise);
+    expect(changes).toBe(2);
+  });
+});
+
+describe("a task's log", () => {
+  const logging = { ...spec, log: true };
+
+  test("is a file from the moment the task is in the background, so its path can be read at once", () => {
+    const { tasks, dir } = harness();
+    const task = tasks.open(logging);
+
+    expect(task.outputPath).toBe(toPosix(`${dir}/task-1.log`));
+    expect(existsSync(`${dir}/task-1.log`)).toBe(false);
+
+    task.background(deferred().promise);
+    expect(existsSync(`${dir}/task-1.log`)).toBe(true);
+  });
+
+  test("takes what the tool writes from the first byte, and gives its end back", () => {
+    const { tasks, dir } = harness();
+    const task = tasks.open(logging);
+    task.context.write("Local: http://localhost:5173/\n");
+    task.context.write(new TextEncoder().encode("ready\n"));
+
+    expect(task.output()).toBe("Local: http://localhost:5173/\nready\n");
+    expect(readFileSync(`${dir}/task-1.log`, "utf8")).toBe("Local: http://localhost:5173/\nready\n");
+  });
+
+  test("a task without one ignores what is written", () => {
+    const { tasks, dir } = harness();
+    const task = tasks.open(spec);
+    task.context.write("nobody keeps this");
+
+    expect(task.outputPath).toBeUndefined();
+    expect(task.output()).toBe("");
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  test("small enough, it travels in the record and the file goes", async () => {
+    const { inbox, tasks, dir } = harness();
+    const work = deferred<unknown>();
+    const task = tasks.open(logging);
+    task.context.write("3 pass\n1 fail\n");
+    task.background(work.promise);
+    inbox.take();
+
+    work.resolve({ exitCode: 1 });
+    await settled();
+
+    expect(inbox.take()).toMatchObject([{ state: "finished", tail: "3 pass\n1 fail\n", bytes: 14 }]);
+    expect(existsSync(`${dir}/task-1.log`)).toBe(false);
+  });
+
+  test("too big for the record, it is kept beside the session and the record says where", async () => {
+    const { inbox, tasks, dir, results } = harness();
+    const registry = createTaskRegistry({ dir, inbox, resultsDir: results, newId: sequentialIds() });
+    const work = deferred<unknown>();
+    const task = registry.open(logging);
+    const line = `${"x".repeat(99)}\n`;
+    for (let index = 0; index < 100; index += 1) task.context.write(line);
+    task.context.write("the last line\n");
+    task.background(work.promise);
+    inbox.take();
+
+    work.resolve({ exitCode: 0 });
+    await settled();
+
+    const [record] = inbox.take() as unknown as [{ tail: string; bytes: number; outputPath: string }];
+    expect(record.outputPath).toBe(toPosix(`${results}/task-task-1.log`));
+    expect(record.bytes).toBe(100 * 100 + 14);
+    expect(record.tail.endsWith("the last line\n")).toBe(true);
+    // Whole lines only, and no more than the notice is meant to carry.
+    expect(record.tail.startsWith("x")).toBe(true);
+    expect(new TextEncoder().encode(record.tail).length).toBeLessThanOrEqual(TASK_TAIL_BYTES);
+    expect(readFileSync(record.outputPath, "utf8").length).toBe(record.bytes);
+    expect(existsSync(`${dir}/task-1.log`)).toBe(false);
+    tasks.close();
+  });
+
+  test("with nowhere beside the session, a big log stays where it was written", async () => {
+    const { inbox, tasks, dir } = harness();
+    const work = deferred<unknown>();
+    const task = tasks.open(logging);
+    task.context.write("y".repeat(TASK_TAIL_BYTES + 1));
+    task.background(work.promise);
+    inbox.take();
+
+    work.resolve("done");
+    await settled();
+
+    expect(inbox.take()).toMatchObject([{ outputPath: toPosix(`${dir}/task-1.log`) }]);
+    expect(existsSync(`${dir}/task-1.log`)).toBe(true);
+  });
+
+  test("a stopped task keeps what it had written", () => {
+    const { inbox, tasks } = harness();
+    const task = tasks.open(logging);
+    task.context.write("listening on 5173\n");
+    task.background(deferred().promise);
+    inbox.take();
+
+    tasks.stop("task-1", "user");
+    task.context.write("too late to matter\n");
+
+    expect(inbox.take()).toMatchObject([{ state: "stopped", tail: "listening on 5173\n" }]);
+  });
+
+  test("a call that ended in the foreground leaves no file behind", () => {
+    const { tasks, dir } = harness();
+    const task = tasks.open(logging);
+    task.context.write("all of it\n");
+    task.discard();
+
+    expect(existsSync(`${dir}/task-1.log`)).toBe(false);
+  });
+});
+
+describe("task_stop", () => {
+  const context = {} as never;
+
+  test("stops the task and leaves a record saying the model did it", async () => {
+    const { inbox, tasks } = harness();
+    tasks.open(spec).background(deferred().promise);
+    inbox.take();
+
+    const output = await taskStopTool(tasks).execute({ task_id: "task-1" }, context);
+
+    expect(output).toEqual({ taskId: "task-1", stopped: true });
+    expect(inbox.take()).toMatchObject([{ state: "stopped", by: "model" }]);
+  });
+
+  test("says so when there is no such task running", async () => {
+    const { tasks } = harness();
+    const failure = await taskStopTool(tasks)
+      .execute({ task_id: "nope" }, context)
+      .catch((error: unknown) => error);
+
+    expect(isAgentError(failure) && failure.code).toBe("tool/unknown-task");
+  });
+
+  test("asks for nothing: it only ever stops what the agent started", () => {
+    const { tasks } = harness();
+    expect(taskStopTool(tasks).danger).toBe("safe");
+  });
+});

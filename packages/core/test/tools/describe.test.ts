@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { callLine, defineTool, describeTools } from "../../src/index";
+import {
+  callLine,
+  defineTool,
+  describeTools,
+  isRunningResult,
+  toolResultValue,
+} from "../../src/index";
 
 /**
  * The seam a host uses to turn tool calls into words.
@@ -91,6 +97,22 @@ describe("describing a result", () => {
   test("uses what the tool says, when it says anything", () => {
     expect(tools.result("note", { wrote: "src/a.ts" })).toBe("wrote src/a.ts");
     expect(tools.result("claims_only", null)).toBeUndefined();
+  });
+
+  /**
+   * The registry answers for the tool here, with a shape the tool never
+   * returns. `note` reads a field of its own result, so handed this one it
+   * would say "wrote undefined".
+   */
+  test("a call that went to the background is said to be running, not put in the tool's words", () => {
+    const running = { status: "running", taskId: "k3f9qa", notice: "Running in the background." };
+
+    expect(tools.result("note", running)).toBe("running in the background as k3f9qa");
+    // As a log stores it: the text a model read, unwrapped by whoever replays it.
+    const stored = { type: "text", value: JSON.stringify(running) };
+    expect(tools.result("note", toolResultValue(stored))).toBe("running in the background as k3f9qa");
+    expect(isRunningResult({ status: "running" })).toBe(false);
+    expect(isRunningResult({ status: "done", taskId: "k3f9qa" })).toBe(false);
   });
 });
 

@@ -41,6 +41,8 @@ export function describeTools(entries: readonly ToolDescription[]): ToolDescribe
       return tool === undefined ? undefined : describeCall(tool, input);
     },
     result(toolName, output) {
+      // Before the tool's own words: it describes what it returns, not this.
+      if (isRunningResult(output)) return `running in the background as ${output.taskId}`;
       const tool = byName.get(toolName);
       if (tool === undefined) return undefined;
       try {
@@ -50,6 +52,16 @@ export function describeTools(entries: readonly ToolDescription[]): ToolDescribe
       }
     },
   };
+}
+
+/** What the registry answers with for a call that went to the background. */
+export function isRunningResult(output: unknown): output is { status: "running"; taskId: string } {
+  return (
+    typeof output === "object" &&
+    output !== null &&
+    (output as { status?: unknown }).status === "running" &&
+    typeof (output as { taskId?: unknown }).taskId === "string"
+  );
 }
 
 /**

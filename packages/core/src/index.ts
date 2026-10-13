@@ -296,9 +296,11 @@ export {
   DANGER_LEVELS,
   type AgentTool,
   type AgentToolDefinition,
+  type BackgroundSpec,
   type DangerLevel,
   type ResourceClaim,
   type ToolContext,
+  type ToolTask,
 } from "./tools/define";
 
 export { compactChange, type FileChange, type FileEdit } from "./tools/change";
@@ -309,9 +311,20 @@ export {
   callLine,
   describeCall,
   describeTools,
+  isRunningResult,
   type ToolDescriber,
   type ToolDescription,
 } from "./tools/describe";
+
+export {
+  TASKS_SOURCE_ID,
+  TASK_TAIL_BYTES,
+  createTaskRegistry,
+  type OpenTask,
+  type TaskRegistry,
+  type TaskRegistryOptions,
+  type TaskSnapshot,
+} from "./tools/tasks";
 
 export {
   builtinToolSource,

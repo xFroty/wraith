@@ -33,6 +33,7 @@ export type AgentErrorCode =
   | "tool/too-large"
   | "tool/binary-file"
   | "tool/missing-binary"
+  | "tool/unknown-task"
   | "tool/failed";
 
 export interface AgentErrorOptions {
