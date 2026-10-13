@@ -28,10 +28,12 @@ export {
   formatModelIdentity,
   formatRecord,
   formatSessionRow,
+  formatTask,
   messageBody,
   timestamp,
   type MessageFormatOptions,
   type SessionRow,
+  type TaskNotice,
 } from "./format-session";
 
 export {

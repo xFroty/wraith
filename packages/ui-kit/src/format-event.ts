@@ -9,7 +9,7 @@ import type {
   Usage,
 } from "@wraith-ai/core";
 import { formatChange } from "./diff";
-import { formatCost, formatMessage } from "./format-session";
+import { formatCost, formatMessage, formatTask } from "./format-session";
 import type { Theme } from "./theme";
 
 /**
@@ -115,11 +115,15 @@ export function formatEvent(
     case "error":
       return { lines: [formatError(event.error, theme, options.hint)] };
 
-    // Drawn as the turn it becomes: a line typed mid-run reads like a prompt.
-    case "delivery":
-      return event.record.type === "message"
-        ? { lines: formatMessage(event.record.message, { theme }) }
-        : EMPTY;
+    // Drawn as what it becomes: a line typed mid-run reads like a prompt, and
+    // a task's ending is one line.
+    case "delivery": {
+      if (event.record.type === "message") {
+        return { lines: formatMessage(event.record.message, { theme }) };
+      }
+      const line = formatTask(event.record, theme);
+      return line === undefined ? EMPTY : { lines: [line] };
+    }
 
     // An unknown event must never break a front end: adding one to the contract
     // is not a breaking change.

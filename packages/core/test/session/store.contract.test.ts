@@ -287,6 +287,41 @@ for (const [name, make] of implementations) {
       expect(summary?.title).toBe("the original question");
     });
 
+    test("a background task's ending is part of the conversation, in the listing and after a reopen", async () => {
+      const store = open();
+      const created = await store.create();
+      await store.append(created.id, [
+        { type: "message", message: userMessage("run the tests") },
+        {
+          type: "task",
+          id: "k3f9qa",
+          state: "started",
+          label: "bash(bun test)",
+          toolName: "bash",
+          toolCallId: "c1",
+        },
+        { type: "message", message: { role: "assistant", content: "started" } },
+      ]);
+      await store.append(created.id, [
+        {
+          type: "task",
+          id: "k3f9qa",
+          state: "finished",
+          label: "bash(bun test)",
+          durationMs: 2_000,
+          output: { exitCode: 0 },
+        },
+      ]);
+
+      const [summary] = await store.list();
+      const session = await harness.reopen().get(created.id);
+      // The prompt, the answer and the notice; the start adds no message.
+      expect(summary?.messageCount).toBe(3);
+      expect(session?.messages).toHaveLength(3);
+      expect(String(session?.messages[2]?.content)).toContain("Background task k3f9qa finished");
+      expect(summary?.title).toBe("run the tests");
+    });
+
     test("reports whether a delete removed anything", async () => {
       const store = open();
       const created = await store.create();

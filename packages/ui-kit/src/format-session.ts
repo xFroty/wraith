@@ -1,8 +1,11 @@
 import {
+  formatDuration,
+  isHostMessage,
   toolResultValue,
   type FileChange,
   type ModelMessage,
   type SessionRecord,
+  type SessionRecordInput,
   type ToolDescriber,
   type Usage,
 } from "@wraith-ai/core";
@@ -89,9 +92,16 @@ export function formatMessage(
   options: MessageFormatOptions & Partial<DeferredTables> = {},
 ): MarkdownLine[] {
   const theme = options.theme ?? plainTheme;
+  // The host wrote it in the user's role; headed `user`, it would read as a prompt.
+  const role = isHostMessage(message) ? "notice" : message.role;
   const label = options.index === undefined
-    ? theme.label(message.role)
-    : `${theme.dim(`[${String(options.index)}]`)} ${theme.label(message.role)}`;
+    ? theme.label(role)
+    : `${theme.dim(`[${String(options.index)}]`)} ${theme.label(role)}`;
+
+  if (role === "notice") {
+    const text = bodyLines(message.content, { limit: undefined, theme, reasoning: false });
+    return [label, ...text.map((line) => (typeof line === "string" ? theme.dim(line) : line))];
+  }
 
   // Only the assistant's. A prompt is what somebody typed and a tool result is
   // data; rendering either as markdown is a claim about text that never was any.
@@ -240,10 +250,46 @@ export function formatRecord(record: SessionRecord, theme: Theme = plainTheme): 
       return `${head}finish    ${record.reason}${
         record.error === undefined ? "" : ` ${theme.danger(`${record.error.code}: ${record.error.message}`)}`
       }`;
+    case "task":
+      return `${head}task      ${record.id} ${record.state}${
+        record.state === "stopped" ? theme.dim(` by ${record.by}`) : ""
+      } ${record.label}`;
     case "checkpoint":
       return `${head}checkpoint messages=${String(record.messages)}${
         record.title === undefined ? "" : ` title=${JSON.stringify(record.title)}`
       }${record.model === undefined ? "" : ` model=${record.model}`} usage=${usageLine(record.usage)}`;
+  }
+}
+
+/** A task record with or without the stamps a store adds. */
+export type TaskNotice = Extract<SessionRecordInput, { type: "task" }>;
+
+const STOPPED_BY = {
+  user: "by the user",
+  model: "by the model",
+  host: "when the session ended",
+} as const;
+
+/**
+ * A background task changing state, as one line. Nothing for a start: the
+ * tool's result line has just said it.
+ */
+export function formatTask(record: TaskNotice, theme: Theme = plainTheme): string | undefined {
+  switch (record.state) {
+    case "started":
+      return undefined;
+    case "finished":
+      return theme.dim(
+        `task ${record.id} finished · ${record.label} · ${formatDuration(record.durationMs)}`,
+      );
+    case "failed":
+      return theme.warning(
+        `task ${record.id} failed · ${record.label} · ${formatDuration(record.durationMs)}`,
+      );
+    case "stopped":
+      return theme.dim(`task ${record.id} stopped ${STOPPED_BY[record.by]} · ${record.label}`);
+    case "lost":
+      return theme.dim(`task ${record.id} is gone · ${record.label}`);
   }
 }
 

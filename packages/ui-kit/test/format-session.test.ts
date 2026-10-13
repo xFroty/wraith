@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionRecord } from "@wraith-ai/core";
+import { hostMessage, type SessionRecord } from "@wraith-ai/core";
 import {
   costLine,
   formatApproval,
@@ -8,6 +8,7 @@ import {
   formatModelIdentity,
   formatRecord,
   formatSessionRow,
+  formatTask,
 } from "../src/format-session";
 import { usageLine } from "../src/format-event";
 import { stripAnsi } from "../src/plain";
@@ -247,6 +248,51 @@ describe("a replayed answer reads like the one that streamed", () => {
   });
 });
 
+describe("formatTask", () => {
+  const task = { type: "task", id: "k3f9qa", label: "bash(bun test)" } as const;
+
+  test("one line per ending, and none for a start", () => {
+    expect(formatTask({ ...task, state: "finished", durationMs: 184_211, output: {} })).toBe(
+      "task k3f9qa finished · bash(bun test) · 3m 04s",
+    );
+    expect(
+      formatTask({
+        ...task,
+        state: "failed",
+        durationMs: 184_211,
+        error: { code: "tool/failed", message: "no", details: {} },
+      }),
+    ).toBe("task k3f9qa failed · bash(bun test) · 3m 04s");
+    expect(formatTask({ ...task, state: "lost" })).toBe("task k3f9qa is gone · bash(bun test)");
+    expect(
+      formatTask({ ...task, state: "started", toolName: "bash", toolCallId: "c1" }),
+    ).toBeUndefined();
+  });
+
+  test("a stop says who stopped it", () => {
+    const stopped = (by: "user" | "model" | "host") =>
+      formatTask({ ...task, state: "stopped", durationMs: 1, by });
+
+    expect(stopped("user")).toBe("task k3f9qa stopped by the user · bash(bun test)");
+    expect(stopped("model")).toBe("task k3f9qa stopped by the model · bash(bun test)");
+    expect(stopped("host")).toBe("task k3f9qa stopped when the session ended · bash(bun test)");
+  });
+});
+
+describe("a notice the host wrote", () => {
+  test("is headed as a notice, never as something the user typed", () => {
+    const lines = formatMessage(hostMessage("[Background task k3f9qa finished.]\nTask: bash(bun test)"), {
+      index: 3,
+    });
+
+    expect(lines).toEqual(["[3] notice", "[Background task k3f9qa finished.]", "Task: bash(bun test)"]);
+  });
+
+  test("what a person typed keeps its own heading", () => {
+    expect(formatMessage({ role: "user", content: "hi" })[0]).toBe("user");
+  });
+});
+
 describe("formatRecord", () => {
   const base = { seq: 7, ts: 1_700_000_000_000 };
 
@@ -288,6 +334,30 @@ describe("formatRecord", () => {
     expect(lines[2]).toContain("90000→6000");
     expect(lines[3]).toContain("vendor/model");
     for (const line of lines) expect(line.trim()).not.toBe("#7");
+  });
+
+  test("a task record says which task, what became of it and what it was", () => {
+    const started: SessionRecord = {
+      ...base,
+      type: "task",
+      id: "k3f9qa",
+      state: "started",
+      label: "bash(bun run dev)",
+      toolName: "bash",
+      toolCallId: "c1",
+    };
+    const stopped: SessionRecord = {
+      ...base,
+      type: "task",
+      id: "k3f9qa",
+      state: "stopped",
+      label: "bash(bun run dev)",
+      durationMs: 5_000,
+      by: "user",
+    };
+
+    expect(formatRecord(started)).toBe("#7 task      k3f9qa started bash(bun run dev)");
+    expect(formatRecord(stopped)).toBe("#7 task      k3f9qa stopped by user bash(bun run dev)");
   });
 
   test("flattens tool results and names parts it does not know", () => {

@@ -174,6 +174,20 @@ describe("what entered from outside", () => {
 
     expect(format({ type: "delivery", record })).toEqual({ lines: ["user", "skip the e2e tests"] });
   });
+
+  test("a task ending is one line, and a task starting is none", () => {
+    const task = { type: "task", id: "k3f9qa", label: "bash(bun test)" };
+
+    expect(
+      format({ type: "delivery", record: { ...task, state: "finished", durationMs: 2_000, output: {} } }),
+    ).toEqual({ lines: ["task k3f9qa finished · bash(bun test) · 2s"] });
+    expect(
+      format({
+        type: "delivery",
+        record: { ...task, state: "started", toolName: "bash", toolCallId: "c1" },
+      }),
+    ).toEqual({});
+  });
 });
 
 describe("usageLine", () => {

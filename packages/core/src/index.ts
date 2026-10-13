@@ -382,6 +382,8 @@ export {
   type RunProcessOptions,
 } from "./tools/bin";
 
+export { formatDuration } from "./units";
+
 export {
   SPILL_LIMIT_BYTES,
   formatBytes,
@@ -453,6 +455,8 @@ export type { SessionStore } from "./session/store";
 
 export {
   SESSION_FORMAT_VERSION,
+  TASK_STATES,
+  TASK_STOPPERS,
   TITLE_SOURCES,
   advanceStats,
   applyRecords,
@@ -466,11 +470,14 @@ export {
   statsOf,
   summaryFrom,
   summaryMessage,
+  unfinishedTasks,
   type LogStats,
   type Migration,
   type SessionRecord,
   type SessionRecordInput,
   type SessionRecordType,
+  type TaskState,
+  type TaskStopper,
   type TitleSource,
 } from "./session/format";
 

@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { toPosix } from "../paths";
+import { formatBytes } from "../units";
 import type { ToolContext } from "./define";
 
 /**
@@ -104,9 +105,4 @@ function uniqueName(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** "1.2 MB", for a sentence the model reads. */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${String(Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+export { formatBytes };
