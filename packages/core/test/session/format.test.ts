@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { userMessage } from "../../src/agent/messages";
+import { isSummaryMessage, userMessage } from "../../src/agent/messages";
 import { isAgentError } from "../../src/errors";
 import {
   SESSION_FORMAT_VERSION,
@@ -91,6 +91,8 @@ describe("project", () => {
     expect(JSON.stringify(session.messages[0])).toContain("the story so far");
     expect(JSON.stringify(session.messages[0])).toContain("compacted away");
     expect(JSON.stringify(session.messages[1])).toContain("recent");
+    // Stamped on replay, so a log written before the stamp existed gets it too.
+    expect(session.messages.map(isSummaryMessage)).toEqual([true, false]);
   });
 
   test("compacting twice keeps only the latest summary", () => {

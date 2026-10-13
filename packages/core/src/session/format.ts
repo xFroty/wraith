@@ -1,4 +1,4 @@
-import type { ModelMessage } from "../agent/messages";
+import { summaryMessage, type ModelMessage } from "../agent/messages";
 import { WRAITH } from "../app";
 import { AgentError, type SerializedError } from "../errors";
 import {
@@ -468,16 +468,7 @@ export function assertReadableVersion(formatVersion: number, appName = WRAITH.na
   }
 }
 
-/**
- * The summary re-enters the conversation as a user turn, labelled so the model
- * reads it as a briefing rather than as a fresh instruction.
- */
-export function summaryMessage(summary: string): ModelMessage {
-  return {
-    role: "user",
-    content: `[Summary of the earlier conversation, which has been compacted away]\n\n${summary}`,
-  };
-}
+export { summaryMessage };
 
 /**
  * The message a record puts into the conversation, if it puts one. The fold

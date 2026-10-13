@@ -24,24 +24,52 @@ export function userMessage(text: string): UserMessage {
   return { role: "user", content: text };
 }
 
-/**
- * A user-role message that is not the user's words, such as a task ending.
- * The stamp keeps it out of the classifier's transcript; vendors never see it.
- */
-export function hostMessage(text: string): UserMessage {
+/** Who wrote a user-role message, when it was not the user. */
+type Author = "host" | "summary";
+
+/** The stamp is ours: it stays in the log, and no vendor is sent it. */
+function writtenBy(author: Author, text: string): UserMessage {
   return {
     role: "user",
     content: text,
-    providerOptions: { [TURN_OPTIONS_KEY]: { from: "host" } },
+    providerOptions: { [TURN_OPTIONS_KEY]: { from: author } },
   };
 }
 
-export function isHostMessage(message: ModelMessage): boolean {
-  if (message.role !== "user") return false;
+function authorOf(message: ModelMessage): unknown {
+  if (message.role !== "user") return undefined;
   const options = message.providerOptions as
     | Record<string, Record<string, unknown> | undefined>
     | undefined;
-  return options?.[TURN_OPTIONS_KEY]?.["from"] === "host";
+  return options?.[TURN_OPTIONS_KEY]?.["from"];
+}
+
+/**
+ * A user-role message that is not the user's words, such as a task ending.
+ * The stamp keeps it out of the classifier's transcript.
+ */
+export function hostMessage(text: string): UserMessage {
+  return writtenBy("host", text);
+}
+
+export function isHostMessage(message: ModelMessage): boolean {
+  return authorOf(message) === "host";
+}
+
+/**
+ * The summary re-enters the conversation as a user turn, labelled so the model
+ * reads it as a briefing. A model wrote it, so the stamp tells the classifier
+ * it is not the user giving permission.
+ */
+export function summaryMessage(summary: string): UserMessage {
+  return writtenBy(
+    "summary",
+    `[Summary of the earlier conversation, which has been compacted away]\n\n${summary}`,
+  );
+}
+
+export function isSummaryMessage(message: ModelMessage): boolean {
+  return authorOf(message) === "summary";
 }
 
 /**

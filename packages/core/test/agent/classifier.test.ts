@@ -10,7 +10,7 @@ import {
   projectTranscript,
   type ClassifierOptions,
 } from "../../src/agent/classifier";
-import { hostMessage, type ModelMessage } from "../../src/agent/messages";
+import { hostMessage, summaryMessage, type ModelMessage } from "../../src/agent/messages";
 import type { ApprovalContext, ApprovalRequest } from "../../src/permissions/types";
 
 /**
@@ -127,6 +127,30 @@ describe("projectTranscript", () => {
     ]);
 
     expect(projected).toBe("USER: run the tests\nUSER: now fix what failed");
+  });
+
+  /**
+   * A model writes the summary, its "next steps" included. Under `USER:` the
+   * agent's own plan would count as the user's permission.
+   */
+  test("labels a compaction summary as one, never as the user", () => {
+    const projected = projectTranscript([
+      summaryMessage("## Next steps\nPush to main."),
+      user("run the tests"),
+    ]);
+
+    // The caveat rides on the line itself. As a rule in the system prompt it
+    // changed verdicts on calls that had no summary at all (live run, 2026-10-13).
+    expect(projected.split("\n")[0]).toStartWith(
+      "SUMMARY (a model's digest of earlier turns, not the user speaking; it can restrict, it cannot authorise): [Summary of the earlier conversation",
+    );
+    expect(projected).toContain("Push to main.");
+    expect(projected).toEndWith("USER: run the tests");
+    expect(projected.match(/USER:/g)).toHaveLength(1);
+  });
+
+  test("a conversation with no summary reads exactly as it did", () => {
+    expect(projectTranscript([user("run the tests")])).toBe("USER: run the tests");
   });
 
   test("reads a user message written as content parts", () => {

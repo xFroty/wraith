@@ -3,6 +3,8 @@ import {
   type ModelMessage,
   hostMessage,
   isHostMessage,
+  isSummaryMessage,
+  summaryMessage,
   toolResultMessage,
   toolResultValue,
   userMessage,
@@ -46,6 +48,22 @@ describe("hostMessage", () => {
   test("survives a trip through the log", () => {
     const stored = JSON.parse(JSON.stringify(hostMessage("the build finished"))) as ModelMessage;
     expect(isHostMessage(stored)).toBe(true);
+  });
+});
+
+describe("summaryMessage", () => {
+  test("is a user turn that says a model wrote it", () => {
+    const message = summaryMessage("## Goal\nShip it.");
+
+    expect(message.role).toBe("user");
+    expect(message.content).toContain("## Goal\nShip it.");
+    expect(isSummaryMessage(message)).toBe(true);
+  });
+
+  test("is told apart from a host notice and from what a person typed", () => {
+    expect(isHostMessage(summaryMessage("x"))).toBe(false);
+    expect(isSummaryMessage(hostMessage("x"))).toBe(false);
+    expect(isSummaryMessage(userMessage("[Summary of the earlier conversation]"))).toBe(false);
   });
 });
 

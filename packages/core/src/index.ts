@@ -260,6 +260,7 @@ export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 export {
   hostMessage,
   isHostMessage,
+  isSummaryMessage,
   toolResultMessage,
   toolResultValue,
   userMessage,
