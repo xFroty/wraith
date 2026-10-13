@@ -18,6 +18,7 @@ export type AgentErrorCode =
   | "model/unknown-alias"
   | "model/not-configured"
   | "run/aborted"
+  | "run/nothing-to-run"
   | "session/not-found"
   | "session/exists"
   | "session/concurrent-write"

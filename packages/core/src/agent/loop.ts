@@ -10,11 +10,12 @@ import {
 import { AgentError, type SerializedError, serializeError } from "../errors";
 import { mapProviderError } from "../providers/errors";
 import { explicitEffort, stampEffort } from "../providers/turn-effort";
-import type { SessionRecordInput } from "../session/format";
+import { messageOf, type SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
 import { applyCompaction, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
+import type { Inbox, InboxRecord } from "./inbox";
 import { toolResultMessage, userMessage, withoutResultsFor } from "./messages";
 import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
@@ -31,13 +32,16 @@ import type { ToolCall, ToolOutcome } from "./tools";
 
 export interface RunInput {
   session: Session;
-  prompt: string;
+  /** Absent: the run starts from what is waiting in the inbox. */
+  prompt?: string;
 }
 
 export interface RunDeps {
   signal?: AbortSignal;
   /** Set by a sub-agent so its events can be told apart. */
   parentRunId?: string;
+  /** Emptied before every model call. Absent: nothing enters from outside. */
+  inbox?: Inbox;
 }
 
 export interface RunResult {
@@ -67,8 +71,7 @@ export async function* run(
   const event = (payload: AgentEventPayload): AgentEvent =>
     ({ runId, parentRunId, ts: agent.now(), ...payload }) as AgentEvent;
 
-  const prompt = userMessage(input.prompt);
-  let messages: ModelMessage[] = [...input.session.messages, prompt];
+  let messages: ModelMessage[] = [...input.session.messages];
 
   // Which model wrote which turn, written only when it changes. A model change
   // is also when the prompt cache resets.
@@ -99,7 +102,46 @@ export async function* run(
   };
   if (system !== input.session.system) useSystem(system);
 
-  records.push({ type: "message", message: prompt });
+  // Into `records` at once, so what was taken survives every way out of the run.
+  const takeInbox = async (): Promise<AgentEvent[]> => {
+    let taken: InboxRecord[] = [];
+    try {
+      taken = (await deps.inbox?.take()) ?? [];
+    } catch (error) {
+      // Thrown out of run(), this would lose every record of the turn.
+      agent.logger.warn("inbox failed, continuing without it", { error: String(error) });
+    }
+
+    const delivered: AgentEvent[] = [];
+    for (const record of taken) {
+      // The type forbids it; a host written in JavaScript can still send one.
+      if (record.type === "message" && (record.message as ModelMessage).role !== "user") {
+        agent.logger.warn("inbox message skipped: only a user message may enter");
+        continue;
+      }
+      const message = messageOf(record);
+      if (message !== undefined) messages = [...messages, message];
+      records.push(record);
+      delivered.push(event({ type: "delivery", record }));
+    }
+    return delivered;
+  };
+
+  if (input.prompt !== undefined) {
+    const prompt = userMessage(input.prompt);
+    messages = [...messages, prompt];
+    records.push({ type: "message", message: prompt });
+  }
+  // What waits takes the prompt's place. Having neither is the host's mistake,
+  // raised before any event, so nothing reaches a log.
+  const opening = input.prompt === undefined ? await takeInbox() : [];
+  if (input.prompt === undefined && opening.length === 0) {
+    throw new AgentError(
+      "run/nothing-to-run",
+      "A run needs a prompt or something waiting in its inbox.",
+    );
+  }
+
   let usage: Usage = {};
   let lastInputTokens: number | undefined;
   let lastRoutedProvider = typeof input.session.meta.routedProvider === "string"
@@ -127,6 +169,7 @@ export async function* run(
     // rather than a bar against a window somebody guessed.
     ...(agent.contextLimit === undefined ? {} : { contextLimit: agent.contextLimit }),
   });
+  yield* opening;
 
   for (let step = 0; step < agent.maxSteps; step += 1) {
     yield event({ type: "step-start", step });
@@ -199,6 +242,10 @@ export async function* run(
         });
       }
     }
+
+    // Here and nowhere else: every tool call has its result by now, and a
+    // compaction has already counted the messages it replaced.
+    yield* await takeInbox();
 
     // The SDK's overloads are keyed on the shape of `tools`, so the options are
     // built once and cast here, leaving the rest of the file free of SDK type

@@ -168,6 +168,14 @@ test("an unknown event type renders nothing rather than breaking", () => {
   expect(format({ type: "something-invented-later" })).toEqual({});
 });
 
+describe("what entered from outside", () => {
+  test("a line typed mid-run is drawn like the prompt it becomes", () => {
+    const record = { type: "message", message: { role: "user", content: "skip the e2e tests" } };
+
+    expect(format({ type: "delivery", record })).toEqual({ lines: ["user", "skip the e2e tests"] });
+  });
+});
+
 describe("usageLine", () => {
   test("prints a zero cache read, because that is the only sign caching failed", () => {
     expect(usageLine({ inputTokens: 10, outputTokens: 2, cacheReadTokens: 0 })).toBe(

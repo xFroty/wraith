@@ -9,7 +9,7 @@ import type {
   Usage,
 } from "@wraith-ai/core";
 import { formatChange } from "./diff";
-import { formatCost } from "./format-session";
+import { formatCost, formatMessage } from "./format-session";
 import type { Theme } from "./theme";
 
 /**
@@ -114,6 +114,12 @@ export function formatEvent(
 
     case "error":
       return { lines: [formatError(event.error, theme, options.hint)] };
+
+    // Drawn as the turn it becomes: a line typed mid-run reads like a prompt.
+    case "delivery":
+      return event.record.type === "message"
+        ? { lines: formatMessage(event.record.message, { theme }) }
+        : EMPTY;
 
     // An unknown event must never break a front end: adding one to the contract
     // is not a breaking change.

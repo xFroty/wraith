@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { TURN_OPTIONS_KEY } from "../providers/turn-effort";
 import type { ToolOutcome } from "./tools";
 
 /**
@@ -17,8 +18,30 @@ export type { ModelMessage };
  * A mistake here does not throw; it makes the model behave strangely.
  */
 
-export function userMessage(text: string): ModelMessage {
+export type UserMessage = Extract<ModelMessage, { role: "user" }>;
+
+export function userMessage(text: string): UserMessage {
   return { role: "user", content: text };
+}
+
+/**
+ * A user-role message that is not the user's words, such as a task ending.
+ * The stamp keeps it out of the classifier's transcript; vendors never see it.
+ */
+export function hostMessage(text: string): UserMessage {
+  return {
+    role: "user",
+    content: text,
+    providerOptions: { [TURN_OPTIONS_KEY]: { from: "host" } },
+  };
+}
+
+export function isHostMessage(message: ModelMessage): boolean {
+  if (message.role !== "user") return false;
+  const options = message.providerOptions as
+    | Record<string, Record<string, unknown> | undefined>
+    | undefined;
+  return options?.[TURN_OPTIONS_KEY]?.["from"] === "host";
 }
 
 /**

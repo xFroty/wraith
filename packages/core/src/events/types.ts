@@ -1,3 +1,4 @@
+import type { InboxRecord } from "../agent/inbox";
 import type { SerializedError } from "../errors";
 import type { ApprovalDecidedBy, ApprovalDecision } from "../permissions/types";
 import type { FileChange } from "../tools/change";
@@ -138,6 +139,8 @@ export type AgentEvent = EventBase &
     | { type: "step-finish"; step: number; usage: Usage; stepUsage: Usage }
     | { type: "run-finish"; reason: FinishReason; usage: Usage; text: string }
     | { type: "error"; error: SerializedError }
+    /** Something from outside entered the conversation: the record that went into the log. */
+    | { type: "delivery"; record: InboxRecord }
   );
 
 export type AgentEventType = AgentEvent["type"];

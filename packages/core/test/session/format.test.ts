@@ -11,6 +11,7 @@ import {
   emptyStats,
   encodeRecord,
   initialRecords,
+  messageOf,
   migrate,
   planAppend,
   project,
@@ -27,6 +28,16 @@ function log(...inputs: SessionRecordInput[]): SessionRecord[] {
   const session = createSession("s1", {}, 1_000);
   return planAppend([...initialRecords(session), ...inputs], 0, 1_000, emptyStats).records;
 }
+
+describe("messageOf", () => {
+  test("a message record puts its message into the conversation, and nothing else puts one", () => {
+    const message = userMessage("one");
+
+    expect(messageOf({ type: "message", message })).toBe(message);
+    expect(messageOf({ type: "usage", usage: { inputTokens: 1 } })).toBeUndefined();
+    expect(messageOf({ type: "finish", reason: "stop" })).toBeUndefined();
+  });
+});
 
 describe("project", () => {
   test("rebuilds a session from its log", () => {

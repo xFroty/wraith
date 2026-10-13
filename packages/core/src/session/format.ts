@@ -480,6 +480,19 @@ export function summaryMessage(summary: string): ModelMessage {
 }
 
 /**
+ * The message a record puts into the conversation, if it puts one. The fold
+ * and the loop both ask here, so a replayed log and a live run cannot differ.
+ */
+export function messageOf(record: SessionRecord | SessionRecordInput): ModelMessage | undefined {
+  switch (record.type) {
+    case "message":
+      return record.message;
+    default:
+      return undefined;
+  }
+}
+
+/**
  * The log replayed into the object the caller works with.
  *
  * Compaction is applied literally: replaced messages are gone from the result
@@ -508,9 +521,11 @@ function fold(
 
   for (const record of records) {
     switch (record.type) {
-      case "message":
-        messages = [...messages, record.message];
+      case "message": {
+        const message = messageOf(record);
+        if (message !== undefined) messages = [...messages, message];
         break;
+      }
       case "system":
         system = record.text;
         break;

@@ -13,7 +13,7 @@ import type { ModelInfo } from "../providers/capabilities";
 import { quickestEffort } from "../providers/turn-effort";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import type { DangerLevel } from "../tools/define";
-import type { ModelMessage } from "./messages";
+import { isHostMessage, type ModelMessage } from "./messages";
 
 /**
  * A model that answers approval requests instead of a person. It is an
@@ -205,6 +205,8 @@ export function projectTranscript(messages: readonly ModelMessage[]): string {
     if (message.role === "tool" || message.role === "system") continue;
 
     if (message.role === "user") {
+      // Not the user's words: a task's output read as `USER:` would be an order.
+      if (isHostMessage(message)) continue;
       const text = renderUserContent(message.content);
       if (text !== "") lines.push(`USER: ${text}`);
       continue;

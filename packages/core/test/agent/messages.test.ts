@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   type ModelMessage,
+  hostMessage,
+  isHostMessage,
   toolResultMessage,
   toolResultValue,
   userMessage,
@@ -17,6 +19,33 @@ import {
 describe("userMessage", () => {
   test("is a plain user turn", () => {
     expect(userMessage("hello")).toEqual({ role: "user", content: "hello" });
+  });
+});
+
+describe("hostMessage", () => {
+  test("is a user turn that says it is not the user's", () => {
+    const message = hostMessage("the build finished");
+
+    expect(message.role).toBe("user");
+    expect(message.content).toBe("the build finished");
+    expect(isHostMessage(message)).toBe(true);
+  });
+
+  test("what a person typed is never taken for one", () => {
+    expect(isHostMessage(userMessage("the build finished"))).toBe(false);
+    // An effort stamp lives under the same key and means something else.
+    const stamped = { ...userMessage("hi"), providerOptions: { turn: { effort: "high" } } };
+    expect(isHostMessage(stamped)).toBe(false);
+  });
+
+  test("the stamp counts only on a user message", () => {
+    const forged = { ...hostMessage("x"), role: "assistant" } as unknown as ModelMessage;
+    expect(isHostMessage(forged)).toBe(false);
+  });
+
+  test("survives a trip through the log", () => {
+    const stored = JSON.parse(JSON.stringify(hostMessage("the build finished"))) as ModelMessage;
+    expect(isHostMessage(stored)).toBe(true);
   });
 });
 
