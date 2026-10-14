@@ -79,7 +79,6 @@ describe.each(["openai-compatible", "openrouter"] as const)("a delivery through 
 
     // The stamp is ours: it marks the message in the log, and no vendor is sent it.
     const body = JSON.stringify(second);
-    expect(body).not.toContain('"turn"');
-    expect(body).not.toContain('"from"');
+    expect(body).not.toContain('"origin"');
   });
 });

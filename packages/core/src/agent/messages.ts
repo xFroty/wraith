@@ -1,5 +1,4 @@
 import type { ModelMessage } from "ai";
-import { TURN_OPTIONS_KEY } from "../providers/turn-effort";
 import type { ToolOutcome } from "./tools";
 
 /**
@@ -24,15 +23,21 @@ export function userMessage(text: string): UserMessage {
   return { role: "user", content: text };
 }
 
+/**
+ * Where we mark who wrote a user-role message that the user did not. A fixed
+ * format name, not the product's: a rename must not orphan stored logs. No
+ * vendor reads this key, so it stays in the log and is never sent.
+ */
+export const ORIGIN_OPTIONS_KEY = "origin";
+
 /** Who wrote a user-role message, when it was not the user. */
 type Author = "host" | "summary";
 
-/** The stamp is ours: it stays in the log, and no vendor is sent it. */
 function writtenBy(author: Author, text: string): UserMessage {
   return {
     role: "user",
     content: text,
-    providerOptions: { [TURN_OPTIONS_KEY]: { from: author } },
+    providerOptions: { [ORIGIN_OPTIONS_KEY]: { by: author } },
   };
 }
 
@@ -41,7 +46,7 @@ function authorOf(message: ModelMessage): unknown {
   const options = message.providerOptions as
     | Record<string, Record<string, unknown> | undefined>
     | undefined;
-  return options?.[TURN_OPTIONS_KEY]?.["from"];
+  return options?.[ORIGIN_OPTIONS_KEY]?.["by"];
 }
 
 /**

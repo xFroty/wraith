@@ -35,9 +35,10 @@ describe("hostMessage", () => {
 
   test("what a person typed is never taken for one", () => {
     expect(isHostMessage(userMessage("the build finished"))).toBe(false);
-    // An effort stamp lives under the same key and means something else.
+    // Another stamp of ours is not an origin.
     const stamped = { ...userMessage("hi"), providerOptions: { turn: { effort: "high" } } };
     expect(isHostMessage(stamped)).toBe(false);
+    expect(hostMessage("x").providerOptions).toEqual({ origin: { by: "host" } });
   });
 
   test("the stamp counts only on a user message", () => {
