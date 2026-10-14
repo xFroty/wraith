@@ -135,6 +135,8 @@ export interface FakeDepsOptions {
   turnFails?: AgentError;
   /** The host's advice for an error. Absent means a host that adds none. */
   hint?: TuiDeps["hint"];
+  /** The session's inbox and tasks. Absent means a host with no background work. */
+  runtime?: TuiDeps["runtime"];
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run". */
@@ -354,6 +356,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     permission: options.permission ?? "ask",
     modes: options.modes ?? ["ask", "auto"],
     ...(options.hint === undefined ? {} : { hint: options.hint }),
+    ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
     buildAgent,
     newSession: () => store.create({ meta: { source: "chat" } }),
     modelProfiles: options.modelProfiles ?? ["default", "fast"],

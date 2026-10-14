@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToString } from "ink";
-import { createSession, defaultCompactionPolicy } from "@wraith-ai/core";
+import { defaultCompactionPolicy } from "@wraith-ai/core";
 import { plainText } from "@wraith-ai/testing";
 import { Composer } from "../src/components/Composer";
 import { Footer, footerHints } from "../src/components/Footer";
@@ -24,7 +24,6 @@ const glyphs = glyphsFor("unicode");
 
 function state(patch: Partial<TuiState> = {}): TuiState {
   return {
-    session: createSession("s1"),
     transcript: [],
     pending: [],
     glyphs: "unicode",

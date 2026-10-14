@@ -7,7 +7,15 @@ import {
   type Session,
 } from "@wraith-ai/core";
 import { approvalModes } from "../approval";
-import { buildAgent, openSession, openWorkspace, sessionMeta, titleRecords } from "../assemble";
+import {
+  buildAgent,
+  openSession,
+  openWorkspace,
+  sessionMeta,
+  sessionRuntime,
+  titleRecords,
+  type SessionRuntime,
+} from "../assemble";
 import { refreshInBackground } from "../capabilities";
 import { createClipboard, processRunner } from "../clipboard";
 import { completePath } from "../complete-path";
@@ -88,6 +96,14 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   // nobody can name afterwards is in practice lost.
   let current: Session = opened.session;
 
+  // One inbox and task registry per session, made the first time anything asks
+  // and replaced when the session changes. The front end closes the old one.
+  let paired: { id: string; runtime: SessionRuntime } | undefined;
+  const runtimeFor = (session: Session): SessionRuntime => {
+    if (paired?.id !== session.id) paired = { id: session.id, runtime: sessionRuntime(workspace, session) };
+    return paired.runtime;
+  };
+
   // Started once the conversation is committed, so a stale catalog costs
   // nobody a wait.
   refreshInBackground(workspace.catalog);
@@ -146,6 +162,9 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     buildAgent: async (request) => {
       const built = await buildAgent(workspace, {
         session: request.session,
+        // The same pair the front end gets from `runtime`, so its tasks report
+        // into the inbox its conversation reads.
+        tasks: runtimeFor(request.session).tasks,
         // Passed through, not read: the agent consults it later, and reading
         // it here would put the mode back into the build.
         mode: request.mode,
@@ -193,6 +212,8 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     onSession: (session) => {
       current = session;
     },
+
+    runtime: (session) => runtimeFor(session),
 
     titleRecords: (request) => titleRecords(workspace, request),
     modelProfiles: Object.keys(workspace.config.models),

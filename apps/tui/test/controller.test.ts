@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { createMemorySessionStore, userMessage } from "@wraith-ai/core";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AgentError,
+  createInbox,
+  createMemorySessionStore,
+  createTaskRegistry,
+  type TaskRegistry,
+  userMessage,
+} from "@wraith-ai/core";
 import { plainTheme, stripAnsi } from "@wraith-ai/ui-kit";
 import { createController, type Controller } from "../src/controller";
 import { fakeDeps, titleAs, type FakeWorkspace } from "./fake-deps";
@@ -50,7 +59,7 @@ describe("a turn", () => {
 
     // The next turn continues from what the run returned, not
     // from a second reading of the log.
-    const messages = controller.store.get().session.messages;
+    const messages = controller.session.messages;
     expect(messages.length).toBeGreaterThan(0);
     expect(messages[0]?.role).toBe("user");
 
@@ -77,7 +86,7 @@ describe("a turn", () => {
     const records = (await workspace.store.records(workspace.deps.session.id)) ?? [];
     const identities = records.filter((record) => record.type === "meta" && "model" in record.meta);
     expect(identities).toHaveLength(1);
-    expect(controller.store.get().session.meta).toMatchObject({ model: "vendor/model" });
+    expect(controller.session.meta).toMatchObject({ model: "vendor/model" });
     await controller.close();
   });
 
@@ -112,12 +121,12 @@ describe("a turn", () => {
     await controller.close();
   });
 
-  test("input during a turn is queued, not dropped and not blocking", async () => {
+  test("input during a turn steers it: not dropped, not blocking, and in before the next answer", async () => {
     const workspace = await fakeDeps({
       steps: [
         { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
         { text: "first done" },
-        { text: "second done" },
+        { text: "a turn of its own" },
       ],
     });
     const controller = await createController(workspace.deps, OPTIONS);
@@ -132,8 +141,37 @@ describe("a turn", () => {
     controller.answerApproval({ decision: "approved" });
     await idle(controller);
 
+    // It entered this turn, so it left the waiting list and needed no turn of its own.
     expect(controller.store.get().queue).toEqual([]);
-    expect(transcript(controller)).toContain("second done");
+    expect(transcript(controller)).toContain("first done");
+    expect(transcript(controller)).not.toContain("a turn of its own");
+    const messages = controller.session.messages;
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "tool", "user", "assistant"]);
+    expect(JSON.stringify(messages[3])).toContain("second");
+    await controller.close();
+  });
+
+  test("Esc hands back what was typed and not taken, and starts nothing after", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "never asked for" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("first");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    controller.submit("skip the e2e tests");
+    controller.edit({ draft: "and lint", cursor: 8 });
+
+    expect(controller.cancel()).toBe(true);
+    await idle(controller);
+
+    expect(controller.store.get().draft).toBe("skip the e2e tests\n\nand lint");
+    expect(controller.store.get().queue).toEqual([]);
+    expect(JSON.stringify(controller.session.messages)).not.toContain("skip the e2e tests");
+    expect(transcript(controller)).not.toContain("never asked for");
     await controller.close();
   });
 
@@ -346,7 +384,7 @@ describe("/model", () => {
 
     controller.submit("hello");
     await idle(controller);
-    const before = controller.store.get().session.messages.length;
+    const before = controller.session.messages.length;
 
     controller.submit("/model other/model");
     await until(() => workspace.builds.length === 2, "the second build");
@@ -354,7 +392,7 @@ describe("/model", () => {
     expect(workspace.builds[1]?.model).toBe("other/model");
     expect(workspace.builds[1]?.session.id).toBe(workspace.deps.session.id);
     expect(workspace.closed).toEqual([0]);
-    expect(controller.store.get().session.messages.length).toBe(before);
+    expect(controller.session.messages.length).toBe(before);
     expect(controller.store.get().model.id).toBe("other/model");
     await controller.close();
   });
@@ -506,9 +544,9 @@ describe("permissions and sessions", () => {
     const first = workspace.deps.session.id;
 
     controller.submit("/new");
-    await until(() => controller.store.get().session.id !== first, "the new session");
+    await until(() => controller.session.id !== first, "the new session");
 
-    const second = controller.store.get().session.id;
+    const second = controller.session.id;
     expect(workspace.builds[1]?.session.id).toBe(second);
     // The transcript is scrollback in this frame; lines already printed cannot
     // be taken back, so it is marked rather than cleared.
@@ -557,7 +595,7 @@ describe("naming the session", () => {
     controller.submit("first question");
     await idle(controller);
     controller.submit("/new");
-    await until(() => controller.store.get().session.id !== first, "the new session");
+    await until(() => controller.session.id !== first, "the new session");
 
     release();
     await untilTitled(workspace, first, "The first session");
@@ -687,7 +725,7 @@ describe("the other commands", () => {
     controller.submit("/compact");
     await until(() => transcript(controller).includes("compacted 4 messages"), "the summary");
 
-    expect(controller.store.get().session.messages).toHaveLength(3);
+    expect(controller.session.messages).toHaveLength(3);
     const written = ((await store.records("seeded")) ?? []).filter(
       (record) => record.type === "compaction" || record.type === "usage",
     );
@@ -765,7 +803,7 @@ describe("the other commands", () => {
     await until(() => transcript(controller).includes("came back empty"), "the answer");
 
     // Nothing was rewritten and nothing was logged as a compaction.
-    expect(controller.store.get().session.messages).toHaveLength(6);
+    expect(controller.session.messages).toHaveLength(6);
     const records = (await store.records("seeded")) ?? [];
     expect(records.some((record) => record.type === "compaction")).toBe(false);
     await controller.close();
@@ -807,7 +845,7 @@ describe("the other commands", () => {
     controller.submit("/compact");
     await until(() => transcript(controller).includes("compacted"), "the summary");
 
-    const messages = controller.store.get().session.messages;
+    const messages = controller.session.messages;
     expect(messages.length).toBe(3);
     expect(JSON.stringify(messages[0])).toContain("keep going");
 
@@ -864,7 +902,7 @@ describe("the other commands", () => {
     const controller = await createController(workspace.deps, OPTIONS);
     controller.submit("/nope");
     await until(() => transcript(controller).includes("unknown command"), "the refusal");
-    expect(controller.store.get().session.messages).toEqual([]);
+    expect(controller.session.messages).toEqual([]);
     await controller.close();
   });
 
@@ -1159,6 +1197,124 @@ describe("/tools and /doctor", () => {
 
     controller.submit("/doctor");
     await until(() => transcript(controller).includes("not available"), "the note");
+    await controller.close();
+  });
+});
+
+describe("background tasks", () => {
+  /** The pair a host gives: the registry reports into the inbox the conversation reads. */
+  function pair() {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-tasks"), inbox });
+    return { inbox, tasks, runtime: () => ({ inbox, tasks }) };
+  }
+
+  /** A task as a tool leaves it: running, and ending when the test says so. */
+  function startTask(tasks: TaskRegistry, label: string) {
+    let finish!: (output: unknown) => void;
+    const task = tasks.open({ toolName: "bash", toolCallId: "c9", label, log: false });
+    task.background(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    return { id: task.id, finish };
+  }
+
+  test("one that ends while nobody types gets a turn of its own", async () => {
+    const { tasks, runtime } = pair();
+    const workspace = await fakeDeps({ steps: [{ text: "first" }, { text: "the server is up" }], runtime });
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("start it");
+    await idle(controller);
+
+    const task = startTask(tasks, "npm run dev");
+    await until(() => controller.store.get().tasksRunning === 1, "the footer count");
+    task.finish({ exitCode: 0 });
+
+    await until(() => transcript(controller).includes("the server is up"), "the answer to the task");
+    await idle(controller);
+    expect(controller.store.get().tasksRunning).toBe(0);
+    const records = (await workspace.store.records(controller.session.id)) ?? [];
+    expect(records.some((entry) => entry.type === "task" && entry.state === "finished")).toBe(true);
+    await controller.close();
+  });
+
+  test("a call that needs approval in a turn the task started still asks", async () => {
+    const { tasks, runtime } = pair();
+    const workspace = await fakeDeps({
+      steps: [
+        { text: "first" },
+        { toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "checked" },
+      ],
+      runtime,
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+    controller.submit("start it");
+    await idle(controller);
+
+    startTask(tasks, "npm test").finish("passed");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    controller.answerApproval({ decision: "approved" });
+    await until(() => transcript(controller).includes("checked"), "the answer");
+    await idle(controller);
+    expect(workspace.executed).toContain("probe");
+    await controller.close();
+  });
+
+  test("/tasks lists what runs, and Enter stops it", async () => {
+    const { tasks, runtime } = pair();
+    const workspace = await fakeDeps({ runtime });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("/tasks");
+    await until(() => transcript(controller).includes("no background tasks"), "the empty answer");
+
+    const task = startTask(tasks, "npm run dev");
+    controller.submit("/tasks");
+    const overlay = controller.store.get().overlay;
+    expect(overlay?.kind).toBe("tasks");
+    expect(overlay?.rows[0]?.label).toBe("npm run dev");
+
+    controller.acceptOverlay();
+    expect(transcript(controller)).toContain(`stopped task ${task.id}`);
+    expect(tasks.list().find((entry) => entry.id === task.id)?.status).toBe("stopped");
+    await controller.close();
+  });
+
+  test("a task the last process left running is announced as gone with the next turn", async () => {
+    const { runtime } = pair();
+    const store = createMemorySessionStore();
+    const session = await store.create({ messages: [userMessage("earlier")] });
+    await store.append(session.id, [
+      { type: "task", id: "k3f9qa", label: "npm run dev", state: "started", toolName: "bash", toolCallId: "c1" },
+    ]);
+    const workspace = await fakeDeps({ steps: [{ text: "noted" }], store, session, runtime });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("carry on");
+    await idle(controller);
+
+    const records = (await store.records(session.id)) ?? [];
+    expect(records.some((entry) => entry.type === "task" && entry.id === "k3f9qa" && entry.state === "lost")).toBe(
+      true,
+    );
+    await controller.close();
+  });
+});
+
+describe("before there is a model", () => {
+  test("a prompt is refused with a pointer to /model, and /rename still names the session", async () => {
+    const workspace = await fakeDeps({ defaultFails: new AgentError("model/not-configured", "No model selected.") });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    controller.submit("hello");
+    expect(transcript(controller)).toContain("no model selected");
+
+    controller.submit("/rename Plans");
+    await until(() => transcript(controller).includes("renamed to Plans"), "the rename");
+    expect((await workspace.store.list()).some((entry) => entry.title === "Plans")).toBe(true);
     await controller.close();
   });
 });

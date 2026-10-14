@@ -28,6 +28,10 @@ tools exist because they fail loudly when the target is not what you expected.
 Keep tool calls concrete. A `grep` for a symbol you actually need beats reading
 whole directories, and a run of the failing test beats a run of the whole suite.
 
+Start servers, watchers and anything that runs for minutes with
+`run_in_background`. You are told when a background task ends; do not wait or
+poll for it. Read its log with `read_file` when you need the output.
+
 ## Answering
 
 Say what you did and what you found, once, in the fewest words that carry it. No

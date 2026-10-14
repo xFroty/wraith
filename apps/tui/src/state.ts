@@ -2,7 +2,6 @@ import type {
   ApprovalRequest,
   ApprovalResolution,
   CompactionPolicy,
-  Session,
 } from "@wraith-ai/core";
 import { stripAnsi, type TableBlock } from "@wraith-ai/ui-kit";
 import type { CompletionSpan } from "./completion";
@@ -105,7 +104,8 @@ export interface Overlay {
     | "settings"
     | "values"
     | "providers"
-    | "provider-types";
+    | "provider-types"
+    | "tasks";
   /** A heading over the rows. Pickers have one; completions do not need it. */
   title?: string | undefined;
   rows: readonly SelectRow<string>[];
@@ -198,7 +198,6 @@ export function modelCaption(model: ModelIdentity): string {
 }
 
 export interface TuiState {
-  session: Session;
   /**
    * Finished lines, already on screen. It only grows and is never recomputed:
    * a re-rendered settled markdown block flickers, which the block split in
@@ -219,8 +218,13 @@ export interface TuiState {
   glyphs: GlyphSet;
   /** The directory the agent works in, for the top bar. */
   cwd: string;
-  /** Prompts typed during a turn. They start the next one. */
+  /**
+   * Lines typed during a turn that have not entered it yet. Each goes in before
+   * the next model call, or starts the next turn; `Esc` hands them back.
+   */
   queue: string[];
+  /** Background tasks still running, for the footer. */
+  tasksRunning?: number | undefined;
   status: TurnStatus;
   permission: ApprovalMode;
   /**

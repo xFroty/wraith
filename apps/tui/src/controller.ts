@@ -1,18 +1,27 @@
 import {
   APP_NAME,
   addUsage,
-  applyCompaction,
-  applyRecords,
   builtinOAuthMethods,
+  createConversation,
+  formatDuration,
   isAgentError,
-  run,
+  isHostMessage,
+  unfinishedTasks,
+  type Agent,
+  type AgentEvent,
   type ApprovalHandler,
   type ApprovalResolution,
+  type Conversation,
+  type ConversationEvent,
   type FileChange,
+  type InboxQueue,
+  type InboxRecord,
   type ModelMessage,
   type ReasoningEffort,
   type Session,
   type SessionRecord,
+  type SessionRecordInput,
+  type TaskRegistry,
   type Usage,
 } from "@wraith-ai/core";
 import {
@@ -25,6 +34,7 @@ import {
   formatEvent,
   formatFinish,
   formatMessage,
+  formatTask,
   type FormatOptions,
   type MarkdownLine,
   messageBody,
@@ -132,6 +142,8 @@ function clock(at: number): string {
 
 export interface Controller {
   store: TuiStore;
+  /** The session the conversation is on; the one place it is kept. */
+  readonly session: Session;
   /** A line from the composer: a prompt, or a command when it opens with `/`. */
   submit(line: string): void;
   /**
@@ -201,7 +213,6 @@ export async function createController(
   const { theme } = options;
 
   const store = createTuiStore({
-    session: deps.session,
     transcript: [],
     pending: [],
     glyphs: deps.glyphs,
@@ -222,7 +233,6 @@ export async function createController(
   });
 
   let build: TuiBuild | undefined;
-  let abort: AbortController | undefined;
   /** What `--model` or `/model` chose, replayed into every later build (`Shift+Tab` too). */
   let modelOverride: string | undefined = deps.model;
   /** What `/effort` chose, the same way; absent is the profile's. */
@@ -318,8 +328,9 @@ export async function createController(
    * would leave the application with no agent and a live conversation.
    */
   const rebuild = async (overrides: { session?: Session } = {}): Promise<void> => {
+    const session = overrides.session ?? chat.session;
     const next = await deps.buildAgent({
-      session: overrides.session ?? store.get().session,
+      session,
       // A getter, read when each call is judged: `Shift+Tab` changes it
       // mid-turn without a rebuild, which would close the tool registry in use.
       mode: () => store.get().permission,
@@ -334,6 +345,14 @@ export async function createController(
 
     const previous = build;
     build = next;
+    // The same session keeps its conversation, and its tasks, under the new
+    // agent. Another session gets its own; the old one's tasks stop first.
+    if (chat.session.id === session.id) {
+      chat.use(next.agent);
+    } else {
+      await closeChat();
+      chat = openChat(session, next.agent);
+    }
     await previous?.close();
 
     store.update({
@@ -487,7 +506,7 @@ export async function createController(
    * neither.
    */
   const copyLastAnswer = (): void => {
-    const messages = store.get().session.messages;
+    const { messages } = chat.session;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
       if (message?.role !== "assistant") continue;
@@ -561,6 +580,12 @@ export async function createController(
             steps.push(record.message);
             break;
           }
+          // A notice the host wrote is not a prompt, and is not drawn as one.
+          if (isHostMessage(record.message)) {
+            flush();
+            push(tag(messageBody(record.message.content).split("\n").map((line) => theme.dim(line)), "tool"));
+            break;
+          }
           flush();
           usage = {};
           push([
@@ -571,6 +596,15 @@ export async function createController(
         case "usage":
           usage = addUsage(usage, record.usage);
           break;
+        case "task": {
+          // The line the live turn drew; a start has none.
+          const line = formatTask(record, theme);
+          if (line !== undefined) {
+            flush();
+            push(tag([line], "tool"));
+          }
+          break;
+        }
         case "compaction":
           flush();
           push(
@@ -659,58 +693,38 @@ export async function createController(
     try {
       const summary = (await deps.store.list()).find((entry) => entry.id === id);
       // A name for the first turn can land after `/new`: not this session's then.
-      if (summary === undefined || store.get().session.id !== id) return;
+      if (summary === undefined || chat.session.id !== id) return;
       store.update({ costMicros: summary.costMicros, title: summary.title });
     } catch {
       /* the totals are decoration; the conversation is not */
     }
   };
 
-  const titleSession = async (
-    session: Session,
-    messages: readonly ModelMessage[],
-  ): Promise<void> => {
+  // Written through the conversation it names, so it queues behind that
+  // conversation's own writes — also after `/new` has closed it.
+  const titleSession = async (conversation: Conversation): Promise<void> => {
     if (deps.titleRecords === undefined || build === undefined) return;
+    const { session } = conversation;
     try {
       const records = await deps.titleRecords({
         session,
-        messages,
+        messages: session.messages,
         inheritFrom: build.modelRef,
       });
       if (records.length === 0) return;
-      await deps.store.append(session.id, records);
+      await conversation.append(records);
     } catch {
       /* a session that ends up named after its first line is not a failure */
     }
   };
 
-  const runTurn = async (prompt: string): Promise<void> => {
-    const active = build;
-    if (active === undefined) {
-      // Said, not swallowed: the prompt is in the history under `↑`.
-      fail("no model selected — type /model to pick one, then send this again");
-      return;
-    }
+  /** The turn being drawn. Its streams live from `turn-start` to the turn's end. */
+  interface TurnView {
+    handle(event: AgentEvent): void;
+    finish(): void;
+  }
 
-    const session = store.get().session;
-    // Asked before the turn, because after it there is a user message either
-    // way and a resumed session must not be re-titled from its middle.
-    const firstTurn = session.messages.length === 0;
-    approveEverything = false;
-
-    store.update((state) => ({
-      status: "running",
-      hint: undefined,
-      transcript: [
-        ...state.transcript,
-        ...promptBlock(prompt, Date.now()),
-        ...tag([""], "system"),
-      ],
-    }));
-
-    const controller = new AbortController();
-    abort = controller;
-
+  const openView = (active: TuiBuild): TurnView => {
     /**
      * Settled blocks go to the transcript as the CLI writes them. The block in
      * progress is redrawn as each of its lines finishes.
@@ -776,144 +790,247 @@ export async function createController(
       sayTools(abandoned);
     };
 
-    try {
-      const stream = run(active.agent, { session, prompt }, { signal: controller.signal });
-
-      let step = await stream.next();
-      while (step.done !== true) {
-        const event = step.value;
-
-        if (event.type === "text-delta") {
-          proseOpen = true;
-          const settled = prose.push(event.text);
-          // Line by line, not token by token: most deltas land mid-line
-          // and leave the tail as it was, so they cost no update and no frame.
-          const tail = prose.pending();
-          // Nothing of the block on screen yet, so a mark that more is coming.
-          const waiting = tail.length === 0 && prose.holding();
-          if (settled.length === 0 && tail === shownTail && waiting === shownWaiting) {
-            step = await stream.next();
-            continue;
-          }
-          shownTail = tail;
-          shownWaiting = waiting;
-          const before = store.get().transcript;
-          const added = proseAfter(before[before.length - 1], settled);
-          if (added.length > 0) proseMarked = true;
-          const transcript = added.length === 0 ? before : [...before, ...added];
-          const live = waiting ? [theme.dim("…")] : tail;
-          store.update({ transcript, pending: proseAfter(transcript[transcript.length - 1], live) });
-          step = await stream.next();
-          continue;
-        }
-
-        // Anything that is not prose is structure, so the paragraph in hand is
-        // finished whether or not a blank line arrived to say so.
-        flushProse();
-
-        // One remembered number, never a sum: the window holds this
-        // conversation, not every request the session ever made.
-        if (event.type === "step-finish") {
-          store.update({ lastInputTokens: event.stepUsage.inputTokens });
-        }
-
-        // Tens of silent seconds read as a hang, and a hang gets Esc.
-        if (event.type === "compaction-start") {
-          showCompacting(true);
-          step = await stream.next();
-          continue;
-        }
-        if (event.type === "compaction" || event.type === "compaction-failed") {
-          showCompacting(false);
-        }
-
-        /**
-         * The loop announces a step's calls before running any of them. Settled
-         * calls go to the transcript; queued ones are redrawn in the live tail.
-         */
-        const tools = toolStream.push(event);
-        if (tools.committed.length > 0) {
-          flushInline();
-          sayTools(tools.committed);
-        }
-        showQueue(tools.open);
-        if (!tools.passthrough) {
-          step = await stream.next();
-          continue;
-        }
-
-        const rendered = formatEvent(event, theme, format);
-        if (rendered.inline !== undefined) inline += rendered.inline;
-        if (rendered.lines !== undefined && rendered.lines.length > 0) {
-          flushInline();
-          say(rendered.lines, "tool");
-        }
-        // A sign-in that ended while we were running: the fix is one command away.
-        if (
-          event.type === "error" &&
-          event.error.code === "config/not-signed-in" &&
-          deps.signIn !== undefined
-        ) {
-          say([theme.dim("/provider signs in from here")]);
-        }
-
-        step = await stream.next();
+    /** What entered the turn from outside: a line typed during it, a task ending. */
+    const delivered = (record: InboxRecord): void => {
+      if (record.type === "task") {
+        const line = formatTask(record, theme);
+        if (line !== undefined) say([line], "tool");
+        return;
       }
-
-      flushTools();
-      flushInline();
-      flushProse();
-
-      const result = step.value;
-
-      // The next turn continues from what the run returned, not from the log:
-      // compaction may have rewritten the history mid-run. The meta and the
-      // prompt come from the records: without them every turn looks like a
-      // model change and re-sends a fresh prompt.
-      const advanced: Session = {
-        ...applyRecords(session, result.records),
-        messages: result.messages,
-      };
-      store.update({ session: advanced });
-
-      // The loop produces records and stores nothing itself, so this is the
-      // only place the log grows.
-      await deps.store.append(session.id, result.records);
-
-      if (firstTurn) {
-        // Not awaited: a name is worth a model call, never a wait. The totals
-        // are refreshed again when it lands, because that call costs money too.
-        void titleSession(advanced, result.messages).then(() => refreshTotals(session.id));
+      const text = messageBody(record.message.content);
+      if (isHostMessage(record.message)) {
+        say(text.split("\n").map((line) => theme.dim(line)), "tool");
+        return;
       }
-      await refreshTotals(session.id);
-    } catch (error) {
-      // Before the failure line, so a call that never answered is accounted for
-      // above the reason it never answered.
-      flushTools();
-      flushInline();
-      flushProse();
-      fail(problem(error));
-    } finally {
-      abort = undefined;
-      // A card left open would hold a promise nobody is going to answer, and
-      // the next turn would deadlock on a question already off the screen.
-      (store.get().approval ?? parked?.open)?.resolve({
-        decision: "denied",
-        reason: "the turn ended before this was answered",
+      // The line leaves the waiting list as it enters the conversation.
+      store.update((state) => {
+        const at = state.queue.indexOf(text);
+        return {
+          queue: at === -1 ? state.queue : [...state.queue.slice(0, at), ...state.queue.slice(at + 1)],
+          transcript: [...state.transcript, ...promptBlock(text, Date.now()), ...tag([""], "system")],
+        };
       });
-      store.update({ status: "idle", pending: [], approvalChoice: 0 });
+    };
+
+    const handle = (event: AgentEvent): void => {
+      if (event.type === "text-delta") {
+        proseOpen = true;
+        const settled = prose.push(event.text);
+        // Line by line, not token by token: most deltas land mid-line
+        // and leave the tail as it was, so they cost no update and no frame.
+        const tail = prose.pending();
+        // Nothing of the block on screen yet, so a mark that more is coming.
+        const waiting = tail.length === 0 && prose.holding();
+        if (settled.length === 0 && tail === shownTail && waiting === shownWaiting) return;
+        shownTail = tail;
+        shownWaiting = waiting;
+        const before = store.get().transcript;
+        const added = proseAfter(before[before.length - 1], settled);
+        if (added.length > 0) proseMarked = true;
+        const transcript = added.length === 0 ? before : [...before, ...added];
+        const live = waiting ? [theme.dim("…")] : tail;
+        store.update({ transcript, pending: proseAfter(transcript[transcript.length - 1], live) });
+        return;
+      }
+
+      // Anything that is not prose is structure, so the paragraph in hand is
+      // finished whether or not a blank line arrived to say so.
+      flushProse();
+
+      if (event.type === "delivery") {
+        flushInline();
+        delivered(event.record);
+        return;
+      }
+
+      // One remembered number, never a sum: the window holds this
+      // conversation, not every request the session ever made.
+      if (event.type === "step-finish") {
+        store.update({ lastInputTokens: event.stepUsage.inputTokens });
+      }
+
+      // Tens of silent seconds read as a hang, and a hang gets Esc.
+      if (event.type === "compaction-start") {
+        showCompacting(true);
+        return;
+      }
+      if (event.type === "compaction" || event.type === "compaction-failed") {
+        showCompacting(false);
+      }
+
+      /**
+       * The loop announces a step's calls before running any of them. Settled
+       * calls go to the transcript; queued ones are redrawn in the live tail.
+       */
+      const tools = toolStream.push(event);
+      if (tools.committed.length > 0) {
+        flushInline();
+        sayTools(tools.committed);
+      }
+      showQueue(tools.open);
+      if (!tools.passthrough) return;
+
+      const rendered = formatEvent(event, theme, format);
+      if (rendered.inline !== undefined) inline += rendered.inline;
+      if (rendered.lines !== undefined && rendered.lines.length > 0) {
+        flushInline();
+        say(rendered.lines, "tool");
+      }
+      // A sign-in that ended while we were running: the fix is one command away.
+      if (
+        event.type === "error" &&
+        event.error.code === "config/not-signed-in" &&
+        deps.signIn !== undefined
+      ) {
+        say([theme.dim("/provider signs in from here")]);
+      }
+    };
+
+    return {
+      handle,
+      finish: () => {
+        flushTools();
+        flushInline();
+        flushProse();
+      },
+    };
+  };
+
+  /** The conversation on the current session; it has no agent until there is a model to run it. */
+  let chat: Conversation;
+  let runtime: { inbox: InboxQueue; tasks: TaskRegistry } | undefined;
+  let leaveChat: (() => void) | undefined;
+  let view: TurnView | undefined;
+  /** Asked when a turn starts: after it there is a user message either way. */
+  let firstTurn = false;
+
+  const refreshTasks = (): void => {
+    const running = runtime?.tasks.list().filter((task) => task.status === "running").length ?? 0;
+    if ((store.get().tasksRunning ?? 0) !== running) store.update({ tasksRunning: running });
+  };
+
+  const beginTurn = (prompt: string | undefined): void => {
+    const active = build;
+    if (active === undefined) return;
+    firstTurn = chat.session.messages.length === 0;
+    approveEverything = false;
+    view = openView(active);
+    // A run the inbox started has no prompt; what woke it is drawn as it is delivered.
+    store.update((state) => ({
+      status: "running",
+      hint: undefined,
+      transcript:
+        prompt === undefined
+          ? state.transcript
+          : [...state.transcript, ...promptBlock(prompt, Date.now()), ...tag([""], "system")],
+    }));
+  };
+
+  const endTurn = (): void => {
+    view?.finish();
+    view = undefined;
+    // A card left open would hold a promise nobody is going to answer, and
+    // the next turn would deadlock on a question already off the screen.
+    (store.get().approval ?? parked?.open)?.resolve({
+      decision: "denied",
+      reason: "the turn ended before this was answered",
+    });
+    store.update({ status: "idle", pending: [], approvalChoice: 0 });
+  };
+
+  const afterTurn = async (): Promise<void> => {
+    const conversation = chat;
+    const { id } = conversation.session;
+    if (firstTurn) {
+      firstTurn = false;
+      // Not awaited: a name is worth a model call, never a wait. The totals
+      // are refreshed again when it lands, because that call costs money too.
+      void titleSession(conversation).then(() => refreshTotals(id));
+    }
+    await refreshTotals(id);
+  };
+
+  const onChatEvent = (event: ConversationEvent): void => {
+    switch (event.type) {
+      case "turn-start":
+        beginTurn(event.prompt);
+        return;
+      case "turn-end":
+        endTurn();
+        void afterTurn();
+        return;
+      case "turn-error": {
+        endTurn();
+        const advice = deps.hint?.(event.error);
+        const what =
+          event.error.code === "unknown" ? event.error.message : `${event.error.code}: ${event.error.message}`;
+        fail(`${what}${advice === undefined ? "" : ` ${advice}`}`);
+        return;
+      }
+      default:
+        view?.handle(event);
     }
   };
 
-  /** One turn after another until the queue runs dry. */
-  const drive = async (first: string): Promise<void> => {
-    let next: string | undefined = first;
-    while (next !== undefined) {
-      await runTurn(next);
-      const queue = store.get().queue;
-      next = queue[0];
-      if (next !== undefined) store.update({ queue: queue.slice(1) });
+  /** One conversation per session, with the inbox its tasks write to. */
+  const openChat = (session: Session, agent?: Agent): Conversation => {
+    runtime = deps.runtime?.(session);
+    const next = createConversation({
+      ...(agent === undefined ? {} : { agent }),
+      session,
+      store: deps.store,
+      ...(runtime === undefined ? {} : { inbox: runtime.inbox }),
+    });
+    const offEvents = next.subscribe(onChatEvent);
+    // Waking is ours to decide: a task that ends while nobody types gets answered.
+    const offInbox = runtime?.inbox.subscribe(() => next.wake());
+    const offTasks = runtime?.tasks.subscribe(refreshTasks);
+    leaveChat = () => {
+      offEvents();
+      offInbox?.();
+      offTasks?.();
+    };
+    refreshTasks();
+    return next;
+  };
+
+  /**
+   * Stops the session's tasks and writes what they left: on `/new`, `/resume`
+   * and the way out. The caller opens the next conversation.
+   */
+  const closeChat = async (): Promise<void> => {
+    runtime?.tasks.close();
+    await chat.close();
+    leaveChat?.();
+    runtime = undefined;
+    leaveChat = undefined;
+    store.update({ tasksRunning: undefined, queue: [] });
+  };
+
+  chat = openChat(deps.session);
+
+  /** What a previous process left running is gone; the model hears so with the next turn. */
+  const announceLost = (records: readonly SessionRecord[]): void => {
+    for (const task of unfinishedTasks(records)) {
+      runtime?.inbox.push({ type: "task", id: task.id, state: "lost", label: task.label });
     }
+  };
+
+  const taskRows = (): SelectRow<string>[] =>
+    (runtime?.tasks.list() ?? []).map((task) => ({
+      value: task.id,
+      label: task.label,
+      hint: theme.dim(`${formatDuration(Date.now() - task.startedAt)} · ${task.status}`),
+    }));
+
+  /** `/tasks`: what runs in the background, and `Enter` to stop one. */
+  const openTasks = (): void => {
+    const rows = taskRows();
+    if (rows.length === 0) {
+      say([theme.dim("no background tasks")]);
+      return;
+    }
+    store.update({ overlay: { kind: "tasks", title: "background tasks", rows, index: 0, modal: true } });
   };
 
   const modelLines = (): string[] => {
@@ -1093,7 +1210,6 @@ export async function createController(
       const session = await deps.newSession();
       await rebuild({ session });
       store.update({
-        session,
         queue: [],
         costMicros: undefined,
         title: undefined,
@@ -1143,7 +1259,7 @@ export async function createController(
     }
 
     const state = store.get();
-    const session = state.session;
+    const { session } = chat;
     // A null after the model was asked is an empty summary, not a short session;
     // the loop tells the two apart the same way.
     let asked = false;
@@ -1175,11 +1291,9 @@ export async function createController(
         return;
       }
 
-      // Rebuilt from the decision, never taken from the compactor: the live
-      // history and a reloaded one must match, so the loop and this path both
-      // use `applyCompaction`.
-      const messages = applyCompaction(session.messages, result);
-      await deps.store.append(session.id, [
+      // Through the conversation, so the history it continues from is the one
+      // the log replays: the record is folded, not the compactor's messages.
+      const records: SessionRecordInput[] = [
         {
           type: "compaction",
           summary: result.summary,
@@ -1189,12 +1303,9 @@ export async function createController(
           tokensAfter: result.tokensAfter,
         },
         { type: "usage", usage: result.usage },
-      ]);
-
-      store.update({
-        session: { ...session, messages, updatedAt: Date.now() },
-        lastInputTokens: result.tokensAfter,
-      });
+      ];
+      await chat.append(records);
+      store.update({ lastInputTokens: result.tokensAfter });
       say([
         theme.dim(
           `compacted ${String(result.droppedMessages)} messages, ${String(result.tokensBefore)} → ${String(result.tokensAfter)} tokens`,
@@ -1350,7 +1461,7 @@ export async function createController(
     try {
       const summaries = await deps.store.list();
       const rows: SelectRow<string>[] = summaries
-        .filter((summary) => summary.id !== store.get().session.id)
+        .filter((summary) => summary.id !== chat.session.id)
         .map((summary) => ({
           value: summary.id,
           label: summary.title ?? theme.dim("(no title)"),
@@ -1828,9 +1939,9 @@ export async function createController(
       }
 
       const notice = await rebuildFor(session);
+      announceLost(records);
       deps.onSession?.(session);
       store.update({
-        session,
         queue: [],
         costMicros: undefined,
         title: undefined,
@@ -1892,7 +2003,7 @@ export async function createController(
 
     try {
       // `source: "user"` outranks anything the model writes later.
-      await deps.store.append(state.session.id, [{ type: "title", title, source: "user" }]);
+      await chat.append([{ type: "title", title, source: "user" }]);
       store.update({ title });
       say([theme.success(`renamed to ${title}`)]);
     } catch (error) {
@@ -1903,16 +2014,17 @@ export async function createController(
   const sessionInfoLines = (): string[] => {
     const state = store.get();
     const model = state.model;
+    const { session } = chat;
 
     return [
-      `${theme.label("session")} ${state.session.id}`,
+      `${theme.label("session")} ${session.id}`,
       `${theme.label("title")}   ${state.title ?? theme.dim("(none yet)")}`,
       `${theme.label("model")}   ${model.provider}:${model.id}${
         model.ref === model.id ? "" : theme.dim(` (${model.ref})`)
       }`,
-      `${theme.label("turns")}   ${String(state.session.messages.length)} messages`,
+      `${theme.label("turns")}   ${String(session.messages.length)} messages`,
       `${theme.label("cost")}    ${formatCost(state.costMicros, true)}`,
-      `${theme.label("started")} ${timestamp(state.session.createdAt)}`,
+      `${theme.label("started")} ${timestamp(session.createdAt)}`,
     ];
   };
 
@@ -2073,15 +2185,22 @@ export async function createController(
       return;
     }
 
-    // A turn takes minutes, so the composer must keep accepting characters: a
-    // line sent during a turn is queued.
-    if (store.get().status === "running") {
-      store.update((state) => ({ queue: [...state.queue, text] }));
-      say([theme.dim(`queued: ${text}`)]);
+    if (chat.agent === undefined) {
+      // Said, not swallowed: the prompt is in the history under `↑`.
+      fail("no model selected — type /model to pick one, then send this again");
       return;
     }
 
-    void drive(text);
+    // A turn takes minutes, so the composer keeps accepting lines: one sent
+    // during a turn steers it, entering before the model's next call.
+    if (store.get().status === "running") {
+      store.update((state) => ({ queue: [...state.queue, text] }));
+      say([theme.dim(`queued: ${text}`)]);
+      void chat.steer(text);
+      return;
+    }
+
+    void chat.send(text);
   };
 
   const command = async (line: string): Promise<void> => {
@@ -2122,6 +2241,9 @@ export async function createController(
         return;
       case "session-info":
         say(sessionInfoLines());
+        return;
+      case "tasks":
+        openTasks();
         return;
       case "auto":
         toggleMode("auto");
@@ -2258,6 +2380,7 @@ export async function createController(
   // uses, so the history reads the same wherever it is printed.
   if (deps.session.messages.length > 0) {
     const records = (await deps.store.records(deps.session.id)) ?? [];
+    announceLost(records);
     store.update((state) => ({
       transcript: [...state.transcript, ...replay(records, build?.tools)],
     }));
@@ -2266,6 +2389,9 @@ export async function createController(
 
   return {
     store,
+    get session() {
+      return chat.session;
+    },
 
     submit: submitLine,
 
@@ -2294,6 +2420,15 @@ export async function createController(
       if (overlay.kind === "sessions") {
         store.update({ overlay: undefined });
         void resumeSession(row.value);
+        return;
+      }
+
+      // The panel stays open, so the row shows what became of the task.
+      if (overlay.kind === "tasks") {
+        if (runtime?.tasks.stop(row.value, "user") === true) say([theme.dim(`stopped task ${row.value}`)]);
+        store.update((current) =>
+          current.overlay?.kind === "tasks" ? { overlay: { ...current.overlay, rows: taskRows() } } : {},
+        );
         return;
       }
 
@@ -2465,9 +2600,15 @@ export async function createController(
     },
 
     cancel() {
-      if (abort === undefined) return false;
-      const started = !abort.signal.aborted;
-      abort.abort();
+      if (!chat.busy) return false;
+      // Cancelling means cancelling: what was typed and not taken goes back to
+      // the composer, and nothing starts on its own afterwards.
+      const back = chat.recall();
+      const started = chat.abort();
+      if (back.length > 0) {
+        const draft = [...back, store.get().draft].filter((part) => part.trim() !== "").join("\n\n");
+        store.update({ queue: [], draft, cursor: draft.length });
+      }
       // Refusing an open card here lets the step end: left open, it would hold
       // the tool call while the abort waits on the question. `Esc` cancels the
       // turn; a single call is refused with `n`.
@@ -2562,7 +2703,7 @@ export async function createController(
       say([
         "",
         theme.dim(
-          `session ${state.session.id}${state.costMicros === undefined ? "" : `  ·  ${formatCost(state.costMicros, true)}`}`,
+          `session ${chat.session.id}${state.costMicros === undefined ? "" : `  ·  ${formatCost(state.costMicros, true)}`}`,
         ),
       ]);
       store.update({ exitCode: code });
@@ -2570,6 +2711,7 @@ export async function createController(
 
     close: async () => {
       unpark();
+      await closeChat();
       await build?.close();
       build = undefined;
     },

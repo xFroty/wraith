@@ -2,6 +2,7 @@ import type {
   Agent,
   ApprovalHandler,
   CompactionPolicy,
+  InboxQueue,
   ModelMessage,
   PermissionRule,
   ReasoningEffort,
@@ -9,6 +10,7 @@ import type {
   SessionPermissions,
   SessionRecordInput,
   SessionStore,
+  TaskRegistry,
   ToolDescriber,
 } from "@wraith-ai/core";
 import type { ColourDepth, ErrorHint } from "@wraith-ai/ui-kit";
@@ -306,6 +308,13 @@ export interface TuiDeps {
   newSession(): Promise<Session>;
   /** Called when `/resume` moves us to another session, so the host can follow. */
   onSession?(session: Session): void;
+  /**
+   * The session's inbox and background tasks. Made by the CLI, since the
+   * registry writes logs to disk, and the same pair its builds give the tool
+   * registry. Asked at the start, after `/new` and after `/resume`. Absent: no
+   * background tasks, and lines typed mid-turn still steer.
+   */
+  runtime?(session: Session): { inbox: InboxQueue; tasks: TaskRegistry };
   /**
    * A name for the session, written by a model after the first turn. Absent
    * means we do not title at all, which is what `session.autoTitle: false`

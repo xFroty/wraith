@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToString } from "ink";
-import { createSession, defaultCompactionPolicy } from "@wraith-ai/core";
+import { defaultCompactionPolicy } from "@wraith-ai/core";
 import { plainText } from "@wraith-ai/testing";
 import { ApprovalCard } from "../src/components/ApprovalCard";
 import { StatusBar } from "../src/components/StatusBar";
@@ -17,7 +17,6 @@ import type { TuiState } from "../src/state";
 
 function state(patch: Partial<TuiState> = {}): TuiState {
   return {
-    session: createSession("s1"),
     transcript: [],
     pending: [],
     glyphs: "unicode",

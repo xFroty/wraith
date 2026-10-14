@@ -13,7 +13,14 @@ export interface Hint {
 export function footerHints(state: TuiState): Hint[] {
   // Scrolled up: the newest words are arriving off-screen, and `End` is the way
   // back, which nobody guesses.
-  const scrolled: Hint[] = state.scroll > 0 ? [{ key: "End", label: "more below" }] : [];
+  const tasks: Hint[] =
+    (state.tasksRunning ?? 0) > 0
+      ? [{ key: "/tasks", label: `${String(state.tasksRunning)} running` }]
+      : [];
+  const scrolled: Hint[] = [
+    ...tasks,
+    ...(state.scroll > 0 ? [{ key: "End", label: "more below" }] : []),
+  ];
   // With text selected `Ctrl+C` copies instead, so the footer must not go on
   // promising that it quits.
   const composed = state.composerSelection;

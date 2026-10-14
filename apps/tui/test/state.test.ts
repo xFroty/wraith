@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createSession, defaultCompactionPolicy } from "@wraith-ai/core";
+import { defaultCompactionPolicy } from "@wraith-ai/core";
 import { contextMeter, contextPercent } from "../src/meter";
 import {
   createTuiStore,
@@ -12,7 +12,6 @@ import { plainTheme } from "@wraith-ai/ui-kit";
 
 function baseState(patch: Partial<TuiState> = {}): TuiState {
   return {
-    session: createSession("s1"),
     transcript: [],
     pending: [],
     glyphs: "unicode",

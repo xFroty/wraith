@@ -73,7 +73,7 @@ describe("the session picker", () => {
     controller.submit("/resume");
     await until(() => overlay(controller) !== undefined, "the picker to open");
     controller.acceptOverlay();
-    await until(() => controller.store.get().session.id === older.id, "the session to change");
+    await until(() => controller.session.id === older.id, "the session to change");
 
     // The conversation comes back on screen, and `↑` walks its prompts rather
     // than the ones typed before the switch.
@@ -93,10 +93,10 @@ describe("the session picker", () => {
 
     controller.submit("/resume session-");
     await until(() => transcript(controller).includes("matches"), "the ambiguity to be reported");
-    expect(controller.store.get().session.id).not.toBe(older.id);
+    expect(controller.session.id).not.toBe(older.id);
 
     controller.submit(`/resume ${older.id}`);
-    await until(() => controller.store.get().session.id === older.id, "the session to change");
+    await until(() => controller.session.id === older.id, "the session to change");
     await controller.close();
   });
 });
