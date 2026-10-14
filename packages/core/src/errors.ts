@@ -20,6 +20,7 @@ export type AgentErrorCode =
   | "run/aborted"
   | "run/nothing-to-run"
   | "conversation/busy"
+  | "conversation/no-agent"
   | "session/not-found"
   | "session/exists"
   | "session/concurrent-write"

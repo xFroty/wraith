@@ -1,6 +1,6 @@
 import { AgentError, serializeError, type SerializedError } from "../errors";
 import type { AgentEvent } from "../events/types";
-import { applyRecords, type SessionRecordInput } from "../session/format";
+import { applyRecords, messageOf, type SessionRecordInput } from "../session/format";
 import { createSession, type Session } from "../session/session";
 import type { SessionStore } from "../session/store";
 import type { Agent } from "./agent";
@@ -14,7 +14,11 @@ import { run, type RunResult } from "./loop";
  */
 
 export interface ConversationOptions {
-  agent: Agent;
+  /**
+   * Absent: nothing can run until `use()` gives one. A front end opens its
+   * session before it knows which model the user will pick.
+   */
+  agent?: Agent;
   /** Absent: a fresh session held in memory. */
   session?: Session;
   /** Absent: nothing is written anywhere. */
@@ -38,16 +42,27 @@ export type ConversationEvent =
 export interface Conversation {
   readonly session: Session;
   readonly busy: boolean;
-  /** A new turn: now when idle, after the current run when busy. Settles when the conversation is idle again. */
+  /** The agent the next run uses, if one was given yet. */
+  readonly agent: Agent | undefined;
+  /**
+   * A new turn: now when idle, after the current run when busy. Settles when
+   * the conversation is idle again. Refused with `conversation/no-agent`
+   * before an agent is given.
+   */
   send(text: string): Promise<void>;
   /** Into the run in flight, before its next model call. The same as `send()` when idle. */
   steer(text: string): Promise<void>;
-  /** Starts a run for what is waiting in the inbox, if anything asks for one. */
+  /** Starts a run for what is waiting in the inbox, if anything asks for one and an agent is there. */
   wake(): void;
   subscribe(listener: (event: ConversationEvent) => void): () => void;
   /** The agent the next run uses. */
   use(agent: Agent): void;
-  /** Records written outside a run: a title, a compaction on demand. Refused while busy. */
+  /**
+   * Records written outside a run: a title, usage, a compaction on demand.
+   * While a run is in flight, records that change the history — a message,
+   * a task, a compaction, a system prompt — are refused with
+   * `conversation/busy`; the rest are written at once.
+   */
   append(records: readonly SessionRecordInput[]): Promise<void>;
   /** Prompts sent while busy that have not started yet. */
   readonly queued: readonly string[];
@@ -68,7 +83,8 @@ export function createConversation(options: ConversationOptions): Conversation {
   const { store } = options;
   const inbox = options.inbox ?? createInbox();
   let agent = options.agent;
-  let session = options.session ?? createSession(agent.newId("session"));
+  let session =
+    options.session ?? createSession(agent?.newId("session") ?? `session-${crypto.randomUUID()}`);
   let driving: Promise<void> | undefined;
   let abort: AbortController | undefined;
   // Something asked for a run while one was in flight.
@@ -80,10 +96,29 @@ export function createConversation(options: ConversationOptions): Conversation {
     for (const listener of listeners) listener(event);
   };
 
+  // Every write of this conversation queues behind the one before: the file
+  // store does not order writes within a process, and two at once take one `seq`.
+  let lastWrite: Promise<void> = Promise.resolve();
+  const write = (records: readonly SessionRecordInput[]): Promise<void> => {
+    if (store === undefined) return Promise.resolve();
+    const id = session.id;
+    const next = lastWrite.then(() => store.append(id, records));
+    // A failed write still frees the queue; its caller gets the error from `next`.
+    lastWrite = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+
+  const noAgent = (): AgentError =>
+    new AgentError("conversation/no-agent", "No agent to run with yet.");
+
   const turn = async (prompt?: string): Promise<void> => {
     abort = new AbortController();
     emit(prompt === undefined ? { type: "turn-start" } : { type: "turn-start", prompt });
     try {
+      if (agent === undefined) throw noAgent();
       const input = prompt === undefined ? { session } : { session, prompt };
       const stream = run(agent, input, { signal: abort.signal, inbox });
       let next = await stream.next();
@@ -94,7 +129,7 @@ export function createConversation(options: ConversationOptions): Conversation {
       const result = next.value;
       // From what the run returned, never from a second read of the log.
       session = { ...applyRecords(session, result.records), messages: result.messages };
-      await store?.append(session.id, result.records);
+      await write(result.records);
       emit({ type: "turn-end", result });
     } catch (error) {
       // A run the inbox started has nobody awaiting it, so a rejection alone would vanish.
@@ -129,6 +164,9 @@ export function createConversation(options: ConversationOptions): Conversation {
     get busy() {
       return driving !== undefined;
     },
+    get agent() {
+      return agent;
+    },
     get queued() {
       return queued;
     },
@@ -143,11 +181,13 @@ export function createConversation(options: ConversationOptions): Conversation {
     },
 
     send: (text) => {
+      if (agent === undefined) return Promise.reject(noAgent());
       if (driving === undefined) return drive(text);
       queued.push(text);
       return driving;
     },
     steer: (text) => {
+      if (agent === undefined) return Promise.reject(noAgent());
       if (driving === undefined) return drive(text);
       inbox.send(text);
       rung = true;
@@ -158,18 +198,24 @@ export function createConversation(options: ConversationOptions): Conversation {
         rung = true;
         return;
       }
-      if (inbox.wakes()) void drive();
+      // What rang stays in the inbox; the first `send()` takes it in.
+      if (agent !== undefined && inbox.wakes()) void drive();
     },
 
     use: (next) => {
       agent = next;
     },
     append: async (records) => {
-      if (driving !== undefined) {
-        throw new AgentError("conversation/busy", "Records cannot be appended while a run is in flight.");
+      // The run builds its history from the session it started with, so a
+      // message slipped in now would be gone from it at the end of the turn.
+      if (driving !== undefined && records.some(shapesHistory)) {
+        throw new AgentError(
+          "conversation/busy",
+          "Records that change the history cannot be appended while a run is in flight.",
+        );
       }
       session = applyRecords(session, records);
-      await store?.append(session.id, records);
+      await write(records);
     },
     abort: () => {
       if (abort === undefined || abort.signal.aborted) return false;
@@ -189,7 +235,11 @@ export function createConversation(options: ConversationOptions): Conversation {
       const left = inbox.take();
       if (left.length === 0) return;
       session = applyRecords(session, left);
-      await store?.append(session.id, left);
+      await write(left);
     },
   };
+}
+
+function shapesHistory(record: SessionRecordInput): boolean {
+  return messageOf(record) !== undefined || record.type === "compaction" || record.type === "system";
 }

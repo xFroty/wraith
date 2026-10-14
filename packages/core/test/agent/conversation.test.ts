@@ -338,7 +338,18 @@ describe("around the runs", () => {
     expect(ends).toEqual(["vendor/model", "vendor/other"]);
   });
 
-  test("append() moves the session on and writes, and is refused during a run", async () => {
+  test("append() moves the session on and writes", async () => {
+    const { agent } = agentWith([{ text: "done" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+    await chat.send("first");
+
+    await chat.append([{ type: "title", title: "Named", source: "user" }]);
+    expect((await store.list())[0]?.title).toBe("Named");
+  });
+
+  test("during a run, append() writes a title at once and refuses what changes the history", async () => {
     const held = heldTool();
     const { agent } = agentWith([callTool, { text: "done" }], held.tools);
     const store = createMemorySessionStore();
@@ -348,14 +359,98 @@ describe("around the runs", () => {
     const running = chat.send("first");
     await held.inside;
     const refused = await chat
-      .append([{ type: "title", title: "x", source: "user" }])
+      .append([{ type: "message", message: hostMessage("slipped in") }])
       .catch((error: unknown) => error);
     expect(core.isAgentError(refused) && refused.code).toBe("conversation/busy");
+    await chat.append([
+      { type: "title", title: "Named", source: "user" },
+      { type: "meta", meta: { note: "kept" } },
+    ]);
+    expect((await store.list())[0]?.title).toBe("Named");
     held.release();
     await running;
 
+    // The end of the turn starts from the session as it is then, not as it was.
+    expect(chat.session.meta.note).toBe("kept");
+    expect(JSON.stringify(chat.session.messages)).not.toContain("slipped in");
+    expect((await store.get(session.id))?.meta.note).toBe("kept");
+  });
+
+  test("without an agent it holds and writes a session, and runs nothing until use()", async () => {
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const inbox = createInbox();
+    const chat = createConversation({ session, store, inbox });
+    expect(chat.agent).toBeUndefined();
+
+    const refused = await chat.send("hi").catch((error: unknown) => error);
+    expect(core.isAgentError(refused) && refused.code).toBe("conversation/no-agent");
+    inbox.push({ type: "message", message: hostMessage("[Background task k3f9qa finished.]") }, { wake: true });
+    chat.wake();
+    expect(chat.busy).toBe(false);
     await chat.append([{ type: "title", title: "Named", source: "user" }]);
     expect((await store.list())[0]?.title).toBe("Named");
+
+    const { agent, scripted } = agentWith([{ text: "noted" }]);
+    chat.use(agent);
+    expect(chat.agent).toBe(agent);
+    await chat.send("hello");
+    // What rang before there was an agent went in with the first send.
+    expect(JSON.stringify(scripted.calls[0])).toContain("k3f9qa");
+  });
+
+  test("writes go one at a time, in the order they were asked for", async () => {
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow: SessionStore = {
+      ...store,
+      append: async (id, records) => {
+        const first = records[0];
+        const title = first?.type === "title" ? first.title : "?";
+        started.push(title);
+        if (title === "one") await gate;
+        return store.append(id, records);
+      },
+    };
+    const chat = createConversation({ session, store: slow });
+
+    const one = chat.append([{ type: "title", title: "one", source: "user" }]);
+    const two = chat.append([{ type: "title", title: "two", source: "user" }]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(started).toEqual(["one"]);
+
+    release();
+    await Promise.all([one, two]);
+    expect(started).toEqual(["one", "two"]);
+    expect((await store.list())[0]?.title).toBe("two");
+  });
+
+  test("a failed write is its caller's error, and the next write still goes", async () => {
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    let fail = true;
+    const flaky: SessionStore = {
+      ...store,
+      append: async (id, records) => {
+        if (fail) {
+          fail = false;
+          throw new Error("disk full");
+        }
+        return store.append(id, records);
+      },
+    };
+    const chat = createConversation({ session, store: flaky });
+
+    const lost = chat.append([{ type: "title", title: "lost", source: "user" }]);
+    const kept = chat.append([{ type: "title", title: "kept", source: "user" }]);
+    expect(await lost.catch((error: unknown) => (error as Error).message)).toBe("disk full");
+    await kept;
+    expect((await store.list())[0]?.title).toBe("kept");
   });
 
   test("abort() ends the run as aborted, keeps its records, and says whether there was one", async () => {
