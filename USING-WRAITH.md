@@ -292,6 +292,11 @@ await store.append(session.id, [
 ]);
 ```
 
+A session a conversation holds is named through it instead —
+`await chat.append([...])` with the same records — so the title queues behind
+the conversation's own writes (rule 68). A title is accepted in the middle of a
+run.
+
 `source` is the whole design. It ranks `message < model < user`, and the ranking
 is enforced when the log is replayed, not by whoever appends — so a second front
 end cannot get it wrong by forgetting to check. A name a person chose is final;
@@ -884,6 +889,61 @@ will not tell you.
 
     `chosen` is what the user or a resumed session asked for (rules 52, 54).
 
+68. **Many turns on one session are `createConversation({ agent, session, store,
+    inbox })`, and it does the writing.** It carries the history from one run to
+    the next (rule 43), writes each run's records (rule 20), and queues a prompt
+    sent while a run is in flight. `send()` settles when the conversation is idle
+    again; a failure arrives as a `turn-error` event, because a run the inbox
+    started has nobody awaiting it. Every write of one conversation queues behind
+    the one before — the file store does not order writes within a process, and
+    two at once take the same `seq` and fail the next write as
+    `session/concurrent-write`. So **never `store.append` to a session a
+    conversation holds**: use `chat.append(records)`. While a run is in flight
+    it writes a title, `usage` or `meta` at once and refuses what changes the
+    history — a message, a task, a compaction, a system prompt — with
+    `conversation/busy`. The conversation uses nothing the core does not export;
+    when it does not fit, `run()` is still yours.
+
+69. **Open the conversation before there is a model.** `agent` is optional.
+    Without one the conversation holds and writes its session — `/rename` works —
+    `send` and `steer` reject with `conversation/no-agent`, and `wake()` does
+    nothing; what rang stays in the inbox for the first send. `use(agent)` gives
+    the first agent and every later one, which is all `/model` needs.
+
+70. **A line typed during a turn is `steer()`, not a second `send()`.** It
+    enters before the model's next call; one that misses the run starts the next
+    one. Cancelling is `recall()`, then `abort()`: `recall()` takes back what was
+    typed and not yet taken — put it back in the composer — and silences the
+    bell. `abort()` alone leaves a steered line to start a run right after the
+    cancel the user just asked for.
+
+71. **Background work needs one inbox, created first and handed to both the
+    task registry and the conversation.** `createTaskRegistry({ dir, inbox })`,
+    the same `tasks` to `createToolRegistry`, the same `inbox` to
+    `createConversation`. With two inboxes nothing fails: tasks end, and the
+    notice never arrives. Waking is one line of yours —
+    `inbox.subscribe(() => chat.wake())` — and leaving it out is a decision too:
+    `wraith run` does, so a task that ends waits for the next prompt.
+    `examples/background-tasks.ts` is the whole wiring.
+
+72. **A tool of yours goes to the background with `background: true`.**
+    `execute` stays an ordinary function; `context.signal` is then the task's, so
+    it fires on `task_stop` or when the host closes the registry — not when the
+    user cancels the turn that started it. The model gets a task id at once and
+    the result as a message when the task ends.
+
+73. **On the way out: `tasks.close()`, then `await chat.close()`.** Closing the
+    registry stops what is left and puts its `stopped` records into the inbox;
+    closing the conversation writes them. In the other order the session never
+    says the tasks were stopped. `stopRunningProcesses()` (rule 56) is still
+    yours on every way out.
+
+74. **A resumed session says which tasks the last process left behind.** A task
+    whose process died with the host has a start in the log and no end. Push
+    `{ type: "task", id, state: "lost", label }` for each of
+    `unfinishedTasks(await store.records(id))` into the inbox; the model hears it
+    with the next turn instead of waiting for a server that is gone.
+
 ---
 
 ## 5. Driving the CLI instead of linking against it
@@ -1059,14 +1119,17 @@ Three more things worth knowing before turning it on:
 ## 6. Building an interactive front end
 
 `run()` is one prompt in and one `RunResult` out. A conversation is many of
-those on one session in one process, and the difference is entirely yours. Five
-rules cover it; `examples/chat-loop.ts` is all five with no screen
-attached, and our own TUI is that file with a frame around it.
+those on one session in one process. Five rules cover it, and
+`createConversation` (rule 68) keeps the first two for you;
+`examples/chat-loop.ts` is all five with no screen attached, and our own TUI is
+that file with a frame around it.
 
-1. **History from the run** (rule 43), **records to the store** (rule 20).
-2. **Input during a turn queues; it never blocks.** A turn takes minutes. A
+1. **History from the run** (rule 43), **records to the store** (rule 20). The
+   conversation does both; a host that drives `run()` itself does them by hand.
+2. **Input during a turn steers; it never blocks.** A turn takes minutes. A
    composer that stops accepting characters while one is in flight is worse than
-   having no queue at all — start the next run when the current one finishes.
+   having nowhere to put them — `steer()` takes the line into the run in flight
+   (rule 70).
 3. **Do not add anything up in the status bar.** `usage` on `step-finish` and
    `run-finish` accumulates *within a run*. The session's spend comes from the
    store's own summary, and the context percentage from `contextUsage()`. A bar
