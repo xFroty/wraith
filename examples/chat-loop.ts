@@ -1,11 +1,11 @@
 /**
  * Many turns on one session, in one process — what a chat is, minus the screen.
  *
- * `run()` is one prompt in and one `RunResult` out. Everything that makes a
- * conversation out of that is the host's, and it is five rules long. They are
- * marked (1) to (5) below, and each one fails silently when it is broken: the
- * history looks right, the bill looks right, and the session behaves
- * differently after a restart.
+ * `createConversation` runs the turns: each one continues from what the last
+ * returned, its records are written once, one run at a time (rules 1 and 2).
+ * What stays with the host is marked (3) to (5) below — naming, totals and the
+ * permission mode — because another host may want each of them differently.
+ * For the same rules written out over bare `run()`, see full-control.ts.
  *
  * Our own TUI is this file with a frame around it.
  *
@@ -14,8 +14,8 @@
 
 import {
   agentForModel,
-  applyRecords,
   builtinToolSource,
+  createConversation,
   createFileSessionStore,
   createPermissionPolicy,
   createProviderRegistry,
@@ -24,11 +24,11 @@ import {
   loadConfig,
   resolveAuxiliaryModel,
   resolvePrices,
-  run,
   type Agent,
   type ApprovalRequest,
   type ApprovalResolution,
   type Config,
+  type Conversation,
   type ProviderRegistry,
   type Session,
   type SessionStore,
@@ -131,39 +131,27 @@ export async function main(prompts: readonly string[]): Promise<void> {
     dir: config.session.dir ?? paths.projectSessionsDir,
   });
 
-  let session = await store.create({ meta: { source: "example" } });
+  const session = await store.create({ meta: { source: "example" } });
   let assembled = await build(config, providers, cwd, session, undefined);
+  const chat = createConversation({ agent: assembled.agent, session, store });
+  let named = false;
+
+  chat.subscribe((event) => {
+    if (event.type === "text-delta") process.stdout.write(event.text);
+    if (event.type === "turn-error") process.stdout.write(`\n${event.error.message}\n`);
+  });
 
   try {
     for (const prompt of prompts) {
-      // Asked before the turn: afterwards there is a user message either way,
-      // and a resumed session must not be re-named from its middle.
-      const firstTurn = session.messages.length === 0;
-
-      const stream = run(assembled.agent, { session, prompt });
-      let next = await stream.next();
-      while (!next.done) {
-        if (next.value.type === "text-delta") process.stdout.write(next.value.text);
-        next = await stream.next();
-      }
-      const result = next.value;
-
-      // (1) The next turn continues from what the run returned. Not from a
-      // second read of the log: compaction may have rewritten the history
-      // mid-run, and `result.messages` is by definition the history as the
-      // model now sees it. `meta` and `system` come from the records: without
-      // them every turn looks like a model change and re-sends a fresh prompt.
-      session = { ...applyRecords(session, result.records), messages: result.messages };
-
-      // (2) The loop produces records and stores nothing itself, so this is the
-      // only place the log grows — and it is `records`, never `messages`.
-      await store.append(session.id, result.records);
+      await chat.send(prompt);
 
       // (3) A name for the session, written once, by a model, after the first
       // turn. Never blocking, and a failure is not a failed turn: the derived
-      // name — the first line of the first prompt — is already there.
-      if (firstTurn) {
-        await nameSession(config, providers, store, session, result.messages, assembled.modelRef);
+      // name — the first line of the first prompt — is already there. Through
+      // `append`, so the session the conversation holds moves on too.
+      if (!named) {
+        named = true;
+        await nameSession(config, providers, chat, assembled.modelRef);
       }
 
       // (4) Totals come from the store's own projection. Adding runs up here
@@ -178,14 +166,17 @@ export async function main(prompts: readonly string[]): Promise<void> {
         }\n\n`,
       );
     }
+
+    // Switching models mid-session is a second build, handed over with use():
+    // the history stays exactly where it is. The old build is closed by us.
+    const next = await build(config, providers, cwd, session, config.defaultModel);
+    chat.use(next.agent);
+    await assembled.close();
+    assembled = next;
   } finally {
+    await chat.close();
     await assembled.close();
   }
-
-  // Switching models mid-session is a second build against the same session,
-  // and the history stays exactly where it is.
-  assembled = await build(config, providers, cwd, session, config.defaultModel);
-  await assembled.close();
 
   process.stdout.write(`session ${session.id}\n`);
 }
@@ -193,9 +184,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
 async function nameSession(
   config: Config,
   providers: ProviderRegistry,
-  store: SessionStore,
-  session: Session,
-  messages: Parameters<ReturnType<typeof createTitler>["suggest"]>[0],
+  chat: Conversation,
   inheritFrom: string,
 ): Promise<void> {
   try {
@@ -204,7 +193,7 @@ async function nameSession(
     const model = await resolveAuxiliaryModel(providers, {
       ref: config.session.titleModel,
       inheritFrom,
-      cacheKey: `title:${session.id}`,
+      cacheKey: `title:${chat.session.id}`,
     });
     const pricing = resolvePrices(model.info);
     const titler = createTitler({
@@ -212,13 +201,13 @@ async function nameSession(
       ...(pricing === undefined ? {} : { pricing }),
     });
 
-    const suggestion = await titler.suggest(messages);
+    const suggestion = await titler.suggest(chat.session.messages);
     if (suggestion === undefined) return;
 
     // Usage first and as its own record: the title is an artefact, the tokens
     // are money, and only `usage` records move the running totals. `source`
     // decides what may overwrite it later — a person's name is final.
-    await store.append(session.id, [
+    await chat.append([
       { type: "usage", usage: suggestion.usage },
       { type: "title", title: suggestion.title, source: "model" },
     ]);

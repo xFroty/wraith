@@ -1,0 +1,450 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixedClock, scriptedModel, sequentialIds, stubToolRunner } from "@wraith-ai/testing";
+import { createAgent } from "../../src/agent/agent";
+import { createConversation, type ConversationEvent } from "../../src/agent/conversation";
+import { createInbox } from "../../src/agent/inbox";
+import { hostMessage, userMessage } from "../../src/agent/messages";
+import type { ToolRunner } from "../../src/agent/tools";
+import * as core from "../../src/index";
+import { createMemorySessionStore } from "../../src/session/memory-store";
+import type { SessionStore } from "../../src/session/store";
+
+/**
+ * L2 — turns on one session. Every case is about order: which run starts when,
+ * what each one sees, and what reaches the log.
+ */
+
+type Steps = Parameters<typeof scriptedModel>[0];
+
+function agentWith(steps: Steps, tools?: ToolRunner, modelId = "vendor/model") {
+  const scripted = scriptedModel(steps);
+  const agent = createAgent({
+    model: scripted.model as never,
+    modelId,
+    providerName: "stub",
+    now: fixedClock(),
+    newId: sequentialIds(),
+    ...(tools === undefined ? {} : { tools }),
+  });
+  return { agent, scripted };
+}
+
+/** A tool that answers when the test says so: the moment a run is in flight. */
+function heldTool() {
+  let release!: () => void;
+  let entered!: () => void;
+  const inside = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const stub = stubToolRunner();
+  const tools: ToolRunner = {
+    modelTools: stub.modelTools,
+    execute: async (call, context) => {
+      entered();
+      await gate;
+      return stub.execute(call, context);
+    },
+  };
+  return { tools, inside, release };
+}
+
+const callTool = { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] };
+
+function record(conversation: { subscribe(listener: (event: ConversationEvent) => void): () => void }) {
+  const events: ConversationEvent[] = [];
+  conversation.subscribe((event) => events.push(event));
+  return events;
+}
+
+const promptsOf = (calls: unknown[]): string[][] =>
+  calls.map((prompt) =>
+    (prompt as { role: string; content: unknown }[])
+      .filter((message) => message.role === "user")
+      .map((message) => JSON.stringify(message.content)),
+  );
+
+describe("turns, one after another", () => {
+  test("a second send sees the first exchange", async () => {
+    const { agent, scripted } = agentWith([{ text: "one" }, { text: "two" }]);
+    const chat = createConversation({ agent });
+
+    await chat.send("first");
+    await chat.send("second");
+
+    expect(scripted.calls).toHaveLength(2);
+    expect(JSON.stringify(scripted.calls[1])).toContain("one");
+    expect(chat.session.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+  });
+
+  test("without a store nothing is written, and the session still grows", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const chat = createConversation({ agent });
+    await chat.send("hello");
+    expect(chat.session.messages).toHaveLength(2);
+  });
+
+  test("with one, each run is written once, before the turn is said to have ended", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+    const seen: number[] = [];
+    chat.subscribe(async (event) => {
+      if (event.type === "turn-end") seen.push(((await store.records(session.id)) ?? []).length);
+    });
+
+    await chat.send("hello");
+
+    const records = (await store.records(session.id)) ?? [];
+    expect(records.filter((entry) => entry.type === "message")).toHaveLength(2);
+    expect(seen[0]).toBe(records.length);
+  });
+
+  test("a send while busy waits its turn, and clearQueue takes it back", async () => {
+    const held = heldTool();
+    const { agent, scripted } = agentWith([callTool, { text: "done" }, { text: "later" }], held.tools);
+    const chat = createConversation({ agent });
+
+    const running = chat.send("first");
+    await held.inside;
+    void chat.send("second");
+    void chat.send("third");
+    expect(chat.queued).toEqual(["second", "third"]);
+    chat.clearQueue();
+    held.release();
+    await running;
+
+    expect(scripted.calls).toHaveLength(2);
+  });
+
+  test("turn-start names the prompt, also one that waited in the queue", async () => {
+    const held = heldTool();
+    const { agent } = agentWith([callTool, { text: "done" }, { text: "later" }], held.tools);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    const running = chat.send("first");
+    await held.inside;
+    void chat.send("second");
+    held.release();
+    await running;
+
+    expect(events.filter((event) => event.type === "turn-start")).toEqual([
+      { type: "turn-start", prompt: "first" },
+      { type: "turn-start", prompt: "second" },
+    ]);
+  });
+});
+
+describe("steering", () => {
+  test("a line steered in during the tools reaches the model before its next call", async () => {
+    const held = heldTool();
+    const { agent, scripted } = agentWith([callTool, { text: "done" }], held.tools);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    const running = chat.steer("first");
+    await held.inside;
+    void chat.steer("skip the e2e tests");
+    held.release();
+    await running;
+
+    expect(scripted.calls).toHaveLength(2);
+    const asked = promptsOf(scripted.calls)[1] ?? [];
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain("skip the e2e tests");
+    expect(events.some((event) => event.type === "delivery")).toBe(true);
+    expect(events.filter((event) => event.type === "turn-start")).toHaveLength(1);
+  });
+
+  test("a line that misses the run starts the next one, without a prompt of its own", async () => {
+    const { agent, scripted } = agentWith([{ text: "done" }, { text: "again" }]);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    // Sent while the only model call is already answering.
+    chat.subscribe((event) => {
+      if (event.type === "text-delta" && event.text === "done") void chat.steer("one more thing");
+    });
+    await chat.send("first");
+
+    expect(scripted.calls).toHaveLength(2);
+    expect(events.filter((event) => event.type === "turn-start")).toEqual([
+      { type: "turn-start", prompt: "first" },
+      { type: "turn-start" },
+    ]);
+    expect(JSON.stringify(scripted.calls[1])).toContain("one more thing");
+  });
+
+  test("steered while idle, it is just a send", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+    await chat.steer("hello");
+    expect(events[0]).toEqual({ type: "turn-start", prompt: "hello" });
+  });
+
+  test("recall takes back what was typed and not taken, and nothing starts after the cancel", async () => {
+    const held = heldTool();
+    const { agent, scripted } = agentWith([callTool, { text: "never" }], held.tools);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    const running = chat.send("first");
+    await held.inside;
+    void chat.steer("skip the e2e tests");
+    void chat.send("and then lint");
+
+    expect(chat.recall()).toEqual(["skip the e2e tests", "and then lint"]);
+    expect(chat.abort()).toBe(true);
+    held.release();
+    await running;
+
+    expect(chat.busy).toBe(false);
+    expect(events.filter((event) => event.type === "turn-start")).toHaveLength(1);
+    expect(JSON.stringify(scripted.calls)).not.toContain("skip the e2e tests");
+    expect(JSON.stringify(chat.session.messages)).not.toContain("skip the e2e tests");
+  });
+
+  test("without recall, a cancel leaves a steered line to start the next run", async () => {
+    const held = heldTool();
+    const { agent, scripted } = agentWith([callTool, { text: "next" }], held.tools);
+    const chat = createConversation({ agent });
+
+    const running = chat.send("first");
+    await held.inside;
+    void chat.steer("change of plan");
+    chat.abort();
+    held.release();
+    await running;
+
+    expect(scripted.calls).toHaveLength(2);
+    expect(JSON.stringify(scripted.calls[1])).toContain("change of plan");
+  });
+});
+
+describe("waking", () => {
+  const notice = hostMessage("[Background task k3f9qa finished.]");
+
+  test("a record worth a run starts one while idle; one that is not does not", async () => {
+    const { agent, scripted } = agentWith([{ text: "noted" }]);
+    const inbox = createInbox();
+    const chat = createConversation({ agent, inbox });
+
+    inbox.push({ type: "message", message: notice });
+    chat.wake();
+    expect(chat.busy).toBe(false);
+
+    inbox.push({ type: "message", message: notice }, { wake: true });
+    chat.wake();
+    expect(chat.busy).toBe(true);
+    while (chat.busy) await new Promise((resolve) => setTimeout(resolve, 1));
+
+    expect(scripted.calls).toHaveLength(1);
+    // Both went in: a run takes everything waiting, not only what rang.
+    expect(JSON.stringify(scripted.calls[0]).match(/k3f9qa/g)).toHaveLength(2);
+  });
+
+  test("one that arrives after the run's last look, with a ring, gets a run of its own", async () => {
+    const { agent, scripted } = agentWith([{ text: "done" }, { text: "noted" }]);
+    const inbox = createInbox();
+    const chat = createConversation({ agent, inbox });
+    inbox.subscribe(() => chat.wake());
+    chat.subscribe((event) => {
+      if (event.type === "run-finish" && scripted.calls.length === 1) {
+        inbox.push({ type: "message", message: notice }, { wake: true });
+      }
+    });
+
+    await chat.send("first");
+
+    expect(scripted.calls).toHaveLength(2);
+  });
+
+  test("the same, without a ring, waits for the next turn", async () => {
+    const { agent, scripted } = agentWith([{ text: "done" }, { text: "noted" }]);
+    const inbox = createInbox();
+    const chat = createConversation({ agent, inbox });
+    chat.subscribe((event) => {
+      if (event.type === "run-finish" && scripted.calls.length === 1) {
+        inbox.push({ type: "message", message: notice }, { wake: true });
+      }
+    });
+
+    await chat.send("first");
+
+    expect(scripted.calls).toHaveLength(1);
+  });
+
+  test("a record the run took in the middle starts no empty run after it", async () => {
+    const held = heldTool();
+    const { agent, scripted } = agentWith([callTool, { text: "done" }, { text: "extra" }], held.tools);
+    const inbox = createInbox();
+    const chat = createConversation({ agent, inbox });
+    inbox.subscribe(() => chat.wake());
+
+    const running = chat.send("first");
+    await held.inside;
+    inbox.push({ type: "message", message: notice }, { wake: true });
+    held.release();
+    await running;
+
+    expect(scripted.calls).toHaveLength(2);
+  });
+
+  test("two inboxes: the task's notice never arrives, and nothing says so", async () => {
+    const { agent, scripted } = agentWith([{ text: "done" }, { text: "noted" }]);
+    const tasksInbox = createInbox();
+    // The pitfall, built on purpose: the conversation makes an inbox of its own.
+    const chat = createConversation({ agent });
+    tasksInbox.subscribe(() => chat.wake());
+
+    await chat.send("first");
+    tasksInbox.push({ type: "message", message: notice }, { wake: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect(scripted.calls).toHaveLength(1);
+    expect(tasksInbox.wakes()).toBe(true);
+  });
+});
+
+describe("around the runs", () => {
+  test("use() changes the agent for the next run, and the log names the new model", async () => {
+    const first = agentWith([{ text: "one" }]);
+    const second = agentWith([{ text: "two" }], undefined, "vendor/other");
+    const chat = createConversation({ agent: first.agent });
+    const ends: string[] = [];
+    chat.subscribe((event) => {
+      if (event.type !== "turn-end") return;
+      for (const entry of event.result.records) {
+        if (entry.type === "meta" && typeof entry.meta.model === "string") ends.push(entry.meta.model);
+      }
+    });
+
+    await chat.send("a");
+    chat.use(second.agent);
+    await chat.send("b");
+
+    expect(ends).toEqual(["vendor/model", "vendor/other"]);
+  });
+
+  test("append() moves the session on and writes, and is refused during a run", async () => {
+    const held = heldTool();
+    const { agent } = agentWith([callTool, { text: "done" }], held.tools);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+
+    const running = chat.send("first");
+    await held.inside;
+    const refused = await chat
+      .append([{ type: "title", title: "x", source: "user" }])
+      .catch((error: unknown) => error);
+    expect(core.isAgentError(refused) && refused.code).toBe("conversation/busy");
+    held.release();
+    await running;
+
+    await chat.append([{ type: "title", title: "Named", source: "user" }]);
+    expect((await store.list())[0]?.title).toBe("Named");
+  });
+
+  test("abort() ends the run as aborted, keeps its records, and says whether there was one", async () => {
+    const held = heldTool();
+    const { agent } = agentWith([callTool, { text: "never" }], held.tools);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+    const events = record(chat);
+
+    expect(chat.abort()).toBe(false);
+    const running = chat.send("first");
+    await held.inside;
+    expect(chat.abort()).toBe(true);
+    expect(chat.abort()).toBe(false);
+    held.release();
+    await running;
+
+    const end = events.find((event) => event.type === "turn-end");
+    expect(end?.type === "turn-end" && end.result.reason).toBe("aborted");
+    expect(((await store.records(session.id)) ?? []).some((entry) => entry.type === "finish")).toBe(true);
+  });
+
+  test("close() writes what is left in the inbox", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const inbox = createInbox();
+    const chat = createConversation({ agent, session, store, inbox });
+    await chat.send("hello");
+
+    inbox.push({ type: "message", message: hostMessage("stopped when the session ended") });
+    await chat.close();
+
+    const messages = (await store.get(session.id))?.messages ?? [];
+    expect(JSON.stringify(messages.at(-1))).toContain("stopped when the session ended");
+  });
+
+  test("a store that fails is a turn-error, and the conversation goes on", async () => {
+    const { agent, scripted } = agentWith([{ text: "one" }, { text: "two" }]);
+    let fail = true;
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const flaky: SessionStore = {
+      ...store,
+      append: async (id, records) => {
+        if (fail) {
+          fail = false;
+          throw new Error("disk full");
+        }
+        return store.append(id, records);
+      },
+    };
+    const chat = createConversation({ agent, session, store: flaky });
+    const events = record(chat);
+
+    await chat.send("first");
+    await chat.send("second");
+
+    expect(events.find((event) => event.type === "turn-error")).toMatchObject({
+      error: { message: "disk full" },
+    });
+    expect(scripted.calls).toHaveLength(2);
+  });
+
+  test("the history it keeps is the one the log replays", async () => {
+    const { agent } = agentWith([{ text: "one" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create({ messages: [userMessage("earlier")] });
+    const chat = createConversation({ agent, session, store });
+    await chat.send("now");
+
+    expect((await store.get(session.id))?.messages).toEqual(chat.session.messages);
+  });
+});
+
+/** The conversation is a convenience, not a privilege: a host can write its own. */
+test("uses nothing the core does not export", () => {
+  const source = readFileSync(join(import.meta.dir, "../../src/agent/conversation.ts"), "utf8");
+  const names = [...source.matchAll(/import\s+(?:type\s+)?\{([^}]+)\}\s+from/g)]
+    .flatMap((match) => (match[1] ?? "").split(","))
+    .map((name) => name.trim().replace(/^type\s+/, ""))
+    .filter((name) => name !== "");
+  const exported = readFileSync(join(import.meta.dir, "../../src/index.ts"), "utf8");
+
+  for (const name of names) {
+    expect(`${name}: ${new RegExp(`\\b${name}\\b`).test(exported) ? "exported" : "missing"}`).toBe(
+      `${name}: exported`,
+    );
+  }
+  expect(names.length).toBeGreaterThan(5);
+});

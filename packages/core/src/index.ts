@@ -200,6 +200,13 @@ export { run, type RunDeps, type RunInput, type RunResult } from "./agent/loop";
 export { createInbox, type Inbox, type InboxQueue, type InboxRecord } from "./agent/inbox";
 
 export {
+  createConversation,
+  type Conversation,
+  type ConversationEvent,
+  type ConversationOptions,
+} from "./agent/conversation";
+
+export {
   DEFAULT_ALLOW_EXCEPTIONS,
   DEFAULT_BLOCK_RULES,
   DEFAULT_ENVIRONMENT,

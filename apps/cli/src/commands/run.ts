@@ -1,4 +1,10 @@
-import { describeTools, run, stopRunningProcesses } from "@wraith-ai/core";
+import {
+  createConversation,
+  describeTools,
+  stopRunningProcesses,
+  type RunResult,
+  type SerializedError,
+} from "@wraith-ai/core";
 import { buildForSession, openSession, openWorkspace, sessionRuntime } from "../assemble";
 import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
@@ -107,37 +113,42 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
       : {}),
   });
 
-  const controller = new AbortController();
-  const stopInterrupting = interruptOnce(controller, io);
+  // The same inbox as the tasks': with two, a task would end and nobody would hear.
+  const chat = createConversation({
+    agent: built.agent,
+    session,
+    store: workspace.store,
+    inbox: runtime.inbox,
+  });
+  let ended: RunResult | undefined;
+  let failed: SerializedError | undefined;
+  // No `inbox.subscribe(() => chat.wake())`: one prompt, one answer.
+  chat.subscribe((event) => {
+    if (event.type === "turn-end") ended = event.result;
+    else if (event.type === "turn-error") failed = event.error;
+    else if (event.type !== "turn-start") renderer.handle(event);
+  });
+  const stopInterrupting = interruptOnce(() => chat.abort(), io);
 
   // Started once the run is committed, so a stale catalog costs nobody a wait.
   refreshInBackground(workspace.catalog);
   void sweepScratch();
 
   try {
-    const stream = run(
-      built.agent,
-      { session, prompt },
-      { signal: controller.signal, inbox: runtime.inbox },
-    );
-
-    let step = await stream.next();
-    while (step.done !== true) {
-      renderer.handle(step.value);
-      step = await stream.next();
-    }
+    await chat.send(prompt);
     renderer.finish();
 
-    // One prompt, one answer: nothing here waits to be woken, so what is still
-    // running is stopped, and the log says so for whoever continues the session.
+    // What is still running is stopped, and the log says so for whoever
+    // continues the session.
     runtime.tasks.close();
+    await chat.close();
 
-    // Written after the run rather than during it: the loop produces records
-    // and stores nothing itself, so this is the only place the log grows.
-    await workspace.store.append(session.id, [...step.value.records, ...runtime.inbox.take()]);
-
+    if (failed !== undefined) {
+      writeLine(io.err, `${failed.code}: ${failed.message}`);
+      return 1;
+    }
     // A script has only the exit status to tell a refused turn from an answer.
-    const { reason } = step.value;
+    const reason = ended?.reason;
     return reason === "aborted" ? 130 : reason === "error" ? 1 : 0;
   } finally {
     runtime.tasks.close();
@@ -152,14 +163,16 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
  * log closes properly. A second one means the first did not take: the process
  * exits at once, without tidying up.
  */
-function interruptOnce(controller: AbortController, io: CliIO): () => void {
+function interruptOnce(cancel: () => void, io: CliIO): () => void {
+  let cancelled = false;
   const onSignal = (): void => {
-    if (controller.signal.aborted) {
+    if (cancelled) {
       stopRunningProcesses();
       process.exit(130);
     }
+    cancelled = true;
     writeLine(io.err, "\ninterrupted — finishing the current step, press Ctrl+C again to force");
-    controller.abort();
+    cancel();
   };
 
   process.on("SIGINT", onSignal);

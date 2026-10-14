@@ -19,6 +19,7 @@ export type AgentErrorCode =
   | "model/not-configured"
   | "run/aborted"
   | "run/nothing-to-run"
+  | "conversation/busy"
   | "session/not-found"
   | "session/exists"
   | "session/concurrent-write"
