@@ -227,6 +227,7 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
       label: entry.label,
       durationMs: now() - entry.startedAt,
       ...(tail === undefined ? {} : { tail }),
+      ...(bytes === undefined ? {} : { bytes }),
       ...(outputPath === undefined ? {} : { outputPath }),
     };
 
@@ -237,11 +238,10 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
     if (how.state === "stopped") {
       options.inbox.push({ ...base, state: "stopped", by: how.by });
     } else {
-      const sized = bytes === undefined ? base : { ...base, bytes };
       options.inbox.push(
         how.state === "finished"
-          ? { ...sized, state: "finished", output: how.output }
-          : { ...sized, state: "failed", error: serializeError(how.error) },
+          ? { ...base, state: "finished", output: how.output }
+          : { ...base, state: "failed", error: serializeError(how.error) },
         { wake: true },
       );
     }

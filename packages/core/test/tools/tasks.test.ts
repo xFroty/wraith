@@ -314,7 +314,23 @@ describe("a task's log", () => {
     tasks.stop("task-1", "user");
     task.context.write("too late to matter\n");
 
-    expect(inbox.take()).toMatchObject([{ state: "stopped", tail: "listening on 5173\n" }]);
+    expect(inbox.take()).toMatchObject([
+      { state: "stopped", tail: "listening on 5173\n", bytes: 18 },
+    ]);
+  });
+
+  test("a stopped task with a long log says how much of it the notice shows", () => {
+    const { inbox, tasks, dir } = harness();
+    const task = tasks.open(logging);
+    task.context.write("z".repeat(TASK_TAIL_BYTES * 2));
+    task.background(deferred().promise);
+    inbox.take();
+
+    tasks.stop("task-1", "user");
+
+    expect(inbox.take()).toMatchObject([
+      { state: "stopped", bytes: TASK_TAIL_BYTES * 2, outputPath: toPosix(`${dir}/task-1.log`) },
+    ]);
   });
 
   test("a call that ended in the foreground leaves no file behind", () => {

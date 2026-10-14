@@ -61,7 +61,14 @@ type TaskRecord = { type: "task"; id: string; label: string } & (
       bytes?: number;
       outputPath?: string;
     }
-  | { state: "stopped"; durationMs: number; by: TaskStopper; tail?: string; outputPath?: string }
+  | {
+      state: "stopped";
+      durationMs: number;
+      by: TaskStopper;
+      tail?: string;
+      bytes?: number;
+      outputPath?: string;
+    }
   | { state: "lost" }
 );
 
@@ -334,8 +341,7 @@ function readTask(source: Record<string, unknown>, where: string): TaskRecord {
         state,
         durationMs: requireNumber(source, "durationMs", where),
         by: requireOneOf(source, "by", TASK_STOPPERS, where),
-        ...(log.tail === undefined ? {} : { tail: log.tail }),
-        ...(log.outputPath === undefined ? {} : { outputPath: log.outputPath }),
+        ...log,
       };
     case "lost":
       return { ...base, state };
@@ -649,7 +655,7 @@ function taskMessage(record: TaskRecord): ModelMessage | undefined {
 
   if (record.tail !== undefined) {
     const shown = new TextEncoder().encode(record.tail).length;
-    const total = "bytes" in record ? record.bytes : undefined;
+    const total = record.bytes;
     const part =
       total !== undefined && total > shown
         ? ` last ${formatBytes(shown)} of ${formatBytes(total)}.`

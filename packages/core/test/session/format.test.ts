@@ -645,6 +645,17 @@ describe("task records", () => {
     expect(textOf(stoppedBy("host"))).not.toContain("Do not start it again");
   });
 
+  test("a stopped task says how much of its log the notice shows, as an ended one does", () => {
+    const text = textOf({
+      ...stoppedBy("host"),
+      tail: "listening on 5173\n",
+      bytes: 2_000_000,
+      outputPath: "/logs/task-k3f9qa.log",
+    } as SessionRecordInput);
+
+    expect(text).toContain("Output: last 18 B of 1.9 MB. The whole log is at /logs/task-k3f9qa.log.");
+  });
+
   test("a failure carries the error, and a lost task says its process is gone", () => {
     const failed = textOf({
       type: "task",
