@@ -236,17 +236,15 @@ describe("steering", () => {
 describe("waking", () => {
   const notice = hostMessage("[Background task k3f9qa finished.]");
 
-  test("a record worth a run starts one while idle; one that is not does not", async () => {
+  test("a record worth a run starts one while idle, with nobody calling wake; one that is not does not", async () => {
     const { agent, scripted } = agentWith([{ text: "noted" }]);
     const inbox = createInbox();
     const chat = createConversation({ agent, inbox });
 
     inbox.push({ type: "message", message: notice });
-    chat.wake();
     expect(chat.busy).toBe(false);
 
     inbox.push({ type: "message", message: notice }, { wake: true });
-    chat.wake();
     expect(chat.busy).toBe(true);
     while (chat.busy) await new Promise((resolve) => setTimeout(resolve, 1));
 
@@ -255,11 +253,35 @@ describe("waking", () => {
     expect(JSON.stringify(scripted.calls[0]).match(/k3f9qa/g)).toHaveLength(2);
   });
 
+  test("with wake: false a record waits for the host, which may still call wake()", async () => {
+    const { agent, scripted } = agentWith([{ text: "noted" }]);
+    const inbox = createInbox();
+    const chat = createConversation({ agent, inbox, wake: false });
+
+    inbox.push({ type: "message", message: notice }, { wake: true });
+    expect(chat.busy).toBe(false);
+
+    chat.wake();
+    expect(chat.busy).toBe(true);
+    while (chat.busy) await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(scripted.calls).toHaveLength(1);
+  });
+
+  test("after close() a record starts nothing", async () => {
+    const { agent, scripted } = agentWith([{ text: "noted" }]);
+    const inbox = createInbox();
+    const chat = createConversation({ agent, inbox });
+    await chat.close();
+
+    inbox.push({ type: "message", message: notice }, { wake: true });
+    expect(chat.busy).toBe(false);
+    expect(scripted.calls).toHaveLength(0);
+  });
+
   test("one that arrives after the run's last look, with a ring, gets a run of its own", async () => {
     const { agent, scripted } = agentWith([{ text: "done" }, { text: "noted" }]);
     const inbox = createInbox();
     const chat = createConversation({ agent, inbox });
-    inbox.subscribe(() => chat.wake());
     chat.subscribe((event) => {
       if (event.type === "run-finish" && scripted.calls.length === 1) {
         inbox.push({ type: "message", message: notice }, { wake: true });
@@ -274,7 +296,7 @@ describe("waking", () => {
   test("the same, without a ring, waits for the next turn", async () => {
     const { agent, scripted } = agentWith([{ text: "done" }, { text: "noted" }]);
     const inbox = createInbox();
-    const chat = createConversation({ agent, inbox });
+    const chat = createConversation({ agent, inbox, wake: false });
     chat.subscribe((event) => {
       if (event.type === "run-finish" && scripted.calls.length === 1) {
         inbox.push({ type: "message", message: notice }, { wake: true });
@@ -291,7 +313,6 @@ describe("waking", () => {
     const { agent, scripted } = agentWith([callTool, { text: "done" }, { text: "extra" }], held.tools);
     const inbox = createInbox();
     const chat = createConversation({ agent, inbox });
-    inbox.subscribe(() => chat.wake());
 
     const running = chat.send("first");
     await held.inside;
@@ -307,7 +328,6 @@ describe("waking", () => {
     const tasksInbox = createInbox();
     // The pitfall, built on purpose: the conversation makes an inbox of its own.
     const chat = createConversation({ agent });
-    tasksInbox.subscribe(() => chat.wake());
 
     await chat.send("first");
     tasksInbox.push({ type: "message", message: notice }, { wake: true });

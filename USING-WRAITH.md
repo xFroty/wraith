@@ -921,10 +921,12 @@ will not tell you.
     task registry and the conversation.** `createTaskRegistry({ dir, inbox })`,
     the same `tasks` to `createToolRegistry`, the same `inbox` to
     `createConversation`. With two inboxes nothing fails: tasks end, and the
-    notice never arrives. Waking is one line of yours —
-    `inbox.subscribe(() => chat.wake())` — and leaving it out is a decision too:
-    `wraith run` does, so a task that ends waits for the next prompt.
-    `examples/background-tasks.ts` is the whole wiring.
+    notice never arrives. Waking is the conversation's own: a task that ends
+    starts a run, also while nobody types. A host that answers one prompt and
+    leaves passes `wake: false` — `wraith run` does — or a run woken just before
+    `close()` is paid for and cut short; `chat.wake()` stays there for a host
+    that wakes on its own terms. `examples/background-tasks.ts` is the whole
+    wiring.
 
 72. **A tool of yours goes to the background with `background: true`.**
     `execute` stays an ordinary function; `context.signal` is then the task's, so

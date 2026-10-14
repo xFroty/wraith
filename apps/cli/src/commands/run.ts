@@ -119,10 +119,11 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     session,
     store: workspace.store,
     inbox: runtime.inbox,
+    // One prompt, one answer: a task that ends afterwards waits for the next run.
+    wake: false,
   });
   let ended: RunResult | undefined;
   let failed: SerializedError | undefined;
-  // No `inbox.subscribe(() => chat.wake())`: one prompt, one answer.
   chat.subscribe((event) => {
     if (event.type === "turn-end") ended = event.result;
     else if (event.type === "turn-error") failed = event.error;

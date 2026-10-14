@@ -85,15 +85,14 @@ export async function main(prompts: readonly string[]): Promise<void> {
     approval: ask,
   });
   const agent = agentForModel(await providers.resolve(undefined, { cacheKey: session.id }), { tools });
+  // A task that ends wakes the model on its own; `wake: false` is for a host
+  // that answers one prompt and leaves, as `wraith run` does.
   const chat = createConversation({ agent, session, store, inbox });
 
   // A resumed session would say which tasks the last process left behind:
   for (const task of unfinishedTasks((await store.records(session.id)) ?? [])) {
     inbox.push({ type: "task", id: task.id, state: "lost", label: task.label });
   }
-
-  // Waking is the host's decision, in one line. `wraith run` leaves it out.
-  inbox.subscribe(() => chat.wake());
 
   chat.subscribe((event) => {
     if (event.type === "text-delta") process.stdout.write(event.text);

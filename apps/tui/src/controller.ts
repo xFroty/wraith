@@ -982,12 +982,9 @@ export async function createController(
       ...(runtime === undefined ? {} : { inbox: runtime.inbox }),
     });
     const offEvents = next.subscribe(onChatEvent);
-    // Waking is ours to decide: a task that ends while nobody types gets answered.
-    const offInbox = runtime?.inbox.subscribe(() => next.wake());
     const offTasks = runtime?.tasks.subscribe(refreshTasks);
     leaveChat = () => {
       offEvents();
-      offInbox?.();
       offTasks?.();
     };
     refreshTasks();

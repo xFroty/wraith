@@ -28,6 +28,13 @@ export interface ConversationOptions {
    * A task registry must be given this same one, or its tasks end unheard.
    */
   inbox?: InboxQueue;
+  /**
+   * Absent or true: a record that asks for a run — a task that ended — starts
+   * one, also while nobody types. False for a host that answers and leaves, as
+   * `wraith run` does: a run woken just before `close()` would be paid for and
+   * cut short.
+   */
+  wake?: boolean;
 }
 
 export type ConversationEvent =
@@ -52,7 +59,10 @@ export interface Conversation {
   send(text: string): Promise<void>;
   /** Into the run in flight, before its next model call. The same as `send()` when idle. */
   steer(text: string): Promise<void>;
-  /** Starts a run for what is waiting in the inbox, if anything asks for one and an agent is there. */
+  /**
+   * Starts a run for what is waiting in the inbox, if anything asks for one and
+   * an agent is there. Called on every push unless `wake: false` was given.
+   */
   wake(): void;
   subscribe(listener: (event: ConversationEvent) => void): () => void;
   /** The agent the next run uses. */
@@ -75,7 +85,7 @@ export interface Conversation {
    * the next send or wake.
    */
   recall(): string[];
-  /** Cancels the run in flight, waits for it, and writes what is left in the inbox. */
+  /** Stops waking, cancels the run in flight, waits for it, and writes what is left in the inbox. */
   close(): Promise<void>;
 }
 
@@ -157,6 +167,18 @@ export function createConversation(options: ConversationOptions): Conversation {
     return driving;
   };
 
+  const wake = (): void => {
+    if (driving !== undefined) {
+      rung = true;
+      return;
+    }
+    // What rang stays in the inbox; the first `send()` takes it in.
+    if (agent !== undefined && inbox.wakes()) void drive();
+  };
+  // On unless the host says otherwise: a host that forgets the line gets tasks
+  // that end unheard, and nothing fails to say so.
+  const unsubscribe = options.wake === false ? undefined : inbox.subscribe(wake);
+
   return {
     get session() {
       return session;
@@ -193,14 +215,7 @@ export function createConversation(options: ConversationOptions): Conversation {
       rung = true;
       return driving;
     },
-    wake: () => {
-      if (driving !== undefined) {
-        rung = true;
-        return;
-      }
-      // What rang stays in the inbox; the first `send()` takes it in.
-      if (agent !== undefined && inbox.wakes()) void drive();
-    },
+    wake,
 
     use: (next) => {
       agent = next;
@@ -229,6 +244,8 @@ export function createConversation(options: ConversationOptions): Conversation {
       return typed;
     },
     close: async () => {
+      // First, so what the stopped tasks push on the way out starts nothing.
+      unsubscribe?.();
       queued.length = 0;
       abort?.abort();
       await driving;
