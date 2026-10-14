@@ -1,5 +1,5 @@
 import { describeTools, run, stopRunningProcesses } from "@wraith-ai/core";
-import { buildForSession, openSession, openWorkspace } from "../assemble";
+import { buildForSession, openSession, openWorkspace, sessionRuntime } from "../assemble";
 import { approvalModes, terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
 import { hintFor } from "../hints";
@@ -63,10 +63,15 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     switchable: false,
   });
 
+  // One inbox for the tasks and for the run: with two, a task would end and
+  // nobody would hear.
+  const runtime = sessionRuntime(workspace, session);
+
   // A resumed session carries on with its own model and effort unless
   // `--model` names another.
   const { built, notice } = await buildForSession(workspace, {
     session,
+    tasks: runtime.tasks,
     mode: () => modes.initial,
     modes: modes.reachable,
     ...(options.model === undefined ? {} : { model: options.model }),
@@ -110,7 +115,11 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   void sweepScratch();
 
   try {
-    const stream = run(built.agent, { session, prompt }, { signal: controller.signal });
+    const stream = run(
+      built.agent,
+      { session, prompt },
+      { signal: controller.signal, inbox: runtime.inbox },
+    );
 
     let step = await stream.next();
     while (step.done !== true) {
@@ -119,14 +128,19 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     }
     renderer.finish();
 
+    // One prompt, one answer: nothing here waits to be woken, so what is still
+    // running is stopped, and the log says so for whoever continues the session.
+    runtime.tasks.close();
+
     // Written after the run rather than during it: the loop produces records
     // and stores nothing itself, so this is the only place the log grows.
-    await workspace.store.append(session.id, step.value.records);
+    await workspace.store.append(session.id, [...step.value.records, ...runtime.inbox.take()]);
 
     // A script has only the exit status to tell a refused turn from an answer.
     const { reason } = step.value;
     return reason === "aborted" ? 130 : reason === "error" ? 1 : 0;
   } finally {
+    runtime.tasks.close();
     stopInterrupting();
     terminal?.close();
     await built.close();

@@ -26,6 +26,8 @@ export interface SessionRoots {
   resultsDir?: string;
   /** Where the model keeps throwaway files. Named here, made by `touchScratchpad`. */
   scratchpad: string;
+  /** Where background tasks write their live logs. Made by the first task that logs. */
+  tasksDir: string;
 }
 
 /** `<temp>/wraith` — every project's scratch space, and what the sweep walks. */
@@ -51,15 +53,18 @@ export function sessionRoots(
   // In temp, not beside the log: nothing in the log names these files.
   const project = join(scratchHome(temp), basename(paths.projectDataDir));
   const scratchpad = join(sessionSideDir(project, sessionId), "scratchpad");
-  const roots = [rootIn(temp, scratchpad, "write")];
+  // Beside the scratchpad: a live log is as throwaway as its process. Read-only,
+  // so the model can follow a task with read_file and grep without being asked.
+  const tasksDir = join(sessionSideDir(project, sessionId), "tasks");
+  const roots = [rootIn(temp, scratchpad, "write"), rootIn(temp, tasksDir, "read")];
 
-  if (config.session.store === "memory") return { roots, scratchpad };
+  if (config.session.store === "memory") return { roots, scratchpad, tasksDir };
 
   // Beside the log, not in temp: the log names these files, and a session can
   // be resumed long after temp was cleaned.
   const resultsDir = join(sessionSideDir(sessionDirOf(config, paths), sessionId), "tool-results");
   roots.push(rootIn(temp, resultsDir, "read"));
-  return { roots, resultsDir, scratchpad };
+  return { roots, resultsDir, scratchpad, tasksDir };
 }
 
 /**
@@ -87,6 +92,11 @@ export function dropEmptyScratchpad(scratchpad: string): void {
   } catch {
     // Not empty, or never made.
   }
+}
+
+/** The same for the directory of task logs, once no task is left to write there. */
+export function dropEmptyTasksDir(tasksDir: string): void {
+  dropEmptyScratchpad(tasksDir);
 }
 
 const SCRATCH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;

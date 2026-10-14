@@ -45,26 +45,29 @@ function fixture(config: Record<string, unknown> = {}) {
 }
 
 describe("what a session may use outside the workspace", () => {
-  test("scratch space in temp that takes writes, and saved results that do not", () => {
+  test("scratch space in temp that takes writes; task logs and saved results that do not", () => {
     const { paths, config, temp } = fixture();
-    const { roots, scratchpad, resultsDir } = sessionRoots(config, paths, SESSION, temp);
+    const { roots, scratchpad, tasksDir, resultsDir } = sessionRoots(config, paths, SESSION, temp);
 
     expect(scratchpad).toBe(
       join(temp, "wraith", basename(paths.projectDataDir), SESSION, "scratchpad"),
     );
+    // A live log is as throwaway as its process, so it lies beside the scratchpad.
+    expect(tasksDir).toBe(join(dirname(scratchpad), "tasks"));
     expect(resultsDir).toBe(join(paths.projectSessionsDir, SESSION, "tool-results"));
     expect(roots.map(({ path, access }) => ({ path, access }))).toEqual([
       { path: scratchpad, access: "write" },
+      { path: tasksDir, access: "read" },
       { path: resultsDir ?? "", access: "read" },
     ]);
   });
 
-  test("a store with no directory still gets scratch space, and only that", () => {
+  test("a store with no directory still gets what lives in temp, and only that", () => {
     const { paths, config, temp } = fixture({ session: { store: "memory" } });
-    const { roots, scratchpad, resultsDir } = sessionRoots(config, paths, SESSION, temp);
+    const { roots, scratchpad, tasksDir, resultsDir } = sessionRoots(config, paths, SESSION, temp);
 
     expect(resultsDir).toBeUndefined();
-    expect(roots.map((root) => root.path)).toEqual([scratchpad]);
+    expect(roots.map((root) => root.path)).toEqual([scratchpad, tasksDir]);
   });
 
   test("every session gets its own", () => {
@@ -87,11 +90,17 @@ describe("what a session may use outside the workspace", () => {
    */
   test("a root in temp carries the name bash gives it, on Windows only", () => {
     const { paths, config, temp } = fixture();
-    const [scratch, results] = sessionRoots(config, paths, SESSION, temp).roots;
+    const [scratch, tasks, results] = sessionRoots(config, paths, SESSION, temp).roots;
 
     expect(scratch?.alias).toBe(
       process.platform === "win32"
         ? `/tmp/wraith/${basename(paths.projectDataDir)}/${SESSION}/scratchpad`
+        : undefined,
+    );
+    // The path of a task's log comes back from bash in the same spelling.
+    expect(tasks?.alias).toBe(
+      process.platform === "win32"
+        ? `/tmp/wraith/${basename(paths.projectDataDir)}/${SESSION}/tasks`
         : undefined,
     );
     // Not in this temp directory, so a drive letter is all bash would print.

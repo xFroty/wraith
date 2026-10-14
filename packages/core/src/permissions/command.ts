@@ -46,11 +46,17 @@ export interface CommandAnalysis {
    * and it never overrides a mode the user chose deliberately.
    */
   concerns: string[];
+  /**
+   * A lone `&` leaves a command running after the line returns. A line that
+   * ends in `wait` leaves nothing, so it does not count.
+   */
+  detaches: boolean;
 }
 
 export function analyzeCommand(command: string): CommandAnalysis {
   const segments: string[] = [];
   const concerns = new Set<string>();
+  let backgrounded = false;
 
   let current = "";
   let quote: '"' | "'" | null = null;
@@ -137,6 +143,7 @@ export function analyzeCommand(command: string): CommandAnalysis {
       push();
       // Swallow the second character of &&, ||, |& so it does not start a segment.
       if (next === "&" || next === "|") index += 1;
+      else if (char === "&") backgrounded = true;
       continue;
     }
 
@@ -165,7 +172,9 @@ export function analyzeCommand(command: string): CommandAnalysis {
     }
   }
 
-  return { segments, concerns: [...concerns] };
+  const last = segments[segments.length - 1];
+  const waits = last !== undefined && tokenize(last)[0] === "wait";
+  return { segments, concerns: [...concerns], detaches: backgrounded && !waits };
 }
 
 /** `/dev/null` is no file; only the bare word counts, so `/dev/nullx` is still a write. */

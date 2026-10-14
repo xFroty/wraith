@@ -17,6 +17,8 @@ export interface ToolContextOptions {
   roots?: NonNullable<ToolContext["roots"]>;
   /** Where an oversized result is saved; without it the tool cuts in place. */
   resultsDir?: string;
+  /** The task this call may become; absent for a call that cannot be deferred. */
+  task?: NonNullable<ToolContext["task"]>;
 }
 
 export function toolContext(options: ToolContextOptions): ToolContext {
@@ -34,5 +36,6 @@ export function toolContext(options: ToolContextOptions): ToolContext {
     showChange: options.showChange ?? (() => {}),
     ...(options.roots === undefined ? {} : { roots: options.roots }),
     ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
+    ...(options.task === undefined ? {} : { task: options.task }),
   };
 }

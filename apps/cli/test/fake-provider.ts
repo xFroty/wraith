@@ -32,6 +32,15 @@ export interface ScriptedTurn {
   status?: number;
 }
 
+/**
+ * A turn, or a turn worked out from the request that asks for it. A task's id
+ * and the path of its log are made at run time, so a script that uses them has
+ * to read them out of the tool result it is answering.
+ */
+export type Scripted =
+  | ScriptedTurn
+  | ((request: Record<string, unknown>) => ScriptedTurn | Promise<ScriptedTurn>);
+
 export interface FakeProviderOptions {
   /**
    * Answers for non-streaming calls, in order.
@@ -152,7 +161,7 @@ function streamFor(turn: ScriptedTurn, options: FakeProviderOptions): string {
 }
 
 export async function startFakeProvider(
-  script: readonly ScriptedTurn[],
+  script: readonly Scripted[],
   options: FakeProviderOptions = {},
 ): Promise<FakeProvider> {
   const requests: Record<string, unknown>[] = [];
@@ -179,22 +188,24 @@ export async function startFakeProvider(
         return;
       }
 
-      const scripted = script[Math.min(turn, script.length - 1)] ?? { text: "done" };
+      const next = script[Math.min(turn, script.length - 1)] ?? { text: "done" };
       turn += 1;
 
-      if (scripted.status !== undefined) {
-        response.writeHead(scripted.status, { "content-type": "application/json" });
-        response.end(
-          JSON.stringify({ error: { message: "Invalid API key provided.", type: "invalid_request_error" } }),
-        );
-        return;
-      }
+      void Promise.resolve(typeof next === "function" ? next(parsed) : next).then((scripted) => {
+        if (scripted.status !== undefined) {
+          response.writeHead(scripted.status, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify({ error: { message: "Invalid API key provided.", type: "invalid_request_error" } }),
+          );
+          return;
+        }
 
-      response.writeHead(200, {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
+        response.writeHead(200, {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+        });
+        response.end(streamFor(scripted, options));
       });
-      response.end(streamFor(scripted, options));
     });
   });
 

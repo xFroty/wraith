@@ -587,7 +587,14 @@ async function runDeferrable(
     label: callLine(entry.name, describeCall(entry.tool, input) ?? ""),
     log: spec.log,
   });
-  const done = entry.tool.execute(input, contextFor(task.signal, task.context));
+  let done: Promise<unknown>;
+  try {
+    done = entry.tool.execute(input, contextFor(task.signal, task.context));
+  } catch (error) {
+    // A tool that throws before it returns a promise never became a task.
+    task.discard();
+    throw error;
+  }
   // Nobody may be waiting for it yet, and an unheard rejection ends the process.
   done.catch(() => {});
 

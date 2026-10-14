@@ -154,6 +154,7 @@ describe("what the session owns outside the workspace", () => {
         { path: resultsDir, access: "read" },
       ],
       scratchpad,
+      tasksDir: join(tmpdir(), "wraith", "project", session, "tasks"),
       resultsDir,
     };
   };

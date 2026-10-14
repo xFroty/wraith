@@ -54,6 +54,41 @@ describe("splitting a line into the commands it really runs", () => {
   });
 });
 
+/**
+ * A command left running by `&` outlives the line: nothing can watch it, and on
+ * Windows nothing can stop it. The bash tool refuses on this answer.
+ */
+describe("a command the line leaves running", () => {
+  const detaches = (command: string) => analyzeCommand(command).detaches;
+
+  test("a lone & does it, wherever it stands", () => {
+    expect(detaches("npm run dev &")).toBe(true);
+    expect(detaches("npm run dev & npm test")).toBe(true);
+    expect(detaches("(sleep 30 &)")).toBe(true);
+    expect(detaches("cd web && npm run dev &")).toBe(true);
+  });
+
+  test("the & of another operator does not", () => {
+    expect(detaches("make && make test")).toBe(false);
+    expect(detaches("make build |& tee log")).toBe(false);
+    expect(detaches("bun test 2>&1")).toBe(false);
+    expect(detaches("bun test &> out.log")).toBe(false);
+    expect(detaches("bun test >&2")).toBe(false);
+  });
+
+  test("neither does one that is only text", () => {
+    expect(detaches('git commit -m "this & that"')).toBe(false);
+    expect(detaches("echo 'a & b'")).toBe(false);
+    expect(detaches("echo a \\& b")).toBe(false);
+  });
+
+  test("a line that waits for what it started leaves nothing behind", () => {
+    expect(detaches("bun test a & bun test b & wait")).toBe(false);
+    expect(detaches("sleep 1 & wait $!")).toBe(false);
+    expect(detaches("sleep 1 & wait; npm run dev &")).toBe(true);
+  });
+});
+
 describe("what the text does not reveal", () => {
   test("command substitution, in either spelling", () => {
     expect(concernsOf("ls $(rm -rf src)")).toContain("command substitution");

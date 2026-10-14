@@ -5,9 +5,11 @@ import {
   checkoutMeta,
   createClassifierApproval,
   createCompactor,
+  createInbox,
   createLayeredPolicy,
   createPermissionPolicy,
   createProviderRegistry,
+  createTaskRegistry,
   createTitler,
   createToolRegistry,
   defaultCompactionPolicy,
@@ -20,6 +22,7 @@ import {
   type ApprovalHandler,
   type CompactionPolicy,
   type Config,
+  type InboxQueue,
   type ModelCapabilities,
   type ModelMessage,
   type ModelPrices,
@@ -32,6 +35,7 @@ import {
   type SessionRecordInput,
   type SessionPermissions,
   type SessionStore,
+  type TaskRegistry,
   type ToolRegistry,
   type ToolRunner,
   type WebToolOptions,
@@ -42,7 +46,7 @@ import { loadHostConfig, type HostConfig } from "./host-config";
 import { surprisingKeySources } from "./key-notice";
 import { fileCredentialStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
-import { dropEmptyScratchpad, sessionRoots, touchScratchpad } from "./roots";
+import { dropEmptyScratchpad, dropEmptyTasksDir, sessionRoots, touchScratchpad } from "./roots";
 import { openSessionStore } from "./store";
 import { toolSources, webToolOptions } from "./tool-options";
 import { providerEnv, type Scope } from "./trust";
@@ -189,6 +193,42 @@ export interface BuildOptions {
    * ordering lives in one place.
    */
   human?: ApprovalHandler;
+  /**
+   * The session's background tasks, from `sessionRuntime`. Not made here: a
+   * build is replaced on every change of model, and tasks have to outlive it.
+   */
+  tasks?: TaskRegistry;
+}
+
+/** What a session keeps beside its agent: where things arrive, and what runs behind it. */
+export interface SessionRuntime {
+  inbox: InboxQueue;
+  tasks: TaskRegistry;
+}
+
+/**
+ * One inbox and one task registry for a session. The same inbox has to reach
+ * whatever runs the turns: tasks put their endings into this one.
+ */
+export function sessionRuntime(workspace: Workspace, session: Session): SessionRuntime {
+  const { tasksDir, resultsDir } = sessionRoots(workspace.config, workspace.paths, session.id);
+  const inbox = createInbox();
+  const tasks = createTaskRegistry({
+    dir: tasksDir,
+    inbox,
+    ...(resultsDir === undefined ? {} : { resultsDir }),
+  });
+
+  return {
+    inbox,
+    tasks: {
+      ...tasks,
+      close: () => {
+        tasks.close();
+        dropEmptyTasksDir(tasksDir);
+      },
+    },
+  };
 }
 
 export interface Build {
@@ -335,6 +375,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     ...(resultsDir === undefined ? {} : { resultsDir }),
     policy,
     ...(approval === undefined ? {} : { approval }),
+    ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
     ...(config.tools.allow === undefined ? {} : { allow: config.tools.allow }),
     deny: config.tools.deny,
   });

@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { spawn, type SpawnOptions } from "node:child_process";
+import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
 import { AgentError } from "../errors";
 
 /**
@@ -18,7 +18,8 @@ export interface RunProcessOptions {
   args?: readonly string[];
   cwd: string;
   signal?: AbortSignal;
-  timeoutMs: number;
+  /** Absent: no timer, and only `signal` stops the process. */
+  timeoutMs?: number;
   maxOutputBytes: number;
   /** Run through the platform shell. Only the `bash` tool wants this. */
   shell?: boolean;
@@ -34,6 +35,8 @@ export interface RunProcessOptions {
    * once either passes `maxOutputBytes`. Output that fits is never passed.
    */
   overflow?: { write(chunk: Buffer): void };
+  /** Every chunk of both streams as it arrives, from the first byte. */
+  onOutput?: (chunk: Buffer) => void;
 }
 
 export interface ProcessResult {
@@ -55,16 +58,17 @@ const FLUSH_MS = 100;
 const onWindows = process.platform === "win32";
 
 /** How to stop each process still running, for a host that is leaving. */
-const running = new Set<() => void>();
+const running = new Set<(wait?: boolean) => void>();
 
 /**
  * Stops every process `runProcess` started that has not finished.
  *
  * For a host about to exit without cancelling first. On Windows a child does
- * not end with its parent.
+ * not end with its parent, and a kill still on its way when the host exits
+ * never lands, so this one waits for it.
  */
 export function stopRunningProcesses(): void {
-  for (const stop of running) stop();
+  for (const stop of running) stop(true);
   running.clear();
 }
 
@@ -100,10 +104,14 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
 
     // One way to stop, reached from both roads: the timeout below and the
     // caller's signal.
-    const stop = (): void => {
+    const stop = (wait = false): void => {
       const pid = child.pid;
       if (pid === undefined) return;
 
+      if (onWindows && wait) {
+        spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore", windowsHide: true });
+        return;
+      }
       if (onWindows) {
         // Present since XP. A failure here leaves the tree alive, which is
         // where we started, so it is not worth failing the call over.
@@ -146,15 +154,19 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       running.delete(stop);
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stop();
-    }, options.timeoutMs);
+    const timer =
+      options.timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            stop();
+          }, options.timeoutMs);
 
     // Held back until a stream overflows: at most the two limits, and the only
     // way the saved copy can start at the first byte.
     let held: Buffer[] | undefined = [];
     const take = (buffer: OutputBuffer, chunk: Buffer): void => {
+      options.onOutput?.(chunk);
       buffer.push(chunk);
       const overflow = options.overflow;
       if (overflow === undefined) return;

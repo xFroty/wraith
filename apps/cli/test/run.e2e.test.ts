@@ -11,7 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeTrust } from "../src/trust";
-import { type FakeProvider, startFakeProvider, type ScriptedTurn } from "./fake-provider";
+import {
+  type FakeProvider,
+  startFakeProvider,
+  type Scripted,
+  type ScriptedTurn,
+} from "./fake-provider";
 
 /**
  * L5 — `wraith run` as a user runs it: a spawned process, the real SDK, the
@@ -60,7 +65,7 @@ interface HarnessOptions {
 }
 
 async function harness(
-  script: readonly ScriptedTurn[],
+  script: readonly Scripted[],
   options: HarnessOptions = {},
 ): Promise<Harness> {
   const workspace = mkdtempSync(join(tmpdir(), "wraith-run-"));
@@ -537,6 +542,181 @@ describe("wraith run", () => {
  * told, through the real process. Nothing here reaches the network — every call
  * is refused before it runs, by the policy or by the tool itself.
  */
+/**
+ * Background tasks through a real process and a real server. The ids and the
+ * log's path are made at run time, so the scripted model reads them out of the
+ * tool result it is answering, the way a real one does.
+ */
+describe("wraith run — background tasks", () => {
+  // Prints its port, so nothing has to pick one that is free.
+  const SERVER = `"${process.execPath.replace(/\\/g, "/")}" -e 'const s = Bun.serve({ port: 0, fetch: () => new Response("ok") }); console.log("listening on " + s.port);'`;
+
+  interface Running {
+    taskId: string;
+    outputPath: string;
+  }
+
+  /** What the registry answered when the call went to the background. */
+  function runningIn(request: Record<string, unknown>): Running {
+    const messages = request.messages as { role: string; content: unknown }[];
+    for (const message of messages) {
+      if (message.role !== "tool" || typeof message.content !== "string") continue;
+      if (message.content.includes('"status":"running"')) return JSON.parse(message.content) as Running;
+    }
+    throw new Error("no call went to the background");
+  }
+
+  /** The port the server printed, once it has: a log is written as the process gets to it. */
+  async function portIn(path: string): Promise<number> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const port = /listening on (\d+)/.exec(existsSync(path) ? readFileSync(path, "utf8") : "")?.[1];
+      if (port !== undefined) return Number(port);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`the server never said where it listens: ${path}`);
+  }
+
+  const answers = (port: number): Promise<boolean> =>
+    fetch(`http://127.0.0.1:${String(port)}/`).then(
+      (response) => response.ok,
+      () => false,
+    );
+
+  /** Killing a process tree takes a moment after the stop that asked for it. */
+  async function goesQuiet(port: number): Promise<boolean> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (!(await answers(port))) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  /** Every record of the one session the run wrote. */
+  function recordsOf(home: string): Record<string, unknown>[] {
+    const sessions = join(home, "projects", readdirSync(join(home, "projects"))[0] ?? "", "sessions");
+    const log = readdirSync(sessions).find((name) => name.endsWith(".jsonl")) ?? "";
+    return readFileSync(join(sessions, log), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  }
+
+  const tasksIn = (records: Record<string, unknown>[]) =>
+    records.filter((record) => record.type === "task");
+
+  test("a server started in the background is read from its log and stopped by the model", async () => {
+    let port = 0;
+    let alive = false;
+    active = await harness([
+      { toolCall: { name: "bash", arguments: { command: SERVER, run_in_background: true } } },
+      async (request) => {
+        const { outputPath } = runningIn(request);
+        port = await portIn(outputPath);
+        alive = await answers(port);
+        return { toolCall: { name: "read_file", arguments: { path: outputPath } } };
+      },
+      (request) => ({
+        toolCall: { name: "task_stop", arguments: { task_id: runningIn(request).taskId } },
+      }),
+      { text: "stopped it" },
+    ]);
+
+    const { stdout, code } = await active.run(["run", "start the server", "--yolo", "--json"]);
+    const events = stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type: string; toolName?: string; output?: unknown; record?: unknown });
+    const results = events.filter((event) => event.type === "tool-result");
+
+    expect(code).toBe(0);
+    expect(alive).toBe(true);
+    expect(results[0]?.output).toMatchObject({ status: "running" });
+    // The model read the port out of the log with an ordinary tool, unasked.
+    expect(JSON.stringify(results[1]?.output)).toContain(`listening on ${String(port)}`);
+    expect(results[2]?.output).toMatchObject({ stopped: true });
+
+    // Who stopped it is in the log, not only that it stopped.
+    expect(tasksIn(recordsOf(active.home))).toMatchObject([
+      { state: "started", toolName: "bash" },
+      { state: "stopped", by: "model" },
+    ]);
+    expect(await goesQuiet(port)).toBe(true);
+  }, 60_000);
+
+  test("what is still running when the run ends is stopped with it, and its port is free", async () => {
+    let port = 0;
+    let alive = false;
+    active = await harness([
+      { toolCall: { name: "bash", arguments: { command: SERVER, run_in_background: true } } },
+      async (request) => {
+        port = await portIn(runningIn(request).outputPath);
+        alive = await answers(port);
+        return { text: "it is up" };
+      },
+    ]);
+
+    const { stdout, code } = await active.run(["run", "start the server", "--yolo"]);
+
+    expect(code).toBe(0);
+    expect(alive).toBe(true);
+    expect(stdout).toContain("running in the background as ");
+    // One prompt, one answer: nothing waits to be woken, so the host stops it.
+    expect(tasksIn(recordsOf(active.home))).toMatchObject([
+      { state: "started" },
+      { state: "stopped", by: "host", tail: `listening on ${String(port)}\n` },
+    ]);
+    expect(await goesQuiet(port)).toBe(true);
+
+    // Whoever continues the session is told, so the model does not think it still runs.
+    const shown = await active.run(["sessions", "show", String(recordsOf(active.home)[0]?.id)]);
+    expect(shown.stdout).toContain("was stopped when the session ended");
+  }, 60_000);
+
+  test("a foreground command that runs past its wait is moved to the background, not killed", async () => {
+    let notice = "";
+    active = await harness([
+      { toolCall: { name: "bash", arguments: { command: "sleep 30", timeout_ms: 1_500 } } },
+      (request) => {
+        notice = (runningIn(request) as Running & { notice: string }).notice;
+        return { text: "moved" };
+      },
+    ]);
+
+    const started = Date.now();
+    const { code } = await active.run(["run", "wait a while", "--yolo"]);
+
+    expect(code).toBe(0);
+    expect(notice).toStartWith("It did not finish in 2 s and was moved to the background as ");
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(tasksIn(recordsOf(active.home))).toMatchObject([
+      { state: "started" },
+      { state: "stopped", by: "host" },
+    ]);
+  }, 60_000);
+
+  test("a command that backgrounds itself with & is refused, in words that say what to do instead", async () => {
+    active = await harness([
+      { toolCall: { name: "bash", arguments: { command: "sleep 30 &" } } },
+      { text: "understood" },
+    ]);
+
+    const { code } = await active.run(["run", "start it", "--yolo"]);
+
+    expect(code).toBe(0);
+    expect(JSON.stringify(active.provider.requests.at(1)?.messages)).toContain("run_in_background");
+    expect(tasksIn(recordsOf(active.home))).toEqual([]);
+  }, 60_000);
+
+  test("the model is offered the parameter and a way to stop a task", async () => {
+    active = await harness([{ text: "ok" }]);
+    await active.run(["run", "hi"]);
+
+    const tools = JSON.stringify(active.provider.requests[0]?.tools);
+    expect(tools).toContain("run_in_background");
+    expect(tools).toContain("task_stop");
+  });
+});
+
 describe("wraith run — the network tools", () => {
   const offered = (provider: FakeProvider): string[] =>
     ((provider.requests.at(0)?.tools ?? []) as { function?: { name?: string } }[]).map(

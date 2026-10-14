@@ -318,6 +318,91 @@ describe("bash", () => {
   });
 });
 
+describe("a command that would leave something running", () => {
+  test("is refused before it runs, and before anybody is asked about it", async () => {
+    const failure = await bash({ command: "sleep 5 &" }).catch((error: unknown) => error);
+
+    expect(isAgentError(failure) && failure.code).toBe("tool/invalid-input");
+    expect(isAgentError(failure) && failure.message).toContain("run_in_background");
+    // The registry reads the claim before it asks, so the refusal comes first.
+    expect(() => bashTool.resources({ command: "sleep 5 &" })).toThrow();
+  });
+
+  test("a line that waits for what it started still runs", async () => {
+    const result = await bash({ command: "(echo one) & (echo two) & wait" });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("one");
+  });
+});
+
+/**
+ * With a task, the registry decides how long to wait and bash only reports:
+ * every byte goes to the task's log as it arrives.
+ */
+describe("a call that may outlive its turn", () => {
+  function fakeTask(background = false) {
+    const written: string[] = [];
+    const task = {
+      id: "task-1",
+      background,
+      write: (chunk: string | Uint8Array) => {
+        written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      },
+    };
+    return { task, written };
+  }
+
+  test("writes its output to the task as it comes, and still answers as usual in the foreground", async () => {
+    const { task, written } = fakeTask();
+    const result = (await bashTool.execute(
+      { command: "echo out; echo err 1>&2" },
+      toolContext({ cwd: dir.path, task }),
+    )) as { stdout: string; stderr: string };
+
+    expect(result.stdout.trim()).toBe("out");
+    expect(result.stderr.trim()).toBe("err");
+    expect(written.join("")).toContain("out");
+    expect(written.join("")).toContain("err");
+  });
+
+  test("is not killed for running long: moving it is the registry's call", async () => {
+    const { task } = fakeTask();
+    const result = (await bashTool.execute(
+      { command: "sleep 1; echo done", timeout_ms: 100 },
+      toolContext({ cwd: dir.path, task }),
+    )) as { stdout: string; exitCode: number | null };
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("done");
+  }, 15_000);
+
+  test("ended in the background, it answers briefly and leaves no second copy of its output", async () => {
+    const results = makeTempDir("wraith-bash-task-");
+    const { task, written } = fakeTask();
+    const running = bashTool.execute(
+      { command: "seq 1 20000" },
+      toolContext({ cwd: dir.path, task, resultsDir: results.file("tool-results") }),
+    );
+    // What the registry does when it stops waiting.
+    task.background = true;
+    const result = await running;
+
+    expect(Object.keys(result as object).sort()).toEqual(["command", "durationMs", "exitCode"]);
+    expect(written.join("").split("\n")[19_999]).toBe("20000");
+    // The task's log is the whole output; the overflow file would be the same bytes again.
+    expect(existsSync(results.file("tool-results")) ? readdirSync(results.file("tool-results")) : []).toEqual([]);
+    expect(bashTool.describeResult(result)).toBe("ok");
+    results.cleanup();
+  });
+
+  test("without a task nothing is different, and the timeout still kills", async () => {
+    const failure = await bashTool
+      .execute({ command: SLOW_COMMAND, timeout_ms: 200 }, context)
+      .catch((error: unknown) => error);
+    expect(isAgentError(failure) && failure.code).toBe("tool/timeout");
+  }, 15_000);
+});
+
 /**
  * Before output spilled to a file, everything past the cap was gone. `seq 1 20000` writes
  * about 109 KB, comfortably over the 64 KB a stream may return.

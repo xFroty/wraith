@@ -1,5 +1,8 @@
+import type { Buffer } from "node:buffer";
+import { rmSync } from "node:fs";
 import { z } from "zod";
 import { AgentError } from "../../errors";
+import { analyzeCommand } from "../../permissions/command";
 import { runProcess } from "../bin";
 import { defineTool } from "../define";
 import { findBash } from "./find-bash";
@@ -57,6 +60,18 @@ interface BashOutput {
   notice?: string;
 }
 
+/** How a command that ended in the background answers: its output is in the task's log. */
+interface BackgroundOutput {
+  command: string;
+  exitCode: number | null;
+  durationMs: number;
+}
+
+/** True in both worlds: a host with nowhere to keep a task offers no such parameter. */
+const NO_AMPERSAND =
+  "A command must not put anything in the background with '&': it could not be stopped " +
+  "or watched from here. Where run_in_background is offered, use that instead.";
+
 const CAP = formatBytes(OUTPUT_LIMIT_BYTES);
 
 /** Says where the rest went, because a model told nothing reasons about half an output. */
@@ -86,12 +101,18 @@ export function createBashTool(options: BashToolOptions = {}) {
     "`/dev/null` not `NUL`, `$VAR` not `%VAR%`, forward slashes. " +
     "There is no stdin: a command that expects input " +
     "will fail rather than wait. Output is capped — past the cap you get its " +
-    "end, and `notice` says where the rest is — and long-running commands " +
-    "are killed. Prefer the file tools over shell equivalents — they are safer " +
+    "end, and `notice` says where the rest is — and a command that runs past " +
+    "its wait is stopped, or moved to the background where that is available. " +
+    "Prefer the file tools over shell equivalents — they are safer " +
     "and their output is structured.",
   danger: "exec",
   inputSchema: z.object({
-    command: z.string().min(1).describe("Command line to run through the platform shell."),
+    command: z
+      .string()
+      .min(1)
+      // Refused before anybody is asked: the orphan cannot be killed on Windows.
+      .refine((command) => !analyzeCommand(command).detaches, NO_AMPERSAND)
+      .describe("Command line to run through the platform shell."),
     cwd: z.string().optional().describe("Directory to run in, relative to the workspace root."),
     timeout_ms: z
       .number()
@@ -99,8 +120,12 @@ export function createBashTool(options: BashToolOptions = {}) {
       .min(1)
       .max(MAX_TIMEOUT_MS)
       .optional()
-      .describe("How long to wait before the command is killed."),
+      .describe("How long to wait for the command."),
   }),
+  background: {
+    log: true,
+    moveAfterMs: (input) => input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
+  },
   resources: (input) => ({
     command: input.command,
     // An empty `cwd` is the workspace root, so it claims nothing rather than
@@ -108,9 +133,10 @@ export function createBashTool(options: BashToolOptions = {}) {
     paths: input.cwd === undefined || input.cwd.trim() === "" ? [] : [input.cwd],
   }),
   describe: (input) => input.command,
-  execute: async (input, context): Promise<BashOutput> => {
+  execute: async (input, context): Promise<BashOutput | BackgroundOutput> => {
     const cwd = resolveInWorkspace(context, pathOrRoot(input.cwd));
     const spill = openSpill(context, "bash");
+    const task = context.task;
 
     const run = (command: string) =>
       runProcess({
@@ -120,7 +146,10 @@ export function createBashTool(options: BashToolOptions = {}) {
         args: ["-c", input.command],
         cwd,
         signal: context.signal,
-        timeoutMs: input.timeout_ms ?? DEFAULT_TIMEOUT_MS,
+        // With a task the registry moves the call to the background at this
+        // point instead; without one the command is killed.
+        ...(task === undefined ? { timeoutMs: input.timeout_ms ?? DEFAULT_TIMEOUT_MS } : {}),
+        ...(task === undefined ? {} : { onOutput: (chunk: Buffer) => task.write(chunk) }),
         maxOutputBytes: OUTPUT_LIMIT_BYTES,
         // The end, not the start: a failing build says why on its last lines.
         keep: "tail",
@@ -141,6 +170,12 @@ export function createBashTool(options: BashToolOptions = {}) {
     } finally {
       // Closed on every road out: a cancelled run would otherwise keep the file open.
       saved = spill?.close();
+    }
+
+    if (task?.background === true) {
+      // The task's log is the whole output, so the overflow file would be a second copy.
+      if (saved !== undefined) rmSync(saved.path, { force: true });
+      return { command: input.command, exitCode: result.code, durationMs: result.durationMs };
     }
 
     if (result.timedOut) {
@@ -166,6 +201,7 @@ export function createBashTool(options: BashToolOptions = {}) {
   },
   describeResult: (output) => {
     const status = output.exitCode === 0 ? "ok" : `exit ${String(output.exitCode)}`;
+    if (!("stdout" in output)) return status;
     const lines = output.stdout === "" ? 0 : output.stdout.split("\n").length;
     const cut = output.truncated ? ", truncated" : "";
     return `${status}, ${String(lines)} lines${cut}${output.outputPath === undefined ? "" : ", saved to a file"}`;
