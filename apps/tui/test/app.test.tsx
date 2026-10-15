@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInbox, createMemorySessionStore, createTaskRegistry } from "@wraith-ai/core";
+import {
+  createInbox,
+  createMemorySessionStore,
+  createTaskRegistry,
+  type TaskRegistry,
+  userMessage,
+} from "@wraith-ai/core";
 import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
 import { startTui } from "../src/main";
 import { fakeDeps, type FakeWorkspace } from "./fake-deps";
@@ -662,6 +668,82 @@ describe("the menus over the composer", () => {
     await press(running, RETURN);
     await until(() => tasks.list()[0]?.status === "stopped", "Enter to stop the task");
 
+    expect(await leave(running)).toBe(130);
+  });
+});
+
+describe("background tasks, through the frame", () => {
+  /** The pair a host gives: the registry reports into the inbox the conversation reads. */
+  function pair() {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-tasks"), inbox });
+    return { tasks, runtime: () => ({ inbox, tasks }) };
+  }
+
+  /** A task as a tool leaves it: running, and ending when the test says so. */
+  function startTask(tasks: TaskRegistry, label: string) {
+    let finish!: (output: unknown) => void;
+    const task = tasks.open({ toolName: "bash", toolCallId: "c9", label, log: false });
+    task.background(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    return { id: task.id, finish };
+  }
+
+  test("one that ends while nobody types is answered, unasked", async () => {
+    const { tasks, runtime } = pair();
+    const workspace = await fakeDeps({ steps: [{ text: "first answer" }, { text: "the server is up" }], runtime });
+    const running = await open(workspace);
+    await press(running, ..."start it".split(""), RETURN);
+    await until(() => running.frame().includes("· ready") && running.screen().includes("first answer"), "the turn");
+
+    const task = startTask(tasks, "npm run dev");
+    task.finish({ exitCode: 0 });
+
+    await until(() => running.screen().includes("the server is up"), "the answer nobody typed for");
+    expect(running.screen()).toContain(`task ${task.id} finished · npm run dev`);
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("one that ends in the middle of a turn reaches the model before its next call", async () => {
+    const { tasks, runtime } = pair();
+    const workspace = await fakeDeps({
+      steps: [{ toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] }, { text: "saw it" }],
+      runtime,
+    });
+    const running = await open(workspace);
+    const task = startTask(tasks, "npm test");
+    await press(running, ..."check".split(""), RETURN);
+    await until(() => running.frame().includes("wants to run"), "the card, mid-turn");
+
+    // Ends while the turn waits on the card: no second turn, the same one takes it.
+    task.finish("passed");
+    await press(running, RETURN);
+
+    await until(() => running.frame().includes("· ready") && running.screen().includes("saw it"), "the turn");
+    expect(running.screen()).toContain(`task ${task.id} finished · npm test`);
+    expect(workspace.modelCalls).toHaveLength(2);
+    expect(JSON.stringify(workspace.modelCalls[1])).toContain(task.id);
+    expect(await leave(running)).toBe(130);
+  });
+
+  test("on --continue, a task the last process left running is told to the model as gone", async () => {
+    const { runtime } = pair();
+    const store = createMemorySessionStore();
+    const session = await store.create({ messages: [userMessage("earlier")], meta: { source: "chat" } });
+    await store.append(session.id, [
+      { type: "task", id: "k3f9qa", label: "npm run dev", state: "started", toolName: "bash", toolCallId: "c1" },
+    ]);
+    const workspace = await fakeDeps({ steps: [{ text: "noted" }], store, session, runtime });
+    const running = await open(workspace);
+
+    await press(running, ..."carry on".split(""), RETURN);
+    await until(() => running.frame().includes("· ready") && running.screen().includes("noted"), "the turn");
+
+    expect(running.screen()).toContain("task k3f9qa is gone · npm run dev");
+    expect(JSON.stringify(workspace.modelCalls[0])).toContain("k3f9qa");
     expect(await leave(running)).toBe(130);
   });
 });

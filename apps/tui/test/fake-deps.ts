@@ -166,6 +166,8 @@ export interface FakeWorkspace {
   keys: { provider: string; key: string }[];
   /** Everything written to the clipboard, in order. */
   copied: string[];
+  /** The prompt of every call the model got, in order. */
+  modelCalls: readonly unknown[];
 }
 
 export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorkspace> {
@@ -425,7 +427,19 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
         }),
   };
 
-  return { deps, store, builds, closed, executed, approvals, saved, addedRules, keys, copied };
+  return {
+    deps,
+    store,
+    builds,
+    closed,
+    executed,
+    approvals,
+    saved,
+    addedRules,
+    keys,
+    copied,
+    modelCalls: scripted.calls,
+  };
 }
 
 /** Records a titler would return, without a model to write them. */
