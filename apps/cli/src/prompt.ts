@@ -122,6 +122,9 @@ function scratchLines(session: SessionRoots): string[] {
     "Put temporary files there — clones, downloads, throwaway scripts — not in the project",
     "and not elsewhere in the system temp directory. It belongs to this session, and the",
     "file tools read and write in it without asking.",
+    // Unnamed, a model took a log path outside the workspace for one it may not read.
+    `Background task logs: ${toPosix(session.tasksDir)}`,
+    "Read them with read_file or grep, without asking. A log stays after its task ends.",
   ];
 }
 
@@ -152,6 +155,7 @@ export async function trustBoundary(
       ? []
       : [
           named("this session's scratch directory", session.scratchpad),
+          named("its background task logs", session.tasksDir),
           ...(session.resultsDir === undefined
             ? []
             : [named("its saved tool output", session.resultsDir)]),

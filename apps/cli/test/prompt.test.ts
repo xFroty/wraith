@@ -169,6 +169,19 @@ describe("what the session owns outside the workspace", () => {
     expect(block).not.toContain("bash prints it as");
   });
 
+  // Unnamed, a model read a log path outside the workspace as one it may not touch.
+  test("and where its background task logs are, readable without asking", async () => {
+    const root = workspace();
+    const session = outside("s1");
+
+    const block = await environmentBlock(pathsFor(root), root, undefined, session);
+    const boundary = await trustBoundary(pathsFor(root), root, session);
+
+    expect(block).toContain(`Background task logs: ${session.tasksDir.replaceAll("\\", "/")}`);
+    expect(block).toContain("read_file or grep, without asking");
+    expect(boundary.split("Outside it:")[0]).toContain(session.tasksDir.replaceAll("\\", "/"));
+  });
+
   /**
    * The path names the session, so it is the one line that differs between two
    * sessions of a project. Anywhere but last, it would cut the prefix a
