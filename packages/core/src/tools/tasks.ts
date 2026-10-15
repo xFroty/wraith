@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { closeSync, copyFileSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { InboxQueue } from "../agent/inbox";
@@ -26,8 +26,6 @@ export interface TaskRegistryOptions {
   dir: string;
   /** Where tasks announce themselves. */
   inbox: Pick<InboxQueue, "push">;
-  /** Where a finished task's log is kept when it does not fit the notice. */
-  resultsDir?: string;
   /** How long a call asked into the background is given to end by itself. */
   graceMs?: number;
   newId?: (prefix: string) => string;
@@ -165,42 +163,13 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
     }
   };
 
-  /** Closes the log and decides where it lives now: in the record, beside the session, or nowhere. */
+  /** Closes the log and leaves it where the model was told it is; the host's sweep of temp takes it. */
   const settle = (entry: Entry): LogEnd => {
     const log = entry.log;
     if (log === undefined) return {};
     closeLog(log);
-    if (log.failed || log.bytes === 0) {
-      rmSync(log.path, { force: true });
-      return {};
-    }
-
-    const tail = tailText(entry.tail, entry.cut);
-    if (!entry.cut) {
-      // The record carries all of it, so the file would only be a second copy.
-      rmSync(log.path, { force: true });
-      return { tail, bytes: log.bytes };
-    }
-    return { tail, bytes: log.bytes, outputPath: toPosix(keep(log.path, entry.id)) };
-  };
-
-  /** Beside the session when there is such a place: the log refers to it, so it has to outlive temp. */
-  const keep = (path: string, id: string): string => {
-    if (options.resultsDir === undefined) return path;
-    const kept = join(options.resultsDir, `task-${id}.log`);
-    try {
-      mkdirSync(options.resultsDir, { recursive: true });
-      try {
-        renameSync(path, kept);
-      } catch {
-        // Temp and the session are often on different drives.
-        copyFileSync(path, kept);
-        rmSync(path, { force: true });
-      }
-      return kept;
-    } catch {
-      return path;
-    }
+    if (log.failed || log.bytes === 0) return {};
+    return { tail: tailText(entry.tail, entry.cut), bytes: log.bytes, outputPath: toPosix(log.path) };
   };
 
   const snapshot = (entry: Entry, status: TaskSnapshot["status"], outputPath?: string): TaskSnapshot => ({

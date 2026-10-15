@@ -54,7 +54,6 @@ function harness(over: Partial<TaskRegistryOptions> = {}) {
     inbox,
     tasks,
     dir: tmp.file("tasks"),
-    results: tmp.file("results"),
     advance: (ms: number) => {
       clock += ms;
     },
@@ -251,7 +250,7 @@ describe("a task's log", () => {
     expect(existsSync(dir)).toBe(false);
   });
 
-  test("small enough, it travels in the record and the file goes", async () => {
+  test("when it ends, the file stays where the model was told it is, and the record says so", async () => {
     const { inbox, tasks, dir } = harness();
     const work = deferred<unknown>();
     const task = tasks.open(logging);
@@ -262,15 +261,16 @@ describe("a task's log", () => {
     work.resolve({ exitCode: 1 });
     await settled();
 
-    expect(inbox.take()).toMatchObject([{ state: "finished", tail: "3 pass\n1 fail\n", bytes: 14 }]);
-    expect(existsSync(`${dir}/task-1.log`)).toBe(false);
+    expect(inbox.take()).toMatchObject([
+      { state: "finished", tail: "3 pass\n1 fail\n", bytes: 14, outputPath: toPosix(`${dir}/task-1.log`) },
+    ]);
+    expect(readFileSync(`${dir}/task-1.log`, "utf8")).toBe("3 pass\n1 fail\n");
   });
 
-  test("too big for the record, it is kept beside the session and the record says where", async () => {
-    const { inbox, tasks, dir, results } = harness();
-    const registry = createTaskRegistry({ dir, inbox, resultsDir: results, newId: sequentialIds() });
+  test("too big for the record, the record carries the end and the file all of it", async () => {
+    const { inbox, tasks, dir } = harness();
     const work = deferred<unknown>();
-    const task = registry.open(logging);
+    const task = tasks.open(logging);
     const line = `${"x".repeat(99)}\n`;
     for (let index = 0; index < 100; index += 1) task.context.write(line);
     task.context.write("the last line\n");
@@ -281,30 +281,13 @@ describe("a task's log", () => {
     await settled();
 
     const [record] = inbox.take() as unknown as [{ tail: string; bytes: number; outputPath: string }];
-    expect(record.outputPath).toBe(toPosix(`${results}/task-task-1.log`));
+    expect(record.outputPath).toBe(toPosix(`${dir}/task-1.log`));
     expect(record.bytes).toBe(100 * 100 + 14);
     expect(record.tail.endsWith("the last line\n")).toBe(true);
     // Whole lines only, and no more than the notice is meant to carry.
     expect(record.tail.startsWith("x")).toBe(true);
     expect(new TextEncoder().encode(record.tail).length).toBeLessThanOrEqual(TASK_TAIL_BYTES);
     expect(readFileSync(record.outputPath, "utf8").length).toBe(record.bytes);
-    expect(existsSync(`${dir}/task-1.log`)).toBe(false);
-    tasks.close();
-  });
-
-  test("with nowhere beside the session, a big log stays where it was written", async () => {
-    const { inbox, tasks, dir } = harness();
-    const work = deferred<unknown>();
-    const task = tasks.open(logging);
-    task.context.write("y".repeat(TASK_TAIL_BYTES + 1));
-    task.background(work.promise);
-    inbox.take();
-
-    work.resolve("done");
-    await settled();
-
-    expect(inbox.take()).toMatchObject([{ outputPath: toPosix(`${dir}/task-1.log`) }]);
-    expect(existsSync(`${dir}/task-1.log`)).toBe(true);
   });
 
   test("a stopped task keeps what it had written", () => {

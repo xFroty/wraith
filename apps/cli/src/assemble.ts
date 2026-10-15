@@ -211,13 +211,9 @@ export interface SessionRuntime {
  * whatever runs the turns: tasks put their endings into this one.
  */
 export function sessionRuntime(workspace: Workspace, session: Session): SessionRuntime {
-  const { tasksDir, resultsDir } = sessionRoots(workspace.config, workspace.paths, session.id);
+  const { tasksDir } = sessionRoots(workspace.config, workspace.paths, session.id);
   const inbox = createInbox();
-  const tasks = createTaskRegistry({
-    dir: tasksDir,
-    inbox,
-    ...(resultsDir === undefined ? {} : { resultsDir }),
-  });
+  const tasks = createTaskRegistry({ dir: tasksDir, inbox });
 
   return {
     inbox,
