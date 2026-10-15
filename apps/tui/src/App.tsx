@@ -625,7 +625,10 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
 
       if (owner.kind === "picker") {
         if (key.return) return void controller.acceptOverlay();
-        if (DIGIT.test(input)) return void controller.acceptOverlay(Number(input) - 1);
+        // Not in `/tasks`: taking a row there stops a process, and its rows carry no numbers.
+        if (DIGIT.test(input) && overlay.kind !== "tasks") {
+          return void controller.acceptOverlay(Number(input) - 1);
+        }
         return;
       }
 

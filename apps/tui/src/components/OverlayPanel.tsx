@@ -25,9 +25,11 @@ export function OverlayPanel({ state }: OverlayPanelProps) {
       />
 
       <Text {...tuiTheme.muted}>
-        {overlay.modal
-          ? "↑↓ choose · Enter opens · 1-9 picks · Esc closes"
-          : "↑↓ choose · Tab completes · Esc dismisses"}
+        {overlay.kind === "tasks"
+          ? "↑↓ choose · Enter stops · Esc closes"
+          : overlay.modal
+            ? "↑↓ choose · Enter opens · 1-9 picks · Esc closes"
+            : "↑↓ choose · Tab completes · Esc dismisses"}
       </Text>
     </Box>
   );

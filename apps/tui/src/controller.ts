@@ -1017,7 +1017,12 @@ export async function createController(
     (runtime?.tasks.list() ?? []).map((task) => ({
       value: task.id,
       label: task.label,
-      hint: theme.dim(`${formatDuration(Date.now() - task.startedAt)} · ${task.status}`),
+      // An ended task says how long it ran, not how long ago it started.
+      hint: theme.dim(
+        task.endedAt === undefined
+          ? `${formatDuration(Date.now() - task.startedAt)} · ${task.status}`
+          : `ran ${formatDuration(task.endedAt - task.startedAt)} · ${task.status}`,
+      ),
     }));
 
   /** `/tasks`: what runs in the background, and `Enter` to stop one. */

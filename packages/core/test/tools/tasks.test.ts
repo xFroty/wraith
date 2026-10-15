@@ -89,6 +89,7 @@ describe("a call that may outlive its turn", () => {
       },
     ]);
     expect(tasks.list().map((entry) => [entry.id, entry.status])).toEqual([["task-1", "running"]]);
+    expect(tasks.list()[0]?.endedAt).toBeUndefined();
     expect(task.context.background).toBe(true);
   });
 
@@ -126,6 +127,8 @@ describe("a task ending", () => {
       },
     ]);
     expect(tasks.list().map((entry) => entry.status)).toEqual(["finished"]);
+    // When it ended, so a list can say how long it ran rather than how long ago it started.
+    expect(tasks.list()[0]).toMatchObject({ startedAt: 1_000, endedAt: 3_500 });
   });
 
   test("with an error: recorded as a failure, with the error as the model will read it", async () => {

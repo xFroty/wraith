@@ -1276,10 +1276,13 @@ describe("background tasks", () => {
     const overlay = controller.store.get().overlay;
     expect(overlay?.kind).toBe("tasks");
     expect(overlay?.rows[0]?.label).toBe("npm run dev");
+    expect(stripAnsi(overlay?.rows[0]?.hint ?? "")).toMatch(/· running$/);
 
     controller.acceptOverlay();
     expect(transcript(controller)).toContain(`stopped task ${task.id}`);
     expect(tasks.list().find((entry) => entry.id === task.id)?.status).toBe("stopped");
+    // How long it ran, not a count that goes on from its start.
+    expect(stripAnsi(controller.store.get().overlay?.rows[0]?.hint ?? "")).toMatch(/^ran .+ · stopped$/);
     await controller.close();
   });
 

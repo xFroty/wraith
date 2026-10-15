@@ -39,6 +39,8 @@ export interface TaskSnapshot {
   label: string;
   toolName: string;
   startedAt: number;
+  /** Absent while it runs. */
+  endedAt?: number;
   status: "running" | "finished" | "failed" | "stopped";
   outputPath?: string;
 }
@@ -220,19 +222,20 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
   ): void => {
     if (entry.status !== "running") return;
     entry.status = how.state;
+    const endedAt = now();
     const { tail, bytes, outputPath } = settle(entry);
     const base = {
       type: "task" as const,
       id: entry.id,
       label: entry.label,
-      durationMs: now() - entry.startedAt,
+      durationMs: endedAt - entry.startedAt,
       ...(tail === undefined ? {} : { tail }),
       ...(bytes === undefined ? {} : { bytes }),
       ...(outputPath === undefined ? {} : { outputPath }),
     };
 
     entries.delete(entry.id);
-    ended.push(snapshot(entry, how.state, outputPath));
+    ended.push({ ...snapshot(entry, how.state, outputPath), endedAt });
     if (ended.length > ENDED_SHOWN) ended.shift();
 
     if (how.state === "stopped") {
