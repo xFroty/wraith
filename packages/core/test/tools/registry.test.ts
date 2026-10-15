@@ -966,7 +966,7 @@ describe("a call that may run in the background", () => {
     expect(inbox.take()).toMatchObject([{ state: "stopped", by: "model" }]);
   });
 
-  test("the question about such a call shows the flag, and its one-line summary does not", async () => {
+  test("the question about such a call says it will keep running; the task's own label does not", async () => {
     const { tool, finish } = slowTool({ danger: "exec" });
     const { tasks } = background();
     const asked: ApprovalRequest[] = [];
@@ -979,12 +979,13 @@ describe("a call that may run in the background", () => {
       },
     });
 
-    const running = registry.execute(deployCall({ run_in_background: true }), runContext);
-    finish("done");
-    await running;
+    await registry.execute(deployCall({ run_in_background: true }), runContext);
 
-    expect(asked[0]?.summary).toBe("deploy(staging)");
+    expect(asked[0]?.summary).toBe("deploy(staging, in the background)");
     expect(asked[0]?.input).toEqual({ environment: "staging", run_in_background: true });
+    // Everything in `/tasks` runs in the background; saying so there is noise.
+    expect(tasks.list()[0]?.label).toBe("deploy(staging)");
+    finish("done");
   });
 
   test("a tool with a field of that name of its own keeps it", async () => {

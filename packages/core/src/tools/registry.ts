@@ -20,7 +20,7 @@ import {
 import { z } from "zod";
 import { compactChange, type FileChange, type FileEdit } from "./change";
 import type { AgentTool, ResourceClaim, ToolContext, ToolTask } from "./define";
-import { callLine, describeCall } from "./describe";
+import { BACKGROUND_FLAG, callLine, describeCall } from "./describe";
 import { exposedName, type ToolSource } from "./source";
 import { TASKS_SOURCE_ID, taskStopTool, type OpenTask, type TaskRegistry } from "./tasks";
 import { toModelTools } from "./to-model";
@@ -115,17 +115,17 @@ function withBackgroundFlag(tool: AgentTool): AgentTool {
     ...tool,
     description: tool.description + BACKGROUND_NOTE,
     inputSchema: tool.inputSchema.extend({
-      run_in_background: z.boolean().optional().describe(RUN_IN_BACKGROUND),
+      [BACKGROUND_FLAG]: z.boolean().optional().describe(RUN_IN_BACKGROUND),
     }),
   };
 }
 
 /** Splits what the model sent into the tool's own input and the flag. */
 function splitBackground(input: unknown): { input: unknown; background: boolean } {
-  if (typeof input !== "object" || input === null || !("run_in_background" in input)) {
+  if (typeof input !== "object" || input === null || !(BACKGROUND_FLAG in input)) {
     return { input, background: false };
   }
-  const { run_in_background: flag, ...rest } = input as Record<string, unknown>;
+  const { [BACKGROUND_FLAG]: flag, ...rest } = input as Record<string, unknown>;
   return { input: rest, background: flag === true };
 }
 
@@ -254,10 +254,10 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     }
 
     const approvalId = newId("approval");
-    // Built the same way as the transcript's line, so the two match.
-    // Full arguments go in `input`, the background flag included: whoever
-    // answers should see that the call is meant to keep running.
-    const summary = callLine(entry.name, describeCall(entry.tool, input) ?? "");
+    // Built the same way as the transcript's line, so the two match. From the
+    // model's arguments, flag included: whoever answers should see that the
+    // call is meant to keep running.
+    const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
     const change = await previewOf(entry.tool, input, context);
 
     publish({

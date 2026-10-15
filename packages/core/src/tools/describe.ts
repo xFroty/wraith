@@ -64,17 +64,32 @@ export function isRunningResult(output: unknown): output is { status: "running";
   );
 }
 
+/** The parameter the registry adds to a tool that may run in the background. */
+export const BACKGROUND_FLAG = "run_in_background";
+
 /**
  * One call in words, or nothing.
  *
  * `describe` re-validates its input, so malformed arguments from the model
  * throw here. The result is `undefined`, not a message: the caller still has
  * the raw arguments and shows those.
+ *
+ * The background flag is the registry's and the tool never sees it, so it is
+ * said here: whoever approves the call should know it will outlive the turn.
  */
 export function describeCall(tool: AgentTool, input: unknown): string | undefined {
   try {
-    const described = tool.describe(input);
-    return described === "" ? undefined : described;
+    // Only for a tool that may be deferred: another may have a field of that name.
+    const flagged =
+      tool.background !== undefined && typeof input === "object" && input !== null && BACKGROUND_FLAG in input;
+    // Off before the tool sees it, whatever its value: a strict schema would refuse the field.
+    const own = flagged
+      ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== BACKGROUND_FLAG))
+      : input;
+    const described = tool.describe(own);
+    if (described === "") return undefined;
+    const background = flagged && (input as Record<string, unknown>)[BACKGROUND_FLAG] === true;
+    return background ? `${described}, in the background` : described;
   } catch {
     return undefined;
   }

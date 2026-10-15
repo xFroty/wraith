@@ -57,8 +57,28 @@ const exploding = defineTool({
   },
 });
 
+const deploy = defineTool({
+  name: "deploy",
+  description: "Deploy, for minutes.",
+  danger: "exec",
+  // Strict, so a flag left in front of the tool would throw.
+  inputSchema: z.object({ environment: z.string() }).strict(),
+  describe: (input) => input.environment,
+  background: true,
+  execute: async () => null,
+});
+
+const ownFlag = defineTool({
+  name: "own_flag",
+  description: "Has a field of that name and no background.",
+  danger: "safe",
+  inputSchema: z.object({ run_in_background: z.boolean() }),
+  describe: () => "its own idea",
+  execute: async () => null,
+});
+
 const tools = describeTools(
-  [noted, claimsOnly, silent, exploding].map((tool) => ({ name: tool.name, tool })),
+  [noted, claimsOnly, silent, exploding, deploy, ownFlag].map((tool) => ({ name: tool.name, tool })),
 );
 
 describe("describing a call", () => {
@@ -90,6 +110,18 @@ describe("describing a call", () => {
   test("a description that throws costs a nice line, nothing more", () => {
     expect(tools.call("exploding", { n: 1 })).toBeUndefined();
     expect(tools.result("exploding", { n: 1 })).toBeUndefined();
+  });
+
+  test("a call asked into the background says so, also past a strict schema", () => {
+    expect(tools.call("deploy", { environment: "staging", run_in_background: true })).toBe(
+      "staging, in the background",
+    );
+    expect(tools.call("deploy", { environment: "staging", run_in_background: false })).toBe("staging");
+    expect(tools.call("deploy", { environment: "staging" })).toBe("staging");
+  });
+
+  test("a field of that name in a tool that never runs in the background is just a field", () => {
+    expect(tools.call("own_flag", { run_in_background: true })).toBe("its own idea");
   });
 });
 
