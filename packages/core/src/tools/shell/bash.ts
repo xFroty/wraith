@@ -39,6 +39,8 @@ export interface BashToolOptions {
    * from configuration.
    */
   bashPath?: string;
+  /** Where the Windows job helper is compiled to, in `bin/`; absent: temp. */
+  cacheDir?: string;
   /** The name `PATH` resolves. Injected only so the lookup order can be tested. */
   shell?: string;
   /** The git lookup. Injected for the same reason. */
@@ -155,6 +157,8 @@ export function createBashTool(options: BashToolOptions = {}) {
         keep: "tail",
         install: INSTALL_HINT,
         ...(spill === undefined ? {} : { overflow: spill }),
+        // A stop has to take what `npm run dev` started, not only the shell.
+        contain: options.cacheDir === undefined ? {} : { dir: options.cacheDir },
       });
 
     // Git before PATH on Windows: wherever WSL is enabled, `bash` on PATH is its

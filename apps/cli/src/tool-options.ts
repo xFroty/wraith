@@ -15,9 +15,10 @@ import { bundledRipgrep } from "./ripgrep";
 import { providerEnv } from "./trust";
 
 /**
- * Tells the core where this application's two external programs are: the
+ * Tells the core where this application's external programs are: the
  * configured paths, the ripgrep compiled into this binary, and the cache
- * directory an unpacked copy may live in. The core owns the resolution order.
+ * directory an unpacked copy and the Windows job helper live in. The core owns
+ * the resolution order.
  */
 export async function builtinToolOptions(
   config: Config,
@@ -33,6 +34,7 @@ export async function builtinToolOptions(
 
   return {
     ...(config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath }),
+    cacheDir: paths.cacheDir,
     ripgrep,
   };
 }

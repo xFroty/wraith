@@ -946,6 +946,17 @@ will not tell you.
     `unfinishedTasks(await store.records(id))` into the inbox; the model hears it
     with the next turn instead of waiting for a server that is gone.
 
+75. **On Windows, a stopped `bash` call takes everything it started — give the
+    helper a home: `builtinToolSource({ cacheDir: paths.cacheDir })`.** Git Bash
+    loses the parent link of whatever a script like `npm` starts, so killing the
+    tree by parent PID left `npm run dev` serving after its stop. The core runs
+    the command inside a job object instead, through a small helper it compiles
+    once with the C# compiler Windows ships with. `cacheDir` only says where that
+    file lives; without it the helper goes to temp and works the same. Where it
+    cannot be built or run, commands still run and a stop falls back to
+    `taskkill`; `jobRunner(cacheDir)` and `describeJobRunner()` say which, for a
+    `doctor` of your own.
+
 ---
 
 ## 5. Driving the CLI instead of linking against it

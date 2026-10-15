@@ -401,6 +401,7 @@ export {
   type ProcessResult,
   type RunProcessOptions,
 } from "./tools/bin";
+export { describeJobRunner, jobRunner, type JobRunnerStatus } from "./tools/job";
 
 export { formatDuration } from "./units";
 

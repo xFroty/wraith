@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync, type SpawnOptions } from "node:child_process";
 import { AgentError } from "../errors";
+import { JOB_CANNOT_START, jobRunner, windowsCommandLine } from "./job";
 
 /**
  * Runs an external program with a timeout and a cap on the output it keeps.
@@ -37,6 +38,11 @@ export interface RunProcessOptions {
   overflow?: { write(chunk: Buffer): void };
   /** Every chunk of both streams as it arrives, from the first byte. */
   onOutput?: (chunk: Buffer) => void;
+  /**
+   * On Windows, run inside a job object, so a stop takes everything the command
+   * started. For a shell; `dir` is where the helper is kept.
+   */
+  contain?: { dir?: string };
 }
 
 export interface ProcessResult {
@@ -73,6 +79,13 @@ export function stopRunningProcesses(): void {
 }
 
 export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
+  if (!onWindows || options.contain === undefined || options.shell === true) return start(options);
+  return jobRunner(options.contain.dir).then((runner) =>
+    start(options, runner.mode === "on" ? runner.path : undefined),
+  );
+}
+
+function start(options: RunProcessOptions, helper?: string): Promise<ProcessResult> {
   const started = Date.now();
 
   return new Promise((resolve, reject) => {
@@ -94,7 +107,10 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       detached: !onWindows,
     };
 
-    const child = spawn(options.command, [...(options.args ?? [])], spawnOptions);
+    const child =
+      helper === undefined
+        ? spawn(options.command, [...(options.args ?? [])], spawnOptions)
+        : spawn(helper, [String(process.pid), windowsCommandLine(options.command, options.args ?? [])], spawnOptions);
 
     const stdout = new OutputBuffer(options.maxOutputBytes, options.keep ?? "head");
     const stderr = new OutputBuffer(options.maxOutputBytes, options.keep ?? "head");
@@ -108,6 +124,11 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       const pid = child.pid;
       if (pid === undefined) return;
 
+      // The helper alone: its job closes with it and takes the rest.
+      if (helper !== undefined) {
+        child.kill();
+        return;
+      }
       if (onWindows && wait) {
         spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore", windowsHide: true });
         return;
@@ -201,6 +222,18 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
         reject(cancelled(options.command));
         return;
       }
+      const notStarted = helper === undefined ? undefined : startFailure(code, stderr.text());
+      if (notStarted !== undefined) {
+        // What a plain spawn would have said: ENOENT reads the same either way.
+        reject(
+          notStarted === 2 || notStarted === 3
+            ? missingBinary(options.command, options.install)
+            : new AgentError("tool/failed", `Could not start "${options.command}" (Windows error ${String(notStarted)}).`, {
+                details: { command: options.command },
+              }),
+        );
+        return;
+      }
       resolve({
         code,
         stdout: stdout.text(),
@@ -224,6 +257,12 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       flush.unref();
     });
   });
+}
+
+/** The Win32 error the helper met starting the command, when the command never ran. */
+function startFailure(code: number | null, stderr: string): number | undefined {
+  const said = code === 127 ? JOB_CANNOT_START.exec(stderr)?.[1] : undefined;
+  return said === undefined ? undefined : Number(said);
 }
 
 function cancelled(command: string): AgentError {

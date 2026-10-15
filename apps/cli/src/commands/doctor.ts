@@ -5,8 +5,10 @@ import {
   checkRipgrep,
   createProviderRegistry,
   describeBash,
+  describeJobRunner,
   describeRipgrep,
   isDevBuild,
+  jobRunner,
 } from "@wraith-ai/core";
 import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
@@ -63,7 +65,7 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   const frameFailures = await readFailures(paths, CORE_VERSION);
 
   const bundled = await bundledRipgrep();
-  const [bash, ripgrep, catalog] = await Promise.all([
+  const [bash, ripgrep, catalog, job] = await Promise.all([
     checkBash(config.tools.bashPath),
     checkRipgrep({
       ...(config.tools.ripgrepPath === undefined ? {} : { configured: config.tools.ripgrepPath }),
@@ -71,6 +73,7 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
       cacheDir: paths.cacheDir,
     }),
     catalogStatus(paths.cacheDir),
+    jobRunner(paths.cacheDir),
   ]);
 
   const rows: Row[] = [
@@ -84,6 +87,10 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
     { label: "bash", value: describeBash(bash), ok: bash.mode !== "missing" },
     { label: "ripgrep", value: describeRipgrep(ripgrep), ok: ripgrep.mode !== "missing" },
   ];
+  if (process.platform === "win32") {
+    // Never a failure: without it commands still run, only a stop may leave a process behind.
+    rows.push({ label: "process stop", value: describeJobRunner(job), ok: true });
+  }
 
   const providers = registry.providerNames();
   if (providers.length === 0) {

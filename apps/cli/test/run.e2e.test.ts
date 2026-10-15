@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -640,6 +641,33 @@ describe("wraith run — background tasks", () => {
       { state: "started", toolName: "bash" },
       { state: "stopped", by: "model" },
     ]);
+    expect(await goesQuiet(port)).toBe(true);
+  }, 60_000);
+
+  // Started the way npm starts a script: on Windows Git Bash loses the process
+  // between `env` and bash, and `taskkill /t` stopped the shell and nothing under it.
+  test("a server behind a script is gone once the model stops it", async () => {
+    let port = 0;
+    active = await harness([
+      { toolCall: { name: "bash", arguments: { command: "./serve.sh", run_in_background: true } } },
+      async (request) => {
+        port = await portIn(runningIn(request).outputPath);
+        return { toolCall: { name: "task_stop", arguments: { task_id: runningIn(request).taskId } } };
+      },
+      { text: "stopped it" },
+    ]);
+    writeFileSync(
+      join(active.workspace, "server.js"),
+      'const s = Bun.serve({ port: 0, fetch: () => new Response("ok") }); console.log("listening on " + s.port);',
+    );
+    const script = join(active.workspace, "serve.sh");
+    writeFileSync(script, `#!/usr/bin/env bash\n"${process.execPath.replace(/\\/g, "/")}" server.js\n`);
+    chmodSync(script, 0o755);
+
+    const { code } = await active.run(["run", "start the server", "--yolo"]);
+
+    expect(code).toBe(0);
+    expect(port).toBeGreaterThan(0);
     expect(await goesQuiet(port)).toBe(true);
   }, 60_000);
 
