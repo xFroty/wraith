@@ -14,6 +14,7 @@ import {
   formatChangeUnder,
   formatResult,
   formatVerdict,
+  underCall,
   usageLine,
   type Verdict,
 } from "./format-event";
@@ -52,6 +53,8 @@ export interface MessageFormatOptions {
   changes?: ReadonlyMap<string, FileChange>;
   /** Verdicts to draw under their calls, by call id — the ones the stream showed. */
   verdicts?: ReadonlyMap<string, Verdict>;
+  /** The mark a call's first line under it hangs from, as in the stream. Absent: `⎿`. */
+  branch?: string;
   /**
    * Render the model's own words as markdown, the way the stream does.
    *
@@ -112,6 +115,7 @@ export function formatMessage(
     ...(options.tools === undefined ? {} : { tools: options.tools }),
     ...(options.changes === undefined ? {} : { changes: options.changes }),
     ...(options.verdicts === undefined ? {} : { verdicts: options.verdicts }),
+    ...(options.branch === undefined ? {} : { branch: options.branch }),
     // A theme means a screen, which gets the live stream's cap; a log gets more.
     limit: options.limit ?? (options.theme === undefined ? PART_LIMIT : undefined),
     theme,
@@ -147,6 +151,7 @@ interface BodyOptions {
   tools?: ToolDescriber;
   changes?: ReadonlyMap<string, FileChange>;
   verdicts?: ReadonlyMap<string, Verdict>;
+  branch?: string;
   /** Absent means the live stream's own cap. */
   limit: number | undefined;
   theme: Theme;
@@ -172,7 +177,7 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): Mark
         const verdict = options.verdicts?.get(String(record.toolCallId));
         return [
           formatCall(name, described, options.theme, options.limit),
-          ...(verdict === undefined ? [] : [formatVerdict(verdict, options.theme)]),
+          ...(verdict === undefined ? [] : [underCall(formatVerdict(verdict, options.theme), true, options.branch)]),
         ];
       }
       case "tool-result": {
@@ -182,9 +187,12 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): Mark
         // Under its own call it needs nothing more; standing alone, as in a log
         // read message by message, it has to say whose answer it is.
         const previous = parts[at - 1] as { toolCallId?: unknown } | undefined;
+        if (previous?.toolCallId !== record.toolCallId) return [`${options.theme.label(name)}${line}`, ...diff];
+        // A verdict drawn under the call already hangs from it.
+        const first = options.verdicts?.has(String(record.toolCallId)) !== true;
         return [
-          previous?.toolCallId === record.toolCallId ? line : `${options.theme.label(name)}${line}`,
-          ...diff,
+          underCall(line, first, options.branch),
+          ...diff.map((row) => underCall(row, false, options.branch)),
         ];
       }
       case "reasoning": {

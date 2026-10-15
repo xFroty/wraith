@@ -6,6 +6,7 @@ import {
   formatResult,
   formatVerdict,
   oneLine,
+  underCall,
 } from "./format-event";
 import type { Theme } from "./theme";
 
@@ -72,6 +73,8 @@ interface Entry {
   announced: boolean;
   /** Started by the loop — in a group, possibly while still held back. */
   started: boolean;
+  /** Whether a line under the call has hung from it yet. */
+  branched: boolean;
 }
 
 const NOTHING: readonly string[] = [];
@@ -131,6 +134,13 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
   const resultLine = (toolName: string, output: unknown): string =>
     formatResult(toolName, output, theme, options.tools);
 
+  /** A line under its call; the first one hangs from it. */
+  const under = (entry: Entry, line: string): string => {
+    const first = !entry.branched;
+    entry.branched = true;
+    return underCall(line, first, options.branch);
+  };
+
   return {
     push(event) {
       switch (event.type) {
@@ -148,6 +158,7 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
             settled: false,
             announced: false,
             started: false,
+            branched: false,
           };
           queue.push(entry);
           // Only the head is on air; a call that arrives behind one waits.
@@ -182,7 +193,7 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
           if (entry === undefined) {
             return update([orphan(`${theme.label(event.toolName)}${line}`), ...diff]);
           }
-          entry.extra.push(line, ...diff);
+          entry.extra.push(under(entry, line), ...diff.map((row) => under(entry, row)));
           entry.settled = true;
           return update(drain());
         }
@@ -191,7 +202,7 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
           const entry = find(event.toolCallId);
           const line = theme.danger(`  ${event.error.code}: ${event.error.message}`);
           if (entry === undefined) return update([orphan(`${theme.label(event.toolName)}${line}`)]);
-          entry.extra.push(line);
+          entry.extra.push(under(entry, line));
           entry.settled = true;
           return update(drain());
         }
@@ -242,7 +253,7 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
       }
       committed.push(...entry.extra);
       entry.extra = [];
-      if (running && !entry.settled) committed.push(theme.dim("  (interrupted)"));
+      if (running && !entry.settled) committed.push(under(entry, theme.dim("  (interrupted)")));
     }
     queue.length = 0;
     askedFor.clear();
@@ -252,8 +263,9 @@ export function createToolStream(options: ToolStreamOptions): ToolStream {
   /** A line belonging to a call: out now if it is on air, held back if not. */
   function hold(entry: Entry | undefined, line: string): readonly string[] {
     if (entry === undefined) return [orphan(line)];
-    if (entry.announced) return [line];
-    entry.extra.push(line);
+    const placed = under(entry, line);
+    if (entry.announced) return [placed];
+    entry.extra.push(placed);
     return NOTHING;
   }
 }

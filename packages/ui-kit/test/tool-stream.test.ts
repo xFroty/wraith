@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentEvent } from "@wraith-ai/core";
+import { underCall } from "../src/format-event";
 import { formatMessage } from "../src/format-session";
 import { plainTheme } from "../src/theme";
 import { createToolStream, pairToolResults, type ToolStreamOptions } from "../src/tool-stream";
@@ -61,7 +62,7 @@ describe("a single call", () => {
         call("c1", "grep", { pattern: "TODO" }),
         result("c1", "grep", { matchCount: 12 }),
       ]),
-    ).toEqual(["grep(TODO)", "  12 matches"]);
+    ).toEqual(["grep(TODO)", "  ⎿ 12 matches"]);
   });
 
   /**
@@ -75,9 +76,11 @@ describe("a single call", () => {
       event({ type: "tool-result", toolCallId: "c1", toolName: "edit_file", output: "ok", change }),
     ]);
 
-    expect(live).toContain("    12   x");
-    expect(live).toContain("    13 - old");
-    expect(live).toContain("    13 + new");
+    // The diff lines up behind the line that hangs from the call.
+    expect(live).toContain("  ⎿ ok");
+    expect(live).toContain("      12   x");
+    expect(live).toContain("      13 - old");
+    expect(live).toContain("      13 + new");
 
     const replayed = formatMessage(
       {
@@ -145,11 +148,11 @@ describe("several calls in one step", () => {
 
     expect(lines).toEqual([
       "grep(TODO)",
-      "  12 matches",
+      "  ⎿ 12 matches",
       "read_file({})",
-      "  62 lines",
+      "  ⎿ 62 lines",
       "bash({})",
-      "  clean",
+      "  ⎿ clean",
     ]);
   });
 
@@ -180,9 +183,9 @@ describe("several calls in one step", () => {
     expect(tools.push(result("c2", "read_file", "62 lines")).committed).toEqual([]);
 
     expect([...tools.push(result("c1", "bash", "clean")).committed]).toEqual([
-      "  clean",
+      "  ⎿ clean",
       "read_file({})",
-      "  62 lines",
+      "  ⎿ 62 lines",
     ]);
   });
 
@@ -237,9 +240,9 @@ describe("what has no pair", () => {
 
     const abandoned = tools.flush();
     expect(abandoned).toEqual([
-      "  (interrupted)",
+      "  ⎿ (interrupted)",
       "read_file({})",
-      "  (interrupted)",
+      "  ⎿ (interrupted)",
       "bash({}) (not run)",
     ]);
   });
@@ -301,13 +304,14 @@ describe("approvals", () => {
       result("c2", "bash", "denied by policy"),
     ]);
 
+    // Only the first line under a call hangs from it; the rest line up behind.
     expect(lines).toEqual([
       "grep({})",
-      "  {}",
+      "  ⎿ {}",
       "bash({})",
-      "? bash rm -rf .  (exec)",
-      "  denied by classifier — deletes the working tree",
-      "  denied by policy",
+      "  ⎿ ? bash rm -rf .  (exec)",
+      "    denied by classifier — deletes the working tree",
+      "    denied by policy",
     ]);
   });
 
@@ -320,7 +324,7 @@ describe("approvals", () => {
       result("c1", "bash", "clean"),
     ]);
 
-    expect(lines).toEqual(["bash({})", "  clean"]);
+    expect(lines).toEqual(["bash({})", "  ⎿ clean"]);
   });
 
   test("but a decision nobody watched happen is still shown", () => {
@@ -357,11 +361,25 @@ describe("what a tool says about itself", () => {
       return tools.push(result("c1", "x", output)).committed[0];
     };
 
-    expect(summarised(["a", "b", "c"])).toBe("  3 items");
-    expect(summarised(null)).toBe("  (no output)");
-    expect(summarised(42)).toBe("  42");
-    expect(summarised({})).toBe("  {}");
-    expect(summarised("written 12 bytes")).toBe("  written 12 bytes");
+    expect(summarised(["a", "b", "c"])).toBe("  ⎿ 3 items");
+    expect(summarised(null)).toBe("  ⎿ (no output)");
+    expect(summarised(42)).toBe("  ⎿ 42");
+    expect(summarised({})).toBe("  ⎿ {}");
+    expect(summarised("written 12 bytes")).toBe("  ⎿ written 12 bytes");
+  });
+});
+
+describe("the mark under a call", () => {
+  test("is the host's to choose, for a console without the glyph", () => {
+    const tools = stream({ tools: describer, branch: "L" });
+    expect(
+      transcript(tools, [call("c1", "grep", { pattern: "TODO" }), result("c1", "grep", { matchCount: 12 })]),
+    ).toEqual(["grep(TODO)", "  L 12 matches"]);
+  });
+
+  test("goes inside a colour rather than before it", () => {
+    const coloured = underCall("\u001b[2m  ok\u001b[22m", true);
+    expect(coloured).toBe("\u001b[2m  ⎿ ok\u001b[22m");
   });
 });
 

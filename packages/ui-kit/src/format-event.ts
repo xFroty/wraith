@@ -49,6 +49,8 @@ export interface FormatOptions {
    * says what is wrong and names none, since every host has different ones.
    */
   hint?: ErrorHint;
+  /** The mark a call's first line under it hangs from. Absent: `⎿`. */
+  branch?: string;
 }
 
 export type ErrorHint = (error: SerializedError) => string | undefined;
@@ -171,6 +173,19 @@ export function formatVerdict(verdict: Verdict, theme: Theme): string {
   const by = verdict.decidedBy === "user" ? "" : theme.dim(` by ${verdict.decidedBy}`);
   const why = verdict.reason === undefined ? "" : theme.dim(` — ${verdict.reason}`);
   return `  ${mark}${by}${why}`;
+}
+
+/** One column wide, like every glyph a frame counts. */
+export const CALL_BRANCH = "⎿";
+
+/**
+ * A line under its call: the first hangs from the call by `branch`, the rest
+ * line up behind it. Lines here open with two spaces, maybe inside a colour.
+ */
+export function underCall(line: string, first: boolean, branch: string = CALL_BRANCH): string {
+  const lead = /^((?:\u001b\[[0-9;]*m)*) {2}/.exec(line);
+  const mark = first ? `  ${branch} ` : "    ";
+  return lead === null ? `${mark}${line}` : `${lead[1] ?? ""}${mark}${line.slice(lead[0].length)}`;
 }
 
 /** A write's diff, indented under its result line. */

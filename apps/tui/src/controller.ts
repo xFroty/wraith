@@ -559,7 +559,14 @@ export async function createController(
     const flush = (): void => {
       for (const message of pairToolResults(steps)) {
         for (const run of partRuns(message)) {
-          const options = { theme, ...REPLAY, changes, verdicts, ...(tools === undefined ? {} : { tools }) };
+          const options = {
+            theme,
+            ...REPLAY,
+            changes,
+            verdicts,
+            branch: glyphsFor(deps.glyphs).branch,
+            ...(tools === undefined ? {} : { tools }),
+          };
           if (run.role === "assistant") {
             // Tables stay tables, fitted when drawn, as they were live.
             const drawn = formatMessage(run.message, { ...options, deferTables: true });
@@ -750,6 +757,7 @@ export async function createController(
     const format: FormatOptions = {
       approvalsPromptedElsewhere: true,
       tools: active.tools,
+      branch: glyphsFor(deps.glyphs).branch,
       ...(deps.hint === undefined ? {} : { hint: deps.hint }),
     };
     const toolStream = createToolStream({ ...format, theme });
@@ -907,6 +915,7 @@ export async function createController(
   const refreshTasks = (): void => {
     const running = runtime?.tasks.list().filter((task) => task.status === "running").length ?? 0;
     if ((store.get().tasksRunning ?? 0) !== running) store.update({ tasksRunning: running });
+    refreshTaskRows();
   };
 
   const beginTurn = (prompt: string | undefined): void => {
@@ -1004,8 +1013,6 @@ export async function createController(
     store.update({ tasksRunning: undefined, queue: [] });
   };
 
-  chat = openChat(deps.session);
-
   /** What a previous process left running is gone; the model hears so with the next turn. */
   const announceLost = (records: readonly SessionRecord[]): void => {
     for (const task of unfinishedTasks(records)) {
@@ -1025,6 +1032,19 @@ export async function createController(
       ),
     }));
 
+  /** While `/tasks` is open its rows tick, and follow the list when a task ends. */
+  let tasksTicker: ReturnType<typeof setInterval> | undefined;
+  const refreshTaskRows = (): void => {
+    if (store.get().overlay?.kind !== "tasks") {
+      clearInterval(tasksTicker);
+      tasksTicker = undefined;
+      return;
+    }
+    store.update((state) =>
+      state.overlay?.kind === "tasks" ? { overlay: { ...state.overlay, rows: taskRows() } } : {},
+    );
+  };
+
   /** `/tasks`: what runs in the background, and `Enter` to stop one. */
   const openTasks = (): void => {
     const rows = taskRows();
@@ -1033,7 +1053,12 @@ export async function createController(
       return;
     }
     store.update({ overlay: { kind: "tasks", title: "background tasks", rows, index: 0, modal: true } });
+    tasksTicker ??= setInterval(refreshTaskRows, 1_000);
+    tasksTicker.unref?.();
   };
+
+  // After everything its listeners call exists.
+  chat = openChat(deps.session);
 
   const modelLines = (): string[] => {
     const model = store.get().model;
@@ -2428,9 +2453,7 @@ export async function createController(
       // The panel stays open, so the row shows what became of the task.
       if (overlay.kind === "tasks") {
         if (runtime?.tasks.stop(row.value, "user") === true) say([theme.dim(`stopped task ${row.value}`)]);
-        store.update((current) =>
-          current.overlay?.kind === "tasks" ? { overlay: { ...current.overlay, rows: taskRows() } } : {},
-        );
+        refreshTaskRows();
         return;
       }
 
@@ -2713,6 +2736,7 @@ export async function createController(
 
     close: async () => {
       unpark();
+      clearInterval(tasksTicker);
       await closeChat();
       await build?.close();
       build = undefined;

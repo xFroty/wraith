@@ -16,6 +16,8 @@ export interface Glyphs {
   readonly track: string;
   readonly thumb: string;
   readonly down: string;
+  /** What a call's first line under it hangs from. */
+  readonly branch: string;
 }
 
 const UNICODE: Glyphs = {
@@ -30,6 +32,7 @@ const UNICODE: Glyphs = {
   track: "│",
   thumb: "█",
   down: "▼",
+  branch: "⎿",
 };
 
 // Every glyph one column wide: the frame counts columns, and a fallback that
@@ -46,6 +49,8 @@ const ASCII: Glyphs = {
   track: "|",
   thumb: "#",
   down: "v",
+  // The one ASCII letter shaped like the corner: down, then right.
+  branch: "L",
 };
 
 export function glyphsFor(set: GlyphSet): Glyphs {

@@ -126,7 +126,7 @@ describe("formatMessage", () => {
     const back = formatMessage({ role: "tool", content: [result] }, { tools });
     expect(back[1]).toBe("grep  3 matches");
 
-    // Under its own call, as a replay pairs them, it is indented like the live stream.
+    // Under its own call, as a replay pairs them, it hangs from it like the live stream's.
     const paired = formatMessage(
       {
         role: "assistant",
@@ -137,7 +137,7 @@ describe("formatMessage", () => {
       } as never,
       { tools },
     );
-    expect(paired.slice(1)).toEqual(["grep(x)", "  3 matches"]);
+    expect(paired.slice(1)).toEqual(["grep(x)", "  ⎿ 3 matches"]);
   });
 
   test("a failed call comes back as the error the model saw", () => {

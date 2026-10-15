@@ -216,9 +216,9 @@ describe("a turn", () => {
     const first = lines.indexOf('● probe({"n":1})');
     expect(lines.slice(first, first + 4)).toEqual([
       '● probe({"n":1})',
-      "  ok",
+      "  ⎿ ok",
       '● probe({"n":2})',
-      "  ok",
+      "  ⎿ ok",
     ]);
     expect(controller.store.get().pending).toEqual([]);
     await controller.close();
@@ -1035,14 +1035,14 @@ describe("the other commands", () => {
 
     // What the stream *does* write stays: a resumed prompt wears the same
     // marker a fresh one does (step 9), and a call reads as it did live — a dot,
-    // its answer indented under it, both wearing the tool accent, no blank between.
+    // its answer hanging under it, both wearing the tool accent, no blank between.
     expect(lines.join("\n")).toContain("❯ look around");
     expect(lines).not.toContain("user");
     const transcriptLines = controller.store.get().transcript;
     const call = transcriptLines.findIndex((line) => stripAnsi(line.text) === '● list_dir({"path":"."})');
     expect(call).toBeGreaterThan(-1);
     expect(transcriptLines[call]?.lead).toBe(2);
-    expect(stripAnsi(transcriptLines[call + 1]?.text ?? "")).toBe("  {}");
+    expect(stripAnsi(transcriptLines[call + 1]?.text ?? "")).toBe("  ⎿ {}");
     expect(transcriptLines[call]?.role).toBe("tool");
     expect(transcriptLines[call + 1]?.role).toBe("tool");
     // The model's words stand apart from the tools: a blank row, then a dot.
@@ -1113,9 +1113,10 @@ describe("the other commands", () => {
     const text = lines.map((line) => stripAnsi(line.text));
     const prompt = lines.find((line) => stripAnsi(line.text).includes("fix it"));
     expect(stripAnsi(prompt?.right ?? "")).toMatch(/^\d\d:\d\d$/);
-    expect(text).toContain("  approved by classifier — in scope");
-    expect(text).toContain("    3 - old");
-    expect(text).toContain("    3 + new");
+    // The verdict hangs from the call; the result and its diff line up behind it.
+    expect(text).toContain("  ⎿ approved by classifier — in scope");
+    expect(text).toContain("      3 - old");
+    expect(text).toContain("      3 + new");
     expect(text).toContain("stop  300 in, 12 out");
     // A failed turn ends on its error, as it did live, not on a second stop line.
     expect(text).toContain("provider/rate-limited: slow down");
@@ -1283,6 +1284,26 @@ describe("background tasks", () => {
     expect(tasks.list().find((entry) => entry.id === task.id)?.status).toBe("stopped");
     // How long it ran, not a count that goes on from its start.
     expect(stripAnsi(controller.store.get().overlay?.rows[0]?.hint ?? "")).toMatch(/^ran .+ · stopped$/);
+    await controller.close();
+  });
+
+  test("/tasks counts on while it is open, and shows a task that ends without a key", async () => {
+    const { tasks, runtime } = pair();
+    const workspace = await fakeDeps({ runtime });
+    const controller = await createController(workspace.deps, OPTIONS);
+    const task = startTask(tasks, "npm run dev");
+    controller.submit("/tasks");
+    const hint = (): string => stripAnsi(controller.store.get().overlay?.rows[0]?.hint ?? "");
+
+    const opened = hint();
+    for (let waited = 0; hint() === opened && waited < 3_000; waited += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(hint()).not.toBe(opened);
+    expect(hint()).toMatch(/· running$/);
+
+    task.finish({ exitCode: 0 });
+    await until(() => /^ran .+ · finished$/.test(hint()), "the ended row");
     await controller.close();
   });
 
