@@ -2,6 +2,7 @@ import {
   APP_NAME,
   CORE_VERSION,
   checkBash,
+  checkMcpServer,
   checkRipgrep,
   createProviderRegistry,
   describeBash,
@@ -16,7 +17,7 @@ import { loadHostConfig } from "../host-config";
 import { fileCredentialStore } from "../oauth-store";
 import { bundledRipgrep } from "../ripgrep";
 import { describeSearch } from "../tool-options";
-import { loadsDotEnv, providerEnv, type Scope, trustReport } from "../trust";
+import { loadsDotEnv, mcpEnv, providerEnv, type Scope, trustReport } from "../trust";
 
 /**
  * `wraith doctor` — what works here, before the model finds out.
@@ -119,6 +120,25 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
             ? "stored (credentials.json or config)"
             : `not set — set ${origin.variable} or run "${APP_NAME} key set ${name}"`,
       ok: origin.source !== "none",
+    });
+  }
+
+  // Checked, not connected: a server that downloads itself would make this slow.
+  const servers = Object.entries(config.mcpServers).map(([name, entry]) => ({
+    name,
+    check: checkMcpServer(name, entry, mcpEnv(loaded)),
+  }));
+  if (servers.length > 0) {
+    const broken = servers.filter((server) => server.check.kind === "invalid");
+    const off = servers.filter((server) => server.check.kind === "disabled").length;
+    rows.push({
+      label: "mcp servers",
+      value: [
+        `${String(servers.length)} configured${off === 0 ? "" : `, ${String(off)} off`}`,
+        ...broken.map((server) => `${server.name} will not start: ${server.check.kind === "invalid" ? server.check.reason : ""}`),
+        `"${APP_NAME} mcp list" connects to them`,
+      ].join(" · "),
+      ok: broken.length === 0,
     });
   }
 

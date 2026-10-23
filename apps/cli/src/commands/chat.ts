@@ -22,6 +22,7 @@ import { completePath } from "../complete-path";
 import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { hintFor } from "../hints";
+import { setHostConfigValue } from "../host-config";
 import { type CliIO, writeLine } from "../io";
 import { modelOptions } from "../model-options";
 import { fileCredentialStore } from "../oauth-store";
@@ -268,10 +269,26 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       { platform: process.platform, env: process.env, wsl: underWsl() },
       processRunner(stdout),
     ),
+    // The servers live in the workspace, so `/mcp` sees what the builds use.
+    mcp: {
+      status: () => workspace.mcp.status(),
+      subscribe: (listener) => workspace.mcp.subscribe(listener),
+      reconnect: (name) => workspace.mcp.reconnect(name),
+      tools: async (name) =>
+        (await workspace.mcp.toolSource().list())
+          .filter((tool) => tool.name.startsWith(`${name}__`))
+          .map((tool) => `mcp__${tool.name}`),
+      setEnabled: async (name, enabled) => {
+        const file = await setHostConfigValue(workspace.paths, { path: `mcpServers.${name}.enabled`, value: enabled });
+        workspace.reload();
+        return file;
+      },
+    },
     notices: tmuxNotice === undefined ? workspace.notices : [...workspace.notices, tmuxNotice],
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     ...(options.stdout === undefined ? {} : { stdout: options.stdout }),
   });
+  await workspace.mcp.close();
 
   // Printed after the frame is gone, on stderr. Only a session that reached
   // the disk is named: an unsaved id would lead `--session` to "not found".

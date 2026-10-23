@@ -4,7 +4,7 @@ import type { TuiState } from "../state";
 import { tuiTheme } from "../theme";
 import { SelectList } from "./SelectList";
 
-/** The session picker and the completion menus, which differ only in the keys. */
+/** Any list over the composer. The line of keys under it is the list's own. */
 
 export interface OverlayPanelProps {
   readonly state: TuiState;
@@ -24,13 +24,7 @@ export function OverlayPanel({ state }: OverlayPanelProps) {
         height={overlay.modal ? OVERLAY_ROWS.modal : OVERLAY_ROWS.menu}
       />
 
-      <Text {...tuiTheme.muted}>
-        {overlay.kind === "tasks"
-          ? "↑↓ choose · Enter stops · Esc closes"
-          : overlay.modal
-            ? "↑↓ choose · Enter opens · 1-9 picks · Esc closes"
-            : "↑↓ choose · Tab completes · Esc dismisses"}
-      </Text>
+      <Text {...tuiTheme.muted}>{overlay.keys}</Text>
     </Box>
   );
 }

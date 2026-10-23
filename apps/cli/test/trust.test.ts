@@ -81,6 +81,22 @@ describe("deciding whether to trust a project", () => {
     expect(second.asked).toEqual([]);
   });
 
+  test("each MCP server the project would start is named, with what it runs", async () => {
+    mkdirSync(join(workspace, ".wraith"), { recursive: true });
+    writeFileSync(
+      join(workspace, ".wraith", "config.json"),
+      JSON.stringify({
+        mcpServers: { db: { command: "uvx", args: ["pg-mcp", "--dev"] }, docs: { url: "https://docs.example/mcp" } },
+      }),
+    );
+    const { io } = terminal("n");
+
+    await decideTrust(io, { cwd: workspace, once: false });
+
+    expect(io.stderr()).toContain("MCP server db: uvx pg-mcp --dev");
+    expect(io.stderr()).toContain("MCP server docs: https://docs.example/mcp");
+  });
+
   test("anything but a yes is a no, and the no is remembered too", async () => {
     withProjectConfig();
     for (const answer of ["", "no", "sure", undefined]) {

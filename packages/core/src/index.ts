@@ -264,6 +264,8 @@ export {
 
 export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 
+export { isOnDemandNotice, lastOnDemandNotice, onDemandNames, onDemandNotice } from "./agent/on-demand";
+
 export {
   hostMessage,
   isHostMessage,
@@ -387,11 +389,41 @@ export {
 } from "./tools/shell/find-bash";
 
 export {
+  ON_DEMAND_SOURCE_ID,
   createToolRegistry,
   type ToolRegistry,
   type ToolRegistryEntry,
   type ToolRegistryOptions,
 } from "./tools/registry";
+
+export {
+  DEFAULT_MCP_CALL_TIMEOUT_MS,
+  MCP_SERVER_NAME,
+  checkMcpServer,
+  expandVariables,
+  mcpServerSchema,
+  type McpServerCheck,
+  type McpServerConfig,
+  type ResolvedMcpServer,
+} from "./tools/mcp/config";
+
+export {
+  MCP_SOURCE_ID,
+  createMcpServers,
+  type McpServerState,
+  type McpServerStatus,
+  type McpServers,
+  type McpServersOptions,
+} from "./tools/mcp/servers";
+
+export {
+  CALL_TOOL_NAME,
+  SEARCH_TOOLS_NAME,
+  parametersOf,
+  searchCatalog,
+  type FoundTool,
+  type SearchResult,
+} from "./tools/on-demand";
 
 export { toModelTool, toModelTools, type ModelToolDefinition } from "./tools/to-model";
 

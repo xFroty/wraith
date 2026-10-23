@@ -443,7 +443,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
         const hit = hitTest(frameLayout(current), mouse);
 
         if (hit === undefined) return;
-        if (hit.target === "panel") controller.acceptOverlay(hit.index);
+        if (hit.target === "panel") controller.acceptOverlay(hit.index, "pick");
         // The caret goes where the press landed, and a drag from there selects.
         else {
           store.update({
@@ -609,31 +609,26 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       return;
     }
 
-    // A list over the composer. The picker is modal: other keys are ignored.
-    // The menus are advisory, so everything else goes on being typed.
+    // A list over the composer; what its keys do is the list's own. The picker
+    // is modal: other keys are ignored. The menus are advisory, so everything
+    // else goes on being typed.
     const overlay = current.overlay;
     if (overlay !== undefined) {
       if (key.escape) return void controller.closeOverlay();
       if (key.upArrow || key.downArrow) return void controller.moveOverlay(key.upArrow ? -1 : 1);
-      if (key.tab && !key.shift) return void controller.acceptOverlay();
-      if (key.ctrl && input === "s" && overlay.kind === "models") {
-        return void controller.pickForSession();
-      }
-      if (key.ctrl && input === "s" && overlay.kind === "efforts") {
-        return void controller.pickEffortForSession();
-      }
+      if (key.tab && !key.shift) return void controller.acceptOverlay(undefined, "tab");
+      if (key.ctrl && controller.overlayKey(input)) return;
 
       if (owner.kind === "picker") {
-        if (key.return) return void controller.acceptOverlay();
-        // Not in `/tasks`: taking a row there stops a process, and its rows carry no numbers.
-        if (DIGIT.test(input) && overlay.kind !== "tasks") {
-          return void controller.acceptOverlay(Number(input) - 1);
+        if (key.return) return void controller.acceptOverlay(undefined, "enter");
+        if (overlay.digits && DIGIT.test(input)) {
+          return void controller.acceptOverlay(Number(input) - 1, "pick");
         }
         return;
       }
 
       if (key.return && !breaksLine(input, key) && !current.draft.endsWith("\\")) {
-        controller.acceptOrSubmit();
+        controller.acceptOverlay(undefined, "enter");
         return;
       }
     }

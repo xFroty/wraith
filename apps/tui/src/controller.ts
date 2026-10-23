@@ -6,6 +6,7 @@ import {
   formatDuration,
   isAgentError,
   isHostMessage,
+  onDemandNames,
   unfinishedTasks,
   type Agent,
   type AgentEvent,
@@ -16,6 +17,7 @@ import {
   type FileChange,
   type InboxQueue,
   type InboxRecord,
+  type McpServerStatus,
   type ModelMessage,
   type ReasoningEffort,
   type Session,
@@ -34,6 +36,7 @@ import {
   formatEvent,
   formatFinish,
   formatMessage,
+  formatOnDemand,
   formatTask,
   type FormatOptions,
   type MarkdownLine,
@@ -46,7 +49,7 @@ import {
 } from "@wraith-ai/ui-kit";
 import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
-import { applyCompletion, completionAt, fuzzyRank } from "./completion";
+import { applyCompletion, completionAt, fuzzyRank, type CompletionSpan } from "./completion";
 import type {
   ModelOption,
   ProviderStatus,
@@ -134,10 +137,54 @@ function partRuns(message: ModelMessage): { role: "assistant" | "tool"; message:
   }));
 }
 
+/** A host's notice, dimmed; the list of tools on demand shrinks to one line, as in `run`. */
+function hostLines(message: ModelMessage, theme: Theme): string[] {
+  const names = onDemandNames(message);
+  if (names !== undefined) return [formatOnDemand(names, theme)];
+  return messageBody(message.content)
+    .split("\n")
+    .map((line) => theme.dim(line));
+}
+
 /** Wall-clock, as a prompt wears it: short enough to sit in a margin. */
 function clock(at: number): string {
   const time = new Date(at);
   return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Which key took a row: `Enter`, `Tab`, or a digit or a click. */
+export type AcceptHow = "enter" | "tab" | "pick";
+
+/** What a list says its keys do when it does not say so itself. */
+const LIST_KEYS = {
+  modal: "↑↓ choose · Enter opens · 1-9 picks · Esc closes",
+  menu: "↑↓ choose · Tab completes · Esc dismisses",
+} as const;
+
+/**
+ * One list over the composer: what it shows, and what its keys do. Each list
+ * is described once, where it is opened; the frame and the panel draw the
+ * view and know no list by name.
+ */
+interface ListSpec {
+  /** A name for tests; the view carries it, nothing branches on it. */
+  kind: string;
+  /** A function where the heading changes with what the list follows. */
+  title?: string | (() => string);
+  /** Asked again on every refresh. */
+  rows: () => readonly SelectRow<string>[];
+  modal: boolean;
+  span?: CompletionSpan;
+  keys?: string;
+  /** Defaults to `modal`. */
+  digits?: boolean;
+  accept(row: SelectRow<string>, how: AcceptHow): void;
+  /** `Esc`; absent, the list closes. */
+  back?(): void;
+  /** `Ctrl+<letter>` on the highlighted row. */
+  ctrl?: Readonly<Record<string, (row: SelectRow<string>) => void>>;
+  /** Starts whatever keeps the rows current; the returned function stops it. */
+  follow?(refresh: () => void): () => void;
 }
 
 export interface Controller {
@@ -190,17 +237,15 @@ export interface Controller {
   acceptEntry(): void;
   cancelEntry(): void;
   moveOverlay(delta: number): void;
-  /** `Tab`: takes the highlighted row. */
-  acceptOverlay(index?: number): void;
-  /** `Enter`: takes the row, or sends the line when it would add nothing. */
-  acceptOrSubmit(): void;
   /**
-   * `Ctrl+S` in the `/model` search: the highlighted model for this session
-   * only. `Enter` is the one that also saves it as the default.
+   * Takes a row of the open list — `index`, or the highlighted one — and does
+   * what that list does with it. Without `how`, it is `Tab`, or a pick when an
+   * index is given.
    */
-  pickForSession(): void;
-  /** The same key in the `/effort` list. */
-  pickEffortForSession(): void;
+  acceptOverlay(index?: number, how?: AcceptHow): void;
+  /** `Ctrl+<letter>` over a list. `false` when the list has no use for it. */
+  overlayKey(letter: string): boolean;
+  /** `Esc`: back where the list came from, or closed. */
   closeOverlay(): void;
   requestExit(code: number): void;
   close(): Promise<void>;
@@ -242,8 +287,6 @@ export async function createController(
    * turn starts, so a blanket approval cannot become `--yolo` by accident.
    */
   let approveEverything = false;
-  /** Which slice of the settings a value list should return to on `Esc`. */
-  let settingsSection: SettingSection | undefined;
 
   const approvalIdleMs = deps.approvalIdleMs ?? APPROVAL_IDLE_MS;
   /** When something was last typed; a card waits for the typing to stop. */
@@ -400,6 +443,61 @@ export async function createController(
     store.append(lines, role);
 
   const fail = (text: string): void => say([theme.danger(text)], "error");
+
+  /** What the open list does. The store holds only what it shows, which a frame switch must keep. */
+  let list: ListSpec | undefined;
+  let unfollow: (() => void) | undefined;
+
+  const endList = (): void => {
+    unfollow?.();
+    unfollow = undefined;
+    list = undefined;
+  };
+
+  const titleOf = (spec: ListSpec): string | undefined =>
+    typeof spec.title === "function" ? spec.title() : spec.title;
+
+  /** The open list asked again, with the cursor kept where it still lands. */
+  const refreshList = (): void => {
+    const overlay = store.get().overlay;
+    if (list === undefined || overlay === undefined) return;
+    const rows = list.rows();
+    store.update({
+      overlay: {
+        ...overlay,
+        title: titleOf(list),
+        rows,
+        index: Math.max(0, Math.min(overlay.index, rows.length - 1)),
+      },
+    });
+  };
+
+  const openList = (spec: ListSpec): void => {
+    endList();
+    list = spec;
+    const title = titleOf(spec);
+    store.update({
+      overlay: {
+        kind: spec.kind,
+        ...(title === undefined ? {} : { title }),
+        rows: spec.rows(),
+        index: 0,
+        modal: spec.modal,
+        ...(spec.span === undefined ? {} : { span: spec.span }),
+        keys: spec.keys ?? (spec.modal ? LIST_KEYS.modal : LIST_KEYS.menu),
+        digits: spec.digits ?? spec.modal,
+      },
+    });
+    unfollow = spec.follow?.(() => {
+      if (list === spec) refreshList();
+    });
+  };
+
+  // Any writer of `overlay: undefined` closes a list, and this stops what it
+  // followed; a list taking its place goes through `openList`, which does.
+  store.subscribe(() => {
+    if (list !== undefined && store.get().overlay === undefined) endList();
+  });
 
   /**
    * A prompt as the frame shows it: a marker, the words in bold, and a blank
@@ -590,7 +688,7 @@ export async function createController(
           // A notice the host wrote is not a prompt, and is not drawn as one.
           if (isHostMessage(record.message)) {
             flush();
-            push(tag(messageBody(record.message.content).split("\n").map((line) => theme.dim(line)), "tool"));
+            push(tag(hostLines(record.message, theme), "tool"));
             break;
           }
           flush();
@@ -807,7 +905,7 @@ export async function createController(
       }
       const text = messageBody(record.message.content);
       if (isHostMessage(record.message)) {
-        say(text.split("\n").map((line) => theme.dim(line)), "tool");
+        say(hostLines(record.message, theme), "tool");
         return;
       }
       // The line leaves the waiting list as it enters the conversation.
@@ -915,7 +1013,6 @@ export async function createController(
   const refreshTasks = (): void => {
     const running = runtime?.tasks.list().filter((task) => task.status === "running").length ?? 0;
     if ((store.get().tasksRunning ?? 0) !== running) store.update({ tasksRunning: running });
-    refreshTaskRows();
   };
 
   const beginTurn = (prompt: string | undefined): void => {
@@ -1032,29 +1129,143 @@ export async function createController(
       ),
     }));
 
-  /** While `/tasks` is open its rows tick, and follow the list when a task ends. */
-  let tasksTicker: ReturnType<typeof setInterval> | undefined;
-  const refreshTaskRows = (): void => {
-    if (store.get().overlay?.kind !== "tasks") {
-      clearInterval(tasksTicker);
-      tasksTicker = undefined;
-      return;
-    }
-    store.update((state) =>
-      state.overlay?.kind === "tasks" ? { overlay: { ...state.overlay, rows: taskRows() } } : {},
-    );
-  };
-
   /** `/tasks`: what runs in the background, and `Enter` to stop one. */
   const openTasks = (): void => {
-    const rows = taskRows();
-    if (rows.length === 0) {
+    if (taskRows().length === 0) {
       say([theme.dim("no background tasks")]);
       return;
     }
-    store.update({ overlay: { kind: "tasks", title: "background tasks", rows, index: 0, modal: true } });
-    tasksTicker ??= setInterval(refreshTaskRows, 1_000);
-    tasksTicker.unref?.();
+    openList({
+      kind: "tasks",
+      title: "background tasks",
+      rows: taskRows,
+      modal: true,
+      // Taking a row stops a process, and its rows carry no numbers.
+      digits: false,
+      keys: "↑↓ choose · Enter stops · Esc closes",
+      accept: (row) => {
+        if (runtime?.tasks.stop(row.value, "user") === true) say([theme.dim(`stopped task ${row.value}`)]);
+        // The panel stays open, so the row shows what became of the task.
+        refreshList();
+      },
+      // The rows tick, and follow the list when a task ends.
+      follow: (refresh) => {
+        const ticker = setInterval(refresh, 1_000);
+        ticker.unref?.();
+        const off = runtime?.tasks.subscribe(refresh);
+        return () => {
+          clearInterval(ticker);
+          off?.();
+        };
+      },
+    });
+  };
+
+  const mcpState = (server: McpServerStatus): string => {
+    switch (server.state) {
+      case "connected":
+        return `${String(server.tools)} tool${server.tools === 1 ? "" : "s"}`;
+      case "connecting":
+        return "connecting…";
+      case "disabled":
+        return "off";
+      case "failed":
+        return `failed: ${server.error?.split("\n")[0] ?? "no reason given"}`;
+    }
+  };
+
+  const mcpRows = (): SelectRow<string>[] =>
+    (deps.mcp?.status() ?? []).map((server) => ({
+      value: server.name,
+      label: server.name,
+      hint: server.state === "failed" ? theme.warning(mcpState(server)) : theme.dim(mcpState(server)),
+    }));
+
+  const mcpServerRows = (name: string): SelectRow<string>[] => {
+    const server = deps.mcp?.status().find((candidate) => candidate.name === name);
+    if (server === undefined) return [];
+    const off = server.state === "disabled";
+    return [
+      ...(off ? [] : [{ value: "reconnect", label: "reconnect" }]),
+      ...(server.state === "connected" && server.tools > 0 ? [{ value: "tools", label: "list its tools" }] : []),
+      ...(server.state === "failed" ? [{ value: "error", label: "show the whole error" }] : []),
+      off ? { value: "on", label: "turn it on" } : { value: "off", label: "turn it off here" },
+    ];
+  };
+
+  /** `/mcp`: each server and how it is doing; `Enter` for what can be done about one. */
+  const openMcp = (): void => {
+    const mcp = deps.mcp;
+    if (mcp === undefined || mcpRows().length === 0) {
+      say([theme.dim(`no MCP servers — add one with "${APP_NAME} mcp add <name> -- <command>"`)]);
+      store.update({ overlay: undefined });
+      return;
+    }
+    openList({
+      kind: "mcp",
+      title: "MCP servers",
+      rows: mcpRows,
+      modal: true,
+      keys: "↑↓ choose · Enter shows what to do · Esc closes",
+      accept: (row) => openMcpServer(row.value),
+      follow: (refresh) => mcp.subscribe(refresh),
+    });
+  };
+
+  const openMcpServer = (name: string): void => {
+    const mcp = deps.mcp;
+    const server = (): McpServerStatus | undefined =>
+      mcp?.status().find((candidate) => candidate.name === name);
+    if (mcp === undefined || server() === undefined) return;
+    openList({
+      kind: "mcp-server",
+      title: () => {
+        const now = server();
+        return now === undefined ? name : `${name} · ${mcpState(now)}`;
+      },
+      rows: () => mcpServerRows(name),
+      modal: true,
+      // Every row acts at once: a digit would reconnect or switch off a server.
+      digits: false,
+      keys: "↑↓ choose · Enter does it · Esc goes back",
+      accept: (row) => void mcpAction(name, row.value),
+      back: openMcp,
+      follow: (refresh) => mcp.subscribe(refresh),
+    });
+  };
+
+  const mcpAction = async (name: string, action: string): Promise<void> => {
+    const mcp = deps.mcp;
+    if (mcp === undefined) return;
+    try {
+      switch (action) {
+        case "reconnect":
+          openMcp();
+          await mcp.reconnect(name);
+          return;
+        case "tools": {
+          store.update({ overlay: undefined });
+          const names = await mcp.tools(name);
+          say([theme.label(`${name} — reached through search_tools and call_tool`), ...names.map((tool) => `  ${tool}`)]);
+          return;
+        }
+        case "error": {
+          store.update({ overlay: undefined });
+          const error = mcp.status().find((server) => server.name === name)?.error ?? "no reason given";
+          say([theme.label(name), ...error.split("\n").map((line) => `  ${line}`)]);
+          return;
+        }
+        case "off":
+        case "on": {
+          const file = await mcp.setEnabled(name, action === "on");
+          say([theme.dim(`${name} turned ${action} in ${file}`)]);
+          openMcp();
+          return;
+        }
+      }
+    } catch (error) {
+      say([theme.warning(error instanceof Error ? error.message : String(error))]);
+    }
   };
 
   // After everything its listeners call exists.
@@ -1502,13 +1713,14 @@ export async function createController(
         return;
       }
 
-      store.update({
-        overlay: {
-          kind: "sessions",
-          title: theme.label(`sessions in ${deps.cwd}`),
-          rows,
-          index: 0,
-          modal: true,
+      openList({
+        kind: "sessions",
+        title: theme.label(`sessions in ${deps.cwd}`),
+        rows: () => rows,
+        modal: true,
+        accept: (row) => {
+          store.update({ overlay: undefined });
+          void resumeSession(row.value);
         },
       });
     } catch (error) {
@@ -1530,22 +1742,29 @@ export async function createController(
       return;
     }
 
-    settingsSection = section;
     const wanted = settingsIn(section);
     try {
       const values = await settings.values(wanted.map((setting) => setting.path));
-      store.update({
-        overlay: {
-          kind: "settings",
-          title: theme.label(section === undefined ? "settings" : `${section} settings`),
-          rows: wanted.map((setting) => ({
-            value: setting.path,
-            label: setting.label,
-            hint: theme.dim(`${labelFor(setting, values[setting.path])}  ·  ${setting.help}`),
-          })),
-          index: 0,
-          modal: true,
-          ...(section === undefined ? {} : { subject: section }),
+      const rows = wanted.map((setting) => ({
+        value: setting.path,
+        label: setting.label,
+        hint: theme.dim(`${labelFor(setting, values[setting.path])}  ·  ${setting.help}`),
+      }));
+      openList({
+        kind: "settings",
+        title: theme.label(section === undefined ? "settings" : `${section} settings`),
+        rows: () => rows,
+        modal: true,
+        accept: (row) => {
+          if (row.value === "defaultModel") {
+            // The catalog is searched, not listed: this is `/model ` typed by hand.
+            // The modal list goes first, or `refreshCompletion` would not open.
+            const draft = "/model ";
+            store.update({ overlay: undefined, draft, cursor: draft.length, historyIndex: undefined });
+            refreshCompletion(draft, draft.length);
+            return;
+          }
+          openSettingValues(row.value, section);
         },
       });
     } catch (error) {
@@ -1554,24 +1773,25 @@ export async function createController(
   };
 
   /** The second list: what one setting can be. Its rows are the schema's words. */
-  const openSettingValues = (path: string): void => {
+  const openSettingValues = (path: string, section: SettingSection | undefined): void => {
     const setting = settingAt(path);
     if (setting === undefined) return;
 
-    store.update({
-      overlay: {
-        kind: "values",
-        title: theme.label(setting.label),
-        rows: setting.choices.map((choice) => ({
+    openList({
+      kind: "values",
+      title: theme.label(setting.label),
+      rows: () =>
+        setting.choices.map((choice) => ({
           // Rows carry strings, so the value travels encoded and comes back
           // parsed — `false` and `"false"` are different settings.
           value: JSON.stringify(choice.value),
           label: choice.label,
         })),
-        index: 0,
-        modal: true,
-        subject: path,
-      },
+      modal: true,
+      accept: (row) => void applySetting(path, row.value),
+      // Back to the settings list it came from, so changing two settings does
+      // not mean typing the command twice.
+      back: () => void openSettings(section),
     });
   };
 
@@ -1678,8 +1898,6 @@ export async function createController(
   /** Types that sign in instead of taking a key. */
   const signsIn = (type: string | undefined): boolean =>
     type !== undefined && builtinOAuthMethods[type] !== undefined;
-  /** What the provider screen last listed, so a taken row knows how it connects. */
-  let listed: readonly ProviderStatus[] = [];
 
   /** The providers and whether each can answer — or just the config's list, from a host that cannot say. */
   const listProviders = async (): Promise<readonly ProviderStatus[]> => {
@@ -1713,20 +1931,27 @@ export async function createController(
     }
 
     try {
-      listed = await listProviders();
+      const listed = await listProviders();
       const rows: SelectRow<string>[] = listed.map((provider) => ({
         value: provider.name,
         label: provider.name,
         hint: theme.dim(`${provider.type}  ·  ${providerHint(provider)}`),
       }));
 
-      store.update({
-        overlay: {
-          kind: "providers",
-          title,
-          rows: [...rows, { value: "", label: "add a provider…" }],
-          index: 0,
-          modal: true,
+      openList({
+        kind: "providers",
+        title,
+        rows: () => [...rows, { value: "", label: "add a provider…" }],
+        modal: true,
+        accept: (row) => {
+          // The empty value is the "add one" row; a provider never has that name.
+          if (row.value === "") {
+            openProviderTypes();
+            return;
+          }
+          const name = row.value;
+          const provider = listed.find((entry) => entry.name === name);
+          connect({ name, signsIn: provider?.signsIn === true }, afterConnect(name));
         },
       });
     } catch (error) {
@@ -1847,26 +2072,24 @@ export async function createController(
   };
 
   const openProviderTypes = (): void => {
-    store.update({
-      overlay: {
-        kind: "provider-types",
-        title: theme.label("what does it speak"),
-        rows: [
-          { value: "openrouter", label: "openrouter", hint: theme.dim("one key, many models") },
-          {
-            value: "openai-compatible",
-            label: "openai-compatible",
-            hint: theme.dim("Ollama, LM Studio, vLLM, a gateway"),
-          },
-          {
-            value: "openai-codex",
-            label: "openai-codex",
-            hint: theme.dim("Codex on a ChatGPT subscription, no key"),
-          },
-        ],
-        index: 0,
-        modal: true,
-      },
+    openList({
+      kind: "provider-types",
+      title: theme.label("what does it speak"),
+      rows: () => [
+        { value: "openrouter", label: "openrouter", hint: theme.dim("one key, many models") },
+        {
+          value: "openai-compatible",
+          label: "openai-compatible",
+          hint: theme.dim("Ollama, LM Studio, vLLM, a gateway"),
+        },
+        {
+          value: "openai-codex",
+          label: "openai-codex",
+          hint: theme.dim("Codex on a ChatGPT subscription, no key"),
+        },
+      ],
+      modal: true,
+      accept: (row) => askNewProvider(row.value),
     });
   };
 
@@ -2125,6 +2348,54 @@ export async function createController(
   const modelOptions = (): readonly ModelOption[] =>
     deps.models?.() ?? deps.modelProfiles.map((profile) => ({ ref: profile, profile: true }));
 
+  /**
+   * A menu under what is being typed. `Tab` and a click fill the row in;
+   * `Enter` does too, or sends the line when the row would add nothing to it.
+   */
+  const openCompletion = (span: CompletionSpan, rows: readonly SelectRow<string>[]): void => {
+    const fill = (row: SelectRow<string>): void => {
+      const applied = applyCompletion(store.get().draft, span, row.value);
+      store.update({ overlay: undefined, ...applied, historyIndex: undefined });
+      // `/model ` taken from the menu opens its own search at once.
+      if (span.kind === "commands") refreshCompletion(applied.draft, applied.cursor);
+    };
+
+    // The model and effort lists are pickers: `Enter` takes the row and acts,
+    // since the title promises exactly that. `Tab` is the key that only completes.
+    const picker = span.kind === "models" || span.kind === "efforts";
+    const forSession = span.kind === "models" ? useForSession : effortForSession;
+
+    openList({
+      kind: span.kind,
+      rows: () => rows,
+      modal: false,
+      span,
+      // The two keys differ only in what they leave behind, so the list says which is which.
+      ...(picker ? { title: theme.dim(PICKER_KEYS) } : {}),
+      accept: (row, how) => {
+        if (how !== "enter") return fill(row);
+        const draft = store.get().draft;
+        const applied = applyCompletion(draft, span, row.value);
+        if (picker) return submitLine(applied.draft);
+        // A completion that adds nothing is a line somebody has finished typing.
+        if (applied.draft.trim() !== draft.trim()) return fill(row);
+        submitLine(draft);
+      },
+      ...(picker
+        ? {
+            ctrl: {
+              // This session only; `Enter` is the one that also saves it as the default.
+              s: (row: SelectRow<string>) => {
+                // The line was a command being written, and this answers it.
+                store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
+                void forSession(row.value);
+              },
+            },
+          }
+        : {}),
+    });
+  };
+
   /** Stale path listings are dropped: typing outruns the disk. */
   let completionAge = 0;
 
@@ -2154,18 +2425,7 @@ export async function createController(
         close();
         return;
       }
-      store.update({
-        overlay: {
-          kind: span.kind,
-          rows,
-          index: 0,
-          modal: false,
-          span,
-          // The two keys differ only in what they leave behind, so the list
-          // says which is which.
-          ...(span.kind === "models" || span.kind === "efforts" ? { title: theme.dim(PICKER_KEYS) } : {}),
-        },
-      });
+      openCompletion(span, rows);
       return;
     }
 
@@ -2186,7 +2446,7 @@ export async function createController(
           close();
           return;
         }
-        store.update({ overlay: { kind: "paths", rows, index: 0, modal: false, span } });
+        openCompletion(span, rows);
       })
       .catch(() => {
         /* a listing that failed is a menu that does not open */
@@ -2271,6 +2531,9 @@ export async function createController(
         return;
       case "tasks":
         openTasks();
+        return;
+      case "mcp":
+        openMcp();
         return;
       case "auto":
         toggleMode("auto");
@@ -2436,110 +2699,20 @@ export async function createController(
       });
     },
 
-    acceptOverlay(index) {
-      const state = store.get();
-      const overlay = state.overlay;
-      if (overlay === undefined) return;
-
+    acceptOverlay(index, how = index === undefined ? "tab" : "pick") {
+      const overlay = store.get().overlay;
+      if (overlay === undefined || list === undefined) return;
       const row = selectedRow(overlay.rows, index ?? overlay.index);
-      if (row === undefined) return;
-
-      if (overlay.kind === "sessions") {
-        store.update({ overlay: undefined });
-        void resumeSession(row.value);
-        return;
-      }
-
-      // The panel stays open, so the row shows what became of the task.
-      if (overlay.kind === "tasks") {
-        if (runtime?.tasks.stop(row.value, "user") === true) say([theme.dim(`stopped task ${row.value}`)]);
-        refreshTaskRows();
-        return;
-      }
-
-      if (overlay.kind === "settings") {
-        if (row.value === "defaultModel") {
-          // The catalog is searched, not listed: this is `/model ` typed by hand.
-          // The modal list goes first, or `refreshCompletion` would not open.
-          const draft = "/model ";
-          store.update({ overlay: undefined, draft, cursor: draft.length, historyIndex: undefined });
-          refreshCompletion(draft, draft.length);
-          return;
-        }
-        openSettingValues(row.value);
-        return;
-      }
-
-      if (overlay.kind === "providers") {
-        // The empty value is the "add one" row; a provider never has that name.
-        if (row.value === "") {
-          openProviderTypes();
-          return;
-        }
-        const name = row.value;
-        const provider = listed.find((entry) => entry.name === name);
-        connect({ name, signsIn: provider?.signsIn === true }, afterConnect(name));
-        return;
-      }
-
-      if (overlay.kind === "provider-types") {
-        askNewProvider(row.value);
-        return;
-      }
-
-      if (overlay.kind === "values") {
-        void applySetting(overlay.subject ?? "", row.value);
-        return;
-      }
-
-      if (overlay.span === undefined) return;
-      const applied = applyCompletion(state.draft, overlay.span, row.value);
-      store.update({ overlay: undefined, ...applied, historyIndex: undefined });
-      // `/model ` taken from the menu opens its own search at once.
-      if (overlay.kind === "commands") refreshCompletion(applied.draft, applied.cursor);
+      if (row !== undefined) list.accept(row, how);
     },
 
-    acceptOrSubmit() {
-      const state = store.get();
-      const overlay = state.overlay;
-      const row = overlay === undefined ? undefined : selectedRow(overlay.rows, overlay.index);
-
-      if (overlay?.span !== undefined && row !== undefined) {
-        const applied = applyCompletion(state.draft, overlay.span, row.value);
-        // The model search is a picker: `Enter` takes the row and acts, since
-        // its title promises exactly that. `Tab` is the key that only completes.
-        if (overlay.kind === "models" || overlay.kind === "efforts") {
-          submitLine(applied.draft);
-          return;
-        }
-        // A completion that adds nothing is a line somebody has finished typing.
-        if (applied.draft.trim() !== state.draft.trim()) {
-          store.update({ overlay: undefined, ...applied, historyIndex: undefined });
-          if (overlay.kind === "commands") refreshCompletion(applied.draft, applied.cursor);
-          return;
-        }
-      }
-
-      submitLine(state.draft);
-    },
-
-    pickForSession() {
+    overlayKey(letter) {
       const overlay = store.get().overlay;
-      if (overlay?.kind !== "models") return;
+      const action = list?.ctrl?.[letter];
+      if (overlay === undefined || action === undefined) return false;
       const row = selectedRow(overlay.rows, overlay.index);
-      if (row === undefined) return;
-      // The line was a command being written, and this answers it.
-      store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
-      void useForSession(row.value);
-    },
-
-    pickEffortForSession() {
-      const overlay = store.get().overlay;
-      if (overlay?.kind !== "efforts") return;
-      const row = selectedRow(overlay.rows, overlay.index);
-      if (row === undefined) return;
-      store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
-      void effortForSession(row.value);
+      if (row !== undefined) action(row);
+      return true;
     },
 
     typeEntry(value) {
@@ -2580,13 +2753,8 @@ export async function createController(
     },
 
     closeOverlay() {
-      // A value list returns to the settings list it came from, so changing
-      // two settings does not mean typing the command twice.
-      if (store.get().overlay?.kind === "values") {
-        void openSettings(settingsSection);
-        return;
-      }
-      store.update({ overlay: undefined });
+      if (list?.back !== undefined) list.back();
+      else store.update({ overlay: undefined });
     },
 
     repaint() {
@@ -2736,7 +2904,7 @@ export async function createController(
 
     close: async () => {
       unpark();
-      clearInterval(tasksTicker);
+      endList();
       await closeChat();
       await build?.close();
       build = undefined;

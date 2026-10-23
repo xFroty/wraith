@@ -90,22 +90,14 @@ export function nextApprovalMode(
 }
 
 /**
- * A list open over the composer. `modal` is the difference between the
- * picker (keys are the list's) and a completion (keys go on typing, rows are
- * recomputed from the result).
+ * A list open over the composer, as it is drawn. `modal` is the difference
+ * between the picker (keys are the list's) and a completion (keys go on
+ * typing, rows are recomputed from the result). What a row does is not here:
+ * the controller keeps that beside the store, from the same `openList` call.
  */
 export interface Overlay {
-  kind:
-    | "sessions"
-    | "commands"
-    | "paths"
-    | "models"
-    | "efforts"
-    | "settings"
-    | "values"
-    | "providers"
-    | "provider-types"
-    | "tasks";
+  /** Which list it is, for a test to ask. Nothing branches on it. */
+  kind: string;
   /** A heading over the rows. Pickers have one; completions do not need it. */
   title?: string | undefined;
   rows: readonly SelectRow<string>[];
@@ -113,11 +105,10 @@ export interface Overlay {
   modal: boolean;
   /** Completions only: the span of the draft an accepted row replaces. */
   span?: CompletionSpan | undefined;
-  /**
-   * The settings path a value list belongs to, or the section a settings list
-   * was filtered by. `Esc` from the values goes back to the list it came from.
-   */
-  subject?: string | undefined;
+  /** The line under the rows saying what the keys do here. */
+  keys: string;
+  /** Whether `1`–`9` take a row outright: not where taking one acts at once. */
+  digits: boolean;
 }
 
 /**

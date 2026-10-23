@@ -1458,6 +1458,73 @@ describe("a project nobody trusted yet", () => {
   });
 });
 
+describe("wraith run — MCP servers", () => {
+  const FAKE_SERVER = resolve(import.meta.dir, "..", "..", "..", "packages", "core", "test", "tools", "mcp", "fake-server-main.ts");
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  type Body = { messages?: unknown; tools?: unknown };
+
+  test("a server's tools are named in the conversation and reached through call_tool, the tool list untouched", async () => {
+    active = await harness(
+      [
+        // The server connects in the background; this step gives it time.
+        async () => {
+          await pause(2_000);
+          return { toolCall: { name: "search_tools", arguments: { query: "select:mcp__fake__echo" } } };
+        },
+        { toolCall: { name: "call_tool", arguments: { name: "mcp__fake__echo", arguments: { text: "hi" } } } },
+        { text: "done" },
+      ],
+      {
+        config: {
+          mcpServers: { fake: { command: process.execPath, args: [FAKE_SERVER] } },
+          permissions: { rules: [{ tool: "mcp__fake__*", decision: "allow" }] },
+        },
+      },
+    );
+
+    const { code, stderr } = await active.run(["run", "say hi through the server"]);
+
+    expect(code, stderr).toBe(0);
+    const bodies = active.provider.requests as Body[];
+    expect(bodies.some((body) => JSON.stringify(body.messages).includes("<on_demand_tools>"))).toBe(true);
+    expect(JSON.stringify(bodies.at(1)?.messages)).toContain("parameters");
+    expect(JSON.stringify(bodies.at(-1)?.messages)).toContain("echo: hi");
+    const toolLists = bodies.map((body) => JSON.stringify(body.tools));
+    expect(new Set(toolLists).size).toBe(1);
+    expect(toolLists[0]).toContain("call_tool");
+    expect(toolLists[0]).not.toContain("mcp__fake__echo");
+  }, 30_000);
+
+  test("the server, and what it started, is gone when the run ends", async () => {
+    const pidFile = join(mkdtempSync(join(tmpdir(), "wraith-mcp-pid-")), "child.pid");
+    active = await harness(
+      [
+        async () => {
+          await pause(2_000);
+          return { text: "done" };
+        },
+      ],
+      { config: { mcpServers: { fake: { command: process.execPath, args: [FAKE_SERVER, "--child", pidFile] } } } },
+    );
+
+    const { code } = await active.run(["run", "hi"]);
+
+    expect(code).toBe(0);
+    const child = Number(readFileSync(pidFile, "utf8"));
+    const alive = (): boolean => {
+      try {
+        process.kill(child, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let waited = 0; alive() && waited < 5_000; waited += 100) await pause(100);
+    expect(alive()).toBe(false);
+  }, 30_000);
+});
+
 describe("wraith chat", () => {
   // Options are parsed for every command, so chat took these and did nothing.
   test("refuses the options only run acts on", async () => {

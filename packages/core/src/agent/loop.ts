@@ -16,7 +16,8 @@ import type { Agent } from "./agent";
 import { applyCompaction, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
 import type { Inbox, InboxRecord } from "./inbox";
-import { toolResultMessage, userMessage, withoutResultsFor } from "./messages";
+import { hostMessage, toolResultMessage, userMessage, withoutResultsFor } from "./messages";
+import { lastOnDemandNotice, onDemandNotice } from "./on-demand";
 import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
 
@@ -125,6 +126,27 @@ export async function* run(
       delivered.push(event({ type: "delivery", record }));
     }
     return delivered;
+  };
+
+  // Compared with the history, not with a variable: after `/model`, a resume or
+  // a compaction, the history is what the model was last told.
+  const announceOnDemand = async (): Promise<AgentEvent[]> => {
+    if (agent.tools.onDemandTools === undefined) return [];
+    let names: readonly string[];
+    try {
+      names = await agent.tools.onDemandTools();
+    } catch (error) {
+      agent.logger.warn("on-demand tools could not be listed", { error: String(error) });
+      return [];
+    }
+    const notice = onDemandNotice(names);
+    const last = lastOnDemandNotice(messages);
+    if (last === undefined ? names.length === 0 : last === notice) return [];
+
+    const record: InboxRecord = { type: "message", message: hostMessage(notice) };
+    messages = [...messages, record.message];
+    records.push(record);
+    return [event({ type: "delivery", record })];
   };
 
   if (input.prompt !== undefined) {
@@ -246,6 +268,7 @@ export async function* run(
     // Here and nowhere else: every tool call has its result by now, and a
     // compaction has already counted the messages it replaced.
     yield* await takeInbox();
+    yield* await announceOnDemand();
 
     // The SDK's overloads are keyed on the shape of `tools`, so the options are
     // built once and cast here, leaving the rest of the file free of SDK type

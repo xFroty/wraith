@@ -342,6 +342,102 @@ describe("parallel tool calls", () => {
   });
 });
 
+describe("tools kept off the list", () => {
+  const TAG = "<on_demand_tools>";
+
+  /** A runner whose on-demand names change with each model call, as servers connect. */
+  function onDemandRunner(byCall: readonly (readonly string[])[]): ToolRunner {
+    const base = recordingTools();
+    let asked = 0;
+    return {
+      ...base,
+      onDemandTools: async () => {
+        const names = byCall[Math.min(asked, byCall.length - 1)] ?? [];
+        asked += 1;
+        return names;
+      },
+    };
+  }
+
+  const notices = (messages: readonly unknown[]): string[] =>
+    messages
+      .map((message) => (message as { content?: unknown }).content)
+      .filter((content): content is string => typeof content === "string" && content.startsWith(TAG));
+
+  test("are named in a host message before the first request", async () => {
+    const { agent, scripted } = agentWith([{ text: "ok" }], {
+      tools: onDemandRunner([["mcp__docs__search"]]),
+    });
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(JSON.stringify(scripted.calls[0])).toContain("mcp__docs__search");
+    const notice = result.messages.find((message) => notices([message]).length > 0);
+    expect(notice?.role).toBe("user");
+    expect(notice?.providerOptions).toEqual({ origin: { by: "host" } });
+    expect(eventsOfType(events, "delivery")).toHaveLength(1);
+    expect(result.records.some((record) => record.type === "message" && notices([record.message]).length > 0)).toBe(true);
+  });
+
+  test("a tool that appears mid-turn is named at the next step, and only once", async () => {
+    const call = (id: string) => ({ toolCallId: id, toolName: "read_file", input: { path: "a" } });
+    const { agent, scripted } = agentWith(
+      [{ toolCalls: [call("c1")] }, { toolCalls: [call("c2")] }, { text: "done" }],
+      { tools: onDemandRunner([[], ["mcp__docs__search"]]) },
+    );
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(JSON.stringify(scripted.calls[0])).not.toContain(TAG);
+    expect(JSON.stringify(scripted.calls[1])).toContain("mcp__docs__search");
+    expect(notices(result.messages)).toHaveLength(1);
+  });
+
+  test("never change the tool list the requests open with", async () => {
+    const call = (id: string) => ({ toolCallId: id, toolName: "read_file", input: { path: "a" } });
+    const { agent, scripted } = agentWith([{ toolCalls: [call("c1")] }, { text: "done" }], {
+      tools: onDemandRunner([[], ["mcp__docs__search"]]),
+    });
+
+    await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(JSON.stringify(scripted.requests[1]?.tools)).toBe(JSON.stringify(scripted.requests[0]?.tools));
+  });
+
+  test("nothing is said while no tool was ever reachable", async () => {
+    const { agent, scripted } = agentWith([{ text: "ok" }], { tools: onDemandRunner([[]]) });
+
+    const { events } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(JSON.stringify(scripted.calls[0])).not.toContain(TAG);
+    expect(eventsOfType(events, "delivery")).toEqual([]);
+  });
+
+  test("a history that already holds the same notice gets no second one", async () => {
+    const first = agentWith([{ text: "one" }], { tools: onDemandRunner([["mcp__docs__search"]]) });
+    const turn = await collect(run(first.agent, { session: session(), prompt: "hi" }));
+
+    const second = agentWith([{ text: "two" }], { tools: onDemandRunner([["mcp__docs__search"]]) });
+    const resumed = createSession("session-1", { messages: turn.result.messages }, 0);
+    const again = await collect(run(second.agent, { session: resumed, prompt: "again" }));
+
+    expect(notices(again.result.messages)).toHaveLength(1);
+  });
+
+  test("a tool that went away is said too", async () => {
+    const call = (id: string) => ({ toolCallId: id, toolName: "read_file", input: { path: "a" } });
+    const { agent } = agentWith([{ toolCalls: [call("c1")] }, { text: "done" }], {
+      tools: onDemandRunner([["mcp__docs__search"], []]),
+    });
+
+    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    const said = notices(result.messages);
+    expect(said).toHaveLength(2);
+    expect(said[1]).toContain("No tools are reachable");
+  });
+});
+
 describe("a failing tool", () => {
   test("is reported to the model as a result, and the run continues", async () => {
     const failing = stubToolRunner({

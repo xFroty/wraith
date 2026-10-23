@@ -301,6 +301,22 @@ export function formatTask(record: TaskNotice, theme: Theme = plainTheme): strin
   }
 }
 
+/**
+ * What the model was told about tools off its list, as one line: the list of
+ * names is for the model, a count per server is for a person.
+ */
+export function formatOnDemand(names: readonly string[], theme: Theme = plainTheme): string {
+  if (names.length === 0) return theme.dim("tools on demand: none reachable now");
+  const groups = new Map<string, number>();
+  for (const name of names) {
+    const at = name.lastIndexOf("__");
+    const group = at === -1 ? name : name.slice(0, at);
+    groups.set(group, (groups.get(group) ?? 0) + 1);
+  }
+  const parts = [...groups].map(([group, count]) => `${group} (${String(count)})`);
+  return theme.dim(`tools on demand: ${parts.join(", ")}`);
+}
+
 type ApprovalRecord = Extract<SessionRecord, { type: "approval" }>;
 
 /**

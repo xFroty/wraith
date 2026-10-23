@@ -218,6 +218,20 @@ describe("loadConfig precedence", () => {
     expect(config.limits).toEqual({ maxSteps: 5 });
   });
 
+  test("a project file turns off a user's MCP server and keeps the rest of its entry", () => {
+    const { config } = load({
+      readFile: files({
+        [USER]: { mcpServers: { docs: { url: "https://docs.example/mcp", headers: { A: "b" } } } },
+        [PROJECT]: { mcpServers: { docs: { enabled: false }, db: { command: "uvx", args: ["pg-mcp"] } } },
+      }),
+    });
+
+    expect(config.mcpServers).toEqual({
+      docs: { url: "https://docs.example/mcp", headers: { A: "b" }, enabled: false },
+      db: { command: "uvx", args: ["pg-mcp"] },
+    });
+  });
+
   test("the project file beats the user file", () => {
     const { config } = load({
       readFile: files({ [USER]: { logLevel: "silent" }, [PROJECT]: { logLevel: "debug" } }),

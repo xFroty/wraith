@@ -21,6 +21,14 @@ import { z } from "zod";
 import { compactChange, type FileChange, type FileEdit } from "./change";
 import type { AgentTool, ResourceClaim, ToolContext, ToolTask } from "./define";
 import { BACKGROUND_FLAG, callLine, describeCall } from "./describe";
+import {
+  CALL_TOOL_NAME,
+  SEARCH_TOOLS_NAME,
+  callToolTool,
+  searchToolsTool,
+  type CallToolInput,
+  type OnDemandCatalog,
+} from "./on-demand";
 import { exposedName, type ToolSource } from "./source";
 import { TASKS_SOURCE_ID, taskStopTool, type OpenTask, type TaskRegistry } from "./tasks";
 import { toModelTools } from "./to-model";
@@ -73,26 +81,41 @@ export interface ToolRegistryOptions {
 }
 
 export interface ToolRegistry extends ToolRunner {
+  /** The tools on the model's list. */
   readonly entries: readonly ToolRegistryEntry[];
+  /** The tools reached through `call_tool`, as last listed. Empty without an on-demand source. */
+  onDemandEntries(): readonly ToolRegistryEntry[];
   /** Always present here, unlike on the port it fills in. */
   preflight(call: ToolCall): Preflight;
   close(): Promise<void>;
 }
 
+/** The source id the registry gives `search_tools` and `call_tool`. */
+export const ON_DEMAND_SOURCE_ID = "on-demand";
+
 /** What a call is, before anybody is asked or anything runs. */
 type Assessment =
-  | { kind: "not-found" }
+  | { kind: "not-found"; name: string; viaCallTool: boolean }
   | { kind: "invalid"; entry: ToolRegistryEntry; error: unknown }
   | {
       kind: "ready";
+      /** The tool that runs: for `call_tool`, the one it names. */
       entry: ToolRegistryEntry;
       /** The tool's own input: what the model sent, without the background flag. */
       input: unknown;
+      /** What whoever answers sees: the model's arguments, or `call_tool`'s inner ones. */
+      shown: unknown;
       /** The model asked for this call to be deferred. */
       wantsBackground: boolean;
       claim: ResourceClaim;
       verdict: PermissionVerdict;
     };
+
+/** Which tool a call reaches, and with what. */
+type Target =
+  | { kind: "not-found"; name: string; viaCallTool: boolean }
+  | { kind: "invalid"; entry: ToolRegistryEntry; error: unknown }
+  | { kind: "found"; entry: ToolRegistryEntry; input: unknown; viaCallTool: boolean };
 
 /** Both texts open every request as part of the cached prefix, so they are fixed. */
 const RUN_IN_BACKGROUND =
@@ -129,9 +152,9 @@ function splitBackground(input: unknown): { input: unknown; background: boolean 
   return { input: rest, background: flag === true };
 }
 
-/** Only what reads: a write never joins a group, even when the policy would allow it. */
+/** Unless the tool says otherwise, only what reads: a write never joins a group, even when allowed. */
 function concurrencySafe(tool: AgentTool): boolean {
-  return tool.danger === "safe" || tool.danger === "read";
+  return tool.parallel ?? (tool.danger === "safe" || tool.danger === "read");
 }
 
 export async function createToolRegistry(options: ToolRegistryOptions): Promise<ToolRegistry> {
@@ -152,40 +175,75 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   }
 
   const tools = new Map<string, ToolRegistryEntry>();
+  /** Onto the model's list; a second tool under one name is an error, never a silent override. */
+  const addListed = (name: string, sourceId: string, tool: AgentTool): void => {
+    if (!isVisible(name, options)) {
+      logger.debug("tool hidden by configuration", { tool: name });
+      return;
+    }
+    const clash = tools.get(name);
+    if (clash !== undefined) {
+      throw new AgentError(
+        "tool/duplicate-name",
+        `Two tool sources both provide "${name}" ("${clash.sourceId}" and "${sourceId}").`,
+        { details: { tool: name } },
+      );
+    }
+    tools.set(name, { name, sourceId, tool });
+  };
+
+  const onDemandSources = options.sources.filter((source) => source.onDemand === true);
   for (const source of options.sources) {
+    if (source.onDemand === true) continue;
     for (const tool of await source.list()) {
-      const name = exposedName(source.namespace, tool.name);
-      if (!isVisible(name, options)) {
-        logger.debug("tool hidden by configuration", { tool: name });
-        continue;
-      }
-      const clash = tools.get(name);
-      if (clash !== undefined) {
-        throw new AgentError(
-          "tool/duplicate-name",
-          `Two tool sources both provide "${name}" ("${clash.sourceId}" and "${source.id}").`,
-          { details: { tool: name } },
-        );
-      }
-      tools.set(name, { name, sourceId: source.id, tool });
+      addListed(exposedName(source.namespace, tool.name), source.id, tool);
     }
   }
 
   const tasks = options.tasks;
   // A task nobody can stop is worse than no tasks, so the tool comes with the registry.
-  if (tasks !== undefined) {
-    const tool = taskStopTool(tasks);
-    const clash = tools.get(tool.name);
-    if (clash !== undefined) {
-      throw new AgentError(
-        "tool/duplicate-name",
-        `Two tool sources both provide "${tool.name}" ("${clash.sourceId}" and "${TASKS_SOURCE_ID}").`,
-        { details: { tool: tool.name } },
-      );
+  if (tasks !== undefined) addListed("task_stop", TASKS_SOURCE_ID, taskStopTool(tasks));
+
+  /**
+   * The on-demand catalog, listed again before every model call. A source that
+   * fails keeps what it last listed: a hiccup must not take tools away mid-turn.
+   */
+  let catalog = new Map<string, ToolRegistryEntry>();
+  const lastListed = new Map<string, AgentTool[]>();
+  const refreshCatalog = async (): Promise<void> => {
+    const next = new Map<string, ToolRegistryEntry>();
+    for (const source of onDemandSources) {
+      let listed: AgentTool[];
+      try {
+        listed = await source.list();
+        lastListed.set(source.id, listed);
+      } catch (error) {
+        logger.warn("tool source failed to list", { source: source.id, error: String(error) });
+        listed = lastListed.get(source.id) ?? [];
+      }
+      for (const tool of listed) {
+        const name = exposedName(source.namespace, tool.name);
+        if (!isVisible(name, options)) continue;
+        // These come and go, so a clash is skipped rather than thrown.
+        if (tools.has(name) || next.has(name)) {
+          logger.warn("on-demand tool shadowed by another of the same name", { tool: name });
+          continue;
+        }
+        next.set(name, { name, sourceId: source.id, tool });
+      }
     }
-    if (isVisible(tool.name, options)) {
-      tools.set(tool.name, { name: tool.name, sourceId: TASKS_SOURCE_ID, tool });
-    }
+    catalog = next;
+  };
+
+  if (onDemandSources.length > 0) {
+    await refreshCatalog();
+    const view: OnDemandCatalog = {
+      entries: () => [...catalog.values()],
+      get: (name) => catalog.get(name)?.tool,
+      refresh: refreshCatalog,
+    };
+    addListed(SEARCH_TOOLS_NAME, ON_DEMAND_SOURCE_ID, searchToolsTool(view));
+    addListed(CALL_TOOL_NAME, ON_DEMAND_SOURCE_ID, callToolTool(view));
   }
 
   /** Whether calls to this tool may be deferred here: the tool allows it and the host can hold tasks. */
@@ -202,16 +260,44 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     ),
   );
 
+  /**
+   * `call_tool` is unwrapped here, so everything after this sees the tool it
+   * names. A listed name may also be called through it; it never names itself.
+   * A host may call an on-demand tool by its own name.
+   */
+  const targetOf = (call: ToolCall): Target => {
+    const wrapper = call.toolName === CALL_TOOL_NAME ? tools.get(CALL_TOOL_NAME) : undefined;
+    if (wrapper === undefined || wrapper.sourceId !== ON_DEMAND_SOURCE_ID) {
+      const entry = tools.get(call.toolName) ?? catalog.get(call.toolName);
+      return entry === undefined
+        ? { kind: "not-found", name: call.toolName, viaCallTool: false }
+        : { kind: "found", entry, input: call.input, viaCallTool: false };
+    }
+    let parsed: CallToolInput;
+    try {
+      parsed = wrapper.tool.parseInput(call.input) as CallToolInput;
+    } catch (error) {
+      return { kind: "invalid", entry: wrapper, error };
+    }
+    const { name } = parsed;
+    const entry = name === CALL_TOOL_NAME ? undefined : (catalog.get(name) ?? tools.get(name));
+    return entry === undefined
+      ? { kind: "not-found", name, viaCallTool: true }
+      : { kind: "found", entry, input: parsed.arguments ?? {}, viaCallTool: true };
+  };
+
   // Shared by `preflight` and `execute`: two copies of this sequence would
   // drift apart.
   const assess = (call: ToolCall): Assessment => {
-    const entry = tools.get(call.toolName);
-    if (entry === undefined) return { kind: "not-found" };
+    const target = targetOf(call);
+    if (target.kind !== "found") return target;
+    const { entry } = target;
     try {
       // Only where we added the flag: another tool may have a field of that name.
-      const { input, background } = deferrable(entry.tool)
-        ? splitBackground(call.input)
-        : { input: call.input, background: false };
+      const { input, background } =
+        !target.viaCallTool && deferrable(entry.tool)
+          ? splitBackground(target.input)
+          : { input: target.input, background: false };
       entry.tool.parseInput(input);
       const claim = entry.tool.resources(input);
       const verdict = options.policy.decide({
@@ -219,7 +305,8 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         danger: entry.tool.danger,
         claim,
       });
-      return { kind: "ready", entry, input, wantsBackground: background, claim, verdict };
+      const shown = target.viaCallTool ? input : call.input;
+      return { kind: "ready", entry, input, shown, wantsBackground: background, claim, verdict };
     } catch (error) {
       return { kind: "invalid", entry, error };
     }
@@ -241,6 +328,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     entry: ToolRegistryEntry,
     call: ToolCall,
     input: unknown,
+    shown: unknown,
     claim: ResourceClaim,
     verdict: PermissionVerdict,
     context: ToolRunContext,
@@ -257,7 +345,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     // Built the same way as the transcript's line, so the two match. From the
     // model's arguments, flag included: whoever answers should see that the
     // call is meant to keep running.
-    const summary = callLine(entry.name, describeCall(entry.tool, call.input) ?? "");
+    const summary = callLine(entry.name, describeCall(entry.tool, shown) ?? "");
     const change = await previewOf(entry.tool, input, context);
 
     publish({
@@ -265,7 +353,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
       approvalId,
       toolCallId: call.toolCallId,
       toolName: entry.name,
-      input: call.input,
+      input: shown,
       danger: entry.tool.danger,
       summary,
       ...(change === undefined ? {} : { change }),
@@ -282,7 +370,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
               approvalId,
               toolCallId: call.toolCallId,
               toolName: entry.name,
-              input: call.input,
+              input: shown,
               danger: entry.tool.danger,
               claim,
               summary,
@@ -355,6 +443,16 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   return {
     entries: [...tools.values()],
     modelTools,
+    onDemandEntries: () => [...catalog.values()],
+
+    ...(onDemandSources.length === 0
+      ? {}
+      : {
+          onDemandTools: async () => {
+            await refreshCatalog();
+            return [...catalog.keys()].sort();
+          },
+        }),
 
     async close(): Promise<void> {
       for (const source of options.sources) await source.close?.();
@@ -381,13 +479,12 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
       const assessment = assess(call);
 
       if (assessment.kind === "not-found") {
+        const message = assessment.viaCallTool
+          ? `No tool named "${assessment.name}" can be called with ${CALL_TOOL_NAME}. Find tools with ${SEARCH_TOOLS_NAME}, and use the exact name it gives.`
+          : `No tool named "${assessment.name}" is available. Available tools: ${[...tools.keys()].join(", ")}.`;
         return failure(
           call,
-          new AgentError(
-            "tool/not-found",
-            `No tool named "${call.toolName}" is available. Available tools: ${[...tools.keys()].join(", ")}.`,
-            { details: { toolName: call.toolName } },
-          ),
+          new AgentError("tool/not-found", message, { details: { toolName: assessment.name } }),
           events,
         );
       }
@@ -400,7 +497,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         return failure(call, assessment.error, events);
       }
 
-      const { entry, input, wantsBackground, claim, verdict } = assessment;
+      const { entry, input, shown, wantsBackground, claim, verdict } = assessment;
 
       try {
         if (verdict.decision === "deny") {
@@ -418,7 +515,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
 
         if (verdict.decision === "ask") {
           const outcome = await oneAtATime(() =>
-            askFor(entry, call, input, claim, verdict, context, publish),
+            askFor(entry, call, input, shown, claim, verdict, context, publish),
           );
 
           if (outcome.decision === "denied") {

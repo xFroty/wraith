@@ -3,6 +3,7 @@ import type {
   ApprovalHandler,
   CompactionPolicy,
   InboxQueue,
+  McpServerStatus,
   ModelMessage,
   PermissionRule,
   ReasoningEffort,
@@ -25,6 +26,20 @@ import type { ApprovalMode, FrameMode, GlyphSet } from "./state";
  * the CLI owns. `/model` and `Shift+Tab` build one again, since the model, the
  * classifier and the compactor are tied to the session through `cacheKey`.
  */
+
+/** The host's MCP servers, as `/mcp` sees them. They live as long as the process, not a build. */
+export interface McpHandle {
+  status(): readonly McpServerStatus[];
+  subscribe(listener: () => void): () => void;
+  reconnect(name: string): Promise<void>;
+  /** The names a connected server's tools go by, as the model calls them. */
+  tools(name: string): Promise<readonly string[]>;
+  /**
+   * Turns a server off or on for this project, or for the user outside one, and
+   * answers with the file it wrote. The servers follow at once.
+   */
+  setEnabled(name: string, enabled: boolean): Promise<string>;
+}
 
 export interface TuiBuild {
   agent: Agent;
@@ -366,6 +381,8 @@ export interface TuiDeps {
   signIn?(provider: string): Promise<SignInHandle>;
   /** Where a selection and `/copy` go. Absent means the hint says so instead. */
   clipboard?: ClipboardHandle;
+  /** The MCP servers, for `/mcp`. Absent means none can be configured from here. */
+  mcp?: McpHandle;
   /** Anything surprising about where the API key came from. */
   notices: readonly string[];
   /**

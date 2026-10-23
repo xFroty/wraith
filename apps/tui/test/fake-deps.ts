@@ -137,6 +137,8 @@ export interface FakeDepsOptions {
   hint?: TuiDeps["hint"];
   /** The session's inbox and tasks. Absent means a host with no background work. */
   runtime?: TuiDeps["runtime"];
+  /** The host's MCP servers. Absent means a host without them. */
+  mcp?: TuiDeps["mcp"];
 }
 
 /** Who answered, per call. Asserted on instead of "did the tool run". */
@@ -359,6 +361,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
     modes: options.modes ?? ["ask", "auto"],
     ...(options.hint === undefined ? {} : { hint: options.hint }),
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+    ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
     buildAgent,
     newSession: () => store.create({ meta: { source: "chat" } }),
     modelProfiles: options.modelProfiles ?? ["default", "fast"],

@@ -957,6 +957,73 @@ will not tell you.
     `taskkill`; `jobRunner(cacheDir)` and `describeJobRunner()` say which, for a
     `doctor` of your own.
 
+76. **MCP servers are `createMcpServers(servers, { cwd, env })`, made once per
+    process, and `mcp.toolSource()` goes into each registry.** An entry is the
+    shape Claude Code and a server's README use: `command`, `args`, `env`, `cwd`
+    for a process; `url`, `headers` for a server at an address. Closing a
+    registry leaves the servers running — you rebuild registries on a model
+    change, and servers would restart each time — so `await mcp.close()` is
+    yours on the way out, after the registry. Connecting is not waited for;
+    `mcp.settled()` is for a listing, never for a turn. `examples/mcp.ts` is
+    the whole wiring.
+
+    ```ts
+    const mcp = createMcpServers(
+      { docs: { url: "https://docs.example/mcp", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } } },
+      { cwd, env: process.env, jobDir: paths.cacheDir },
+    );
+    const tools = await createToolRegistry({ sources: [builtinToolSource(), mcp.toolSource()], cwd, policy });
+    ```
+
+77. **MCP tools are not on the model's list; `search_tools` and `call_tool` are.**
+    A source with `onDemand: true` keeps its tools in the registry's catalog, and
+    the registry adds the two tools that reach them. Not `tool_search`, and do
+    not give a tool of your own that name: `@ai-sdk/openai` sends a call named
+    so as OpenAI's own tool search item, without its arguments, and the Codex
+    backend rejects every request of the session. Before every model call the
+    loop asks `onDemandTools()` and, when the names changed, adds them to the
+    conversation as a host message — never to the tool list or the system
+    prompt, which open every request and would cost the prompt cache. A server
+    that connects mid-turn is named at the next step. **If you wrap the
+    registry in a runner of your own, pass `onDemandTools` on**: without it
+    nothing fails, and the model never hears of a single MCP tool. To draw the
+    notice as one line, `onDemandNames(message)` reads the names back out of it.
+
+78. **A call through `call_tool` is judged as the tool it names.** The policy,
+    the approval card, the classifier and the log see `mcp__docs__search`, not
+    `call_tool`, so a rule is written for that name: `{ tool: "mcp__docs__*",
+    decision: "allow" }`. Every MCP tool is `exec`, so `ask` asks about each
+    call; `path`, `command` and `domain` rules cannot match one, because a
+    server does not say what it touches — a filesystem server can write outside
+    the workspace, and only the question stands in its way. `readOnlyHint` from
+    the server decides one thing: whether calls may run side by side.
+
+79. **The environment is yours to give, and a server gets little of it.** The
+    core reads none (rule 36). `${VAR}` and `${VAR:-fallback}` in an entry are
+    filled in from `env`; a variable that is not set and has no fallback stops
+    that one server, with the name in the reason. A process server inherits
+    only `PATH`, `HOME`, `TEMP` and the few others a program needs, plus the
+    entry's own `env` — never the API keys in your process.
+
+80. **A bad entry stops one server, not the program.** Both a command and a URL,
+    a header for a command, `type: "sse"`, a server that exits at start: each
+    shows as `failed` in `mcp.status()` with a reason, and for a process the
+    end of its stderr. A server that drops later is `failed` too, its tools
+    leave the catalog, and a call to one returns `mcp/unavailable` to the
+    model. `mcp.reconnect(name)` tries again; `mcp.update(servers)` starts what
+    is new, stops what is gone and restarts what changed.
+
+81. **Any source of yours can be on demand: `onDemand: true`.** Its `list()` is
+    then asked before every model call, so make it cheap — answer from memory,
+    not from the network. A name that clashes with a listed tool is skipped
+    with a warning, not thrown, since these come and go.
+
+82. **`parallel: true` in `defineTool` lets calls overlap once nobody has to be
+    asked.** Absent, it is true for `safe` and `read` only, which is what every
+    tool did before. It never skips a question: a call the policy asks about
+    runs alone whatever the flag says. A write marked parallel can race
+    another call of itself — that is the promise you make by setting it.
+
 ---
 
 ## 5. Driving the CLI instead of linking against it

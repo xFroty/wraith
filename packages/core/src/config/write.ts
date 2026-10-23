@@ -10,7 +10,8 @@ import { configSchema, withHostSettings } from "./schema";
  * Writing one setting, from inside the application, into one layer's file.
  */
 
-export type ConfigLayer = "user" | "projectLocal";
+/** `project` is the team's committed file, written only when a host names it. */
+export type ConfigLayer = "user" | "project" | "projectLocal";
 
 export interface SetConfigValue {
   /** Defaults to the personal project layer when there is a project directory. */
@@ -47,13 +48,13 @@ function invalid(message: string, details: Record<string, unknown> = {}): AgentE
 
 /**
  * Which file a change belongs in. Never the team's `.wraith/config.json`, which
- * is committed: the personal layer beside it, or the user's own file when this
- * is not a project at all.
+ * is committed, unless asked for by name: the personal layer beside it, or the
+ * user's own file when this is not a project at all.
  */
 export function targetFor(paths: AppPaths, layer?: ConfigLayer): string {
   if (layer === "user") return paths.userConfig;
-  const local = paths.projectLocalConfig;
-  if (layer === "projectLocal") {
+  const local = layer === "project" ? paths.projectConfig : paths.projectLocalConfig;
+  if (layer !== undefined) {
     if (local === undefined) {
       throw invalid(
         `${paths.projectRoot} is not a project: its settings directory is your own. Write to the user layer instead.`,

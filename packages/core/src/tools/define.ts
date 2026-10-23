@@ -72,6 +72,11 @@ export interface AgentToolDefinition<TInput, TOutput> {
   description: string;
   inputSchema: ZodType<TInput>;
   danger: DangerLevel;
+  /**
+   * Calls may overlap with other calls, this tool's own included, once nobody
+   * has to be asked about them. Absent: true for `safe` and `read` only.
+   */
+  parallel?: boolean;
   resources?: (input: TInput) => ResourceClaim;
   /**
    * The call's arguments in one line, without the tool's own name: the caller
@@ -119,8 +124,15 @@ export interface AgentTool {
   readonly name: string;
   readonly description: string;
   readonly danger: DangerLevel;
+  /** Absent: decided by `danger`. */
+  readonly parallel?: boolean;
   /** Zod schema; the SDK turns it into JSON Schema for the model. */
   readonly inputSchema: ZodType;
+  /**
+   * The input schema as JSON Schema, for a tool that came with one, such as an
+   * MCP tool. `search_tools` shows it; absent, it is derived from `inputSchema`.
+   */
+  readonly parameters?: Record<string, unknown>;
   /** Re-validates model input, because an MCP or hand-built host may not have. */
   parseInput(input: unknown): unknown;
   resources(input: unknown): ResourceClaim;
@@ -166,6 +178,7 @@ export function defineTool<TInput, TOutput>(
     name: definition.name,
     description: definition.description,
     danger: definition.danger,
+    ...(definition.parallel === undefined ? {} : { parallel: definition.parallel }),
     inputSchema: definition.inputSchema as ZodType,
     parseInput,
     resources,

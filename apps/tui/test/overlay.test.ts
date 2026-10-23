@@ -143,6 +143,8 @@ describe("the completion menus", () => {
     expect(open?.kind).toBe("commands");
     expect(open?.modal).toBe(false);
     expect(open?.rows[0]?.value).toBe("/model");
+    // `Ctrl+S` is the model search's; here it goes on to whatever else wants it.
+    expect(controller.overlayKey("s")).toBe(false);
     await controller.close();
   });
 
@@ -178,7 +180,7 @@ describe("the completion menus", () => {
 
     controller.edit({ draft: "/help", cursor: 5 });
     await until(() => overlay(controller) !== undefined, "the menu to open");
-    controller.acceptOrSubmit();
+    controller.acceptOverlay(undefined, "enter");
 
     await until(() => transcript(controller).includes("commands"), "the help to be printed");
     expect(controller.store.get().draft).toBe("");

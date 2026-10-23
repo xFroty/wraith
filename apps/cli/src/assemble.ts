@@ -7,6 +7,7 @@ import {
   createCompactor,
   createInbox,
   createLayeredPolicy,
+  createMcpServers,
   createPermissionPolicy,
   createProviderRegistry,
   createTaskRegistry,
@@ -23,6 +24,7 @@ import {
   type CompactionPolicy,
   type Config,
   type InboxQueue,
+  type McpServers,
   type ModelCapabilities,
   type ModelMessage,
   type ModelPrices,
@@ -49,7 +51,7 @@ import { loadSystemPrompt, trustBoundary } from "./prompt";
 import { dropEmptyScratchpad, dropEmptyTasksDir, sessionRoots, touchScratchpad } from "./roots";
 import { openSessionStore } from "./store";
 import { toolSources, webToolOptions } from "./tool-options";
-import { providerEnv, type Scope } from "./trust";
+import { mcpEnv, providerEnv, type Scope } from "./trust";
 
 /**
  * Assembles the agent in two halves. A workspace is read once from disk and
@@ -77,6 +79,12 @@ export interface Workspace {
   notices: string[];
   /** What the web tools are built with: whether search is on, and its key. */
   web: WebToolOptions;
+  /**
+   * The MCP servers, started at open and kept for the whole process: a build is
+   * made again on every model change and must not restart them. `reload()`
+   * starts, stops and restarts what the files now say. Close it on the way out.
+   */
+  mcp: McpServers;
   /**
    * Reads the config files again and returns what they say now. `buildAgent`
    * takes its settings from the copy read at open, so a change is seen only
@@ -125,11 +133,17 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     store: openSessionStore(config, paths),
     notices: surprisingKeySources(loaded),
     web: webToolOptions(loaded),
+    mcp: createMcpServers(config.mcpServers, {
+      cwd: scope.cwd,
+      env: mcpEnv(loaded),
+      jobDir: paths.cacheDir,
+    }),
     reload: () => {
       const again = loadHostConfig(scope);
       workspace.config = again.config;
       workspace.registry = registryFor(again, workspace.capabilities);
       workspace.web = webToolOptions(again);
+      workspace.mcp.update(again.config.mcpServers);
       return workspace.config;
     },
     reloadCatalog: async () => {
@@ -365,7 +379,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
             : (options.human?.(request, context) ?? Promise.resolve(undefined));
 
   const tools = await createToolRegistry({
-    sources: await toolSources(config, paths, workspace.web),
+    sources: [...(await toolSources(config, paths, workspace.web)), workspace.mcp.toolSource()],
     cwd,
     roots,
     ...(resultsDir === undefined ? {} : { resultsDir }),
@@ -419,6 +433,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
       touchScratchpad(scratchpad);
       return tools.execute(call, context);
     },
+    ...(tools.onDemandTools === undefined ? {} : { onDemandTools: tools.onDemandTools }),
   };
 
   const pricing = pricesFor(config, resolved);

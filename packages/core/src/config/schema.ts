@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AgentError } from "../errors";
 import { DANGER_LEVELS, type DangerLevel } from "../tools/define";
+import { mcpServerSchema } from "../tools/mcp/config";
 
 /**
  * The single source of truth for everything configurable. Defaults live here
@@ -262,6 +263,8 @@ export const configSchema = z.object({
       ttlHours: z.number().positive().default(24),
     })
     .prefault({}),
+  /** MCP servers by name. A project file can turn one off with `{ "enabled": false }`. */
+  mcpServers: z.record(z.string(), mcpServerSchema).default({}),
   /** On by default: a provider that cannot cache ignores it. */
   cache: cacheSchema.prefault({}),
   logLevel: logLevelSchema.default("info"),

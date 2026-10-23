@@ -9,6 +9,7 @@ import {
   userMessage,
 } from "@wraith-ai/core";
 import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
+import type { McpHandle } from "../src/deps";
 import { startTui } from "../src/main";
 import { fakeDeps, type FakeWorkspace } from "./fake-deps";
 
@@ -667,6 +668,37 @@ describe("the menus over the composer", () => {
 
     await press(running, RETURN);
     await until(() => tasks.list()[0]?.status === "stopped", "Enter to stop the task");
+
+    expect(await leave(running)).toBe(130);
+  });
+
+  /** "1" there was "reconnect": a digit typed by habit restarted a server. */
+  test("a server's actions say Enter does it, and a digit does nothing", async () => {
+    const calls: string[] = [];
+    const mcp: McpHandle = {
+      status: () => [{ name: "docs", state: "connected", transport: "http", tools: 2 }],
+      subscribe: () => () => undefined,
+      reconnect: async (name) => void calls.push(`reconnect ${name}`),
+      tools: async () => [],
+      setEnabled: async (name, enabled) => {
+        calls.push(`${enabled ? "on" : "off"} ${name}`);
+        return "/fake/config.json";
+      },
+    };
+    const running = await open(await fakeDeps({ mcp }));
+
+    await press(running, "/mcp", RETURN);
+    await until(() => running.frame().includes("Enter shows what to do"), "the server list");
+    await press(running, RETURN);
+    await until(() => running.frame().includes("Enter does it"), "the server's actions");
+    expect(running.frame()).not.toContain("1-9 picks");
+
+    await press(running, "1", "2", "3");
+    expect(calls).toEqual([]);
+    expect(running.frame()).toContain("Enter does it");
+
+    await press(running, RETURN);
+    await until(() => calls.includes("reconnect docs"), "Enter to do it");
 
     expect(await leave(running)).toBe(130);
   });

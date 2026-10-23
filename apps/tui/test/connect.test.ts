@@ -254,7 +254,7 @@ describe("connecting with a key", () => {
     expect(transcript(controller)).not.toContain("next time");
     expect(transcript(controller)).not.toContain(SECRET);
 
-    controller.acceptOrSubmit();
+    controller.acceptOverlay(undefined, "enter");
     await until(() => workspace.saved.length === 1, "the default to be written");
     expect(workspace.builds[0]?.model).toBe("openrouter:vendor/one");
     expect(workspace.saved[0]).toEqual({

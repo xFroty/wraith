@@ -6,11 +6,15 @@ import {
   createInbox,
   createMemorySessionStore,
   createTaskRegistry,
+  hostMessage,
+  onDemandNotice,
+  type McpServerStatus,
   type TaskRegistry,
   userMessage,
 } from "@wraith-ai/core";
 import { plainTheme, stripAnsi } from "@wraith-ai/ui-kit";
 import { createController, type Controller } from "../src/controller";
+import type { TuiDeps } from "../src/deps";
 import { fakeDeps, titleAs, type FakeWorkspace } from "./fake-deps";
 
 /**
@@ -1198,6 +1202,164 @@ describe("/tools and /doctor", () => {
 
     controller.submit("/doctor");
     await until(() => transcript(controller).includes("not available"), "the note");
+    await controller.close();
+  });
+});
+
+describe("MCP servers", () => {
+  /** A host's servers, which the test moves between states and the panel follows. */
+  function servers(initial: McpServerStatus[]) {
+    let status = initial;
+    const listeners = new Set<() => void>();
+    const calls: string[] = [];
+    const set = (next: McpServerStatus[]): void => {
+      status = next;
+      for (const listener of listeners) listener();
+    };
+    const mcp: NonNullable<TuiDeps["mcp"]> = {
+      status: () => status,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      reconnect: async (name) => {
+        calls.push(`reconnect ${name}`);
+      },
+      tools: async (name) => [`mcp__${name}__search`, `mcp__${name}__read`],
+      setEnabled: async (name, enabled) => {
+        calls.push(`${enabled ? "on" : "off"} ${name}`);
+        return "/project/.wraith/config.local.json";
+      },
+    };
+    return { mcp, calls, set, listening: () => listeners.size };
+  }
+
+  const docs: McpServerStatus = { name: "docs", state: "connected", transport: "http", tools: 2 };
+  const db: McpServerStatus = { name: "db", state: "failed", transport: "stdio", tools: 0, error: "exited\nno DATABASE_URL" };
+
+  test("/mcp without servers says how to add one", async () => {
+    const controller = await createController((await fakeDeps()).deps, OPTIONS);
+
+    controller.submit("/mcp");
+
+    expect(transcript(controller)).toContain("mcp add");
+    expect(controller.store.get().overlay).toBeUndefined();
+    await controller.close();
+  });
+
+  test("/mcp lists each server with its state, and follows it while open", async () => {
+    const host = servers([db, docs]);
+    const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);
+
+    controller.submit("/mcp");
+    const rows = () => controller.store.get().overlay?.rows ?? [];
+    expect(controller.store.get().overlay?.kind).toBe("mcp");
+    expect(rows().map((row) => [row.label, stripAnsi(row.hint ?? "")])).toEqual([
+      ["db", "failed: exited"],
+      ["docs", "2 tools"],
+    ]);
+
+    host.set([{ name: "db", state: "connected", transport: "stdio", tools: 5 }, docs]);
+    expect(stripAnsi(rows()[0]?.hint ?? "")).toBe("5 tools");
+
+    controller.closeOverlay();
+    host.set([db, docs]);
+    expect(host.listening()).toBe(0);
+    await controller.close();
+  });
+
+  test("a server's actions: the whole error, reconnect, and turning it off here", async () => {
+    const host = servers([db, docs]);
+    const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);
+
+    controller.submit("/mcp");
+    controller.acceptOverlay(0);
+    const actions = () => (controller.store.get().overlay?.rows ?? []).map((row) => row.value);
+    expect(controller.store.get().overlay?.kind).toBe("mcp-server");
+    expect(actions()).toEqual(["reconnect", "error", "off"]);
+
+    controller.acceptOverlay(1);
+    expect(transcript(controller)).toContain("no DATABASE_URL");
+
+    controller.submit("/mcp");
+    controller.acceptOverlay(0);
+    controller.acceptOverlay(2);
+    await until(() => host.calls.includes("off db"), "the setting written");
+    await until(() => transcript(controller).includes("db turned off in /project/.wraith/config.local.json"), "the note");
+
+    controller.submit("/mcp");
+    controller.acceptOverlay(0);
+    controller.acceptOverlay(0);
+    await until(() => host.calls.includes("reconnect db"), "the reconnect");
+    await controller.close();
+  });
+
+  test("a list stops following when it closes, whoever closes it, or another opens in its place", async () => {
+    const host = servers([docs]);
+    const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);
+    const title = (): string => stripAnsi(controller.store.get().overlay?.title ?? "");
+
+    controller.submit("/mcp");
+    expect(host.listening()).toBe(1);
+
+    // The server's actions follow on their own; the list under them stopped.
+    controller.acceptOverlay(0);
+    expect(host.listening()).toBe(1);
+    host.set([{ ...docs, tools: 3 }]);
+    expect(title()).toBe("docs · 3 tools");
+
+    controller.closeOverlay();
+    expect(controller.store.get().overlay?.kind).toBe("mcp");
+    expect(host.listening()).toBe(1);
+    controller.closeOverlay();
+    expect(host.listening()).toBe(0);
+
+    // `Ctrl+L` writes `overlay: undefined` itself, and stops it all the same.
+    controller.submit("/mcp");
+    controller.repaint();
+    expect(host.listening()).toBe(0);
+    await controller.close();
+  });
+
+  test("Esc from a server's actions goes back to the list", async () => {
+    const host = servers([docs]);
+    const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);
+
+    controller.submit("/mcp");
+    controller.acceptOverlay(0);
+    controller.closeOverlay();
+
+    expect(controller.store.get().overlay?.kind).toBe("mcp");
+    await controller.close();
+  });
+
+  test("a connected server lists the names its tools are called by", async () => {
+    const host = servers([docs]);
+    const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);
+
+    controller.submit("/mcp");
+    controller.acceptOverlay(0);
+    controller.acceptOverlay(1);
+
+    await until(() => transcript(controller).includes("mcp__docs__read"), "the tool names");
+    expect(controller.store.get().overlay).toBeUndefined();
+    await controller.close();
+  });
+
+  test("the notice of tools on demand is one line, not the list", async () => {
+    const inbox = createInbox();
+    const workspace = await fakeDeps({ runtime: () => ({ inbox, tasks: createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-mcp"), inbox }) }) });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    inbox.push({
+      type: "message",
+      message: hostMessage(onDemandNotice(["mcp__docs__read", "mcp__docs__search", "mcp__db__query"])),
+    });
+    controller.submit("go");
+    await until(() => transcript(controller).includes("tools on demand"), "the notice");
+
+    expect(transcript(controller)).toContain("tools on demand: mcp__docs (2), mcp__db (1)");
+    expect(transcript(controller)).not.toContain("mcp__docs__search");
     await controller.close();
   });
 });

@@ -5,6 +5,7 @@ import { isAgentError } from "../../../src/errors";
 import { collectStream } from "../../../src/providers/factories/openai-codex";
 import { type CredentialStore, memoryCredentialStore } from "../../../src/providers/oauth";
 import { createProviderRegistry } from "../../../src/providers/registry";
+import { SEARCH_TOOLS_NAME } from "../../../src/tools/on-demand";
 
 /**
  * The real SDK and the real registry against a local server that speaks the
@@ -190,6 +191,46 @@ describe("a turn through the Codex backend", () => {
     expect(reasoning).toHaveLength(1);
     expect(reasoning[0]?.["encrypted_content"]).toBe("enc-two");
     expect(await result.warnings).toEqual([]);
+  });
+
+  /**
+   * The SDK turns a call named `tool_search` into OpenAI's own tool search item,
+   * which needs `arguments`, and the backend refused every later request of the
+   * session. Ours is named so that it stays an ordinary function call.
+   */
+  test("the on-demand search goes back as an ordinary function call", async () => {
+    const searched = (name: string): ModelMessage[] => [
+      { role: "user", content: "find the docs tool" },
+      {
+        role: "assistant",
+        content: [{ type: "tool-call", toolCallId: "c1", toolName: name, input: { query: "select:mcp__docs__read" } }],
+      },
+      {
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: "c1", toolName: name, output: { type: "text", value: "{}" } }],
+      },
+    ];
+    const tools = (name: string) => ({
+      [name]: tool({ description: "Search tools", inputSchema: jsonSchema({ type: "object" }) }),
+    });
+    const send = async (name: string) => {
+      seen = [];
+      const resolved = await registry().resolve();
+      const result = streamText({ model: resolved.model, messages: searched(name), tools: tools(name), ...resolved.settings } as StreamOptions);
+      await result.text;
+      return seen[0]?.body["input"] as Array<Record<string, unknown>>;
+    };
+
+    const ours = await send(SEARCH_TOOLS_NAME);
+    expect(ours.find((item) => item["type"] === "function_call")).toMatchObject({
+      name: SEARCH_TOOLS_NAME,
+      arguments: JSON.stringify({ query: "select:mcp__docs__read" }),
+    });
+    expect(ours.some((item) => item["type"] === "tool_search_call")).toBe(false);
+
+    // Why the name: the SDK's own. If this starts failing, the SDK stopped claiming it.
+    const claimed = await send("tool_search");
+    expect(claimed.find((item) => item["type"] === "tool_search_call")?.["arguments"]).toBeUndefined();
   });
 
   test("generateText is served from the stream the backend insists on", async () => {

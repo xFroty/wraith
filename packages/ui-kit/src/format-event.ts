@@ -1,15 +1,16 @@
-import type {
-  AgentEvent,
-  ApprovalDecidedBy,
-  ApprovalDecision,
-  FileChange,
-  FinishReason,
-  SerializedError,
-  ToolDescriber,
-  Usage,
+import {
+  onDemandNames,
+  type AgentEvent,
+  type ApprovalDecidedBy,
+  type ApprovalDecision,
+  type FileChange,
+  type FinishReason,
+  type SerializedError,
+  type ToolDescriber,
+  type Usage,
 } from "@wraith-ai/core";
 import { formatChange } from "./diff";
-import { formatCost, formatMessage, formatTask } from "./format-session";
+import { formatCost, formatMessage, formatOnDemand, formatTask } from "./format-session";
 import type { Theme } from "./theme";
 
 /**
@@ -121,6 +122,8 @@ export function formatEvent(
     // a task's ending is one line.
     case "delivery": {
       if (event.record.type === "message") {
+        const names = onDemandNames(event.record.message);
+        if (names !== undefined) return { lines: [formatOnDemand(names, theme)] };
         return { lines: formatMessage(event.record.message, { theme }) };
       }
       const line = formatTask(event.record, theme);

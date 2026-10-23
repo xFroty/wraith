@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentEvent } from "@wraith-ai/core";
+import { hostMessage, onDemandNotice, type AgentEvent } from "@wraith-ai/core";
 import { formatEvent, oneLine, usageLine } from "../src/format-event";
 import { ansiTheme, plainTheme } from "../src/theme";
 
@@ -173,6 +173,17 @@ describe("what entered from outside", () => {
     const record = { type: "message", message: { role: "user", content: "skip the e2e tests" } };
 
     expect(format({ type: "delivery", record })).toEqual({ lines: ["user", "skip the e2e tests"] });
+  });
+
+  test("the list of tools on demand is one line a person reads, by server", () => {
+    const message = hostMessage(onDemandNotice(["mcp__db__query", "mcp__docs__read", "mcp__docs__search"]));
+
+    expect(format({ type: "delivery", record: { type: "message", message } })).toEqual({
+      lines: ["tools on demand: mcp__db (1), mcp__docs (2)"],
+    });
+    expect(format({ type: "delivery", record: { type: "message", message: hostMessage(onDemandNotice([])) } })).toEqual({
+      lines: ["tools on demand: none reachable now"],
+    });
   });
 
   test("a task ending is one line, and a task starting is none", () => {

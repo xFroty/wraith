@@ -111,7 +111,7 @@ describe("/model", () => {
     controller.edit({ draft: "/model opus", cursor: 11 });
     await until(() => controller.store.get().overlay !== undefined, "the search to open");
     expect(controller.store.get().overlay?.title).toContain("Enter saves as default");
-    controller.acceptOrSubmit();
+    controller.acceptOverlay(undefined, "enter");
 
     await until(() => workspace.saved.length === 1, "the default to be written");
     expect(workspace.builds[1]?.model).toBe("openrouter:anthropic/claude-opus-5");
@@ -142,7 +142,7 @@ describe("/model", () => {
 
     controller.edit({ draft: "/model opus", cursor: 11 });
     await until(() => controller.store.get().overlay !== undefined, "the search to open");
-    controller.pickForSession();
+    expect(controller.overlayKey("s")).toBe(true);
 
     await until(() => transcript(controller).includes("this session only"), "the switch");
     expect(workspace.builds[1]?.model).toBe("openrouter:anthropic/claude-opus-5");
@@ -235,7 +235,7 @@ describe("/effort", () => {
     controller.edit({ draft: "/effort hi", cursor: 10 });
     await until(() => controller.store.get().overlay !== undefined, "the menu to open");
     expect(controller.store.get().overlay?.title).toContain("Enter saves as default");
-    controller.acceptOrSubmit();
+    controller.acceptOverlay(undefined, "enter");
 
     await until(() => workspace.saved.length === 1, "the default to be written");
     expect(workspace.builds[1]?.effort).toBe("high");
@@ -251,7 +251,7 @@ describe("/effort", () => {
 
     controller.edit({ draft: "/effort hi", cursor: 10 });
     await until(() => controller.store.get().overlay !== undefined, "the menu to open");
-    controller.pickEffortForSession();
+    expect(controller.overlayKey("s")).toBe(true);
 
     await until(() => transcript(controller).includes("this session only"), "the switch");
     expect(workspace.builds[1]?.effort).toBe("high");
@@ -400,7 +400,7 @@ describe("starting without a model", () => {
     expect(controller.store.get().overlay?.kind).toBe("models");
 
     // The first pick goes the ordinary road: switched, then kept.
-    controller.acceptOrSubmit();
+    controller.acceptOverlay(undefined, "enter");
     await until(() => workspace.saved.length === 1, "the default to be written");
     expect(workspace.builds[0]?.model).toBe("fast");
     expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "fast", layer: "user" });

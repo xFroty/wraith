@@ -614,6 +614,43 @@ describe("preflight", () => {
     expect(registry.preflight(call("note"))).toBe("serial");
   });
 
+  test("a tool's own word on running alongside beats its danger level", async () => {
+    const together = defineTool({
+      name: "together",
+      description: "Runs anything, safely in parallel.",
+      danger: "exec",
+      parallel: true,
+      inputSchema: z.object({}),
+      execute: async () => "ran",
+    });
+    const alone = defineTool({
+      name: "alone",
+      description: "Reads, but never beside another call.",
+      danger: "read",
+      parallel: false,
+      inputSchema: z.object({}),
+      execute: async () => "read",
+    });
+    const registry = await registryWith({ sources: [source("builtin", [together, alone])] }, { mode: "yolo" });
+
+    expect(registry.preflight(call("together", {}))).toBe("parallel");
+    expect(registry.preflight(call("alone", {}))).toBe("serial");
+  });
+
+  test("the flag never skips the question", async () => {
+    const together = defineTool({
+      name: "together",
+      description: "Runs anything, safely in parallel.",
+      danger: "exec",
+      parallel: true,
+      inputSchema: z.object({}),
+      execute: async () => "ran",
+    });
+    const registry = await registryWith({ sources: [source("builtin", [together])] });
+
+    expect(registry.preflight(call("together", {}))).toBe("serial");
+  });
+
   test("a read somebody has to be asked about runs alone", async () => {
     const registry = await registryWith({}, { rules: [{ tool: "look", decision: "ask" }] });
     expect(registry.preflight(call("look", {}))).toBe("serial");
@@ -1020,6 +1057,187 @@ describe("a call that may run in the background", () => {
     expect((await running).output).toBe("done");
     expect(seen.context?.task).toBeUndefined();
     expect(seen.context?.signal).toBe(runContext.signal);
+  });
+});
+
+describe("tools kept off the list", () => {
+  const searchTool = defineTool({
+    name: "docs__search",
+    description: "Search the product documentation.",
+    danger: "exec",
+    parallel: true,
+    inputSchema: z.object({ query: z.string() }),
+    describe: (input) => input.query,
+    execute: async (input) => `found ${input.query}`,
+  });
+
+  const issueTool: AgentTool = {
+    ...defineTool({
+      name: "github__create_issue",
+      description: "Open an issue.",
+      danger: "exec",
+      inputSchema: z.record(z.string(), z.unknown()),
+      execute: async (input) => ({ opened: input }),
+    }),
+    parameters: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+  };
+
+  function onDemand(tools: () => AgentTool[]): ToolSource {
+    return { id: "mcp", namespace: "mcp", onDemand: true, list: async () => tools() };
+  }
+
+  const viaCallTool = (name: string, args: unknown) => ({
+    toolCallId: "c1",
+    toolName: "call_tool",
+    input: { name, arguments: args },
+  });
+
+  async function withOnDemand(
+    tools: () => AgentTool[] = () => [searchTool, issueTool],
+    over: Partial<ToolRegistryOptions> = {},
+    permissions: Partial<PermissionPolicyConfig> = {},
+  ) {
+    return registryWith(
+      { sources: [source("builtin", [noteTool, lookTool]), onDemand(tools)], ...over },
+      permissions,
+    );
+  }
+
+  test("put two tools on the list, and none of their own", async () => {
+    const registry = await withOnDemand();
+
+    expect(Object.keys(registry.modelTools).sort()).toEqual(["call_tool", "look", "note", "search_tools"]);
+    expect(registry.onDemandEntries().map((entry) => entry.name)).toEqual([
+      "mcp__docs__search",
+      "mcp__github__create_issue",
+    ]);
+    expect(await registry.onDemandTools?.()).toEqual(["mcp__docs__search", "mcp__github__create_issue"]);
+  });
+
+  test("without such a source the list and the runner are as before", async () => {
+    const registry = await registryWith();
+
+    expect(Object.keys(registry.modelTools).sort()).toEqual(["look", "note"]);
+    expect(registry.onDemandTools).toBeUndefined();
+  });
+
+  test("search_tools finds by exact names and by words, with the parameters", async () => {
+    const registry = await withOnDemand();
+
+    const exact = await registry.execute(
+      call("search_tools", { query: "select:mcp__github__create_issue,mcp__nope" }),
+      runContext,
+    );
+    expect(exact.output).toMatchObject({
+      tools: [{ name: "mcp__github__create_issue", parameters: { required: ["title"] } }],
+      missing: ["mcp__nope"],
+    });
+
+    const words = await registry.execute(call("search_tools", { query: "documentation" }), runContext);
+    const found = (words.output as { tools: { name: string; parameters: unknown }[] }).tools;
+    expect(found.map((tool) => tool.name)).toEqual(["mcp__docs__search"]);
+    expect(found[0]?.parameters).toMatchObject({ properties: { query: { type: "string" } } });
+  });
+
+  test("call_tool runs the tool it names, and is asked about under that name", async () => {
+    const requests: ApprovalRequest[] = [];
+    const registry = await withOnDemand(undefined, {
+      approval: async (request) => {
+        requests.push(request);
+        return "approved";
+      },
+    });
+
+    const outcome = await registry.execute(viaCallTool("mcp__docs__search", { query: "bun" }), runContext);
+
+    expect(outcome.toolName).toBe("call_tool");
+    expect(outcome.output).toBe("found bun");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      toolName: "mcp__docs__search",
+      input: { query: "bun" },
+      summary: "mcp__docs__search(bun)",
+    });
+  });
+
+  test("a rule written for the inner name decides", async () => {
+    const approval = approvalHandler("denied");
+    const registry = await withOnDemand(undefined, { approval: approval.handler }, {
+      rules: [{ tool: "mcp__docs__*", decision: "allow" }],
+    });
+
+    const outcome = await registry.execute(viaCallTool("mcp__docs__search", { query: "x" }), runContext);
+
+    expect(approval.seen).toEqual([]);
+    expect(outcome.output).toBe("found x");
+  });
+
+  test("preflight judges the tool inside", async () => {
+    const registry = await withOnDemand(undefined, {}, {
+      rules: [{ tool: "mcp__*", decision: "allow" }],
+    });
+
+    expect(registry.preflight(viaCallTool("mcp__docs__search", { query: "x" }))).toBe("parallel");
+    expect(registry.preflight(viaCallTool("mcp__github__create_issue", { title: "x" }))).toBe("serial");
+  });
+
+  test("an unknown name tells the model where names come from", async () => {
+    const registry = await withOnDemand();
+
+    const outcome = await registry.execute(viaCallTool("mcp__nope", {}), runContext);
+
+    expect(outcome.error?.code).toBe("tool/not-found");
+    expect(outcome.error?.message).toContain("search_tools");
+  });
+
+  test("call_tool does not name itself", async () => {
+    const registry = await withOnDemand();
+
+    const outcome = await registry.execute(viaCallTool("call_tool", { name: "look" }), runContext);
+
+    expect(outcome.error?.code).toBe("tool/not-found");
+  });
+
+  test("a tool that appears later is reachable once the catalog is asked again", async () => {
+    let tools: AgentTool[] = [];
+    const registry = await withOnDemand(() => tools, {}, { mode: "yolo" });
+    tools = [searchTool];
+
+    expect(await registry.onDemandTools?.()).toEqual(["mcp__docs__search"]);
+    const outcome = await registry.execute(viaCallTool("mcp__docs__search", { query: "x" }), runContext);
+    expect(outcome.output).toBe("found x");
+  });
+
+  test("a source that fails to list keeps what it listed last", async () => {
+    let failing = false;
+    const registry = await withOnDemand(() => {
+      if (failing) throw new Error("server went away");
+      return [searchTool];
+    });
+    failing = true;
+
+    expect(await registry.onDemandTools?.()).toEqual(["mcp__docs__search"]);
+  });
+
+  test("a name taken by a listed tool is skipped, not thrown", async () => {
+    const shadow = defineTool({
+      name: "look",
+      description: "Another look.",
+      danger: "read",
+      inputSchema: z.object({}),
+      execute: async () => "x",
+    });
+    const registry = await registryWith({
+      sources: [source("builtin", [lookTool]), { id: "extra", onDemand: true, list: async () => [shadow, searchTool] }],
+    });
+
+    expect(registry.onDemandEntries().map((entry) => entry.name)).toEqual(["docs__search"]);
+  });
+
+  test("the tools config hides an on-demand tool as it hides any other", async () => {
+    const registry = await withOnDemand(undefined, { deny: ["mcp__github__*"] });
+
+    expect(registry.onDemandEntries().map((entry) => entry.name)).toEqual(["mcp__docs__search"]);
   });
 });
 

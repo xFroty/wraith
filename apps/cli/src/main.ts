@@ -12,6 +12,7 @@ import { configInit, configPath, configSet, configShow } from "./commands/config
 import { doctor } from "./commands/doctor";
 import { keyList, keyRemove, keySet } from "./commands/key";
 import { login, logout } from "./commands/login";
+import { mcpAdd, mcpGet, mcpList, mcpRemove } from "./commands/mcp";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
 import { runCommand, type RunOptions } from "./commands/run";
 import {
@@ -33,6 +34,7 @@ const COMMANDS = new Set([
   "key",
   "login",
   "logout",
+  "mcp",
   "models",
   "tools",
   "sessions",
@@ -65,6 +67,11 @@ Commands:
   key rm <provider>      Forget a stored key
   login <provider>       Sign in with a subscription; "login codex" adds the provider if missing
   logout <provider>      Forget that sign-in
+  mcp add <name> -- <command> [args]   Add an MCP server that runs as a process
+  mcp add <name> --url <url>           Add one that runs somewhere else
+  mcp list               Connect to every MCP server and say how it went
+  mcp get <name>         Show one server's entry and where it is written
+  mcp remove <name>      Remove a server from the file that has it
   models                 List configured providers and model profiles
   models remote [name]   Ask a provider which models it currently offers
   models refresh         Update the model capability catalog from models.dev
@@ -96,6 +103,10 @@ Options:
       --user            With "config set": write ~/.wraith/config.json
       --unset           With "config set": remove the setting instead
       --trust           Load this project's settings for this run, without remembering it
+      --url <url>       With "mcp add": the server's address
+  -e, --env KEY=VALUE   With "mcp add": a variable for the server; repeatable
+  -H, --header "N: v"   With "mcp add": a header for the server; repeatable
+  -s, --scope <scope>   With "mcp add" and "mcp remove": user (default), project or local
   -v, --version         Print the version and exit
   -h, --help            Print this help and exit
 
@@ -246,6 +257,40 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
     case "logout":
       return answer(await logout(subcommand, scope));
 
+    case "mcp": {
+      const list = (name: string): string[] => (parsed.values[name] as string[] | undefined) ?? [];
+      switch (subcommand) {
+        case undefined:
+        case "list": {
+          // A server that did not start is the answer, not an error message, as in `doctor`.
+          const result = await mcpList(scope);
+          writeLine(io.out, result.output);
+          return result.failed ? EXIT.agentError : EXIT.ok;
+        }
+        case "add":
+          return answer(
+            await mcpAdd({
+              ...scope,
+              name: argument,
+              command: parsed.positionals.slice(3),
+              env: list("env"),
+              headers: list("header"),
+              ...(text("url") === undefined ? {} : { url: text("url") as string }),
+              ...(text("scope") === undefined ? {} : { scope: text("scope") as string }),
+            }),
+          );
+        case "get":
+          return answer(await mcpGet(argument, scope));
+        case "remove":
+        case "rm":
+          return answer(
+            await mcpRemove(argument, { ...scope, ...(text("scope") === undefined ? {} : { scope: text("scope") as string }) }),
+          );
+        default:
+          return unknown(`subcommand: mcp ${subcommand}`);
+      }
+    }
+
     case "models":
       switch (subcommand) {
         case undefined:
@@ -317,6 +362,10 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         unset: { type: "boolean" },
         trust: { type: "boolean" },
         revoke: { type: "boolean" },
+        url: { type: "string" },
+        env: { type: "string", short: "e", multiple: true },
+        header: { type: "string", short: "H", multiple: true },
+        scope: { type: "string", short: "s" },
       },
       allowPositionals: true,
       strict: true,

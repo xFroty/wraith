@@ -66,9 +66,34 @@ export function describeFindings(inspection: ProjectInspection): string[] {
     variables.set(file, [...(variables.get(file) ?? []), name]);
   }
   return [
-    ...inspection.files.map((file) => `  ${file}`),
+    ...inspection.files.flatMap((file) => [`  ${file}`, ...mcpServersIn(file)]),
     ...[...variables].map(([file, names]) => `  ${file} (${names.join(", ")})`),
   ];
+}
+
+/** A project's MCP servers start programs the moment it is trusted, so each is named. */
+function mcpServersIn(file: string): string[] {
+  if (!file.endsWith(".json")) return [];
+  let servers: unknown;
+  try {
+    servers = (JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")) as { mcpServers?: unknown }).mcpServers;
+  } catch {
+    return [];
+  }
+  if (typeof servers !== "object" || servers === null) return [];
+  return Object.entries(servers as Record<string, Record<string, unknown>>).map(([name, entry]) => {
+    const what =
+      typeof entry.url === "string"
+        ? entry.url
+        : [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])].map(String).join(" ");
+    return `    MCP server ${name}: ${what}`;
+  });
+}
+
+/** The environment an MCP server's `${VAR}` and inherited variables come from: as a provider's does. */
+export function mcpEnv(loaded: LoadedConfig): Record<string, string | undefined> {
+  const env = providerEnv(loaded);
+  return Object.fromEntries(Object.keys(process.env).map((name) => [name, env(name)]));
 }
 
 export interface TrustOptions {

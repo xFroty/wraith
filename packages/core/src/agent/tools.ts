@@ -75,6 +75,12 @@ export interface ToolRunner {
    * itself. Must not ask, run or emit. Absent means every call runs alone.
    */
   preflight?(call: ToolCall): Preflight;
+  /**
+   * Names of the tools the model reaches only through `call_tool`, sorted.
+   * Asked before every model call, so the model hears of a tool that appeared
+   * mid-turn at its next step. Absent: there are none.
+   */
+  onDemandTools?(): Promise<readonly string[]>;
 }
 
 /** A model with no tools available. */

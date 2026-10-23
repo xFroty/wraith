@@ -28,6 +28,7 @@ export {
   formatModelIdentity,
   formatRecord,
   formatSessionRow,
+  formatOnDemand,
   formatTask,
   messageBody,
   timestamp,

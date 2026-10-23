@@ -16,6 +16,13 @@ export interface ToolSource {
    * as a duplicate, not renamed.
    */
   readonly namespace?: string;
+  /**
+   * Kept off the model's tool list: the model finds these with `search_tools`
+   * and calls them through `call_tool`, so the list, which opens every request,
+   * never changes. `list()` is then asked whenever the catalog is needed, and
+   * has to be cheap.
+   */
+  readonly onDemand?: true;
   list(): Promise<AgentTool[]>;
   close?(): Promise<void>;
 }

@@ -1,6 +1,7 @@
 import {
   callLine,
   classifyCall,
+  createMcpServers,
   createPermissionPolicy,
   describeCall,
   createProviderRegistry,
@@ -9,6 +10,7 @@ import {
   type AppPaths,
   type Config,
   type LoadedConfig,
+  type McpServers,
   type ModelMessage,
   type PermissionPolicy,
   type PermissionPolicyInput,
@@ -26,7 +28,7 @@ import {
 } from "../roots";
 import { openSessionStore } from "../store";
 import { describeSearch, toolSources, webToolOptions } from "../tool-options";
-import { providerEnv, type Scope } from "../trust";
+import { mcpEnv, providerEnv, type Scope } from "../trust";
 
 /**
  * Lists the tools the model sees under the current configuration, and what the
@@ -53,6 +55,8 @@ interface Assembled {
   loaded: LoadedConfig;
   /** What `--session` opened outside the workspace; absent without one. */
   outside?: SessionRoots;
+  /** Connected before the listing, closed after it. Absent when none is configured. */
+  mcp?: McpServers;
 }
 
 async function assemble(options: ToolsOptions): Promise<Assembled> {
@@ -67,8 +71,15 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const roots = outside?.roots ?? [];
   const policy = createPermissionPolicy(permissions, { cwd: options.cwd, roots });
 
+  // Waited for here, unlike in a chat: a listing is what somebody asked for.
+  const mcp =
+    Object.keys(config.mcpServers).length === 0
+      ? undefined
+      : createMcpServers(config.mcpServers, { cwd: options.cwd, env: mcpEnv(loaded), jobDir: paths.cacheDir });
+  await mcp?.settled();
+
   const registry = await createToolRegistry({
-    sources: await toolSources(config, paths, webToolOptions(loaded)),
+    sources: [...(await toolSources(config, paths, webToolOptions(loaded))), ...(mcp === undefined ? [] : [mcp.toolSource()])],
     cwd: options.cwd,
     roots,
     ...(outside?.resultsDir === undefined ? {} : { resultsDir: outside.resultsDir }),
@@ -85,12 +96,20 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
     paths,
     loaded,
     ...(outside === undefined ? {} : { outside }),
+    ...(mcp === undefined ? {} : { mcp }),
   };
 }
 
 export async function toolsList(options: ToolsOptions): Promise<string> {
-  const { registry, policy, permissions, config, loaded } = await assemble(options);
+  const assembled = await assemble(options);
+  try {
+    return listing(options, assembled);
+  } finally {
+    await assembled.mcp?.close();
+  }
+}
 
+function listing(options: ToolsOptions, { registry, policy, permissions, config, loaded, mcp }: Assembled): string {
   const lines = [`workspace: ${options.cwd}`, "", "  tool         danger    default  source"];
   for (const entry of registry.entries) {
     const verdict = policy.decide({
@@ -131,6 +150,19 @@ export async function toolsList(options: ToolsOptions): Promise<string> {
     }
   }
 
+  if (mcp !== undefined) {
+    lines.push("", "MCP servers — their tools reach the model through search_tools and call_tool:");
+    for (const server of mcp.status()) {
+      const tools = server.state === "connected" ? `, ${String(server.tools)} tools` : "";
+      const error = server.error === undefined ? "" : ` — ${server.error.split("\n")[0] ?? ""}`;
+      lines.push(`  ${server.name}: ${server.state}${tools}${error}`);
+    }
+    for (const entry of registry.onDemandEntries()) {
+      const verdict = policy.decide({ toolName: entry.name, danger: entry.tool.danger, claim: {} });
+      lines.push(`  ${entry.name}  ${verdict.decision}${entry.tool.parallel === true ? ", read-only" : ""}`);
+    }
+  }
+
   lines.push("", "the default column is what the policy says for a call claiming no resources");
   return lines.join("\n");
 }
@@ -159,22 +191,26 @@ export async function toolsCall(
   }
 
   const assembled = await assemble(options);
-  if (options.explain === true) return explainCall(name, parsed, options, assembled);
+  try {
+    if (options.explain === true) return await explainCall(name, parsed, options, assembled);
 
-  // As in a run: there when the tool starts, gone again if nothing was put in it.
-  const scratchpad = assembled.outside?.scratchpad;
-  if (scratchpad !== undefined) touchScratchpad(scratchpad);
+    // As in a run: there when the tool starts, gone again if nothing was put in it.
+    const scratchpad = assembled.outside?.scratchpad;
+    if (scratchpad !== undefined) touchScratchpad(scratchpad);
 
-  const outcome = await assembled.registry.execute(
-    { toolCallId: "cli-1", toolName: name, input: parsed },
-    { signal: new AbortController().signal, sessionId: "cli", runId: "cli" },
-  );
-  if (scratchpad !== undefined) dropEmptyScratchpad(scratchpad);
+    const outcome = await assembled.registry.execute(
+      { toolCallId: "cli-1", toolName: name, input: parsed },
+      { signal: new AbortController().signal, sessionId: "cli", runId: "cli" },
+    );
+    if (scratchpad !== undefined) dropEmptyScratchpad(scratchpad);
 
-  if (outcome.error !== undefined) {
-    return { output: `${outcome.error.code}: ${outcome.error.message}`, failed: true };
+    if (outcome.error !== undefined) {
+      return { output: `${outcome.error.code}: ${outcome.error.message}`, failed: true };
+    }
+    return { output: JSON.stringify(outcome.output, null, 2), failed: false };
+  } finally {
+    await assembled.mcp?.close();
   }
-  return { output: JSON.stringify(outcome.output, null, 2), failed: false };
 }
 
 /**
@@ -189,7 +225,9 @@ async function explainCall(
   options: ToolsOptions,
   assembled: Assembled,
 ): Promise<ToolCallResult> {
-  const entry = assembled.registry.entries.find((candidate) => candidate.name === name);
+  const entry = [...assembled.registry.entries, ...assembled.registry.onDemandEntries()].find(
+    (candidate) => candidate.name === name,
+  );
   if (entry === undefined) {
     return { output: `No tool named "${name}" is available.`, failed: true };
   }

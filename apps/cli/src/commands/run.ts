@@ -156,6 +156,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     stopInterrupting();
     terminal?.close();
     await built.close();
+    await workspace.mcp.close();
   }
 }
 

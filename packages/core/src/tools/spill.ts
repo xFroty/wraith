@@ -33,6 +33,8 @@ export interface SpillOptions {
   limitBytes?: number;
   /** The unique part of the file name. Injected so a test can predict it. */
   newName?: () => string;
+  /** Without the dot. Absent: `txt`. */
+  extension?: string;
 }
 
 /** Absent when the host gave nowhere to keep results — the caller cuts in place. */
@@ -46,7 +48,8 @@ export function openSpill(
 
   const limit = options.limitBytes ?? SPILL_LIMIT_BYTES;
   // Our own name, never the call id: that one comes from the model's provider.
-  const name = `${tool.replace(/[^a-zA-Z0-9_-]+/g, "_")}-${(options.newName ?? uniqueName)()}.txt`;
+  const extension = (options.extension ?? "txt").replace(/[^a-zA-Z0-9]+/g, "");
+  const name = `${tool.replace(/[^a-zA-Z0-9_-]+/g, "_")}-${(options.newName ?? uniqueName)()}.${extension}`;
   const file = join(dir, name);
 
   let descriptor: number | undefined;
