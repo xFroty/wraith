@@ -54,8 +54,8 @@ wraith tools call bash '{"command":"ls"}' --yolo
 ```
 
 A refusal is never an exception: the model is told it was denied and takes
-another route. Nothing can touch a path outside the workspace, whatever the
-rules say.
+another route. No file tool can touch a path outside the workspace, whatever the
+rules say. The shell can; every command goes through the policy like any other call.
 
 ## Using it as a library
 

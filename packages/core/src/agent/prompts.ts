@@ -21,8 +21,10 @@ When a tool call comes back refused:
 - Take a different route if one exists, or stop and say plainly what you would
   need in order to continue.
 
-Everything you touch is relative to the workspace root. Paths outside it are
-refused by both the tools and the policy, so do not try to reach around them.`;
+The file tools work inside the workspace root and refuse paths outside it. The
+shell starts in the workspace root. A command that reaches outside it is not
+refused for that alone; like any command, it may need a person's approval.
+Stay inside the workspace unless the task needs otherwise.`;
 
 /** Joins the fragments a host supplies with the ones behaviour depends on. */
 export function composeSystemPrompt(...parts: readonly (string | undefined)[]): string {
