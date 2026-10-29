@@ -10,9 +10,8 @@ coverage/
 .env
 .env.local
 
-# Internal working documents — ours, not the repository's.
+# The maintainer's private plans.
 ARCHITECTURE.md
-CLAUDE.md
 
 # Personal overrides and local agent state; the shared config is committed.
 .wraith/config.local.json

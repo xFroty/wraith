@@ -1,0 +1,88 @@
+# Decisions not to reverse by accident
+
+Each line is a decision someone could undo in good faith because the code alone does not show
+why it is the way it is. The linked page has the reasoning. Reversing one is allowed; doing it
+without knowing is not. When one changes, rewrite its line and its page — do not append.
+
+## Why this project exists
+
+Frameworks like Mastra cover most of the same ground (providers, approvals, MCP, sub-agents,
+memory, workflows) and are ahead there. Wraith exists for two reasons: **a core small enough to
+read in an hour and change in an afternoon**, and **distribution as one executable** without a
+runtime. The product is the seams, not the feature count: a subsystem lands when something in
+the code needs it.
+
+## Architecture
+
+- We own the tool loop; tools go to the model without `execute`. Fallback named: the SDK loop
+  with a wrapped `execute`, changing only `agent/loop.ts`. → [overview](./overview.md)
+- Core never prints, exits or reads `process.env` outside `config/load.ts`. → [overview](./overview.md)
+- The loop produces session records and stores nothing. → [sessions](./sessions.md)
+- `AgentEvent` only grows; renderers ignore unknown types. → [overview](./overview.md)
+- No description field on `tool-call` until a consumer without tool access exists. → [cli](./cli.md)
+- The conversation object hides no host decisions. → [conversation](./conversation.md)
+
+## Permissions
+
+- The strictest matching rule wins; a `deny` carries no exception. → [approvals](./approvals.md)
+- A path outside the workspace and the host's roots is a deny nothing overrides. → [approvals](./approvals.md)
+- A denial returns to the model as the tool result. → [approvals](./approvals.md)
+- An approval handler returning `undefined` is "no answer", not "no". → [approvals](./approvals.md)
+- A classifier denial ends the chain; a human is asked after 3 in a row or 20 in total. → [approvals](./approvals.md)
+- "Don't ask about my edits" is `workspaceWrites`, not the classifier's `decides`. → [approvals](./approvals.md)
+- The classifier never sees the agent's prose, reasoning or tool results. → [approvals](./approvals.md)
+- No "search is always allowed" exception in auto mode. → [approvals](./approvals.md)
+- The approval mode (`ask` | `auto` | `yolo`) stays in the host. → [approvals](./approvals.md)
+- Session rules are appended to file rules, never replace them. → [approvals](./approvals.md)
+
+## Configuration and keys
+
+- `loadConfig` requires an explicit trust decision; there is no default. → [configuration](./configuration.md)
+- Project files and a workspace `.env` can never enable `yolo`, the classifier, or move `WRAITH_HOME`. → [configuration](./configuration.md)
+- The home directory is never a project. → [configuration](./configuration.md)
+- Sessions and trust are keyed by the repository, not the directory. → [configuration](./configuration.md)
+- API keys: environment first, deliberately (Codex does the opposite). We report the source; we do not ask. → [configuration](./configuration.md)
+- The binary reads no `.env` or `bunfig.toml` from the working directory. → [build](./build.md)
+- `key set` stores a key; `login` signs in. → [cli](./cli.md)
+- Settings written from the app go to the personal layer, never the team file by default. → [configuration](./configuration.md)
+
+## Models, cache and cost
+
+- No model id in the code. → [providers](./providers.md)
+- Choosing a model writes the user's default, never the project's. → [providers](./providers.md)
+- The capability catalog never gates; unknown is not "no". → [providers](./providers.md)
+- The system prompt is frozen per session; nothing that changes goes into it. → [providers](./providers.md)
+- The cache routing key sits on the model object, never the provider client. → [providers](./providers.md)
+- The bill prices `noCacheTokens`, never `inputTokens`. → [providers](./providers.md)
+- Cost is frozen when recorded; reading only sums. → [providers](./providers.md)
+- Prices from config beat the catalog. No price is not zero. → [providers](./providers.md)
+- OpenRouter's upstream cost is added only for BYOK accounts. → [providers](./providers.md)
+- The Codex context window is kept by hand, per model. → [providers](./providers.md)
+- A ChatGPT subscription serves one person; no multi-user server on it. → [providers](./providers.md)
+
+## Tools
+
+- Writes never run in parallel, even when allowed; approvals are asked one at a time. → [tools](./tools.md)
+- No cancelling sibling calls when one fails; no tools starting mid-stream; no concurrency knob. → [tools](./tools.md)
+- Oversized output: the tail comes back, the whole goes to a file; the tool writes it, not the registry. → [tools](./tools.md)
+- `bash` is bash on every platform; install directories are never guessed. → [tools](./tools.md)
+- The `bash` description names no Windows shell, neither as a ban nor as an option. → [tools](./tools.md)
+- A missing `rg` is an error, never a silent slower replacement. → [tools](./tools.md)
+- Search does not go through the model's provider; fetch has no summarising model. → [tools](./tools.md)
+- MCP tools stay off the model's tool list, behind `search_tools` and `call_tool` (not `tool_search`). → [tools](./tools.md)
+- A command backgrounding itself with `&` is refused; a line typed during a turn steers; Esc recalls before it aborts. → [conversation](./conversation.md)
+- Processes are stopped by the PIDs we started, never by pattern. → [conversation](./conversation.md)
+
+## Front ends
+
+- Full screen is the default and is one row shorter than the terminal; full repaints, not incremental. → [tui](./tui.md)
+- We implement selection; terminal selection copies chrome. → [tui](./tui.md)
+- The transcript shows what the stream showed; replay shares the stream's renderers. → [cli](./cli.md)
+- Markdown streams by blocks, shown up to the last newline. → [cli](./cli.md)
+
+## Considered and dropped
+
+- Steering the model towards `glob`/`read_file` instead of `find`/`cat` in the prompt.
+- Throttling mouse-wheel events.
+- Asking again when a trusted project's config changes.
+- Our own `.env` parser.

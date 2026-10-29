@@ -1,0 +1,166 @@
+# Providers, models, prompt cache and cost
+
+## No model id in the code
+
+The model catalog belongs to the provider and changes every week. Models are named in
+config: profiles under `models.<name>`, and `defaultModel`. A reference resolves as a profile
+name, then `provider:model`, then a bare id when exactly one provider is configured. It is
+split on the **first** colon, so slugs keep their slashes.
+
+Provider types: `openrouter`, `openai-compatible` (Ollama, LM Studio, vLLM, company gateways)
+and `openai-codex` (a ChatGPT subscription). Another provider is a `ProviderFactory` passed to
+`createProviderRegistry(config, { factories })`; core does not change.
+
+- **Factories load lazily** (`providers/factories/index.ts` maps names to `import()`), so the
+  binary and the start do not pay for every vendor's SDK. That is why `registry.resolve()` is
+  async. A failed import is `provider/load-failed` with a hint about the missing package.
+- **A key is needed to build a model, not to list models.** Catalogs are public; requiring a
+  key to discover models would be a circle.
+- `reasoning` is the AI SDK's portable effort setting; `providerOptions` stays as the escape
+  hatch for one vendor. `@openrouter/ai-sdk-provider` ignores the portable `reasoning`, so the
+  OpenRouter factory maps it itself in a middleware.
+- `providers/errors.ts` turns a provider's 400 into "model X on Y rejected `temperature`". It
+  works for every provider, including ones no catalog knows, which is what lets the catalog
+  stay optional.
+
+## The capability catalog
+
+`ModelCapabilities` answers window size, output limit, prices, effort levels and tool support,
+from [models.dev](https://models.dev). **It improves messages and never gates**: a model
+released yesterday must be usable. Unknown means "don't know", not "no".
+
+- Start never touches the network. The cache is the host's (a `CapabilityCache` port; the CLI
+  keeps `~/.wraith/cache/models-dev.json`), refreshed conditionally by ETag,
+  stale-while-revalidate. `capabilities.source: "off"` for closed networks.
+- **The cache holds our projection, not the payload** — only configured providers and the
+  fields we use. Widening the projection leaves old caches without the new fields, and a `304`
+  keeps the old index forever while refreshing only its timestamp. **Every change to what is
+  projected bumps `CAPABILITY_CACHE_VERSION`.** The cache also records the set of provider
+  tables it was built for; a different set means stale.
+- The catalog table is chosen by provider **type**: models.dev knows Codex models under
+  `openai`.
+- A snapshot of the catalog ships in the binary (`@wraith-ai/core/snapshot`), so a first run
+  offline still knows windows and prices. It only adds knowledge.
+- **The Codex window is kept by hand** (`CODEX_WINDOW`, `CODEX_WINDOWS` in
+  `providers/models-dev.ts`). The `openai` table gives the API window; the ChatGPT backend
+  accepts far less, so compaction would start several times too late and the session would
+  end in a backend error. It is an input limit, not input plus output. Erring low is safe
+  (compaction comes earlier), erring high is not.
+
+## Choosing a model
+
+- **The choice is global.** `Enter` in `/model` switches and writes `defaultModel` to the
+  user's file, after a successful switch so a model that cannot be built never becomes the
+  default; `Ctrl+S` switches for this session only. The picker never writes to a project: a
+  project overrides the model only through its config. When a higher layer (project file,
+  `WRAITH_MODEL`) hides the saved value, the front end says so in one line.
+- **`wraith chat` starts without a model** and opens the picker instead of exiting; with no
+  provider that can answer it opens "connect a provider", takes a key in a field or runs the
+  Codex browser sign-in, and works without a restart (`Workspace.reload()`).
+- **"There is a model" and "something can answer" are different questions.** A sign-in token
+  is read at request time, not at build time, so the start asks the host about the status of
+  the selected model's provider instead of trusting that the agent was built.
+- **The session remembers model and effort** (`meta` records, outside the model's identity).
+  Resume restores both; an explicit `--model` wins; a provider removed from config resumes
+  the default model with a note.
+- Effort precedence, most specific first: the turn, the session, the profile's `reasoning`,
+  the host's `defaultEffort`, the provider's default.
+- **Effort per turn without breaking the cache.** Changing a request's effort restarts the
+  cache at every vendor. The loop stamps each assistant answer with the level it was made at,
+  and for models on OpenRouter's allowlist the factory renders changes as a
+  `configuration_update` message before the turn, purely from history, so the prefix is the
+  same on every request and after resume. The SDK strips everything but text from system
+  messages, so the middleware inserts a sentinel and the factory's own `fetch` replaces it in
+  the request body. This is the most fragile spot in the provider layer; a request-body test
+  guards it. Codex keeps per-request effort.
+
+## Prompt cache
+
+Every step resends the whole history, so cost grows with the square of the conversation's
+length. A cache read costs about a tenth of the input rate and also skips prefill. The cache
+is on by default; providers that cannot cache ignore the setting.
+
+**Layer 1 — a stable prefix, core's job.** No provider caches anything if the prefix moves:
+
+1. History grows only by appending. Nothing is ever inserted before existing messages.
+2. Tool declarations are byte-identical between steps and between processes: sorted by name,
+   never in map-iteration order.
+3. No clock in the system prompt. Anything that changes goes into the last message. The date
+   in the host's environment block is fixed within a process and frozen by rule 6.
+4. Tool choice, images and effort do not change mid-run (see per-turn effort above).
+5. Compaction invalidates the prefix once — another reason to compact rarely and late.
+6. **The system prompt is frozen per session.** The host rebuilds it at each start with
+   things that change between processes (date, branch, directory listing), so the loop
+   records the prompt it sent (`system` record) and reuses it on resume. A fresh one enters
+   only where the cache is lost anyway: a model change or a compaction.
+
+**Layer 2 — the signal, each factory's job.** The registry builds `CacheOptions` from
+`config.cache` and `providers.<name>.cache`; nothing above the registry knows about caching,
+and a factory that ignores the argument still works.
+
+- **The routing key sits on the model object, never on the provider client.** One client per
+  process serves many sessions; a key in the client would send another session's id. Models
+  are created per `resolve()`, per session.
+- OpenRouter: top-level `cache_control` (automatic breakpoints), `session_id`, and
+  `usage: { include: true }` for the real cost.
+- `openai-compatible`: `prompt_cache_key` per call, **only with `cache.dialect: "openai"`**.
+  The same factory fronts vLLM, which rejects unknown fields with a 400.
+- Never the `user` field: at OpenAI it tracks users and can lower the hit rate.
+- TTL defaults to `1h`, not `5m`: a person approving a tool call sits between steps, and five
+  minutes lapse regularly. In unattended runs `5m` can be cheaper; it is a setting.
+
+**Layer 3 — measurable.** A prompt shorter than the model's minimum is not cached and nobody
+reports it. `Usage` carries `cacheReadTokens` and `cacheWriteTokens` (unset, not zero, when a
+provider does not report one). When reads stay at zero, first check which provider served the
+request (`routedProvider` in the session's `meta`): traffic moved to a provider that never saw
+the prefix.
+
+## Cost
+
+- **`inputTokens` includes tokens read from cache** (the AI SDK contract, confirmed on live
+  traffic). The context meter takes `inputTokens` as it is; the bill must not, and prices
+  `noCacheTokens`, `cacheReadTokens` and `cacheWriteTokens` separately. Pricing `inputTokens`
+  at the input rate bills cache reads at full price. Both versions look identical and return
+  a number.
+- Money is integer micro-dollars (`costMicros`), never floats.
+- **The provider's figure beats the estimate, and says so.** `costSource` is `provider` or
+  `estimate` and reaches the UI, because an estimate shown as an invoice is worse than no
+  number. OpenRouter returns `usage.cost`. **`cost_details.upstream_inference_cost` is added
+  only when `is_byok` is true** — on an ordinary account it equals `cost`, and adding it
+  doubles every bill. `is_byok` is read from the raw usage block; the normalised metadata
+  drops it.
+- **No price is not zero.** Without prices there is no `costMicros` and the UI shows `—`. Zero
+  is true for Ollama and false for a company gateway.
+- **Prices from config beat the catalog** (`models.<profile>.pricing`): a price written by hand
+  states the bill this user actually gets; the catalog gives the public price of a model with
+  the same name.
+- **Cost is frozen when recorded; reading only sums.** Re-pricing at display time changes the
+  past when a price or the model changes.
+- One door for spending: `addUsageRecord` in the loop. Compaction, the classifier and the
+  title model all go through it; a call that bypasses it is a cost nobody sees.
+- One function decides who priced a call (`priceCall`), and one list of usage fields exists
+  (`normaliseUsage` in `events/types.ts`). Three hand-written copies drifted, and two of them
+  silently dropped the cache counters.
+- A run's `costMicros` is that run's cost only; a sub-agent's spending will be summed by its
+  shared budget, not by a second "including children" field.
+- The context meter's percentage is relative to the **compaction threshold**, not the raw
+  window (`contextUsage()`, shared with the compactor). `run-start.contextLimit` and
+  `step-finish.stepUsage` exist so a remote front end without the catalog can draw it.
+
+## Codex through a ChatGPT subscription
+
+`openai-codex` is its own type, not `openai-compatible` with another URL: the backend speaks
+only the Responses API, the credential is a token that expires, and the backend wants a
+differently shaped request (one middleware in `factories/openai-codex.ts`).
+`@ai-sdk/openai` is pinned to an exact version: a caret range would let an update pull in a
+second copy of the provider types that `ai` depends on.
+
+- **Allowed use is one person, own account, own limits.** The CLI and TUI, yes; a server
+  serving many users on one subscription, or a multi-tenant library, no. This does not
+  generalise: "provider with OAuth" is not a category here.
+- Credentials live in `~/.wraith/oauth/<provider>.json` behind a `CredentialStore` port, not
+  in `credentials.json` (which `loadConfig` reads once; a token must be read per request).
+- **The store has a file lock from day one.** The refresh token is single-use; two processes
+  refreshing at once lose the sign-in, and a server may revoke the winner's token too. Under
+  the lock the store re-reads the file and refreshes only if the token is still stale; a
+  failed refresh never deletes the file. Four other agents' bug trackers have this race.

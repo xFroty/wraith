@@ -1,0 +1,147 @@
+# Sessions and compaction
+
+## A session is a journal
+
+On disk a session is an append-only list of records (`session/format.ts`); the `Session` in
+memory is a **projection** of it (`project()`). Real coding sessions reach several
+megabytes, and rewriting the file after every turn costs more the longer the conversation
+gets; appending costs the same every time. A torn write loses one line, not the history.
+
+That is why `SessionStore` has no `save(session)`: two write paths that must agree to the
+last field always drift apart. The port is `create`, `get` (the projection), `records` (the
+raw journal), `append`, `list` and `delete`. Both implementations, file and memory, run the
+same contract suite (`core/test/session/store.contract.test.ts`).
+
+Record types: `header`, `message`, `usage`, `compaction`, `approval`, `title`, `meta`,
+`system`, `change`, `finish`, `task`, `checkpoint`. A few that are easy to misread:
+
+- **`approval`** records who let each call through, why, and what the decision cost. Without
+  it a verdict exists only as a live event and is gone with the process — and in a run with
+  nobody watching it is the one thing worth auditing. Its `usage` is attribution; the tokens
+  are also written as an ordinary `usage` record, and only `usage` records move the totals.
+- **`change`** is what a write did to a file, cut to the changed region, **for the screen
+  only**. `project()` ignores it, so it never reaches the model.
+- **`system`** is the system prompt that actually went to the model, written only when it
+  changes and reused on resume, so a resumed session keeps its prompt cache.
+- **`task`** is the first record besides `message` that produces a model message (a
+  background task's end). Everything that counts messages asks one function, `messageOf`.
+- **`checkpoint`** closes every append and carries running totals, the model, the provider
+  and the title. `list()` reads the header (first line) and the last checkpoint (the tail of
+  the file) instead of parsing megabytes, and a torn last line is dropped while the state
+  before it stays valid.
+
+### Versions
+
+`Session.messages` uses the AI SDK's message type — a deliberate leak, cheaper than a format
+of our own — so a new SDK major could invalidate saved sessions. The header carries
+`formatVersion` and `sdkMajor`. Reading an older format runs its migrations; reading a newer
+one fails with `session/unsupported-version`. A different `sdkMajor` is a logged warning, not
+a refusal: history usually survives an SDK major.
+
+**Bump `SESSION_FORMAT_VERSION` for every new record type**, even when the migration is the
+identity. The bump buys an older build opening a newer journal "update wraith" instead of
+"unknown record type", which reads as a corrupt file that is not corrupt.
+
+### Who writes
+
+Not the loop. `RunResult.records` is what the run added, in order, and the host closes the
+turn:
+
+```ts
+const next = applyRecords(session, result.records);
+await store.append(next.id, result.records);
+```
+
+The loop does not know whether history lives on disk, in Postgres or nowhere. Invariant, with
+a test: `applyRecords(session, result.records).messages` equals `result.messages`, so a
+session behaves the same before and after a restart. `createConversation` does this for you
+and chains its writes; `FileSessionStore` does not serialise writes within a process, and two
+appends at once would take the same `seq`.
+
+A second process appending to the same journal is detected, not locked, and only partly: the
+store remembers the file size at its cursor and compares it before writing, so a process that
+has already written to the session (an open chat) gets `session/concurrent-write` instead of
+interleaving two conversations. A process that appends once (`wraith run --session`) has
+nothing to compare against; its turn lands after the other one, built on a history that did
+not include it. Failing there would throw away a turn already paid for; a real lock taken when
+the session is opened is a separate project.
+
+### The file appears with the first message
+
+`FileSessionStore.create()` returns a session at once but writes nothing until the first
+`message` record; records appended before that (a title, `meta`) wait in memory. Opening the
+chat and leaving without a word would otherwise leave an empty journal, and `--continue`
+would resume it instead of the last real conversation. **This rule belongs to the file
+implementation, not to the port.** A server that creates a session in one request and gets
+its first message in another may persist at `create()`. The contract only says that after
+the first message is written the session is listed and readable from a new store instance.
+
+### What the journal remembers
+
+- **The model of every turn.** The loop appends a `meta` record with model, provider and
+  profile at the start of a run, only when it differs from what the session already has. A
+  session may be resumed with another model; without this nobody can tell who wrote which
+  turn, and that is exactly where cache counters drop to zero.
+- **Where the session came from.** The header's `meta.source` (`run` or `chat`) never
+  changes; `--continue` filters on it. `meta.checkout` is the checkout the session was
+  created in; `inCheckout(summary, paths)` in `config/paths.ts` decides whether a session
+  belongs to the current one. The rule lives in core, next to the definition of a checkout,
+  so a second host does not rewrite it with one detail missing.
+- **The title.** By default the start of the first user message — and only of that message,
+  because after compaction the summary returns as a user message and would rename the
+  session halfway. A helper model writes a better title after the first turn
+  (`session.autoTitle`). Precedence `message` < `model` < `user`: once written a title is not
+  rewritten, and a title the user set wins for good. The helper's cost goes through a
+  `usage` record like every other call.
+
+`SessionSummary` is built by one function, `summaryFrom`, for both stores. Two paths to the
+same summary agreed while it had four fields and drifted when it grew.
+
+Sessions live in `~/.wraith/projects/<slug>/sessions/<id>.jsonl`. The slug is the path of
+the repository's main checkout, so running from a subdirectory or a worktree shows the same
+history. How the repository is found: [configuration](./configuration.md).
+
+## Compaction
+
+A **model** compacts, not a heuristic: a summary keeps the goal and the decisions taken,
+while dropping the oldest messages loses exactly what tells the agent what it is doing.
+
+- **`CompactionResult` carries no messages.** It is a decision; history is rebuilt by
+  `applyCompaction`, the same function `project()` uses when reading a journal. A compactor
+  returning its own message array could produce a history that reloading would not
+  reproduce.
+- **The threshold** is `contextLimit − reserveOutputTokens − bufferTokens`, computed by
+  `contextUsage()`, which the context meter in the UI uses too. Two thresholds computed in
+  two places disagree at the moment someone looks at the meter. The count is the previous
+  step's `inputTokens` from the provider; before the first step, characters divided by four.
+- **`contextLimit` is required.** An optional limit with `return null` inside made a
+  compactor that could be built, attached and run while doing nothing. When the catalog does
+  not know the window, the host decides in its own code to run without compaction.
+- **Trap:** `createCompactor({ model, contextLimit })` takes the **summarising** model and the
+  window of the **run's** model. The decision is about when the conversation stops fitting.
+- **Events:** `compaction-start` only when the model is really called (summarising takes tens
+  of seconds; without a signal people press Esc). Every start has exactly one end:
+  `compaction` or `compaction-failed`.
+- **Failure does not end the turn.** Esc ends it as `aborted` with its records; any other
+  error emits `compaction-failed` and the step continues uncompacted. Losing the prompt and
+  the tool calls that already changed files is worse than an oversized request.
+- **`compactNow`** is an optional second entry for `/compact [note]`: it skips the threshold,
+  never the tail. A required method would force every compactor to stub it; a missing one is
+  visible to the host. The note goes into the prompt before the transcript, never into the
+  template.
+
+Invariants:
+
+1. A `tool-call` / `tool-result` pair is never split. An orphaned result is a 400 from the
+   provider, not a worse answer.
+2. The last `keepLastTurns` turns stay verbatim, within a budget of a quarter of the
+   threshold. A turn larger than that is cut inside, at a message boundary that respects
+   rule 1; otherwise the compactor would re-summarise its own summary on every step.
+3. The summary enters as one user message at the start of the new history, labelled so the
+   model knows it is a summary, not an instruction.
+4. The summarising call's tokens go into the session's usage. Otherwise the bill lies.
+
+The summary follows `COMPACTION_TEMPLATE` in `agent/compact.ts`: goal, constraints (including
+anything the user rejected — the approval classifier reads history after compaction), progress,
+decisions, next steps, critical context. By default the run's own model summarises;
+`compaction.model` names a cheaper profile.
