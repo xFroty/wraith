@@ -52,6 +52,8 @@ interface HarnessOptions {
    * factory would prove only that our own arithmetic agrees with itself.
    */
   providerType?: "openai-compatible" | "openrouter";
+  /** The provider's own `cache` settings, such as an OpenAI dialect. */
+  providerCache?: Record<string, unknown>;
   /** Cost fields the endpoint puts in its usage block, as OpenRouter does. */
   cost?: number;
   upstreamCost?: number;
@@ -88,6 +90,7 @@ async function harness(
         local: {
           type: options.providerType ?? "openai-compatible",
           baseURL: provider.baseURL,
+          ...(options.providerCache === undefined ? {} : { cache: options.providerCache }),
         },
       },
       defaultModel: "local:test-model",
@@ -1535,5 +1538,78 @@ describe("wraith chat", () => {
     expect(code).toBe(2);
     expect(stderr).toContain("--max-steps, --reasoning");
     expect(stderr).toContain('"wraith run"');
+  });
+});
+
+/**
+ * What each request carries for the prompt cache, pinned per role and per
+ * vendor dialect, so moving where the key is set cannot change what is sent.
+ */
+describe("wraith run — cache fields on the wire", () => {
+  type Event = { type: string; sessionId?: string };
+  const sessionOf = (stdout: string): string => {
+    const start = stdout
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as Event)
+      .find((event) => event.type === "run-start");
+    return start?.sessionId ?? "";
+  };
+  const streamed = (provider: FakeProvider) => provider.requests.filter((r) => r.stream === true);
+  const asked = (provider: FakeProvider) => provider.requests.filter((r) => r.stream !== true);
+  const writingNote: readonly ScriptedTurn[] = [
+    { toolCall: { name: "write_file", arguments: { path: "note.txt", content: "hi\n" } } },
+    { text: "done" },
+  ];
+
+  test("OpenRouter: automatic cache_control, the session as session_id, usage included", async () => {
+    active = await harness([{ text: "ok" }], { providerType: "openrouter" });
+
+    const { stdout, code } = await active.run(["run", "say hi", "--json"]);
+    const session = sessionOf(stdout);
+
+    expect(code).toBe(0);
+    expect(session).not.toBe("");
+    expect(active.provider.requests[0]).toMatchObject({
+      cache_control: { type: "ephemeral", ttl: "1h" },
+      session_id: session,
+      usage: { include: true },
+    });
+  });
+
+  test("OpenRouter: the classifier routes under a key of its own", async () => {
+    active = await harness(writingNote, { providerType: "openrouter", answers: ["allow"] });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const session = sessionOf(stdout);
+
+    expect(streamed(active.provider).map((request) => request.session_id)).toEqual([
+      session,
+      session,
+    ]);
+    expect(asked(active.provider).map((request) => request.session_id)).toEqual([
+      `classifier:${session}`,
+    ]);
+  });
+
+  test("OpenAI dialect: the session as prompt_cache_key", async () => {
+    active = await harness([{ text: "ok" }], { providerCache: { dialect: "openai" } });
+
+    const { stdout } = await active.run(["run", "say hi", "--json"]);
+
+    expect(streamed(active.provider).map((request) => request.prompt_cache_key)).toEqual([
+      sessionOf(stdout),
+    ]);
+  });
+
+  test("an endpoint with no dialect gets no cache fields at all", async () => {
+    active = await harness([{ text: "ok" }]);
+
+    await active.run(["run", "say hi", "--json"]);
+    const first = active.provider.requests[0] ?? {};
+
+    expect(Object.keys(first)).not.toContain("prompt_cache_key");
+    expect(Object.keys(first)).not.toContain("cache_control");
+    expect(Object.keys(first)).not.toContain("session_id");
   });
 });
