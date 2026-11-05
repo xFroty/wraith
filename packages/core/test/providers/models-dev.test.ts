@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { catalogTables, catalogView, listInView, lookupInView } from "../../src/providers/catalog-view";
 import type { CapabilityStorage } from "../../src/providers/models-dev";
 import {
   createModelsDevCapabilities,
@@ -381,16 +382,24 @@ describe("createModelsDevCapabilities", () => {
       expect(parseCapabilityIndex(catalog).byProvider.openai?.["gpt-4-old"]?.status).toBe("deprecated");
     });
 
+    const codex = catalogView("codex", "openai-codex");
+
+    test("a config's providers name their tables by type, sorted, without repeats", () => {
+      expect(
+        catalogTables({ ...typed, groq: { type: "openai-compatible" }, also: { type: "openrouter" } }),
+      ).toEqual(["groq", "openai", "openrouter"]);
+    });
+
     test("codex reads the openai table, and lists only what its backend serves", async () => {
       const models = createModelsDevCapabilities({
         storage: memoryStorage(),
-        providers: typed,
+        tables: catalogTables(typed),
         fetchImpl: asFetch(async () => respond(catalog)),
       });
       await models.refresh();
 
-      expect(models.lookup("codex", "gpt-6-sol")?.contextLimit).toBe(272_000);
-      expect(models.list("codex").map((listing) => listing.id)).toEqual(["gpt-6-sol"]);
+      expect(lookupInView(models, codex, "gpt-6-sol")?.contextLimit).toBe(272_000);
+      expect(listInView(models, codex).map((listing) => listing.id)).toEqual(["gpt-6-sol"]);
       expect(models.list("openrouter").map((listing) => listing.id)).toEqual([
         "vendor/big",
         "vendor/plain",
@@ -410,14 +419,14 @@ describe("createModelsDevCapabilities", () => {
       };
       const models = createModelsDevCapabilities({
         storage: memoryStorage(),
-        providers: { codex: { type: "openai-codex" }, openai: { type: "openai-compatible" } },
+        tables: ["openai"],
         fetchImpl: asFetch(async () => respond(api)),
       });
       await models.refresh();
 
-      expect(models.lookup("codex", "gpt-6-luna")?.contextLimit).toBe(272_000);
-      expect(models.lookup("codex", "gpt-6.1-sol")?.contextLimit).toBe(500_000);
-      expect(models.list("codex").map((listing) => listing.info.contextLimit)).toEqual([
+      expect(lookupInView(models, codex, "gpt-6-luna")?.contextLimit).toBe(272_000);
+      expect(lookupInView(models, codex, "gpt-6.1-sol")?.contextLimit).toBe(500_000);
+      expect(listInView(models, codex).map((listing) => listing.info.contextLimit)).toEqual([
         272_000, 500_000,
       ]);
       // The same rows reached with an API key keep the table's number.
@@ -425,27 +434,31 @@ describe("createModelsDevCapabilities", () => {
     });
 
     test("a provider the catalog does not know has no list, and lookup still falls back", async () => {
+      const providers = { ...typed, ollama: { type: "openai-compatible" } };
       const models = createModelsDevCapabilities({
         storage: memoryStorage(),
-        providers: { ...typed, ollama: { type: "openai-compatible" } },
+        tables: catalogTables(providers),
         fetchImpl: asFetch(async () => respond(catalog)),
       });
       await models.refresh();
 
-      expect(models.list("ollama")).toEqual([]);
-      expect(models.lookup("ollama", "vendor/plain")?.contextLimit).toBe(8_000);
+      const ollama = catalogView("ollama", "openai-compatible");
+      expect(listInView(models, ollama)).toEqual([]);
+      expect(lookupInView(models, ollama, "vendor/plain")?.contextLimit).toBe(8_000);
     });
 
     test("never lists a row lookup cannot find", async () => {
       const models = createModelsDevCapabilities({
         storage: memoryStorage(),
-        providers: typed,
+        tables: catalogTables(typed),
         fetchImpl: asFetch(async () => respond(catalog)),
       });
       await models.refresh();
 
-      for (const name of ["openrouter", "codex"]) {
-        for (const { id, info } of models.list(name)) expect(models.lookup(name, id)).toEqual(info);
+      for (const view of [catalogView("openrouter", "openrouter"), codex]) {
+        for (const { id, info } of listInView(models, view)) {
+          expect(lookupInView(models, view, id)).toEqual(info);
+        }
       }
     });
 
@@ -453,14 +466,14 @@ describe("createModelsDevCapabilities", () => {
       const storage = memoryStorage();
       await createModelsDevCapabilities({
         storage,
-        providers: { openrouter: { type: "openrouter" } },
+        tables: catalogTables({ openrouter: { type: "openrouter" } }),
         fetchImpl: asFetch(async () => respond(catalog, { etag: '"v1"' })),
       }).refresh();
 
       const sent: (string | null)[] = [];
       const widened = createModelsDevCapabilities({
         storage,
-        providers: typed,
+        tables: catalogTables(typed),
         now: () => 10_000_000,
         ttlMs: 60_000,
         fetchImpl: asFetch(async (_url, init) => {
@@ -474,13 +487,13 @@ describe("createModelsDevCapabilities", () => {
       expect(widened.isStale()).toBe(true);
       await widened.refresh();
       expect(sent).toEqual([null]);
-      expect(widened.list("codex").map((listing) => listing.id)).toEqual(["gpt-6-sol"]);
+      expect(listInView(widened, codex).map((listing) => listing.id)).toEqual(["gpt-6-sol"]);
     });
 
-    test("names alone read the table of that name, as before", async () => {
+    test("a table is read by its own name", async () => {
       const models = createModelsDevCapabilities({
         storage: memoryStorage(),
-        providers: ["openai"],
+        tables: ["openai"],
         fetchImpl: asFetch(async () => respond(catalog)),
       });
       await models.refresh();

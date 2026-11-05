@@ -38,12 +38,14 @@ released yesterday must be usable. Unknown means "don't know", not "no".
   keeps the old index forever while refreshing only its timestamp. **Every change to what is
   projected bumps `CAPABILITY_CACHE_VERSION`.** The cache also records the set of provider
   tables it was built for; a different set means stale.
-- The catalog table is chosen by provider **type**: models.dev knows Codex models under
-  `openai`.
+- **The catalog knows tables, not providers.** Which table a provider reads, which of its rows
+  the backend serves and whose window applies is the provider's knowledge, in
+  `providers/catalog-view.ts`. The table is chosen by provider **type**: models.dev knows
+  Codex models under `openai`.
 - A snapshot of the catalog ships in the binary (`@wraith-ai/core/snapshot`), so a first run
   offline still knows windows and prices. It only adds knowledge.
 - **The Codex window is kept by hand** (`CODEX_WINDOW`, `CODEX_WINDOWS` in
-  `providers/models-dev.ts`). The `openai` table gives the API window; the ChatGPT backend
+  `providers/catalog-view.ts`). The `openai` table gives the API window; the ChatGPT backend
   accepts far less, so compaction would start several times too late and the session would
   end in a backend error. It is an input limit, not input plus output. Erring low is safe
   (compaction comes earlier), erring high is not.

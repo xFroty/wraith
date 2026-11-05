@@ -40,15 +40,19 @@ export interface ModelListing {
   info: ModelInfo;
 }
 
+/**
+ * Keyed by catalog table, not by provider: which table a provider reads is
+ * `catalogView`'s answer.
+ */
 export interface ModelCapabilities {
-  lookup(providerName: string, modelId: string): ModelInfo | null;
+  lookup(table: string, modelId: string): ModelInfo | null;
   /**
-   * What the catalog knows a provider offers, for a model picker. Never more
-   * than `lookup` finds: each row must resolve through `lookup`. Empty means
-   * "no list", never "no models"; a provider the catalog does not know still
+   * What the catalog lists in a table, for a model picker. Never more than
+   * `lookup` finds: each row must resolve through `lookup`. Empty means "no
+   * list", never "no models"; a provider the catalog does not know still
    * takes any id typed by hand.
    */
-  list(providerName: string): readonly ModelListing[];
+  list(table: string): readonly ModelListing[];
 }
 
 /** Knows nothing, blocks nothing: the default source. */
@@ -62,8 +66,7 @@ export function capabilitiesFromTable(
   table: Record<string, Record<string, ModelInfo>>,
 ): ModelCapabilities {
   return {
-    lookup: (providerName, modelId) => table[providerName]?.[modelId] ?? null,
-    list: (providerName) =>
-      Object.entries(table[providerName] ?? {}).map(([id, info]) => ({ id, info })),
+    lookup: (name, modelId) => table[name]?.[modelId] ?? null,
+    list: (name) => Object.entries(table[name] ?? {}).map(([id, info]) => ({ id, info })),
   };
 }

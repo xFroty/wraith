@@ -14,6 +14,7 @@ import {
   agentForModel,
   applyRecords,
   builtinToolSource,
+  catalogTables,
   createCompactor,
   createFileSessionStore,
   createModelsDevCapabilities,
@@ -71,7 +72,19 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
   const session = await openSession(store, sessionId);
 
-  const providers = createProviderRegistry(config, { env: (name) => process.env[name] });
+  // Reads the stored copy only: starting up must never wait on the network.
+  // Refresh it from a command of your own, or when `capabilities.isStale()`.
+  const capabilities = createModelsDevCapabilities({
+    storage: fileStorage(join(paths.cacheDir, "models-dev.json")),
+    // By type, not name: a provider reads the table its type maps to.
+    tables: catalogTables(config.providers),
+  });
+  await capabilities.load();
+
+  const providers = createProviderRegistry(config, {
+    env: (name) => process.env[name],
+    capabilities,
+  });
   // The session id doubles as the prompt-cache routing hint, which is why the
   // session is opened first: it keeps every request of one conversation on the
   // machine that already holds its cached prefix. A resumed session carries on
@@ -82,16 +95,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     ...(last.reasoning === undefined ? {} : { reasoning: last.reasoning }),
   });
 
-  // Reads the stored copy only: starting up must never wait on the network.
-  // Refresh it from a command of your own, or when `capabilities.isStale()`.
-  const capabilities = createModelsDevCapabilities({
-    storage: fileStorage(join(paths.cacheDir, "models-dev.json")),
-    // With their types: a provider reads the table its type maps to.
-    providers: config.providers,
-  });
-  await capabilities.load();
-
-  const contextLimit = capabilities.lookup(model.providerName, model.modelId)?.contextLimit;
+  const contextLimit = model.info?.contextLimit;
 
   const tools = await createToolRegistry({
     sources: [builtinToolSource()],

@@ -5,6 +5,7 @@ import {
   type Config,
   type ModelCapabilities,
   type ModelsDevCapabilities,
+  catalogTables,
   createModelsDevCapabilities,
   permissiveCapabilities,
 } from "@wraith-ai/core";
@@ -193,8 +194,8 @@ export async function loadCapabilities(
 
   const catalog = createModelsDevCapabilities({
     storage: fileCapabilityStorage(capabilityCachePath(cacheDir)),
-    // Names with types: Codex's table is `openai` in models.dev.
-    providers: config.providers,
+    // By type, not name: Codex's table is `openai` in models.dev.
+    tables: catalogTables(config.providers),
     ttlMs: config.capabilities.ttlHours * 60 * 60 * 1_000,
     fetchImpl: timeBoxedFetch,
     ...(snapshot === undefined ? {} : { snapshot }),

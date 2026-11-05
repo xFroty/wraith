@@ -2,12 +2,12 @@ import type { ModelCapabilities, ModelInfo, ModelListing } from "./capabilities"
 
 /**
  * Model capabilities from models.dev. The catalog is a convenience, never a
- * gate: starting up must not touch the network, the cache keeps a projection
- * of the fields we use, and anything unknown answers "I don't know" and the
+ * gate: starting up must not touch the network, storage keeps a projection of
+ * the fields we use, and anything unknown answers "I don't know" and the
  * provider decides.
  *
- * The cache is a port, not a file: the core owns no disk, and the CLI passes
- * an implementation backed by its data directory.
+ * It knows tables, not providers: which table a provider reads, and what its
+ * backend serves differently, is in `catalog-view.ts`.
  */
 
 export const MODELS_DEV_ENDPOINT = "https://models.dev/api.json";
@@ -21,65 +21,6 @@ export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
  * way: a 304 keeps the old index. Exported so host fixtures follow the bump.
  */
 export const CAPABILITY_CACHE_VERSION = 3;
-
-/**
- * The models the Codex backend on a ChatGPT subscription serves. The `openai`
- * table lists everything the API does, and the backend refuses most of it. The
- * catalog cannot tell the two apart, so this set is kept by hand.
- */
-export const CODEX_MODELS: ReadonlySet<string> = new Set([
-  "gpt-6.1-sol",
-  "gpt-6-astra",
-  "gpt-6-sol",
-  "gpt-6-luna",
-  "gpt-5.6-sol",
-  "gpt-5.6-luna",
-  "gpt-5.6-terra",
-  "gpt-5.5",
-  "gpt-5.4",
-  "gpt-5.4-mini",
-  "gpt-5.3-codex-spark",
-]);
-
-/**
- * The input window that backend gives on a ChatGPT login. The `openai` table
- * lists the API's, several times larger, so these are kept by hand too.
- */
-const CODEX_WINDOW = 272_000;
-const CODEX_WINDOWS: Readonly<Record<string, number>> = {
-  "gpt-6.1-sol": 500_000,
-  "gpt-5.3-codex-spark": 128_000,
-};
-
-/** Which catalog table a provider reads, and which of its rows it may offer. */
-export interface CatalogView {
-  key: string;
-  only?: ReadonlySet<string>;
-  /** This backend's own window for a model, where the table's is not it. */
-  contextLimit?: (modelId: string) => number;
-}
-
-const VIEWS_BY_TYPE: Readonly<Record<string, CatalogView>> = {
-  openrouter: { key: "openrouter" },
-  "openai-codex": {
-    key: "openai",
-    only: CODEX_MODELS,
-    contextLimit: (modelId) => CODEX_WINDOWS[modelId] ?? CODEX_WINDOW,
-  },
-};
-
-function seenThrough(view: CatalogView, modelId: string, info: ModelInfo): ModelInfo {
-  return view.contextLimit === undefined ? info : { ...info, contextLimit: view.contextLimit(modelId) };
-}
-
-/**
- * The table follows the provider's **type**, not its name: `codex` is what a
- * config calls it and `openai` is what models.dev does. Any other type keeps
- * the name, which is what a gateway called `groq` or `deepinfra` needs.
- */
-export function catalogView(providerName: string, type?: string): CatalogView {
-  return (type === undefined ? undefined : VIEWS_BY_TYPE[type]) ?? { key: providerName };
-}
 
 /** Where a host keeps the catalog between runs: a file, a key in Redis, a variable. */
 export interface CapabilityStorage {
@@ -104,6 +45,7 @@ interface CachedIndex extends CapabilityIndex {
   /**
    * The tables this index was cut for, sorted; absent means all of them. A 304
    * says the catalog is unchanged, not the cut: it keeps an old cut for good.
+   * Keeps its old name so files already written still match.
    */
   providers?: string[];
 }
@@ -116,11 +58,10 @@ export interface ModelsDevOptions {
   fetchImpl?: typeof globalThis.fetch;
   endpoint?: string;
   /**
-   * Keep only these providers' tables; everything still lands in `byModel`.
-   * Names alone read the table of that name. With types — a config's
-   * `providers` fits as it is — a provider reads the table its type maps to.
+   * Keep only these tables; everything still lands in `byModel`. A config's
+   * providers give theirs through `catalogTables`.
    */
-  providers?: readonly string[] | Readonly<Record<string, { readonly type: string }>>;
+  tables?: readonly string[];
   ttlMs?: number;
   now?: () => number;
   /**
@@ -325,27 +266,8 @@ export function createModelsDevCapabilities(
   let fetchedAt = 0;
   let etag: string | undefined;
 
-  const types: Readonly<Record<string, string>> = Array.isArray(options.providers)
-    ? {}
-    : Object.fromEntries(
-        Object.entries((options.providers ?? {}) as Record<string, { type: string }>).map(
-          ([name, provider]) => [name, provider.type],
-        ),
-      );
-  const viewFor = (providerName: string): CatalogView =>
-    catalogView(providerName, types[providerName]);
-
   const wanted: string[] | undefined =
-    options.providers === undefined
-      ? undefined
-      : [
-          ...new Set(
-            (Array.isArray(options.providers)
-              ? (options.providers as readonly string[])
-              : Object.keys(options.providers)
-            ).map((name) => viewFor(name).key),
-          ),
-        ].sort();
+    options.tables === undefined ? undefined : [...new Set(options.tables)].sort();
 
   const persist = async (): Promise<void> => {
     const cached: CachedIndex = {
@@ -364,17 +286,12 @@ export function createModelsDevCapabilities(
       return index;
     },
 
-    lookup(providerName: string, modelId: string): ModelInfo | null {
-      const view = viewFor(providerName);
-      const info = index.byProvider[view.key]?.[modelId] ?? index.byModel[modelId];
-      return info === undefined ? null : seenThrough(view, modelId, info);
+    lookup(table: string, modelId: string): ModelInfo | null {
+      return index.byProvider[table]?.[modelId] ?? index.byModel[modelId] ?? null;
     },
 
-    list(providerName: string): readonly ModelListing[] {
-      const view = viewFor(providerName);
-      return Object.entries(index.byProvider[view.key] ?? {})
-        .filter(([id]) => view.only === undefined || view.only.has(id))
-        .map(([id, info]) => ({ id, info: seenThrough(view, id, info) }));
+    list(table: string): readonly ModelListing[] {
+      return Object.entries(index.byProvider[table] ?? {}).map(([id, info]) => ({ id, info }));
     },
 
     isStale(): boolean {
