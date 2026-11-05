@@ -101,9 +101,12 @@ is on by default; providers that cannot cache ignore the setting.
 `config.cache` and `providers.<name>.cache`; nothing above the registry knows about caching,
 and a factory that ignores the argument still works.
 
-- **The routing key sits on the model object, never on the provider client.** One client per
-  process serves many sessions; a key in the client would send another session's id. Models
-  are created per `resolve()`, per session.
+- **The routing key travels with each request, never on the model or the provider client.**
+  One client and one model object serve many sessions; a key kept on either would send another
+  session's id. A factory turns `CacheOptions` into `requestFields` — body fields and headers —
+  and the run asks for them with its session's id, so one agent serves any number of sessions.
+  Side mechanisms ask with keys of their own (`classifier:<id>`, `title:<id>`); the compactor
+  shares the run's.
 - OpenRouter: top-level `cache_control` (automatic breakpoints), `session_id`, and
   `usage: { include: true }` for the real cost.
 - `openai-compatible`: `prompt_cache_key` per call, **only with `cache.dialect: "openai"`**.

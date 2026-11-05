@@ -57,7 +57,8 @@ import { mcpEnv, providerEnv, type Scope } from "./trust";
  * Assembles the agent in two halves. A workspace is read once from disk and
  * network: config, catalog, provider registry, session store. A build turns
  * turn settings into the permission policy, tools and agent for one session,
- * bound to it through `cacheKey`; a model or mode change makes another build.
+ * whose id the classifier's cache key is built from; a model or mode change
+ * makes another build.
  * `openWorkspace` touches disk and network, so it stays in `apps/cli`; the
  * TUI gets only the builder.
  */
@@ -173,9 +174,8 @@ export type { SessionPermissions };
 
 export interface BuildOptions {
   /**
-   * The session this agent answers in. It must exist before the model is
-   * resolved: its id is the `cacheKey`, the provider's routing hint, and
-   * without it a continued conversation misses the cache.
+   * The session this agent answers in. The run keys its requests by the
+   * session's id itself; the classifier's key is built from it here.
    */
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */
@@ -307,10 +307,10 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     reasoning ??= config.defaultEffort;
   }
 
-  const resolved = await workspace.registry.resolve(options.model, {
-    cacheKey: options.session.id,
-    ...(reasoning === undefined ? {} : { reasoning }),
-  });
+  const resolved = await workspace.registry.resolve(
+    options.model,
+    reasoning === undefined ? {} : { reasoning },
+  );
 
   /**
    * The classifier is composed when `auto` is reachable, not when it is
@@ -327,14 +327,14 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
       const classifierModel = await resolveAuxiliaryModel(workspace.registry, {
         ref: classifierConfig.model,
         inheritFrom: resolved.ref,
-        // Its own prefix, so the judge's prompt and the run's do not evict
-        // one another from the provider's cache.
-        cacheKey: `classifier:${options.session.id}`,
       });
       const classifierPricing = pricesFor(config, classifierModel);
 
       classifier = createClassifierApproval({
         model: classifierModel.model,
+        // Its own key, so the judge's prompt and the run's do not evict one
+        // another from the provider's cache.
+        requestFields: classifierModel.requestFields(`classifier:${options.session.id}`),
         // Its own prices, not the run's: a cheap judge billed at the
         // conversation's rate is invisible to every test.
         ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
@@ -403,7 +403,6 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
       ? await resolveAuxiliaryModel(workspace.registry, {
           ref: config.compaction.model,
           inheritFrom: resolved.ref,
-          cacheKey: options.session.id,
         })
       : undefined;
 
@@ -416,6 +415,8 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
       : createCompactor({
           // Reads `compaction.model`, resolved above.
           model: compactionModel.model,
+          // Keyed by the session the run passes, as the run's own requests are.
+          requestFields: compactionModel.requestFields,
           ...(compactionPricing === undefined ? {} : { pricing: compactionPricing }),
           contextLimit,
           policy: contextPolicy,
@@ -525,9 +526,6 @@ export async function titleRecords(
     model = await resolveAuxiliaryModel(workspace.registry, {
       ref: workspace.config.session.titleModel,
       inheritFrom: input.inheritFrom,
-      // Its own prefix, so the titling request does not evict the
-      // conversation's prompt from the provider's cache.
-      cacheKey: `title:${input.session.id}`,
     });
   } catch {
     return [];
@@ -536,6 +534,9 @@ export async function titleRecords(
   const pricing = pricesFor(workspace.config, model);
   const titler = createTitler({
     model: model.model,
+    // Its own key, so the titling request does not evict the conversation's
+    // prompt from the provider's cache.
+    requestFields: model.requestFields(`title:${input.session.id}`),
     ...(pricing === undefined ? {} : { pricing }),
   });
 

@@ -253,6 +253,27 @@ describe("createCompactor", () => {
     expect(scripted.calls).toHaveLength(1);
   });
 
+  test("keys its request by the cache key the caller passes", async () => {
+    const scripted = summarizer();
+    const keys: (string | undefined)[] = [];
+    const compactor = createCompactor({
+      model: scripted.model as never,
+      contextLimit: 300,
+      policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
+      requestFields: (key) => {
+        keys.push(key);
+        return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
+      },
+    });
+    await compactor.maybeCompact({ messages: conversation(6), cacheKey: "session-1" });
+
+    expect(keys).toEqual(["session-1"]);
+    expect(scripted.requests[0]?.options?.["providerOptions"]).toEqual({
+      vendor: { prompt_cache_key: "session-1" },
+    });
+    expect(scripted.requests[0]?.options?.["headers"]).toMatchObject({ "session-id": "session-1" });
+  });
+
   test("sends the template as the system prompt", async () => {
     const scripted = summarizer();
     const compactor = createCompactor({

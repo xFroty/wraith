@@ -490,11 +490,11 @@ will not tell you.
     a few hundred kilobytes of catalog simply does not import it. A snapshot can
     only ever *add* knowledge: an id it does not know still answers "I don't
     know", which is the same thing an empty catalog says.
-26. **Pass the session id when you resolve a model:**
-    `providers.resolve(ref, { cacheKey: session.id })`. It becomes the
-    provider's routing hint, so every request of one conversation lands on the
-    machine holding its cached prefix. Resolve the model *after* opening the
-    session, not before.
+26. **The session id is the cache's routing key, and the run sets it.** Every
+    request of `run(agent, { session })` carries `requestFields(session.id)`, so
+    one conversation lands on the machine holding its cached prefix. A model
+    knows no session, so one agent can serve many, and the session may be
+    opened after the model is resolved.
 27. **Never put a clock in the system prompt.** A date, a step counter or
     anything else that changes between steps invalidates the cached prefix on
     every single request. Put changing facts in the last user message. The same
@@ -545,11 +545,13 @@ will not tell you.
     `decides: ["exec"]` alone turns every edit into a prompt rather than into a
     free pass.
 35. **Give a side mechanism its own model reference and its own cache key.**
-    `resolveAuxiliaryModel(providers, { ref, inheritFrom, cacheKey })` covers
-    both the classifier and the compactor: `"inherit"` means the run's own
+    `resolveAuxiliaryModel(providers, { ref, inheritFrom })` covers the
+    classifier, the compactor and the titler: `"inherit"` means the run's own
     model, anything else is an ordinary profile — a local Ollama judging a run
-    on OpenRouter is two references, not a special mode. A separate `cacheKey`
-    (`classifier:<sessionId>`) keeps the judge's prefix from evicting the run's.
+    on OpenRouter is two references, not a special mode. Hand each its fields:
+    ``requestFields: model.requestFields(`classifier:${session.id}`)`` keeps
+    the judge's prefix from evicting the run's. The compactor takes the function,
+    `requestFields: model.requestFields`, and the run keys it by the session.
 36. **Leave `env` out of `createProviderRegistry` unless the process's
     environment is yours to spend.** That option is the *only* way an API key can
     reach the registry from the environment, and the environment wins over a
@@ -617,8 +619,7 @@ will not tell you.
     whole system prompt again each time and never keeps to the prompt the
     session was cached with (rule 27).
 44. **Changing the model mid-session means assembling again.** There is no
-    setter: the model, the classifier and the compactor are all bound to
-    `session.id` through `cacheKey`, so switching is a second
+    setter, so switching is a second
     `resolve` + `createToolRegistry` + `agentForModel`, and the old registry has
     to be closed or every switch leaks one. Build the new one *before* closing
     the old, or a model name the registry rejects leaves you with no agent and a
@@ -686,15 +687,16 @@ will not tell you.
     tolerates third-party tools on a personal account and flags a subscription
     turned into API traffic for others — so never back a multi-tenant server
     with one.
-51. **A `ModelCapabilities` of your own must implement `list(providerName)`.**
-    It is what a model picker reads; answer `[]` when you have no list, which
-    means "no list", never "no models". Never list a row your `lookup` cannot
-    find. With `createModelsDevCapabilities`, pass `providers: config.providers`
-    — names *with types* — rather than `Object.keys(...)`: the table follows the
-    provider's type, and a provider of type `"openai-codex"` reads models.dev's
-    `openai` table, narrowed to what the ChatGPT backend serves (`CODEX_MODELS`).
-    Names alone still work and read the table of that name.
-52. **Effort for one session is `resolve(ref, { cacheKey, reasoning })`.** It
+51. **A `ModelCapabilities` of your own must implement `list(table)`.** It is
+    keyed by models.dev table, not by provider, and it is what a model picker
+    reads; answer `[]` when you have no list, which means "no list", never "no
+    models". Never list a row your `lookup` cannot find. Which table a provider
+    reads is `catalogView(name, type)`, and `listInView` / `lookupInView` apply
+    it: a provider of type `"openai-codex"` reads the `openai` table, narrowed to
+    what the ChatGPT backend serves (`CODEX_MODELS`) and with that backend's
+    window. With `createModelsDevCapabilities`, pass
+    `tables: catalogTables(config.providers)`.
+52. **Effort for one session is `resolve(ref, { reasoning })`.** It
     wins over the profile's; `"provider-default"` clears the profile's.
     Auxiliary models (`resolveAuxiliaryModel`) never take it. On OpenRouter the
     factory itself turns the portable level into what the vendor reads — the
@@ -889,7 +891,7 @@ will not tell you.
     ```ts
     const profile = config.models[ref ?? config.defaultModel ?? ""];
     const reasoning = chosen ?? (profile?.reasoning === undefined ? config.defaultEffort : undefined);
-    const model = await providers.resolve(ref, { cacheKey: session.id, ...(reasoning ? { reasoning } : {}) });
+    const model = await providers.resolve(ref, reasoning ? { reasoning } : {});
     ```
 
     `chosen` is what the user or a resumed session asked for (rules 52, 54).
@@ -1260,10 +1262,10 @@ If you cancel a turn while a card is open, refuse the card as well. Aborting
 alone leaves the tool call waiting on a question nobody is going to answer.
 
 Switching a live process to another session — a picker, a `/resume` — is more
-than swapping `Session`. The model, the classifier and the compactor were
-resolved against `cacheKey: session.id`, so build a new agent and close the old
-one, or the whole new conversation routes to a provider that has never seen its
-prefix. Take the history from `store.get(id)`, and take the prompt history your
+than swapping `Session`. The run keys its own requests by the session it is
+given, but the classifier's and the titler's fields were built from the old
+id, so build a new agent and close the old one, or the judge routes the new
+conversation under the old key. Take the history from `store.get(id)`, and take the prompt history your
 `↑` key walks from the same place: otherwise the composer offers prompts from a
 conversation the user has just left.
 

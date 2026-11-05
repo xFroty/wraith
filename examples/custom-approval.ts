@@ -70,17 +70,16 @@ export async function main(prompt: string): Promise<void> {
    * `resolveAuxiliaryModel` turns a config reference into a model: a profile
    * name, a "provider:model", or `"inherit"` meaning whatever the run itself
    * uses. A local Ollama judging a run on OpenRouter is two references, not a
-   * special mode. Its own `cacheKey` keeps its prompt prefix from evicting the
+   * special mode. Its own cache key keeps its prompt prefix from evicting the
    * conversation's.
    */
+  const judgeModel = await resolveAuxiliaryModel(providers, {
+    ref: config.permissions.classifier.model,
+    inheritFrom: config.defaultModel ?? "",
+  });
   const judge = createClassifierApproval({
-    model: (
-      await resolveAuxiliaryModel(providers, {
-        ref: config.permissions.classifier.model,
-        inheritFrom: config.defaultModel ?? "",
-        cacheKey: `classifier:${session.id}`,
-      })
-    ).model,
+    model: judgeModel.model,
+    requestFields: judgeModel.requestFields(`classifier:${session.id}`),
     // Tell it what counts as "inside". Left unset it assumes the workspace and
     // nothing else — safe, but it says nothing about your hosts and accounts.
     environment: `Inside the trust boundary: the repository at ${cwd}. Everything else is outside it.`,

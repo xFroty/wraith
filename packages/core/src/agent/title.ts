@@ -1,5 +1,6 @@
 import { generateText } from "ai";
 import { normaliseUsage, type Usage } from "../events/types";
+import { type RequestFields, withRequestFields } from "../providers/cache";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { type ModelPrices, priceCall } from "./cost";
 import type { ModelMessage } from "./messages";
@@ -33,6 +34,8 @@ export interface TitlerOptions {
   /** The titler's own prices; it is usually a cheaper model than the run's. */
   pricing?: ModelPrices;
   settings?: ModelCallSettings;
+  /** The cache fields of the titler's own key, from `requestFields("title:…")`. */
+  requestFields?: RequestFields;
   template?: string;
 }
 
@@ -61,7 +64,7 @@ export function createTitler(options: TitlerOptions): Titler {
         model: options.model,
         system: template,
         prompt: `Here is the exchange to name:\n\n${renderTranscript(messages)}`,
-        ...options.settings,
+        ...withRequestFields(options.settings ?? {}, options.requestFields ?? {}),
         // Budget covers reasoning too: a model that thinks first spends the
         // allowance, and `text` comes back blank.
         maxOutputTokens: 200,

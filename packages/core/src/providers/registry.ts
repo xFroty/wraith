@@ -1,7 +1,7 @@
 import { WRAITH, type AppIdentity } from "../app";
 import { type Config, defaultApiKeyEnv, INHERIT_MODEL, type ReasoningEffort } from "../config/schema";
 import { AgentError } from "../errors";
-import { cacheOptionsFor, mergeProviderOptions } from "./cache";
+import { cacheOptionsFor } from "./cache";
 import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
 import { catalogView, lookupInView } from "./catalog-view";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
@@ -58,11 +58,6 @@ export interface ProviderRegistryOptions {
 
 export interface ResolveOptions {
   /**
-   * Session id, used as the provider's routing hint: every request of one
-   * conversation lands on the machine holding its cached prefix.
-   */
-  cacheKey?: string;
-  /**
    * The effort for this model, over whatever the profile says.
    * `provider-default` clears it.
    */
@@ -107,8 +102,6 @@ export interface AuxiliaryModelOptions {
   ref: string;
   /** What inheriting means here — the reference the run itself resolved. */
   inheritFrom: string;
-  /** Routing hint. Side mechanisms get their own, so their prefix stays apart. */
-  cacheKey?: string;
 }
 
 /**
@@ -120,8 +113,7 @@ export async function resolveAuxiliaryModel(
   registry: ProviderRegistry,
   options: AuxiliaryModelOptions,
 ): Promise<ResolvedModel> {
-  const ref = options.ref === INHERIT_MODEL ? options.inheritFrom : options.ref;
-  return registry.resolve(ref, options.cacheKey === undefined ? {} : { cacheKey: options.cacheKey });
+  return registry.resolve(options.ref === INHERIT_MODEL ? options.inheritFrom : options.ref);
 }
 
 export function createProviderRegistry(
@@ -344,23 +336,19 @@ export function createProviderRegistry(
       }
 
       const provider = await instantiate(providerName);
-      const cache = cacheOptionsFor(config, providerName, options.cacheKey);
       const settings = profile === undefined ? {} : settingsFromProfile(profile);
       if (options.reasoning === "provider-default") delete settings.reasoning;
       else if (options.reasoning !== undefined) settings.reasoning = options.reasoning;
-
-      // Two ways to the same request body: at model build, or per call.
-      // A factory implements whichever it has; the core names neither field.
-      const derived = provider.cacheCallOptions?.(cache);
-      const providerOptions = mergeProviderOptions(derived, settings.providerOptions);
-      if (providerOptions !== undefined) settings.providerOptions = providerOptions;
 
       return {
         ref: requested,
         providerName,
         modelId,
-        model: provider.languageModel(modelId, cache),
+        model: provider.languageModel(modelId),
         settings,
+        // The factory writes the vendor's fields; the core names none of them.
+        requestFields: (key) =>
+          provider.requestFields?.(cacheOptionsFor(config, providerName, key)) ?? {},
         info: lookupInView(
           capabilities,
           catalogView(providerName, config.providers[providerName]?.type),

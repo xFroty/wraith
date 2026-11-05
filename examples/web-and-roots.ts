@@ -116,7 +116,7 @@ export async function main(prompt: string): Promise<void> {
   const session = await store.create({ meta: { source: "example" } });
 
   const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
-  const model = await providers.resolve(config.defaultModel, { cacheKey: session.id });
+  const model = await providers.resolve(config.defaultModel);
 
   const outside = outsideFor(sessionsDir, session.id);
   // The core makes no directory. `bash` started in one that is not there

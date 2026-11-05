@@ -52,7 +52,7 @@ the code needs it.
 - Choosing a model writes the user's default, never the project's. → [providers](./providers.md)
 - The capability catalog never gates; unknown is not "no". → [providers](./providers.md)
 - The system prompt is frozen per session; nothing that changes goes into it. → [providers](./providers.md)
-- The cache routing key sits on the model object, never the provider client. → [providers](./providers.md)
+- The cache routing key travels with each request, never on the model or the provider client. → [providers](./providers.md)
 - The bill prices `noCacheTokens`, never `inputTokens`. → [providers](./providers.md)
 - Cost is frozen when recorded; reading only sums. → [providers](./providers.md)
 - Prices from config beat the catalog. No price is not zero. → [providers](./providers.md)

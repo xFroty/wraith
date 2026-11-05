@@ -2,7 +2,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import { WRAITH, type AppIdentity } from "../../app";
 import { AgentError } from "../../errors";
-import type { CacheOptions, ProviderOptionsMap } from "../cache";
+import type { CacheOptions, RequestFields } from "../cache";
 import type { OAuthCredential } from "../oauth";
 import { codexAccountId } from "../oauth/openai-codex";
 import type { ProviderFactory, ProviderInstance } from "../types";
@@ -32,9 +32,13 @@ type Content = GenerateResult["content"][number];
 type ProviderMetadata = NonNullable<GenerateResult["providerMetadata"]>;
 type PromptMessage = CallParams["prompt"][number];
 
-export function codexCacheCallOptions(cache: CacheOptions): ProviderOptionsMap | undefined {
-  if (!cache.enabled || cache.key === undefined) return undefined;
-  return { openai: { promptCacheKey: cache.key } };
+export function codexRequestFields(cache: CacheOptions): RequestFields {
+  if (cache.key === undefined) return {};
+  return {
+    // The backend groups a conversation by this header, caching or not.
+    headers: { "session-id": cache.key },
+    ...(cache.enabled ? { providerOptions: { openai: { promptCacheKey: cache.key } } } : {}),
+  };
 }
 
 /**
@@ -154,7 +158,7 @@ export async function collectStream(result: StreamResult): Promise<GenerateResul
   };
 }
 
-export function codexMiddleware(sessionKey: string | undefined): LanguageModelMiddleware {
+export function codexMiddleware(): LanguageModelMiddleware {
   return {
     specificationVersion: "v4",
 
@@ -162,7 +166,7 @@ export function codexMiddleware(sessionKey: string | undefined): LanguageModelMi
       const instructions = params.prompt
         .flatMap((message) => (message.role === "system" ? [message.content] : []))
         .join("\n\n");
-      const { maxOutputTokens: _, headers, providerOptions, ...rest } = params;
+      const { maxOutputTokens: _, providerOptions, ...rest } = params;
       const openai = providerOptions?.["openai"];
 
       return {
@@ -172,9 +176,6 @@ export function codexMiddleware(sessionKey: string | undefined): LanguageModelMi
         ...(params.tools === undefined
           ? {}
           : { tools: params.tools.map((tool) => (tool.type === "function" ? { ...tool, strict: false } : tool)) }),
-        ...(sessionKey === undefined && headers === undefined
-          ? {}
-          : { headers: { ...headers, ...(sessionKey === undefined ? {} : { "session-id": sessionKey }) } }),
         providerOptions: {
           ...providerOptions,
           openai: {
@@ -264,7 +265,7 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
   let client: ReturnType<typeof createOpenAI> | null = null;
 
   return {
-    languageModel(modelId, cache) {
+    languageModel(modelId) {
       const credential = context.credential;
       if (credential === undefined) {
         throw new AgentError(
@@ -281,10 +282,9 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
         headers: context.config.headers,
         fetch: signedInFetch(context.name, credential, app),
       });
-      // A model per resolve(), so the session key may sit on it.
-      return wrapLanguageModel({ model: client.responses(modelId), middleware: codexMiddleware(cache?.key) });
+      return wrapLanguageModel({ model: client.responses(modelId), middleware: codexMiddleware() });
     },
     cacheSupport: "automatic",
-    cacheCallOptions: codexCacheCallOptions,
+    requestFields: codexRequestFields,
   };
 };

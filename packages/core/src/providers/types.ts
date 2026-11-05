@@ -1,7 +1,7 @@
 import type { LanguageModel } from "ai";
 import type { AppIdentity } from "../app";
 import type { ModelProfile, ProviderConfig, ReasoningEffort } from "../config/schema";
-import type { CacheOptions, CacheSupport, ProviderOptionsMap } from "./cache";
+import type { CacheOptions, CacheSupport, RequestFields } from "./cache";
 import type { ModelInfo } from "./capabilities";
 import type { OAuthCredential } from "./oauth";
 
@@ -34,21 +34,19 @@ export interface ProviderFactoryContext {
 
 export interface ProviderInstance {
   /**
-   * Cache options are optional: a factory that knows nothing about caching
-   * still compiles and works. A model object is built per `resolve()`, so a
-   * per-session routing key may sit on it, but never in the shared client,
-   * where a concurrent session would pick up someone else's.
+   * Knows no session: a routing key on the model object would tie the object
+   * to one conversation, so it travels with each request instead.
    */
-  languageModel(modelId: string, cache?: CacheOptions): AgentLanguageModel;
+  languageModel(modelId: string): AgentLanguageModel;
   /** Endpoint used to list available models, when the vendor exposes one. */
   readonly modelsEndpoint?: string;
   /** What this vendor can do about caching. Diagnostics, never gating. */
   readonly cacheSupport?: CacheSupport;
   /**
-   * Cache fields this vendor takes per request rather than per model, written
-   * in its own dialect. The registry folds them into `providerOptions`.
+   * One request's cache fields in this vendor's dialect. Optional: a factory
+   * that knows nothing about caching still compiles and works.
    */
-  cacheCallOptions?(cache: CacheOptions): ProviderOptionsMap | undefined;
+  requestFields?(cache: CacheOptions): RequestFields;
 }
 
 export type ProviderFactory = (context: ProviderFactoryContext) => ProviderInstance;
@@ -70,6 +68,11 @@ export interface ResolvedModel {
   readonly settings: ModelCallSettings;
   /** What the capability source knows, or null when it knows nothing. */
   readonly info: ModelInfo | null;
+  /**
+   * What a call keyed by `key` sends to stay on its cache. The key is a
+   * session id, or a side mechanism's own; absent means no routing hint.
+   */
+  requestFields(key: string | undefined): RequestFields;
 }
 
 export interface ModelCallSettings {

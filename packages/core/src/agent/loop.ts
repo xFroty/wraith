@@ -8,6 +8,7 @@ import {
   normaliseUsage,
 } from "../events/types";
 import { AgentError, type SerializedError, serializeError } from "../errors";
+import { withRequestFields } from "../providers/cache";
 import { mapProviderError } from "../providers/errors";
 import { explicitEffort, stampEffort } from "../providers/turn-effort";
 import { messageOf, type SessionRecordInput } from "../session/format";
@@ -208,6 +209,7 @@ export async function* run(
         ...(lastInputTokens === undefined ? {} : { lastInputTokens }),
         signal,
         onStart: markStarted,
+        cacheKey: input.session.id,
       });
 
       // A generator cannot yield while it awaits, so the start races the result;
@@ -281,7 +283,8 @@ export async function* run(
       abortSignal: signal,
       // The error is read off the stream below; the SDK's default prints it.
       onError: () => {},
-      ...agent.settings,
+      // The session is the routing key, so one agent can serve many sessions.
+      ...withRequestFields(agent.settings, agent.requestFields(input.session.id)),
     } as Parameters<typeof streamText>[0];
 
     const result = streamText(callOptions);

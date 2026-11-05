@@ -130,7 +130,11 @@ export function scriptedSummary(
   const model = new MockLanguageModelV4({
     doGenerate: async (callOptions: { prompt: unknown; tools?: unknown }) => {
       calls.push(callOptions.prompt);
-      requests.push({ prompt: callOptions.prompt, tools: callOptions.tools });
+      requests.push({
+        prompt: callOptions.prompt,
+        tools: callOptions.tools,
+        options: callOptions as unknown as Record<string, unknown>,
+      });
       return {
         content: [{ type: "text", text }],
         finishReason: { unified: "stop", raw: undefined },
@@ -196,7 +200,11 @@ export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   const model = new MockLanguageModelV4({
     doStream: async (options: { prompt: unknown; tools?: unknown }) => {
       calls.push(options.prompt);
-      requests.push({ prompt: options.prompt, tools: options.tools });
+      requests.push({
+        prompt: options.prompt,
+        tools: options.tools,
+        options: options as unknown as Record<string, unknown>,
+      });
       const step = steps[Math.min(index, steps.length - 1)];
       index += 1;
       if (step === undefined) throw new Error("scriptedModel needs at least one step");

@@ -5,9 +5,10 @@ import {
   type CacheOptions,
   cacheOptionsFor,
   mergeProviderOptions,
+  withRequestFields,
 } from "../../src/providers/cache";
 import { createProviderRegistry } from "../../src/providers/registry";
-import type { ProviderFactory } from "../../src/providers/types";
+import type { ModelCallSettings, ProviderFactory } from "../../src/providers/types";
 
 /**
  * Prompt caching has no visible failure mode: everything works, it just costs
@@ -15,29 +16,25 @@ import type { ProviderFactory } from "../../src/providers/types";
  * factory is handed and the provider options a call carries.
  */
 
-interface Built {
-  modelId: string;
-  cache: CacheOptions | undefined;
-}
-
-function recordingFactory(built: Built[], withCallOptions = false): ProviderFactory {
+function recordingFactory(seen: CacheOptions[], withFields = false): ProviderFactory {
   return (context) => ({
-    languageModel: (modelId, cache) => {
-      built.push({ modelId, cache });
-      return { modelId } as never;
-    },
-    ...(withCallOptions
+    languageModel: (modelId) => ({ modelId }) as never,
+    ...(withFields
       ? {
-          cacheCallOptions: (cache: CacheOptions) =>
-            cache.key === undefined ? undefined : { [context.name]: { prompt_cache_key: cache.key } },
+          requestFields: (cache: CacheOptions) => {
+            seen.push(cache);
+            return cache.key === undefined
+              ? {}
+              : { providerOptions: { [context.name]: { prompt_cache_key: cache.key } } };
+          },
         }
       : {}),
   });
 }
 
-function registryFor(input: ConfigInput, built: Built[] = [], withCallOptions = false) {
+function registryFor(input: ConfigInput, seen: CacheOptions[] = [], withFields = false) {
   return createProviderRegistry(configSchema.parse(input), {
-    factories: { stub: async () => recordingFactory(built, withCallOptions) },
+    factories: { stub: async () => recordingFactory(seen, withFields) },
   });
 }
 
@@ -103,40 +100,40 @@ describe("merging provider options", () => {
   });
 });
 
-describe("resolve wires caching to the provider", () => {
-  test("the model is built with the settings the config asks for", async () => {
-    const built: Built[] = [];
-    await registryFor(
+describe("a resolved model's request fields", () => {
+  test("are built from the settings the config asks for, with the key given", async () => {
+    const seen: CacheOptions[] = [];
+    const resolved = await registryFor(
       { providers: { main: { type: "stub", cache: { ttl: "5m" } } } },
-      built,
-    ).resolve("main:vendor/model", { cacheKey: "session-1" });
+      seen,
+      true,
+    ).resolve("main:vendor/model");
 
-    expect(built).toHaveLength(1);
-    expect(built[0]?.cache).toEqual({ enabled: true, ttl: "5m", key: "session-1" });
+    resolved.requestFields("session-1");
+    expect(seen).toEqual([{ enabled: true, ttl: "5m", key: "session-1" }]);
   });
 
-  test("two sessions resolved from one registry get different routing keys", async () => {
-    const registry = registryFor(oneProvider, [], true);
+  test("one model keys any number of sessions", async () => {
+    const resolved = await registryFor(oneProvider, [], true).resolve("main:vendor/model");
 
-    const first = await registry.resolve("main:vendor/model", { cacheKey: "session-1" });
-    const second = await registry.resolve("main:vendor/model", { cacheKey: "session-2" });
-
-    // The bug this guards against never shows up with a single session: a key
-    // parked in the shared provider client would make these two identical.
-    expect(first.settings.providerOptions).toEqual({ main: { prompt_cache_key: "session-1" } });
-    expect(second.settings.providerOptions).toEqual({ main: { prompt_cache_key: "session-2" } });
+    // A key kept on the model or in the shared client would make these two
+    // identical; it travels with each request instead.
+    expect(resolved.requestFields("session-1")).toEqual({
+      providerOptions: { main: { prompt_cache_key: "session-1" } },
+    });
+    expect(resolved.requestFields("session-2")).toEqual({
+      providerOptions: { main: { prompt_cache_key: "session-2" } },
+    });
   });
 
   test("a factory that knows nothing about caching adds no fields at all", async () => {
-    const resolved = await registryFor(oneProvider).resolve("main:vendor/model", {
-      cacheKey: "session-1",
-    });
-    expect(resolved.settings.providerOptions).toBeUndefined();
+    const resolved = await registryFor(oneProvider).resolve("main:vendor/model");
+    expect(resolved.requestFields("session-1")).toEqual({});
   });
 
-  test("without a session the routing key is simply absent", async () => {
+  test("without a key the routing key is simply absent", async () => {
     const resolved = await registryFor(oneProvider, [], true).resolve("main:vendor/model");
-    expect(resolved.settings.providerOptions).toBeUndefined();
+    expect(resolved.requestFields(undefined)).toEqual({});
   });
 
   test("a profile's own provider options survive the merge", async () => {
@@ -149,9 +146,17 @@ describe("resolve wires caching to the provider", () => {
       true,
     );
 
-    const resolved = await registry.resolve("careful", { cacheKey: "session-1" });
-    expect(resolved.settings.providerOptions).toEqual({
-      main: { prompt_cache_key: "session-1", logprobs: true },
+    const resolved = await registry.resolve("careful");
+    expect(withRequestFields(resolved.settings, resolved.requestFields("session-1"))).toEqual({
+      providerOptions: { main: { prompt_cache_key: "session-1", logprobs: true } },
+    });
+  });
+
+  test("headers travel beside the body fields", () => {
+    const settings: ModelCallSettings = { temperature: 0 };
+    expect(withRequestFields(settings, { headers: { "session-id": "s-1" } })).toEqual({
+      temperature: 0,
+      headers: { "session-id": "s-1" },
     });
   });
 });

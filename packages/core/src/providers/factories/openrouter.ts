@@ -1,7 +1,7 @@
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import { WRAITH } from "../../app";
-import type { CacheOptions } from "../cache";
+import type { CacheOptions, RequestFields } from "../cache";
 import {
   type ExplicitEffort,
   explicitEffort,
@@ -24,39 +24,30 @@ const MAX_SESSION_ID_LENGTH = 256;
  */
 const TURN_SENTINEL = "\u0000turn-effort:";
 
-interface OpenRouterCacheSettings {
-  usage: { include: boolean };
-  cache_control?: { type: "ephemeral"; ttl?: "5m" | "1h" };
-  extraBody?: Record<string, unknown>;
-}
-
 /**
- * Caching, in this vendor's dialect. Exported so tests can read the settings
- * without an HTTP call.
+ * Caching, in this vendor's dialect, for one request. Exported so tests can
+ * read the fields without an HTTP call. The SDK copies `providerOptions.openrouter`
+ * into the body as it is.
  *
  * A top-level `cache_control` is Anthropic's automatic mode: the breakpoint
  * moves onto the last cacheable block as the conversation grows. Through
  * OpenRouter it also covers Bedrock, Vertex and Azure, so provider fallback
  * does not silently kill it.
- *
- * `usage.include` is unconditional: without it OpenRouter returns no cache
- * counters.
  */
-export function openrouterCacheSettings(cache?: CacheOptions): OpenRouterCacheSettings {
-  const settings: OpenRouterCacheSettings = { usage: { include: true } };
-  if (cache?.enabled !== true) return settings;
+export function openrouterRequestFields(cache: CacheOptions): RequestFields {
+  if (!cache.enabled) return {};
 
   // OpenRouter knows two TTLs; a 24h intent (an OpenAI notion) lands on the
   // longer one.
-  settings.cache_control = { type: "ephemeral", ttl: cache.ttl === "5m" ? "5m" : "1h" };
-
+  const fields: Record<string, unknown> = {
+    cache_control: { type: "ephemeral", ttl: cache.ttl === "5m" ? "5m" : "1h" },
+  };
+  // Sticky routing: keeps the follow-up request with the provider holding the
+  // warm cache.
   if (cache.key !== undefined && cache.key.length <= MAX_SESSION_ID_LENGTH) {
-    // Sticky routing: keeps the follow-up request on the machine holding the
-    // warm cache. Safe here because a model object belongs to one session.
-    settings.extraBody = { session_id: cache.key };
+    fields["session_id"] = cache.key;
   }
-
-  return settings;
+  return { providerOptions: { openrouter: fields } };
 }
 
 type CallParams = Parameters<NonNullable<LanguageModelMiddleware["transformParams"]>>[0]["params"];
@@ -143,7 +134,7 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
   let client: ReturnType<typeof createOpenRouter> | null = null;
 
   return {
-    languageModel(modelId, cache) {
+    languageModel(modelId) {
       client ??= createOpenRouter({
         apiKey: requireApiKey(context),
         baseURL,
@@ -152,10 +143,12 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
         fetch: turnUpdatesFetch,
       });
       return wrapLanguageModel({
-        model: client.chat(modelId, openrouterCacheSettings(cache)),
+        // Unconditional: without it OpenRouter returns no cost and no cache counters.
+        model: client.chat(modelId, { usage: { include: true } }),
         middleware: openrouterEffort(TURN_EFFORT_MODELS.has(modelId)),
       });
     },
+    requestFields: openrouterRequestFields,
     cacheSupport: "automatic",
     modelsEndpoint: modelsEndpointFor(baseURL),
   };

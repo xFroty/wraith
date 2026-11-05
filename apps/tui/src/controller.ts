@@ -1509,6 +1509,7 @@ export async function createController(
             ...(state.lastInputTokens === undefined
               ? {}
               : { lastInputTokens: state.lastInputTokens }),
+            cacheKey: session.id,
             onStart: () => {
               asked = true;
               showCompacting(true);

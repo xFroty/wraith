@@ -1602,6 +1602,23 @@ describe("wraith run — cache fields on the wire", () => {
     ]);
   });
 
+  // Regression: side mechanisms were handed the model without the settings the
+  // key lived in, so under this dialect the judge sent no key at all.
+  test("OpenAI dialect: the classifier routes under a key of its own", async () => {
+    active = await harness(writingNote, { providerCache: { dialect: "openai" }, answers: ["allow"] });
+
+    const { stdout } = await active.run(["run", "write note.txt", "--auto", "--json"]);
+    const session = sessionOf(stdout);
+
+    expect(streamed(active.provider).map((request) => request.prompt_cache_key)).toEqual([
+      session,
+      session,
+    ]);
+    expect(asked(active.provider).map((request) => request.prompt_cache_key)).toEqual([
+      `classifier:${session}`,
+    ]);
+  });
+
   test("an endpoint with no dialect gets no cache fields at all", async () => {
     active = await harness([{ text: "ok" }]);
 

@@ -114,11 +114,13 @@ export {
   DEFAULT_CACHE_OPTIONS,
   cacheOptionsFor,
   mergeProviderOptions,
+  withRequestFields,
   type CacheDialect,
   type CacheOptions,
   type CacheSupport,
   type CacheTtl,
   type ProviderOptionsMap,
+  type RequestFields,
 } from "./providers/cache";
 
 export { parseModelCatalog, type CatalogModel } from "./providers/catalog";

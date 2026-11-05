@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { generateText, jsonSchema, type ModelMessage, streamText, tool } from "ai";
 import { configSchema } from "../../../src/config/schema";
 import { isAgentError } from "../../../src/errors";
+import { withRequestFields } from "../../../src/providers/cache";
 import { collectStream } from "../../../src/providers/factories/openai-codex";
 import { type CredentialStore, memoryCredentialStore } from "../../../src/providers/oauth";
 import { createProviderRegistry } from "../../../src/providers/registry";
@@ -107,8 +108,12 @@ const history: ModelMessage[] = [
 
 describe("a turn through the Codex backend", () => {
   test("reaches {baseURL}/responses signed in, with the session on its headers", async () => {
-    const resolved = await registry().resolve(undefined, { cacheKey: "session-1" });
-    const result = streamText({ model: resolved.model, prompt: "hi", ...resolved.settings } as StreamOptions);
+    const resolved = await registry().resolve();
+    const result = streamText({
+      model: resolved.model,
+      prompt: "hi",
+      ...withRequestFields(resolved.settings, resolved.requestFields("session-1")),
+    } as StreamOptions);
     expect(await result.text).toBe("Hello");
 
     const request = seen[0];

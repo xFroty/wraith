@@ -1,3 +1,4 @@
+import type { RequestFields } from "../providers/cache";
 import type { ModelCallSettings, ResolvedModel } from "../providers/types";
 import type { Compactor } from "./compact";
 import { type ModelPrices, resolvePrices } from "./cost";
@@ -21,6 +22,8 @@ export interface AgentOptions {
   modelRef?: string;
   system?: string;
   settings?: ModelCallSettings;
+  /** What a request keyed by the session sends to stay on its cache. Absent: nothing. */
+  requestFields?: (key: string | undefined) => RequestFields;
   tools?: ToolRunner;
   /**
    * What this model costs. Injected, not looked up: the core owns no catalog,
@@ -48,6 +51,7 @@ export interface Agent {
   readonly modelRef: string | undefined;
   readonly system: string | undefined;
   readonly settings: ModelCallSettings;
+  readonly requestFields: (key: string | undefined) => RequestFields;
   readonly tools: ToolRunner;
   readonly pricing: ModelPrices | undefined;
   readonly contextLimit: number | undefined;
@@ -76,6 +80,7 @@ export function createAgent(options: AgentOptions): Agent {
     modelRef: options.modelRef,
     system: options.system,
     settings: options.settings ?? {},
+    requestFields: options.requestFields ?? (() => ({})),
     tools: options.tools ?? emptyToolRunner,
     pricing: options.pricing,
     contextLimit: options.contextLimit,
@@ -98,7 +103,7 @@ export function agentForModel(
   resolved: ResolvedModel,
   options: Omit<
     AgentOptions,
-    "model" | "modelId" | "providerName" | "modelRef" | "settings"
+    "model" | "modelId" | "providerName" | "modelRef" | "settings" | "requestFields"
   > = {},
 ): Agent {
   const pricing = options.pricing ?? resolvePrices(resolved.info);
@@ -111,6 +116,7 @@ export function agentForModel(
     providerName: resolved.providerName,
     modelRef: resolved.ref,
     settings: resolved.settings,
+    requestFields: resolved.requestFields,
     ...(pricing === undefined ? {} : { pricing }),
     ...(contextLimit === undefined ? {} : { contextLimit }),
   });

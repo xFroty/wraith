@@ -58,7 +58,10 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
   return {
     languageModel: (modelId) => client.chatModel(modelId),
     cacheSupport: context.config.cache?.dialect === "openai" ? "signal" : "unknown",
-    cacheCallOptions: (cache) => openaiCacheCallOptions(context.name, cache),
+    requestFields: (cache) => {
+      const providerOptions = openaiCacheCallOptions(context.name, cache);
+      return providerOptions === undefined ? {} : { providerOptions };
+    },
     modelsEndpoint: modelsEndpointFor(baseURL),
   };
 };
