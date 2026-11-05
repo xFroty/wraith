@@ -216,6 +216,35 @@ describe("wraith chat", () => {
     expect(active.io.stderr()).toMatch(/session \S+/);
   }, 30_000);
 
+  // Pinned on the wire: the titling request routes under a key of its own.
+  test("names the session under a cache key of its own", async () => {
+    active = await harness([{ text: "hello from the fake" }], {
+      answers: ["Talking to a fixture"],
+      configFor: (baseURL) => ({
+        providers: { local: { type: "openrouter", baseURL } },
+        defaultModel: "local:test-model",
+        capabilities: { source: "off" },
+        compaction: { enabled: false },
+      }),
+    });
+    const chat = active.start();
+
+    await until(() => active?.screen().includes("/help") === true, "the first frame");
+    await active.press("say hi", RETURN);
+    await until(
+      () => active?.records().some((log) => log.some((record) => record.type === "title")) === true,
+      "the session to be named",
+    );
+    await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
+    await active.press(ETX, ETX);
+    expect(await chat).toBe(130);
+
+    const session = /session (\S+)/.exec(active.io.stderr())?.[1] ?? "";
+    const titling = active.provider.requests.filter((request) => request.stream !== true);
+    expect(session).not.toBe("");
+    expect(titling.map((request) => request.session_id)).toEqual([`title:${session}`]);
+  }, 30_000);
+
   /**
    * `/effort` through the real host: the level travels from the
    * command through `buildAgent` and the registry into the request, and the
