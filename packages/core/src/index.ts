@@ -160,20 +160,26 @@ export {
 
 export {
   CAPABILITY_CACHE_VERSION,
-  CODEX_MODELS,
   DEFAULT_TTL_MS,
   MODELS_DEV_ENDPOINT,
-  catalogView,
   createModelsDevCapabilities,
   parseCapabilityIndex,
   parseModelIndex,
   type CapabilityIndex,
   type CapabilityStorage,
-  type CatalogView,
   type ModelsDevCapabilities,
   type ModelsDevOptions,
   type RefreshOutcome,
 } from "./providers/models-dev";
+
+export {
+  CODEX_MODELS,
+  catalogTables,
+  catalogView,
+  listInView,
+  lookupInView,
+  type CatalogView,
+} from "./providers/catalog-view";
 
 export {
   findRejectedParameter,

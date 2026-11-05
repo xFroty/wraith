@@ -226,11 +226,13 @@ a `contextLimit` — a compactor that cannot know when to fire would be built,
 wired, and silently idle, so the decision to run without one is yours to write:
 
 ```ts
-import { agentForModel, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
+import { agentForModel, catalogTables, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
 
-const capabilities = createModelsDevCapabilities({ storage, providers: ["openrouter"] });
+const capabilities = createModelsDevCapabilities({ storage, tables: catalogTables(config.providers) });
 await capabilities.load();               // reads storage; never calls out
-const contextLimit = capabilities.lookup(model.providerName, model.modelId)?.contextLimit;
+const providers = createProviderRegistry(config, { env, capabilities });
+const model = await providers.resolve(config.defaultModel);
+const contextLimit = model.info?.contextLimit; // read through the provider's view of the catalog
 
 const agent = agentForModel(model, {
   tools,

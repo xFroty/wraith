@@ -390,10 +390,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     deny: config.tools.deny,
   });
 
-  const contextLimit = workspace.capabilities.lookup(
-    resolved.providerName,
-    resolved.modelId,
-  )?.contextLimit;
+  const contextLimit = resolved.info?.contextLimit;
 
   const contextPolicy: CompactionPolicy = {
     ...defaultCompactionPolicy,

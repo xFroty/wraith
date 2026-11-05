@@ -3,6 +3,7 @@ import { type Config, defaultApiKeyEnv, INHERIT_MODEL, type ReasoningEffort } fr
 import { AgentError } from "../errors";
 import { cacheOptionsFor, mergeProviderOptions } from "./cache";
 import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
+import { catalogView, lookupInView } from "./catalog-view";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
 import { builtinProviderFactories } from "./factories/index";
 import {
@@ -360,7 +361,11 @@ export function createProviderRegistry(
         modelId,
         model: provider.languageModel(modelId, cache),
         settings,
-        info: capabilities.lookup(providerName, modelId),
+        info: lookupInView(
+          capabilities,
+          catalogView(providerName, config.providers[providerName]?.type),
+          modelId,
+        ),
       };
     },
   };

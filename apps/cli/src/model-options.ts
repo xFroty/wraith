@@ -1,4 +1,4 @@
-import type { Config, ModelCapabilities } from "@wraith-ai/core";
+import { type Config, type ModelCapabilities, catalogView, listInView } from "@wraith-ai/core";
 
 /**
  * What the `/model` search offers: the profiles, then what the catalog lists
@@ -26,9 +26,8 @@ export function modelOptions(config: Config, capabilities: ModelCapabilities): M
     profile: true,
   }));
 
-  const listed = Object.keys(config.providers).flatMap((provider) =>
-    capabilities
-      .list(provider)
+  const listed = Object.entries(config.providers).flatMap(([provider, { type }]) =>
+    listInView(capabilities, catalogView(provider, type))
       .filter(({ info }) => info.status !== "deprecated" && info.supportsToolCall !== false)
       .map(({ id, info }) => ({
         ref: `${provider}:${id}`,
