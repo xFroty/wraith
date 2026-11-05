@@ -1,7 +1,7 @@
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
-  type CapabilityCache,
+  type CapabilityStorage,
   type Config,
   type ModelCapabilities,
   type ModelsDevCapabilities,
@@ -12,9 +12,9 @@ import { SNAPSHOT_FETCHED_AT, capabilitySnapshot } from "@wraith-ai/core/snapsho
 
 /**
  * The disk half of the capability catalog. The core knows how to fetch and
- * project models.dev but owns no filesystem, so the cache adapter lives here.
+ * project models.dev but owns no filesystem, so the storage adapter lives here.
  *
- * The core guarantees that a missing or damaged cache is a miss, never a failed
+ * The core guarantees that a missing or damaged file is a miss, never a failed
  * start. This file adds that two processes writing at once cannot leave a third
  * one with half a file.
  */
@@ -71,7 +71,7 @@ async function acquireLock(path: string): Promise<boolean> {
   }
 }
 
-export function fileCapabilityCache(path: string): CapabilityCache {
+export function fileCapabilityStorage(path: string): CapabilityStorage {
   return {
     async read() {
       let text: string;
@@ -192,7 +192,7 @@ export async function loadCapabilities(
   const snapshot = capabilitySnapshot();
 
   const catalog = createModelsDevCapabilities({
-    cache: fileCapabilityCache(capabilityCachePath(cacheDir)),
+    storage: fileCapabilityStorage(capabilityCachePath(cacheDir)),
     // Names with types: Codex's table is `openai` in models.dev.
     providers: config.providers,
     ttlMs: config.capabilities.ttlHours * 60 * 60 * 1_000,

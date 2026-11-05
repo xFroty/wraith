@@ -26,7 +26,7 @@ import {
   type AgentEvent,
   type ApprovalDecision,
   type ApprovalRequest,
-  type CapabilityCache,
+  type CapabilityStorage,
   type Session,
   type SessionStore,
 } from "@wraith-ai/core";
@@ -37,9 +37,9 @@ async function approve(request: ApprovalRequest): Promise<ApprovalDecision> {
 
 /**
  * The core knows how to fetch and project the capability catalog but owns no
- * filesystem, so the host supplies the cache.
+ * filesystem, so the host says where the catalog is kept between runs.
  */
-function fileCache(path: string): CapabilityCache {
+function fileStorage(path: string): CapabilityStorage {
   return {
     async read() {
       try {
@@ -82,10 +82,10 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     ...(last.reasoning === undefined ? {} : { reasoning: last.reasoning }),
   });
 
-  // Reads the cache only: starting up must never wait on the network. Refresh
-  // it from a command of your own, or when `capabilities.isStale()`.
+  // Reads the stored copy only: starting up must never wait on the network.
+  // Refresh it from a command of your own, or when `capabilities.isStale()`.
   const capabilities = createModelsDevCapabilities({
-    cache: fileCache(join(paths.cacheDir, "models-dev.json")),
+    storage: fileStorage(join(paths.cacheDir, "models-dev.json")),
     // With their types: a provider reads the table its type maps to.
     providers: config.providers,
   });
