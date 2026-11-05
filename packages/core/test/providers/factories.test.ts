@@ -4,7 +4,7 @@ import { isAgentError } from "../../src/errors";
 import type { CacheOptions } from "../../src/providers/cache";
 import { builtinProviderFactories } from "../../src/providers/factories/index";
 import { openaiCacheCallOptions } from "../../src/providers/factories/openai-compatible";
-import { openrouterCacheSettings } from "../../src/providers/factories/openrouter";
+import { openrouterRequestFields } from "../../src/providers/factories/openrouter";
 import type { ProviderFactory } from "../../src/providers/types";
 
 /**
@@ -117,34 +117,27 @@ function cache(overrides: Partial<CacheOptions> = {}): CacheOptions {
   return { enabled: true, ttl: "1h", ...overrides };
 }
 
+// `usage: { include: true }` sits on the model, not here; the e2e test on the
+// request body pins it.
 describe("openrouter caching dialect", () => {
-  test("usage accounting is unconditional, because zero is the only warning we get", () => {
-    expect(openrouterCacheSettings().usage).toEqual({ include: true });
-    expect(openrouterCacheSettings(cache({ enabled: false })).usage).toEqual({ include: true });
-  });
+  const openrouterFields = (options: Partial<CacheOptions> = {}) =>
+    openrouterRequestFields(cache(options)).providerOptions?.["openrouter"];
 
   test("caching turns into a top-level cache_control with the chosen TTL", () => {
-    expect(openrouterCacheSettings(cache()).cache_control).toEqual({
-      type: "ephemeral",
-      ttl: "1h",
-    });
-    expect(openrouterCacheSettings(cache({ ttl: "5m" })).cache_control?.ttl).toBe("5m");
+    expect(openrouterFields()?.["cache_control"]).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(openrouterFields({ ttl: "5m" })?.["cache_control"]).toEqual({ type: "ephemeral", ttl: "5m" });
   });
 
   test("a 24h intent lands on the longest TTL this vendor actually has", () => {
-    expect(openrouterCacheSettings(cache({ ttl: "24h" })).cache_control?.ttl).toBe("1h");
+    expect(openrouterFields({ ttl: "24h" })?.["cache_control"]).toEqual({ type: "ephemeral", ttl: "1h" });
   });
 
   test("the session key becomes the sticky-routing hint", () => {
-    expect(openrouterCacheSettings(cache({ key: "session-1" })).extraBody).toEqual({
-      session_id: "session-1",
-    });
+    expect(openrouterFields({ key: "session-1" })?.["session_id"]).toBe("session-1");
   });
 
   test("disabled caching sends neither the directive nor the key", () => {
-    const settings = openrouterCacheSettings(cache({ enabled: false, key: "session-1" }));
-    expect(settings.cache_control).toBeUndefined();
-    expect(settings.extraBody).toBeUndefined();
+    expect(openrouterRequestFields(cache({ enabled: false, key: "session-1" }))).toEqual({});
   });
 });
 
@@ -190,8 +183,8 @@ describe("openai-compatible caching dialect", () => {
     const provider = factory({ name: "openai", apiKey: "sk-test", config });
 
     expect(provider.cacheSupport).toBe("signal");
-    expect(provider.cacheCallOptions?.(cache({ dialect: "openai", key: "s-1" }))).toEqual({
-      openai: { prompt_cache_key: "s-1" },
+    expect(provider.requestFields?.(cache({ dialect: "openai", key: "s-1" }))).toEqual({
+      providerOptions: { openai: { prompt_cache_key: "s-1" } },
     });
   });
 
@@ -204,6 +197,6 @@ describe("openai-compatible caching dialect", () => {
     });
 
     expect(provider.cacheSupport).toBe("unknown");
-    expect(provider.cacheCallOptions?.(cache({ key: "s-1" }))).toBeUndefined();
+    expect(provider.requestFields?.(cache({ key: "s-1" }))).toEqual({});
   });
 });

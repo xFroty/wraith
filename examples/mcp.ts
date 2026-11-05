@@ -64,7 +64,7 @@ export async function main(prompt: string): Promise<void> {
   });
   // The registry itself is the runner: a wrapper of your own must pass
   // `onDemandTools` on, or the model is never told what it can call.
-  const agent = agentForModel(await providers.resolve(undefined, { cacheKey: session.id }), { tools });
+  const agent = agentForModel(await providers.resolve(), { tools });
   const chat = createConversation({ agent, session, store });
 
   chat.subscribe((event) => {

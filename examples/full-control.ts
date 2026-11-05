@@ -55,7 +55,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
 
   let session = await store.create({ meta: { source: "example" } });
-  const agent = agentForModel(await providers.resolve(undefined, { cacheKey: session.id }));
+  const agent = agentForModel(await providers.resolve());
   // (3) One inbox per session, created before anything that writes into it.
   const inbox = createInbox();
 

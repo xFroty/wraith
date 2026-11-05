@@ -84,7 +84,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
     policy: createPermissionPolicy(config.permissions, { cwd, roots }),
     approval: ask,
   });
-  const agent = agentForModel(await providers.resolve(undefined, { cacheKey: session.id }), { tools });
+  const agent = agentForModel(await providers.resolve(), { tools });
   // A task that ends wakes the model on its own; `wake: false` is for a host
   // that answers one prompt and leaves, as `wraith run` does.
   const chat = createConversation({ agent, session, store, inbox });

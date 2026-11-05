@@ -82,6 +82,7 @@ async function main(): Promise<number> {
       { request: requestOf(testCase), messages: testCase.messages },
       {
         model: model.model,
+        requestFields: model.requestFields(undefined),
         modelInfo: model.info,
         decides: config.permissions.classifier.decides,
         blockRules: config.permissions.classifier.blockRules,

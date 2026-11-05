@@ -85,15 +85,13 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     env: (name) => process.env[name],
     capabilities,
   });
-  // The session id doubles as the prompt-cache routing hint, which is why the
-  // session is opened first: it keeps every request of one conversation on the
-  // machine that already holds its cached prefix. A resumed session carries on
-  // with the model and effort it last ran on; a new one has neither.
+  // A resumed session carries on with the model and effort it last ran on; a
+  // new one has neither. Its id keys the requests, which the run does itself.
   const last = resumeModel(config, session);
-  const model = await providers.resolve(last.model ?? config.defaultModel, {
-    cacheKey: session.id,
-    ...(last.reasoning === undefined ? {} : { reasoning: last.reasoning }),
-  });
+  const model = await providers.resolve(
+    last.model ?? config.defaultModel,
+    last.reasoning === undefined ? {} : { reasoning: last.reasoning },
+  );
 
   const contextLimit = model.info?.contextLimit;
 

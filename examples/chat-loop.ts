@@ -30,7 +30,6 @@ import {
   type Config,
   type Conversation,
   type ProviderRegistry,
-  type Session,
   type SessionStore,
 } from "@wraith-ai/core";
 
@@ -61,10 +60,10 @@ export function cycleMode(): void {
 /**
  * Assembling is a function, not a step.
  *
- * A chat needs a *second* agent while it is running — a `/model` command, a new
- * session — and the model, the classifier and the compactor are tied to the
- * session through `cacheKey`. Code shaped around "assemble once, on the
- * way to a renderer" has no second call to give.
+ * A chat needs a *second* agent while it is running — a `/model` command — and
+ * code shaped around "assemble once, on the way to a renderer" has no second
+ * call to give. A session is not on that list: the run keys every request by
+ * the session it is given.
  *
  * Changing the permission mode is deliberately *not* on that list: see rule (5).
  */
@@ -72,13 +71,9 @@ async function build(
   config: Config,
   providers: ProviderRegistry,
   cwd: string,
-  session: Session,
   modelRef: string | undefined,
 ): Promise<Build> {
-  // Resolved *after* the session exists: the id is the provider's routing hint,
-  // and without it every request of one conversation can land somewhere that
-  // has never seen its prefix.
-  const model = await providers.resolve(modelRef, { cacheKey: session.id });
+  const model = await providers.resolve(modelRef);
 
   // (5) Two policies, composed once, and the live one chosen per call. The
   // registry asks the policy and the handler on *every* call, so a mode read
@@ -132,7 +127,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
   });
 
   const session = await store.create({ meta: { source: "example" } });
-  let assembled = await build(config, providers, cwd, session, undefined);
+  let assembled = await build(config, providers, cwd, undefined);
   const chat = createConversation({ agent: assembled.agent, session, store });
   let named = false;
 
@@ -169,7 +164,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
 
     // Switching models mid-session is a second build, handed over with use():
     // the history stays exactly where it is. The old build is closed by us.
-    const next = await build(config, providers, cwd, session, config.defaultModel);
+    const next = await build(config, providers, cwd, config.defaultModel);
     chat.use(next.agent);
     await assembled.close();
     assembled = next;
@@ -193,11 +188,11 @@ async function nameSession(
     const model = await resolveAuxiliaryModel(providers, {
       ref: config.session.titleModel,
       inheritFrom,
-      cacheKey: `title:${chat.session.id}`,
     });
     const pricing = resolvePrices(model.info);
     const titler = createTitler({
       model: model.model,
+      requestFields: model.requestFields(`title:${chat.session.id}`),
       ...(pricing === undefined ? {} : { pricing }),
     });
 

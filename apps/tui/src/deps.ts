@@ -23,8 +23,8 @@ import type { ApprovalMode, FrameMode, GlyphSet } from "./state";
  * depends only on `ink`, `react`, `@wraith-ai/core` and `@wraith-ai/ui-kit`.
  *
  * The TUI never assembles an agent: that needs the disk and the network, which
- * the CLI owns. `/model` and `Shift+Tab` build one again, since the model, the
- * classifier and the compactor are tied to the session through `cacheKey`.
+ * the CLI owns. `/model` and `Shift+Tab` build one again, since the model and
+ * the classifier are chosen per build.
  */
 
 /** The host's MCP servers, as `/mcp` sees them. They live as long as the process, not a build. */
@@ -100,9 +100,8 @@ export interface ResumedModel {
 export interface BuildRequest {
   /**
    * The session this agent answers in, passed on every build rather than
-   * captured once, since `/new` swaps it. An agent still routing on the old
-   * `cacheKey` would send the new conversation to a provider that has never
-   * seen its prefix.
+   * captured once, since `/new` swaps it. The classifier's cache key is built
+   * from it; one still keyed by the old id would route the judge under it.
    */
   session: Session;
   /** Profile name or `provider:model`; absent means the configured default. */

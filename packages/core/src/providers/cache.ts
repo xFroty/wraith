@@ -62,6 +62,28 @@ export function cacheOptionsFor(
 export type ProviderOptionsMap = Record<string, Record<string, unknown>>;
 
 /**
+ * What one request carries to stay on its cache. Sent per call, never kept on
+ * the model, so one model object serves every session.
+ */
+export interface RequestFields {
+  providerOptions?: ProviderOptionsMap;
+  headers?: Record<string, string>;
+}
+
+/** A call's settings with its cache fields folded in; the profile's own win. */
+export function withRequestFields<T extends { providerOptions?: ProviderOptionsMap }>(
+  settings: T,
+  fields: RequestFields,
+): T & { headers?: Record<string, string> } {
+  const providerOptions = mergeProviderOptions(fields.providerOptions, settings.providerOptions);
+  return {
+    ...settings,
+    ...(providerOptions === undefined ? {} : { providerOptions }),
+    ...(fields.headers === undefined ? {} : { headers: fields.headers }),
+  };
+}
+
+/**
  * Merges what we derived from cache settings with what the user wrote in a
  * model profile. The profile wins: an explicit setting in config must never be
  * silently overwritten by a default we chose.

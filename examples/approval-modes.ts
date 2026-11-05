@@ -148,7 +148,7 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
 
   const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
   const session = createSession(`session-${String(Date.now())}`);
-  const model = await providers.resolve(config.defaultModel, { cacheKey: session.id });
+  const model = await providers.resolve(config.defaultModel);
 
   const modes = launchModes(config.permissions, flag);
   // In a real front end this is state a key moves. Here it is one variable.
@@ -169,13 +169,13 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
       const judgeModel = await resolveAuxiliaryModel(providers, {
         ref: settings.model,
         inheritFrom: model.ref,
-        // Its own prefix, so the judge and the run do not evict one another
-        // from the provider's prompt cache.
-        cacheKey: `classifier:${session.id}`,
       });
 
       judge = createClassifierApproval({
         model: judgeModel.model,
+        // Its own key, so the judge and the run do not evict one another from
+        // the provider's prompt cache.
+        requestFields: judgeModel.requestFields(`classifier:${session.id}`),
         // So the quick first stage asks for an effort this model has.
         modelInfo: judgeModel.info,
         decides: settings.decides,

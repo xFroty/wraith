@@ -9,6 +9,7 @@ import type {
   ApprovalResolution,
 } from "../permissions/types";
 import { DEFAULT_CLASSIFIER_DECIDES, type ReasoningEffort } from "../config/schema";
+import { type RequestFields, withRequestFields } from "../providers/cache";
 import type { ModelInfo } from "../providers/capabilities";
 import { quickestEffort } from "../providers/turn-effort";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
@@ -78,6 +79,11 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
    */
   modelInfo?: ModelInfo | null;
   settings?: ModelCallSettings;
+  /**
+   * The cache fields of the judge's own key, from `requestFields("classifier:…")`:
+   * a key of its own keeps its prompt from evicting the run's.
+   */
+  requestFields?: RequestFields;
   timeoutMs?: number;
   logger?: Logger;
   /**
@@ -372,7 +378,7 @@ async function callModel(
     system,
     prompt,
     ...(reasoning === undefined ? {} : { reasoning }),
-    ...options.settings,
+    ...withRequestFields(options.settings ?? {}, options.requestFields ?? {}),
     maxOutputTokens,
     abortSignal: signal,
   } as Parameters<typeof generateText>[0];

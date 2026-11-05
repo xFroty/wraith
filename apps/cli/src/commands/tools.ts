@@ -262,6 +262,8 @@ async function explainCall(
     },
     {
       model: model.model,
+      // No session behind a one-off question, so no routing key either.
+      requestFields: model.requestFields(undefined),
       decides: classifier.decides,
       onUnsure: classifier.onUnsure,
       environment:

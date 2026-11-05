@@ -1,5 +1,6 @@
 import { generateText } from "ai";
 import { type Usage, normaliseUsage } from "../events/types";
+import { type RequestFields, withRequestFields } from "../providers/cache";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { summaryMessage } from "../session/format";
 import { type ModelPrices, priceCall } from "./cost";
@@ -68,6 +69,8 @@ export interface CompactionInput {
   signal?: AbortSignal;
   /** Called just before the summarizing model is, so a front end can say it is waiting. */
   onStart?: () => void;
+  /** The session's id, as the routing key: the run passes it, so must a host. */
+  cacheKey?: string;
 }
 
 export interface Compactor {
@@ -92,6 +95,8 @@ export interface CompactorOptions {
   /** Overrides the built-in summarization template. */
   template?: string;
   settings?: ModelCallSettings;
+  /** What a request keyed by the session sends to stay on its cache. */
+  requestFields?: (key: string | undefined) => RequestFields;
   /**
    * Prices for *this* model, not the run's: compaction may run on a cheaper
    * model than the conversation, and the run's rate would give the wrong cost.
@@ -282,7 +287,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
       model: options.model,
       system: template,
       prompt: `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`,
-      ...options.settings,
+      ...withRequestFields(options.settings ?? {}, options.requestFields?.(input.cacheKey) ?? {}),
       maxOutputTokens: policy.summaryMaxTokens,
       ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
     } as Parameters<typeof generateText>[0];

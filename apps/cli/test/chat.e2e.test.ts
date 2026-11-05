@@ -356,8 +356,7 @@ describe("wraith chat", () => {
   /**
    * The regression a second assembly exists for. Switching the model has
    * to keep the conversation *and* go through a real second assembly, because
-   * the model, the classifier and the compactor are bound to the session
-   * through `cacheKey`.
+   * there is no setter for the model an agent was built with.
    */
   test("/model switches mid-session without losing the history", async () => {
     active = await harness([{ text: "first answer" }, { text: "second answer" }]);

@@ -51,6 +51,7 @@ describe("agentForModel", () => {
       model,
       settings: { reasoning: "high", temperature: 0.1 },
       info: null,
+      requestFields: () => ({}),
     };
 
     const agent = agentForModel(resolved, { maxSteps: 5 });

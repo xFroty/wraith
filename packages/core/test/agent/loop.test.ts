@@ -47,6 +47,28 @@ function session() {
 
 const recordingTools = (output: unknown = "ok") => stubToolRunner({ output });
 
+describe("the request's cache fields", () => {
+  test("are keyed by the session the run is given, so one agent serves many", async () => {
+    const keys: (string | undefined)[] = [];
+    const { agent, scripted } = agentWith([{ text: "a" }, { text: "b" }], {
+      requestFields: (key) => {
+        keys.push(key);
+        return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
+      },
+    });
+
+    await collect(run(agent, { session: createSession("session-a", {}, 0), prompt: "hi" }));
+    await collect(run(agent, { session: createSession("session-b", {}, 0), prompt: "hi" }));
+
+    expect(keys).toEqual(["session-a", "session-b"]);
+    expect(scripted.requests.map((request) => request.options?.["providerOptions"])).toEqual([
+      { vendor: { prompt_cache_key: "session-a" } },
+      { vendor: { prompt_cache_key: "session-b" } },
+    ]);
+    expect(scripted.requests[1]?.options?.["headers"]).toMatchObject({ "session-id": "session-b" });
+  });
+});
+
 describe("a plain answer", () => {
   test("emits the whole lifecycle and no tool events", async () => {
     const { agent } = agentWith([{ text: "Hello there.", inputTokens: 10, outputTokens: 4 }]);
