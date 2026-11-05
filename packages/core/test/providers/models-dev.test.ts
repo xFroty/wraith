@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { CapabilityCache } from "../../src/providers/models-dev";
+import type { CapabilityStorage } from "../../src/providers/models-dev";
 import {
   createModelsDevCapabilities,
   parseCapabilityIndex,
@@ -33,17 +33,17 @@ const payload = {
   broken: { id: "broken" },
 };
 
-function memoryCache(initial: string | null = null): CapabilityCache & { text: string | null } {
-  const cache = {
+function memoryStorage(initial: string | null = null): CapabilityStorage & { text: string | null } {
+  const stored = {
     text: initial,
     async read() {
-      return cache.text;
+      return stored.text;
     },
     async write(text: string) {
-      cache.text = text;
+      stored.text = text;
     },
   };
-  return cache;
+  return stored;
 }
 
 type FakeFetch = (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -156,17 +156,17 @@ describe("parseModelIndex — the other shape, the same projection", () => {
 });
 
 describe("createModelsDevCapabilities", () => {
-  const capabilities = (cache: CapabilityCache, fetchImpl?: FakeFetch, now = () => 1_000) =>
+  const capabilities = (storage: CapabilityStorage, fetchImpl?: FakeFetch, now = () => 1_000) =>
     createModelsDevCapabilities({
-      cache,
+      storage,
       ...(fetchImpl === undefined ? {} : { fetchImpl: asFetch(fetchImpl) }),
       now,
       ttlMs: 100,
     });
 
   test("starting up reads the cache and nothing else", async () => {
-    const cache = memoryCache();
-    const models = capabilities(cache, () => {
+    const storage = memoryStorage();
+    const models = capabilities(storage, () => {
       throw new Error("the network must not be touched on load");
     });
 
@@ -175,8 +175,8 @@ describe("createModelsDevCapabilities", () => {
   });
 
   test("falls back to the model id when the provider is unknown to models.dev", async () => {
-    const cache = memoryCache();
-    const models = capabilities(cache, async () => respond(payload, { etag: '"v1"' }));
+    const storage = memoryStorage();
+    const models = capabilities(storage, async () => respond(payload, { etag: '"v1"' }));
     await models.refresh();
 
     expect(models.lookup("my-local-gateway", "vendor/plain")?.contextLimit).toBe(8_000);
@@ -184,18 +184,18 @@ describe("createModelsDevCapabilities", () => {
   });
 
   test("a refresh writes a projection, not the payload", async () => {
-    const cache = memoryCache();
-    const models = capabilities(cache, async () => respond(payload, { etag: '"v1"' }));
+    const storage = memoryStorage();
+    const models = capabilities(storage, async () => respond(payload, { etag: '"v1"' }));
 
     expect(await models.refresh()).toBe("updated");
-    expect(cache.text).toContain("contextLimit");
-    expect(cache.text).not.toContain("release_date");
+    expect(storage.text).toContain("contextLimit");
+    expect(storage.text).not.toContain("release_date");
   });
 
   test("a second refresh sends the ETag and accepts a 304 without a body", async () => {
-    const cache = memoryCache();
+    const storage = memoryStorage();
     const seen: (string | null)[] = [];
-    const models = capabilities(cache, async (_url, init) => {
+    const models = capabilities(storage, async (_url, init) => {
       const headers = new Headers(init?.headers);
       seen.push(headers.get("if-none-match"));
       return seen.length === 1
@@ -210,17 +210,17 @@ describe("createModelsDevCapabilities", () => {
   });
 
   test("a session started later reuses what the cache holds", async () => {
-    const cache = memoryCache();
-    await capabilities(cache, async () => respond(payload, { etag: '"v1"' })).refresh();
+    const storage = memoryStorage();
+    await capabilities(storage, async () => respond(payload, { etag: '"v1"' })).refresh();
 
-    const restarted = capabilities(cache);
+    const restarted = capabilities(storage);
     await restarted.load();
     expect(restarted.lookup("openrouter", "vendor/big")?.contextLimit).toBe(200_000);
   });
 
   test("an unreachable endpoint degrades instead of failing", async () => {
-    const cache = memoryCache();
-    const models = capabilities(cache, async () => {
+    const storage = memoryStorage();
+    const models = capabilities(storage, async () => {
       throw new Error("ENOTFOUND");
     });
 
@@ -229,9 +229,9 @@ describe("createModelsDevCapabilities", () => {
   });
 
   test("a server error leaves the previous answer standing", async () => {
-    const cache = memoryCache();
+    const storage = memoryStorage();
     let fail = false;
-    const models = capabilities(cache, async () =>
+    const models = capabilities(storage, async () =>
       fail ? respond({}, { status: 500 }) : respond(payload, { etag: '"v1"' }),
     );
 
@@ -242,8 +242,8 @@ describe("createModelsDevCapabilities", () => {
   });
 
   test("a damaged cache is a miss, not a crash", async () => {
-    const cache = memoryCache("{ not json");
-    const models = capabilities(cache);
+    const storage = memoryStorage("{ not json");
+    const models = capabilities(storage);
 
     await models.load();
     expect(models.lookup("openrouter", "vendor/big")).toBeNull();
@@ -264,7 +264,7 @@ describe("createModelsDevCapabilities", () => {
       byModel: {},
     });
 
-    const models = capabilities(memoryCache(stale));
+    const models = capabilities(memoryStorage(stale));
     await models.load();
     expect(models.lookup("openrouter", "vendor/big")).toBeNull();
   });
@@ -277,27 +277,32 @@ describe("createModelsDevCapabilities", () => {
   describe("the baked-in snapshot", () => {
     const snapshot = parseModelIndex({ "vendor/big": { limit: { context: 111_000 } } });
 
+    test("is in use from the start, before load()", () => {
+      const models = createModelsDevCapabilities({ snapshot });
+      expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(111_000);
+    });
+
     test("fills in when the cache has nothing", async () => {
-      const models = createModelsDevCapabilities({ cache: memoryCache(), snapshot });
+      const models = createModelsDevCapabilities({ storage: memoryStorage(), snapshot });
 
       await models.load();
       expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(111_000);
     });
 
     test("does not override a cache that does have something", async () => {
-      const cache = memoryCache();
+      const storage = memoryStorage();
       await createModelsDevCapabilities({
-        cache,
+        storage,
         fetchImpl: asFetch(async () => respond(payload)),
       }).refresh();
 
-      const models = createModelsDevCapabilities({ cache, snapshot });
+      const models = createModelsDevCapabilities({ storage, snapshot });
       await models.load();
       expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(200_000);
     });
 
     test("a damaged cache falls to the snapshot rather than to nothing", async () => {
-      const models = createModelsDevCapabilities({ cache: memoryCache("{ not json"), snapshot });
+      const models = createModelsDevCapabilities({ storage: memoryStorage("{ not json"), snapshot });
 
       await models.load();
       expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(111_000);
@@ -309,7 +314,7 @@ describe("createModelsDevCapabilities", () => {
      */
     test("counts as stale, so the first refresh still happens", async () => {
       const models = createModelsDevCapabilities({
-        cache: memoryCache(),
+        storage: memoryStorage(),
         snapshot,
         now: () => 10_000,
         ttlMs: 100,
@@ -378,7 +383,7 @@ describe("createModelsDevCapabilities", () => {
 
     test("codex reads the openai table, and lists only what its backend serves", async () => {
       const models = createModelsDevCapabilities({
-        cache: memoryCache(),
+        storage: memoryStorage(),
         providers: typed,
         fetchImpl: asFetch(async () => respond(catalog)),
       });
@@ -404,7 +409,7 @@ describe("createModelsDevCapabilities", () => {
         },
       };
       const models = createModelsDevCapabilities({
-        cache: memoryCache(),
+        storage: memoryStorage(),
         providers: { codex: { type: "openai-codex" }, openai: { type: "openai-compatible" } },
         fetchImpl: asFetch(async () => respond(api)),
       });
@@ -421,7 +426,7 @@ describe("createModelsDevCapabilities", () => {
 
     test("a provider the catalog does not know has no list, and lookup still falls back", async () => {
       const models = createModelsDevCapabilities({
-        cache: memoryCache(),
+        storage: memoryStorage(),
         providers: { ...typed, ollama: { type: "openai-compatible" } },
         fetchImpl: asFetch(async () => respond(catalog)),
       });
@@ -433,7 +438,7 @@ describe("createModelsDevCapabilities", () => {
 
     test("never lists a row lookup cannot find", async () => {
       const models = createModelsDevCapabilities({
-        cache: memoryCache(),
+        storage: memoryStorage(),
         providers: typed,
         fetchImpl: asFetch(async () => respond(catalog)),
       });
@@ -445,16 +450,16 @@ describe("createModelsDevCapabilities", () => {
     });
 
     test("a provider added since the cache was written is fetched again, without the ETag", async () => {
-      const cache = memoryCache();
+      const storage = memoryStorage();
       await createModelsDevCapabilities({
-        cache,
+        storage,
         providers: { openrouter: { type: "openrouter" } },
         fetchImpl: asFetch(async () => respond(catalog, { etag: '"v1"' })),
       }).refresh();
 
       const sent: (string | null)[] = [];
       const widened = createModelsDevCapabilities({
-        cache,
+        storage,
         providers: typed,
         now: () => 10_000_000,
         ttlMs: 60_000,
@@ -474,7 +479,7 @@ describe("createModelsDevCapabilities", () => {
 
     test("names alone read the table of that name, as before", async () => {
       const models = createModelsDevCapabilities({
-        cache: memoryCache(),
+        storage: memoryStorage(),
         providers: ["openai"],
         fetchImpl: asFetch(async () => respond(catalog)),
       });
@@ -484,11 +489,20 @@ describe("createModelsDevCapabilities", () => {
     });
   });
 
+  test("works without storage: load has nothing to read, refresh fills memory", async () => {
+    const models = createModelsDevCapabilities({ fetchImpl: asFetch(async () => respond(payload)) });
+
+    await models.load();
+    expect(models.lookup("openrouter", "vendor/big")).toBeNull();
+    expect(await models.refresh()).toBe("updated");
+    expect(models.lookup("openrouter", "vendor/big")?.contextLimit).toBe(200_000);
+  });
+
   test("knows when it is stale", async () => {
     let clock = 1_000;
-    const cache = memoryCache();
+    const storage = memoryStorage();
     const models = createModelsDevCapabilities({
-      cache,
+      storage,
       fetchImpl: asFetch(async () => respond(payload, { etag: '"v1"' })),
       now: () => clock,
       ttlMs: 100,

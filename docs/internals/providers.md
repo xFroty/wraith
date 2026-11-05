@@ -29,9 +29,10 @@ and `openai-codex` (a ChatGPT subscription). Another provider is a `ProviderFact
 from [models.dev](https://models.dev). **It improves messages and never gates**: a model
 released yesterday must be usable. Unknown means "don't know", not "no".
 
-- Start never touches the network. The cache is the host's (a `CapabilityCache` port; the CLI
-  keeps `~/.wraith/cache/models-dev.json`), refreshed conditionally by ETag,
-  stale-while-revalidate. `capabilities.source: "off"` for closed networks.
+- Start never touches the network. Where the catalog is kept between runs is the host's (an
+  optional `CapabilityStorage` port; the CLI keeps `~/.wraith/cache/models-dev.json`), refreshed
+  conditionally by ETag, stale-while-revalidate. `capabilities.source: "off"` for closed networks.
+  It is called storage, not cache, because "cache" here already means the provider's prompt cache.
 - **The cache holds our projection, not the payload** — only configured providers and the
   fields we use. Widening the projection leaves old caches without the new fields, and a `304`
   keeps the old index forever while refreshing only its timestamp. **Every change to what is

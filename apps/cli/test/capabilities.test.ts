@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CAPABILITY_CACHE_VERSION, configSchema } from "@wraith-ai/core";
-import { capabilityCachePath, fileCapabilityCache, loadCapabilities } from "../src/capabilities";
+import { capabilityCachePath, fileCapabilityStorage, loadCapabilities } from "../src/capabilities";
 
 /**
  * L1 — the promise that "it just works offline" lives here, not in the core.
@@ -26,14 +26,14 @@ function cacheDir(): string {
 describe("the cache file", () => {
   test("round-trips what it was given", async () => {
     const path = join(cacheDir(), "models-dev.json");
-    const cache = fileCapabilityCache(path);
+    const cache = fileCapabilityStorage(path);
 
     await cache.write('{"cacheVersion":1}');
     expect(await cache.read()).toBe('{"cacheVersion":1}');
   });
 
   test("a missing file is a miss, not a failure", async () => {
-    expect(await fileCapabilityCache(join(cacheDir(), "absent.json")).read()).toBeNull();
+    expect(await fileCapabilityStorage(join(cacheDir(), "absent.json")).read()).toBeNull();
   });
 
   /**
@@ -45,7 +45,7 @@ describe("the cache file", () => {
     const path = join(cacheDir(), "models-dev.json");
     writeFileSync(path, "{ this is not json", "utf8");
 
-    expect(await fileCapabilityCache(path).read()).toBeNull();
+    expect(await fileCapabilityStorage(path).read()).toBeNull();
     expect(existsSync(path)).toBe(false);
   });
 
@@ -53,7 +53,7 @@ describe("the cache file", () => {
     const directory = cacheDir();
     const path = join(directory, "models-dev.json");
 
-    await fileCapabilityCache(path).write('{"cacheVersion":1}');
+    await fileCapabilityStorage(path).write('{"cacheVersion":1}');
 
     expect(existsSync(`${path}.lock`)).toBe(false);
     expect(readFileSync(path, "utf8")).toBe('{"cacheVersion":1}');
@@ -65,7 +65,7 @@ describe("the cache file", () => {
     // Fresh lock: another process is mid-write.
     writeFileSync(`${path}.lock`, String(Date.now()), "utf8");
 
-    await fileCapabilityCache(path).write('{"cacheVersion":1,"generation":"second"}');
+    await fileCapabilityStorage(path).write('{"cacheVersion":1,"generation":"second"}');
 
     expect(readFileSync(path, "utf8")).toContain("first");
   });
@@ -74,7 +74,7 @@ describe("the cache file", () => {
     const path = join(cacheDir(), "models-dev.json");
     writeFileSync(`${path}.lock`, String(Date.now() - 60_000), "utf8");
 
-    await fileCapabilityCache(path).write('{"cacheVersion":1,"generation":"second"}');
+    await fileCapabilityStorage(path).write('{"cacheVersion":1,"generation":"second"}');
 
     expect(readFileSync(path, "utf8")).toContain("second");
     expect(existsSync(`${path}.lock`)).toBe(false);

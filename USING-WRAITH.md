@@ -228,8 +228,8 @@ wired, and silently idle, so the decision to run without one is yours to write:
 ```ts
 import { agentForModel, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
 
-const capabilities = createModelsDevCapabilities({ cache, providers: ["openrouter"] });
-await capabilities.load();               // reads the cache; never calls out
+const capabilities = createModelsDevCapabilities({ storage, providers: ["openrouter"] });
+await capabilities.load();               // reads storage; never calls out
 const contextLimit = capabilities.lookup(model.providerName, model.modelId)?.contextLimit;
 
 const agent = agentForModel(model, {
@@ -475,12 +475,15 @@ will not tell you.
     `createCompactor` requires `contextLimit`, so this is a branch you write
     rather than a null you receive. Capability data may improve behaviour; it
     must never gate a run — a model released yesterday has to work.
-25. **Capabilities load from cache; refreshing is a separate call.** `load()`
+25. **Capabilities load from storage; refreshing is a separate call.** `load()`
     never touches the network so a cold start cannot hang on it. Call
     `refresh()` from a command, on a schedule, or when `isStale()` — and treat
-    `"unavailable"` as normal. If you want a floor under the cache, pass
-    `snapshot` — `createModelsDevCapabilities({ cache, snapshot })` — and it is
-    consulted only when the cache has nothing. Ours ships in a separate export
+    `"unavailable"` as normal. Storage is optional: without it the catalog
+    lives in memory and `load()` has nothing to read. If you want a floor, pass
+    `snapshot` — `createModelsDevCapabilities({ storage, snapshot })` — it is in
+    use from the start, and whatever `load()` finds in storage replaces it. A
+    snapshot need not be ours: `parseCapabilityIndex` turns a models.dev payload
+    you fetched yourself into one. Ours ships in a separate export
     subpath, `@wraith-ai/core/snapshot`, so a host that would rather not carry
     a few hundred kilobytes of catalog simply does not import it. A snapshot can
     only ever *add* knowledge: an id it does not know still answers "I don't
@@ -1309,14 +1312,14 @@ code that this host has no compaction and write that decision down.
 await capabilities.refresh();   // conditional HTTP request, every process start
 ```
 
-`load()` reads the cache and never touches the network; `refresh()` is the one
+`load()` reads storage and never touches the network; `refresh()` is the one
 that calls out. A short-lived process that calls `refresh()` on every start pays
 a round trip each run. Call `load()` on the start path and `refresh()` from a
 command, a schedule, or when `isStale()` says so.
 
-**Giving the capability cache a file path instead of a port.**
+**Giving the catalog's storage a file path instead of a port.**
 
-`CapabilityCache` is `read(): Promise<string | null>` and
+`CapabilityStorage` is `read(): Promise<string | null>` and
 `write(text): Promise<void>` on purpose. A path would work for a CLI and exclude
 Redis, S3 and a KV store — which is what a serverless host needs, because its
 disk dies with the container.

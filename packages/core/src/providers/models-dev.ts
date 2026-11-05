@@ -81,7 +81,8 @@ export function catalogView(providerName: string, type?: string): CatalogView {
   return (type === undefined ? undefined : VIEWS_BY_TYPE[type]) ?? { key: providerName };
 }
 
-export interface CapabilityCache {
+/** Where a host keeps the catalog between runs: a file, a key in Redis, a variable. */
+export interface CapabilityStorage {
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
 }
@@ -110,7 +111,8 @@ interface CachedIndex extends CapabilityIndex {
 export type RefreshOutcome = "updated" | "unchanged" | "unavailable";
 
 export interface ModelsDevOptions {
-  cache: CapabilityCache;
+  /** Absent: the catalog lives in memory only, and `load()` has nothing to read. */
+  storage?: CapabilityStorage;
   fetchImpl?: typeof globalThis.fetch;
   endpoint?: string;
   /**
@@ -122,9 +124,9 @@ export interface ModelsDevOptions {
   ttlMs?: number;
   now?: () => number;
   /**
-   * A catalog baked in at build time, used only when the cache has nothing.
-   * Third level, under the file cache and over the network. The core neither
-   * fetches it nor knows where it came from.
+   * A catalog baked in at build time, or one the host fetched itself. In use
+   * from the start; what `load()` finds in storage replaces it. The core
+   * neither fetches it nor knows where it came from.
    */
   snapshot?: CapabilityIndex;
 }
@@ -262,8 +264,8 @@ function emptyIndex(): CapabilityIndex {
 }
 
 /** Null for every kind of miss: absent, unparsable, or written by an old build. */
-async function readCache(cache: CapabilityCache): Promise<CachedIndex | null> {
-  const text = await cache.read();
+async function readStored(storage: CapabilityStorage | undefined): Promise<CachedIndex | null> {
+  const text = (await storage?.read()) ?? null;
   if (text === null) return null;
 
   try {
@@ -308,13 +310,18 @@ export function parseModelIndex(payload: unknown): CapabilityIndex {
 }
 
 export function createModelsDevCapabilities(
-  options: ModelsDevOptions,
+  options: ModelsDevOptions = {},
 ): ModelsDevCapabilities {
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const endpoint = options.endpoint ?? MODELS_DEV_ENDPOINT;
 
-  let index: CapabilityIndex = emptyIndex();
+  // `fetchedAt` stays 0 under a snapshot: it is old by construction, and
+  // pretending it is not would stop the first refresh that replaces it.
+  let index: CapabilityIndex =
+    options.snapshot === undefined
+      ? emptyIndex()
+      : { byProvider: options.snapshot.byProvider, byModel: options.snapshot.byModel };
   let fetchedAt = 0;
   let etag: string | undefined;
 
@@ -349,7 +356,7 @@ export function createModelsDevCapabilities(
       byProvider: index.byProvider,
       byModel: index.byModel,
     };
-    await options.cache.write(JSON.stringify(cached));
+    await options.storage?.write(JSON.stringify(cached));
   };
 
   return {
@@ -375,16 +382,10 @@ export function createModelsDevCapabilities(
     },
 
     async load(): Promise<void> {
-      const cached = await readCache(options.cache);
-      if (cached === null) {
-        // Every miss (no file, a damaged one, an old format) lands here.
-        // `fetchedAt` stays 0: a snapshot is old by construction, and
-        // pretending it is not would stop the first refresh that replaces it.
-        if (options.snapshot !== undefined) {
-          index = { byProvider: options.snapshot.byProvider, byModel: options.snapshot.byModel };
-        }
-        return;
-      }
+      // Every miss (no storage, no file, a damaged one, an old format) keeps
+      // what is already in memory: the snapshot, or nothing.
+      const cached = await readStored(options.storage);
+      if (cached === null) return;
 
       index = { byProvider: cached.byProvider ?? {}, byModel: cached.byModel ?? {} };
       // Cut for other tables: still good for everything it has, but stale, and
