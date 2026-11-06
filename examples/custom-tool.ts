@@ -9,15 +9,15 @@
 
 import { z } from "zod";
 import {
-  agentForModel,
   builtinToolSource,
+  createAgent,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   defineTool,
   describeTools,
   loadConfig,
+  registryFromConfig,
   run,
   type AgentEvent,
   type ApprovalDecision,
@@ -69,7 +69,7 @@ export async function main(prompt: string): Promise<void> {
   const { config } = loadConfig({ cwd, project: "trusted" });
 
   // Models are never hard-coded: the profile comes from configuration.
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const model = await providers.resolve(config.defaultModel);
 
   const tools = await createToolRegistry({
@@ -80,7 +80,7 @@ export async function main(prompt: string): Promise<void> {
     deny: config.tools.deny,
   });
 
-  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
   // Built from the registry, because the set of tools decides what can be

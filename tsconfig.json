@@ -5,6 +5,9 @@
     "paths": {
       "@wraith-ai/core": ["./packages/core/src/index.ts"],
       "@wraith-ai/core/snapshot": ["./packages/core/src/snapshot/index.ts"],
+      "@wraith-ai/core/providers/openrouter": ["./packages/core/src/providers/openrouter.ts"],
+      "@wraith-ai/core/providers/openai-compatible": ["./packages/core/src/providers/openai-compatible.ts"],
+      "@wraith-ai/core/providers/openai-codex": ["./packages/core/src/providers/openai-codex.ts"],
       "@wraith-ai/ui-kit": ["./packages/ui-kit/src/index.ts"],
       "@wraith-ai/testing": ["./packages/testing/src/index.ts"],
       "@wraith-ai/tui": ["./apps/tui/src/main.tsx"]

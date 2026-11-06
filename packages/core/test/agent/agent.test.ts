@@ -1,64 +1,87 @@
 import { describe, expect, test } from "bun:test";
-import { agentForModel, createAgent } from "../../src/agent/agent";
+import { createAgent } from "../../src/agent/agent";
 import { emptyToolRunner } from "../../src/agent/tools";
-import type { ResolvedModel } from "../../src/providers/types";
+import type { Model } from "../../src/providers/model";
 
 /**
  * The agent is configuration, not behaviour — but its defaults decide whether
  * a run can loop forever, so they are worth pinning.
  */
 
-const model = { modelId: "vendor/model" } as never;
+const languageModel = { provider: "stub.chat", modelId: "vendor/model" } as never;
+
+function model(overrides: Partial<Model> = {}): Model {
+  return {
+    ref: "careful",
+    providerName: "openrouter",
+    modelId: "vendor/big",
+    languageModel,
+    settings: { reasoning: "high", temperature: 0.1 },
+    info: null,
+    pricing: { input: 3, output: 15 },
+    contextLimit: 200_000,
+    requestFields: () => ({}),
+    ...overrides,
+  };
+}
 
 describe("createAgent defaults", () => {
   test("caps the loop even when nothing is configured", () => {
-    const agent = createAgent({ model, modelId: "vendor/model", providerName: "stub" });
+    const agent = createAgent({ model: languageModel });
     expect(agent.maxSteps).toBe(20);
     expect(agent.stopWhen({ step: 20, toolCalls: [], usage: {} })).toBe(true);
     expect(agent.stopWhen({ step: 19, toolCalls: [], usage: {} })).toBe(false);
   });
 
   test("has no tools and a silent logger until it is given them", () => {
-    const agent = createAgent({ model, modelId: "vendor/model", providerName: "stub" });
+    const agent = createAgent({ model: languageModel });
     expect(agent.tools).toBe(emptyToolRunner);
     expect(() => agent.logger.info("nothing happens")).not.toThrow();
   });
 
   test("generates distinct run ids by default", () => {
-    const agent = createAgent({ model, modelId: "vendor/model", providerName: "stub" });
+    const agent = createAgent({ model: languageModel });
     expect(agent.newId("run")).not.toBe(agent.newId("run"));
   });
 
   test("a custom stop condition replaces the step cap", () => {
-    const agent = createAgent({
-      model,
-      modelId: "vendor/model",
-      providerName: "stub",
-      maxSteps: 50,
-      stopWhen: () => true,
-    });
+    const agent = createAgent({ model: languageModel, maxSteps: 50, stopWhen: () => true });
     expect(agent.maxSteps).toBe(50);
     expect(agent.stopWhen({ step: 0, toolCalls: [], usage: {} })).toBe(true);
   });
 });
 
-describe("agentForModel", () => {
-  test("carries the resolved model's identity and call settings", () => {
-    const resolved: ResolvedModel = {
-      ref: "careful",
-      providerName: "openrouter",
-      modelId: "vendor/big",
-      model,
-      settings: { reasoning: "high", temperature: 0.1 },
-      info: null,
-      requestFields: () => ({}),
-    };
+describe("the model an agent runs on", () => {
+  test("a bare SDK model brings its own ids and nothing else", () => {
+    const agent = createAgent({ model: languageModel });
 
-    const agent = agentForModel(resolved, { maxSteps: 5 });
+    expect(agent.model.providerName).toBe("stub.chat");
+    expect(agent.model.modelId).toBe("vendor/model");
+    // No reference: a resumed session must not ask a registry for a name it never had.
+    expect(agent.model.ref).toBeUndefined();
+    expect(agent.model.requestFields("session-1")).toEqual({});
+    expect(agent.pricing).toBeUndefined();
+    expect(agent.contextLimit).toBeUndefined();
+  });
 
-    expect(agent.providerName).toBe("openrouter");
-    expect(agent.modelId).toBe("vendor/big");
-    expect(agent.settings).toEqual({ reasoning: "high", temperature: 0.1 });
-    expect(agent.maxSteps).toBe(5);
+  test("a model brings its identity, settings, prices and window", () => {
+    const agent = createAgent({ model: model() });
+
+    expect(agent.model.ref).toBe("careful");
+    expect(agent.model.providerName).toBe("openrouter");
+    expect(agent.model.settings).toEqual({ reasoning: "high", temperature: 0.1 });
+    expect(agent.pricing).toEqual({ input: 3, output: 15 });
+    expect(agent.contextLimit).toBe(200_000);
+  });
+
+  test("prices and a window given to the agent win over the model's", () => {
+    const agent = createAgent({
+      model: model(),
+      pricing: { input: 1, output: 2 },
+      contextLimit: 32_000,
+    });
+
+    expect(agent.pricing).toEqual({ input: 1, output: 2 });
+    expect(agent.contextLimit).toBe(32_000);
   });
 });

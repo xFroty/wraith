@@ -87,7 +87,7 @@ export async function* run(
   // Beside the identity, not in it: an identity change sends a fresh system
   // prompt, and an effort change there would break the cache. Null rather than
   // absent, for the key-by-key merge.
-  const effort = explicitEffort(agent.settings.reasoning);
+  const effort = explicitEffort(agent.model.settings.reasoning);
   if ((input.session.meta.reasoning ?? null) !== (effort ?? null)) {
     records.push({ type: "meta", meta: { reasoning: effort ?? null } });
   }
@@ -186,8 +186,8 @@ export async function* run(
   yield event({
     type: "run-start",
     sessionId: input.session.id,
-    model: agent.modelId,
-    provider: agent.providerName,
+    model: agent.model.modelId,
+    provider: agent.model.providerName,
     // Only when known: a front end without it draws no context meter at all,
     // rather than a bar against a window somebody guessed.
     ...(agent.contextLimit === undefined ? {} : { contextLimit: agent.contextLimit }),
@@ -276,7 +276,7 @@ export async function* run(
     // built once and cast here, leaving the rest of the file free of SDK type
     // workarounds.
     const callOptions = {
-      model: agent.model,
+      model: agent.model.languageModel,
       ...(system === undefined ? {} : { system }),
       messages,
       tools: agent.tools.modelTools,
@@ -284,7 +284,7 @@ export async function* run(
       // The error is read off the stream below; the SDK's default prints it.
       onError: () => {},
       // The session is the routing key, so one agent can serve many sessions.
-      ...withRequestFields(agent.settings, agent.requestFields(input.session.id)),
+      ...withRequestFields(agent.model.settings, agent.model.requestFields(input.session.id)),
     } as Parameters<typeof streamText>[0];
 
     const result = streamText(callOptions);
@@ -351,8 +351,8 @@ export async function* run(
 
     if (streamError !== undefined) {
       const mapped = mapProviderError(streamError, {
-        providerName: agent.providerName,
-        modelId: agent.modelId,
+        providerName: agent.model.providerName,
+        modelId: agent.model.modelId,
       });
       const error = serializeError(mapped);
       yield event({ type: "error", error });
@@ -483,9 +483,9 @@ export async function* run(
  */
 function modelIdentity(agent: Agent): Record<string, unknown> {
   return {
-    model: agent.modelId,
-    provider: agent.providerName,
-    profile: agent.modelRef ?? null,
+    model: agent.model.modelId,
+    provider: agent.model.providerName,
+    profile: agent.model.ref ?? null,
   };
 }
 

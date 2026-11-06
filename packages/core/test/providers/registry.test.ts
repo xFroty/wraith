@@ -3,7 +3,12 @@ import { APP_NAME } from "../../src/app";
 import { type ConfigInput, configSchema, INHERIT_MODEL } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
 import { capabilitiesFromTable } from "../../src/providers/capabilities";
-import { createProviderRegistry, resolveAuxiliaryModel } from "../../src/providers/registry";
+import { type Model, type Provider, toModel } from "../../src/providers/model";
+import {
+  createProviderRegistry,
+  registryFromConfig,
+  resolveAuxiliaryModel,
+} from "../../src/providers/registry";
 import type { ProviderFactory } from "../../src/providers/types";
 
 /**
@@ -21,9 +26,9 @@ const stubFactory: ProviderFactory = (context) => ({
 function registryFor(
   input: ConfigInput,
   env: Record<string, string> = {},
-  extra: Parameters<typeof createProviderRegistry>[1] = {},
+  extra: Parameters<typeof registryFromConfig>[1] = {},
 ) {
-  return createProviderRegistry(configSchema.parse(input), {
+  return registryFromConfig(configSchema.parse(input), {
     env: (name) => env[name],
     factories: { stub: async () => stubFactory },
     ...extra,
@@ -262,6 +267,39 @@ describe("lazy factory loading", () => {
     expect(loaded).toBe(1);
   });
 
+  test("two resolves at once share one build", async () => {
+    let built = 0;
+    const registry = registryFor({ providers: { main: { type: "counted" } } }, {}, {
+      factories: {
+        counted: async () => (context) => {
+          built += 1;
+          return stubFactory(context);
+        },
+      },
+    });
+
+    await Promise.all([registry.resolve("main:a"), registry.resolve("main:b")]);
+    expect(built).toBe(1);
+  });
+
+  // A package installed after the first failure must not need a restart.
+  test("a build that failed is tried again on the next resolve", async () => {
+    let attempts = 0;
+    const registry = registryFor({ providers: { main: { type: "flaky" } } }, {}, {
+      factories: {
+        flaky: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("Cannot find module '@ai-sdk/flaky'");
+          return stubFactory;
+        },
+      },
+    });
+
+    expect(registry.resolve("main:model")).rejects.toThrow("SDK package");
+    expect((await registry.resolve("main:model")).modelId).toBe("model");
+    expect(attempts).toBe(2);
+  });
+
   test("a loader that throws reports a missing package, not a stack trace", async () => {
     const registry = registryFor({ providers: { main: { type: "broken" } } }, {}, {
       factories: {
@@ -288,7 +326,7 @@ describe("api key resolution", () => {
     const registry = registryFor({ providers: { main: { type: "stub" } } }, {
       MAIN_API_KEY: "from-convention",
     });
-    expect((await registry.resolve("main:model")).model).toMatchObject({
+    expect((await registry.resolve("main:model")).languageModel).toMatchObject({
       apiKey: "from-convention",
     });
   });
@@ -298,7 +336,7 @@ describe("api key resolution", () => {
       { providers: { main: { type: "stub", apiKeyEnv: "CUSTOM_TOKEN" } } },
       { CUSTOM_TOKEN: "from-custom", MAIN_API_KEY: "ignored" },
     );
-    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "from-custom" });
+    expect((await registry.resolve("main:model")).languageModel).toMatchObject({ apiKey: "from-custom" });
   });
 
   // Reversed. The old order silently ignored `KEY=… wraith run`
@@ -308,7 +346,7 @@ describe("api key resolution", () => {
       { providers: { main: { type: "stub", apiKey: "inline" } } },
       { MAIN_API_KEY: "from-env" },
     );
-    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "from-env" });
+    expect((await registry.resolve("main:model")).languageModel).toMatchObject({ apiKey: "from-env" });
     expect(registry.keyOrigin("main")).toEqual({ source: "env", variable: "MAIN_API_KEY" });
   });
 
@@ -319,11 +357,11 @@ describe("api key resolution", () => {
    * machine has exported — leaving `env` out is the defence.
    */
   test("a host that reads no environment keeps its own key", async () => {
-    const registry = createProviderRegistry(
+    const registry = registryFromConfig(
       configSchema.parse({ providers: { main: { type: "stub", apiKey: "tenant-key" } } }),
       { factories: { stub: async () => stubFactory } },
     );
-    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "tenant-key" });
+    expect((await registry.resolve("main:model")).languageModel).toMatchObject({ apiKey: "tenant-key" });
     expect(registry.keyOrigin("main")).toEqual({ source: "config" });
   });
 
@@ -332,7 +370,7 @@ describe("api key resolution", () => {
       { providers: { main: { type: "stub", apiKey: "inline" } } },
       { MAIN_API_KEY: "" },
     );
-    expect((await registry.resolve("main:model")).model).toMatchObject({ apiKey: "inline" });
+    expect((await registry.resolve("main:model")).languageModel).toMatchObject({ apiKey: "inline" });
     expect(registry.keyOrigin("main")).toEqual({ source: "config" });
   });
 
@@ -367,6 +405,93 @@ describe("capabilities", () => {
       reasoningEfforts: ["low", "max"],
     });
     expect((await registry.resolve("main:vendor/unknown")).info).toBeNull();
+  });
+
+  test("the window and the prices come from the catalog", async () => {
+    const registry = registryFor({ providers: { main: { type: "stub" } } }, {}, {
+      capabilities: capabilitiesFromTable({
+        main: { "vendor/big": { contextLimit: 200_000, inputPricePerMillion: 3, outputPricePerMillion: 15 } },
+      }),
+    });
+
+    const resolved = await registry.resolve("main:vendor/big");
+    expect(resolved.contextLimit).toBe(200_000);
+    expect(resolved.pricing).toMatchObject({ input: 3, output: 15 });
+  });
+
+  test("a profile's own prices win over the catalog's", async () => {
+    const registry = registryFor(
+      {
+        providers: { main: { type: "stub" } },
+        models: { mine: { model: "main:vendor/big", pricing: { input: 1, output: 2 } } },
+      },
+      {},
+      {
+        capabilities: capabilitiesFromTable({
+          main: { "vendor/big": { inputPricePerMillion: 3, outputPricePerMillion: 15 } },
+        }),
+      },
+    );
+
+    expect((await registry.resolve("mine")).pricing).toMatchObject({ input: 1, output: 2 });
+    expect((await registry.resolve("main:vendor/big")).pricing).toMatchObject({ input: 3, output: 15 });
+  });
+});
+
+describe("a registry made in code", () => {
+  /** A provider of one's own: any object with a name and `model`. */
+  function handMade(name: string, seen: string[] = []): Provider {
+    return {
+      name,
+      model(modelId, overrides = {}) {
+        seen.push(modelId);
+        return {
+          ...toModel({ provider: name, modelId } as never),
+          settings: overrides.settings ?? {},
+        };
+      },
+    };
+  }
+
+  test("resolves provider:model through the provider it holds", async () => {
+    const registry = createProviderRegistry({ main: handMade("main"), local: handMade("local") });
+
+    const resolved = await registry.resolve("local:llama3.2", { reasoning: "high" });
+    expect(resolved.providerName).toBe("local");
+    expect(resolved.modelId).toBe("llama3.2");
+    expect(resolved.settings).toEqual({ reasoning: "high" });
+    expect(registry.providerNames()).toEqual(["main", "local"]);
+  });
+
+  // The session records it, and a resume asks for it again.
+  test("the model keeps the reference it was asked by, even from a provider that drops it", async () => {
+    const registry = createProviderRegistry({ only: handMade("only") });
+    const resolved: Model = await registry.resolve("vendor/model");
+    expect(resolved.ref).toBe("vendor/model");
+  });
+
+  test("a provider made on first use is made once, and only when asked for", async () => {
+    let made = 0;
+    const registry = createProviderRegistry({
+      main: handMade("main"),
+      later: async () => {
+        made += 1;
+        return handMade("later");
+      },
+    });
+
+    await registry.resolve("main:model");
+    expect(made).toBe(0);
+    await Promise.all([registry.resolve("later:a"), registry.resolve("later:b")]);
+    expect(made).toBe(1);
+  });
+
+  test("an unknown provider names the ones it holds", async () => {
+    const error = await createProviderRegistry({ main: handMade("main") })
+      .resolve("nope:model")
+      .catch((e: unknown) => e);
+    expect(isAgentError(error) && error.code).toBe("provider/unknown");
+    expect(isAgentError(error) && error.details.configured).toEqual(["main"]);
   });
 });
 

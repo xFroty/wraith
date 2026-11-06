@@ -13,23 +13,22 @@
  */
 
 import {
-  agentForModel,
   builtinToolSource,
+  createAgent,
   createConversation,
   createFileSessionStore,
   createPermissionPolicy,
-  createProviderRegistry,
   createTitler,
   createToolRegistry,
   loadConfig,
+  registryFromConfig,
   resolveAuxiliaryModel,
-  resolvePrices,
   type Agent,
   type ApprovalRequest,
   type ApprovalResolution,
   type Config,
+  type ConfiguredRegistry,
   type Conversation,
-  type ProviderRegistry,
   type SessionStore,
 } from "@wraith-ai/core";
 
@@ -69,7 +68,7 @@ export function cycleMode(): void {
  */
 async function build(
   config: Config,
-  providers: ProviderRegistry,
+  providers: ConfiguredRegistry,
   cwd: string,
   modelRef: string | undefined,
 ): Promise<Build> {
@@ -90,7 +89,7 @@ async function build(
   });
 
   return {
-    agent: agentForModel(model, { tools, maxSteps: config.limits.maxSteps }),
+    agent: createAgent({ model, tools, maxSteps: config.limits.maxSteps }),
     modelRef: model.ref,
     close: () => tools.close(),
   };
@@ -121,7 +120,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
   // "untrusted" — or asks, as examples/project-trust.ts does.
   const { config, paths } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const store: SessionStore = createFileSessionStore({
     dir: config.session.dir ?? paths.projectSessionsDir,
   });
@@ -178,23 +177,18 @@ export async function main(prompts: readonly string[]): Promise<void> {
 
 async function nameSession(
   config: Config,
-  providers: ProviderRegistry,
+  providers: ConfiguredRegistry,
   chat: Conversation,
   inheritFrom: string,
 ): Promise<void> {
   try {
-    // Its own reference and its own cache prefix: a two-hundred-token question
-    // must not evict the conversation's prompt from the provider's cache.
     const model = await resolveAuxiliaryModel(providers, {
       ref: config.session.titleModel,
       inheritFrom,
     });
-    const pricing = resolvePrices(model.info);
-    const titler = createTitler({
-      model: model.model,
-      requestFields: model.requestFields(`title:${chat.session.id}`),
-      ...(pricing === undefined ? {} : { pricing }),
-    });
+    // Its own cache key: a two-hundred-token question must not evict the
+    // conversation's prompt from the provider's cache. Prices come with the model.
+    const titler = createTitler({ model, cacheKey: `title:${chat.session.id}` });
 
     const suggestion = await titler.suggest(chat.session.messages);
     if (suggestion === undefined) return;

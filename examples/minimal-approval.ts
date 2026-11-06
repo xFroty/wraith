@@ -14,14 +14,14 @@
  */
 
 import {
-  agentForModel,
   builtinToolSource,
+  createAgent,
   createClassifierApproval,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   loadConfig,
+  registryFromConfig,
   run,
   type AgentEvent,
 } from "@wraith-ai/core";
@@ -30,13 +30,13 @@ export async function main(prompt: string): Promise<void> {
   const cwd = process.cwd();
   const { config } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const model = await providers.resolve(config.defaultModel);
 
   // 1. The judge. `model` is the only required option — everything else
   //    (which danger levels it may settle, what a timeout means, when to give
   //    up and ask a person) already has a sensible default.
-  const judge = createClassifierApproval({ model: model.model });
+  const judge = createClassifierApproval({ model });
 
   const tools = await createToolRegistry({
     sources: [builtinToolSource()],
@@ -49,7 +49,7 @@ export async function main(prompt: string): Promise<void> {
     approval: judge,
   });
 
-  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
   const stream = run(agent, { session, prompt });

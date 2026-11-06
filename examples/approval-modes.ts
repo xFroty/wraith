@@ -18,16 +18,16 @@
 
 import { createInterface, type Interface } from "node:readline/promises";
 import {
-  agentForModel,
   builtinToolSource,
   chainApproval,
+  createAgent,
   createClassifierApproval,
   createLayeredPolicy,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   loadConfig,
+  registryFromConfig,
   resolveAuxiliaryModel,
   run,
   type AgentEvent,
@@ -146,7 +146,7 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
   const cwd = process.cwd();
   const { config } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const session = createSession(`session-${String(Date.now())}`);
   const model = await providers.resolve(config.defaultModel);
 
@@ -172,12 +172,10 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
       });
 
       judge = createClassifierApproval({
-        model: judgeModel.model,
+        model: judgeModel,
         // Its own key, so the judge and the run do not evict one another from
         // the provider's prompt cache.
-        requestFields: judgeModel.requestFields(`classifier:${session.id}`),
-        // So the quick first stage asks for an effort this model has.
-        modelInfo: judgeModel.info,
+        cacheKey: `classifier:${session.id}`,
         decides: settings.decides,
         onUnsure: settings.onUnsure,
         escalateAfter: settings.escalateAfter,
@@ -252,7 +250,7 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
   );
 
   try {
-    const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+    const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
     const stream = run(agent, { session, prompt });
 
     let next = await stream.next();

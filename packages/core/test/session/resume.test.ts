@@ -8,6 +8,7 @@ import {
   scriptedSummary,
   sequentialIds,
   stubToolRunner,
+  testModel,
 } from "@wraith-ai/testing";
 import { createAgent } from "../../src/agent/agent";
 import { createCompactor } from "../../src/agent/compact";
@@ -43,9 +44,7 @@ function setup() {
   const agentWith = (steps: Parameters<typeof scriptedModel>[0], compact: boolean) => {
     const scripted = scriptedModel(steps);
     const agent = createAgent({
-      model: scripted.model as never,
-      modelId: "vendor/model",
-      providerName: "stub",
+      model: testModel(scripted.model),
       tools: stubToolRunner({ output: "contents of a.txt" }),
       now: fixedClock(),
       newId: sequentialIds(),

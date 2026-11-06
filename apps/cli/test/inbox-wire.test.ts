@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-  agentForModel,
+  createAgent,
   createInbox,
-  createProviderRegistry,
   createSession,
   hostMessage,
   loadConfig,
+  registryFromConfig,
   run,
   type ToolRunner,
 } from "@wraith-ai/core";
@@ -44,11 +44,11 @@ async function agentThrough(type: "openai-compatible" | "openrouter", tools: Too
       capabilities: { source: "off" },
     },
   });
-  const providers = createProviderRegistry(config, {
+  const providers = registryFromConfig(config, {
     env: (name) => (name === "LOCAL_API_KEY" ? "not-checked" : undefined),
   });
 
-  return { agent: agentForModel(await providers.resolve(), { tools }), provider };
+  return { agent: createAgent({ model: await providers.resolve(), tools }), provider };
 }
 
 describe.each(["openai-compatible", "openrouter"] as const)("a delivery through %s", (type) => {

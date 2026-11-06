@@ -2,10 +2,11 @@ import { WRAITH, type AppIdentity } from "../app";
 import { type Config, defaultApiKeyEnv, INHERIT_MODEL, type ReasoningEffort } from "../config/schema";
 import { AgentError } from "../errors";
 import { cacheOptionsFor } from "./cache";
-import { type ModelCapabilities, permissiveCapabilities } from "./capabilities";
-import { catalogView, lookupInView } from "./catalog-view";
+import type { ModelCapabilities } from "./capabilities";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
+import { catalogView } from "./catalog-view";
 import { builtinProviderFactories } from "./factories/index";
+import { type Model, type Provider, providerFrom } from "./model";
 import {
   type CredentialStore,
   credentialSource,
@@ -15,35 +16,92 @@ import {
 } from "./oauth";
 import { builtinOAuthMethods } from "./oauth/methods";
 import {
+  type ModelCallSettings,
   type ProviderFactoryLoader,
   type ProviderInstance,
-  type ResolvedModel,
   settingsFromProfile,
 } from "./types";
 
 /**
- * Resolves a model reference to a ready-to-call model.
+ * Turns a model reference into a model.
  *
  * A reference is one of, in this order:
  *   1. a profile name from config.models  ("default", "cheap", "reviewer")
  *   2. "provider:model"                   ("openrouter:anthropic/claude-opus-5")
- *   3. a bare model id, when exactly one provider is configured
+ *   3. a bare model id, when exactly one provider is registered
  *
- * The separator is ":" to match AI SDK's own registry convention; model ids
- * keep their slashes, so splitting on the first colon is unambiguous.
+ * Profiles exist only in a registry made from config. The separator is ":" to
+ * match AI SDK's own registry convention; model ids keep their slashes, so
+ * splitting on the first colon is unambiguous.
  */
 
 export const PROVIDER_SEPARATOR = ":";
 
-export interface ProviderRegistryOptions {
+export interface ResolveOptions {
+  /**
+   * The effort for this model, over whatever the profile says.
+   * `provider-default` clears it.
+   */
+  reasoning?: ReasoningEffort;
+}
+
+/**
+ * A provider, or what makes one on first use. The second is how a registry
+ * made from config keeps a vendor's SDK unloaded until somebody asks for it.
+ */
+export type ProviderEntry = Provider | (() => Promise<Provider>);
+
+/** A model a registry resolved, which always knows the reference it was asked by. */
+export type RegistryModel = Model & { readonly ref: string };
+
+export interface ProviderRegistry {
+  providerNames(): string[];
+  /** Throws `provider/unknown` for a name it does not hold. */
+  provider(name: string): Promise<Provider>;
+  resolve(ref: string, options?: ResolveOptions): Promise<RegistryModel>;
+}
+
+/** Providers by name, made in code: `createProviderRegistry({ openrouter: openrouter({ apiKey }) })`. */
+export function createProviderRegistry(entries: Readonly<Record<string, ProviderEntry>>): ProviderRegistry {
+  const names = Object.keys(entries);
+  const made = new Map(
+    Object.entries(entries).map(([name, entry]) => [
+      name,
+      typeof entry === "function" ? once(entry) : async () => entry,
+    ]),
+  );
+
+  const provider = async (name: string): Promise<Provider> => {
+    const make = made.get(name);
+    if (make === undefined) throw unknownProvider(name, names);
+    return make();
+  };
+
+  return {
+    providerNames: () => [...names],
+    provider,
+    async resolve(ref, options = {}) {
+      const { providerName, modelId } = splitRef(ref, names);
+      const model = (await provider(providerName)).model(modelId, {
+        ref,
+        settings: withReasoning({}, options.reasoning),
+      });
+      // What the session records is what a resume asks this registry for: the
+      // key, not the provider's own name, and the ref even if a provider drops it.
+      return { ...model, ref, providerName };
+    },
+  };
+}
+
+export interface RegistryFromConfigOptions {
   /**
    * Looks up a key in the environment, where it wins over the config's key.
    * Left out, the registry reads no environment at all.
    */
   env?: (variable: string) => string | undefined;
-  /** Extra loaders, merged over the built-ins. Lets a host add vendors. */
+  /** Extra loaders, merged over the built-ins and keyed by provider type. Lets a host add vendors. */
   factories?: Record<string, ProviderFactoryLoader>;
-  /** Where capability data comes from. Permissive by default. */
+  /** Where windows and prices come from; without it they are unknown. */
   capabilities?: ModelCapabilities;
   /** Whose command and directory error messages name. Only branding. */
   app?: AppIdentity;
@@ -56,20 +114,12 @@ export interface ProviderRegistryOptions {
   oauthMethods?: Record<string, OAuthMethodLoader>;
 }
 
-export interface ResolveOptions {
-  /**
-   * The effort for this model, over whatever the profile says.
-   * `provider-default` clears it.
-   */
-  reasoning?: ReasoningEffort;
-}
-
 /**
  * Which of the two sources supplied a provider's key — never the key.
  *
- * The order lives only in `createProviderRegistry`; anything that reports it
- * asks `keyOrigin`. A second copy of the order would let `key list` disagree
- * with the run.
+ * The order lives only in `registryFromConfig`; anything that reports it asks
+ * `keyOrigin`. A second copy of the order would let `key list` disagree with
+ * the run.
  */
 export type ProviderKeyOrigin =
   | { source: "env"; variable: string }
@@ -78,23 +128,16 @@ export type ProviderKeyOrigin =
   /** Takes no key at all: the provider type signs in. */
   | { source: "sign-in" };
 
-export interface ProviderRegistry {
-  providerNames(): string[];
+export interface ConfiguredRegistry extends ProviderRegistry {
   profileNames(): string[];
-  provider(name: string): Promise<ProviderInstance>;
-  resolve(ref?: string, options?: ResolveOptions): Promise<ResolvedModel>;
+  /** Absent `ref` means the configured default. */
+  resolve(ref?: string, options?: ResolveOptions): Promise<RegistryModel>;
   /** Asks the provider which models it currently offers. Never cached here. */
   listModels(name: string, fetchImpl?: typeof globalThis.fetch): Promise<CatalogModel[]>;
   /** Where this provider's key came from, for `key list` and `doctor`. */
   keyOrigin(name: string): ProviderKeyOrigin;
   /** How this provider signs in, or undefined when it takes a key. */
   oauthMethod(name: string): Promise<OAuthMethod | undefined>;
-}
-
-interface ProviderEntry {
-  apiKey: string;
-  origin: ProviderKeyOrigin;
-  instance: ProviderInstance | null;
 }
 
 export interface AuxiliaryModelOptions {
@@ -112,20 +155,30 @@ export interface AuxiliaryModelOptions {
 export async function resolveAuxiliaryModel(
   registry: ProviderRegistry,
   options: AuxiliaryModelOptions,
-): Promise<ResolvedModel> {
+): Promise<RegistryModel> {
   return registry.resolve(options.ref === INHERIT_MODEL ? options.inheritFrom : options.ref);
 }
 
-export function createProviderRegistry(
+interface Built {
+  provider: Provider;
+  instance: ProviderInstance;
+}
+
+/**
+ * A registry over a config's providers. Making it loads nothing: a vendor's
+ * SDK is imported when that provider is first resolved, so one that nobody
+ * asks for this run never loads, and a misconfigured one cannot break another.
+ */
+export function registryFromConfig(
   config: Config,
-  options: ProviderRegistryOptions = {},
-): ProviderRegistry {
+  options: RegistryFromConfigOptions = {},
+): ConfiguredRegistry {
   const loaders = { ...builtinProviderFactories, ...options.factories };
   const oauthLoaders = { ...builtinOAuthMethods, ...options.oauthMethods };
-  const capabilities = options.capabilities ?? permissiveCapabilities;
   const app = options.app ?? WRAITH;
   const providerNames = Object.keys(config.providers);
-  const entries = new Map<string, ProviderEntry>();
+  const keys = new Map<string, { apiKey: string; origin: ProviderKeyOrigin }>();
+  const built: Record<string, () => Promise<Built>> = {};
 
   /**
    * Environment first, then the config's key. With the config first,
@@ -135,36 +188,26 @@ export function createProviderRegistry(
    */
   for (const [name, providerConfig] of Object.entries(config.providers)) {
     if (oauthLoaders[providerConfig.type] !== undefined) {
-      entries.set(name, { apiKey: "", origin: { source: "sign-in" }, instance: null });
-      continue;
-    }
-
-    const variable = providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name);
-    const fromEnv = options.env?.(variable);
-    const fromConfig = providerConfig.apiKey;
-
-    const [apiKey, origin]: [string, ProviderKeyOrigin] =
-      fromEnv !== undefined && fromEnv !== ""
-        ? [fromEnv, { source: "env", variable }]
-        : fromConfig !== undefined && fromConfig !== ""
-          ? [fromConfig, { source: "config" }]
-          : ["", { source: "none", variable }];
-
-    entries.set(name, { apiKey, origin, instance: null });
-  }
-
-  /** Built lazily: a misconfigured provider must not break an unrelated one. */
-  async function instantiate(name: string): Promise<ProviderInstance> {
-    const entry = entries.get(name);
-    const providerConfig = config.providers[name];
-    if (entry === undefined || providerConfig === undefined) {
-      throw new AgentError(
-        "provider/unknown",
-        `Unknown provider "${name}". Configured: ${providerNames.join(", ") || "(none)"}.`,
-        { details: { requested: name, configured: providerNames } },
+      keys.set(name, { apiKey: "", origin: { source: "sign-in" } });
+    } else {
+      const variable = providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name);
+      const fromEnv = options.env?.(variable);
+      const fromConfig = providerConfig.apiKey;
+      keys.set(
+        name,
+        fromEnv !== undefined && fromEnv !== ""
+          ? { apiKey: fromEnv, origin: { source: "env", variable } }
+          : fromConfig !== undefined && fromConfig !== ""
+            ? { apiKey: fromConfig, origin: { source: "config" } }
+            : { apiKey: "", origin: { source: "none", variable } },
       );
     }
-    if (entry.instance !== null) return entry.instance;
+    built[name] = once(() => build(name));
+  }
+
+  async function build(name: string): Promise<Built> {
+    const providerConfig = config.providers[name];
+    if (providerConfig === undefined) throw unknownProvider(name, providerNames);
 
     const loader = loaders[providerConfig.type];
     if (loader === undefined) {
@@ -189,13 +232,18 @@ export function createProviderRegistry(
     const credential = await signInFor(name, providerConfig.type);
     const instance = factory({
       name,
-      apiKey: entry.apiKey,
+      apiKey: keys.get(name)?.apiKey ?? "",
       config: { ...providerConfig, apiKeyEnv: providerConfig.apiKeyEnv ?? defaultApiKeyEnv(name) },
       app,
       ...(credential === undefined ? {} : { credential }),
     });
-    entry.instance = instance;
-    return instance;
+    const provider = providerFrom(instance, {
+      name,
+      view: catalogView(name, providerConfig.type),
+      capabilities: options.capabilities,
+      cache: cacheOptionsFor(config, name),
+    });
+    return { provider, instance };
   }
 
   async function loadOAuthMethod(name: string, type: string): Promise<OAuthMethod | undefined> {
@@ -222,38 +270,23 @@ export function createProviderRegistry(
     return method === undefined ? undefined : credentialSource(options.credentials, name, method);
   }
 
-  function splitRef(ref: string): { providerName: string; modelId: string } {
-    const separatorAt = ref.indexOf(PROVIDER_SEPARATOR);
-    const prefix = separatorAt > 0 ? ref.slice(0, separatorAt) : undefined;
-    // `vendor/model:free` is a model id with the separator in it. A prefix
-    // without a slash stays a provider, so one since removed is still an error.
-    if (prefix !== undefined && (!prefix.includes("/") || providerNames.includes(prefix))) {
-      return {
-        providerName: prefix,
-        modelId: ref.slice(separatorAt + PROVIDER_SEPARATOR.length),
-      };
-    }
+  const builtFor = (name: string): Promise<Built> => {
+    const entry = built[name];
+    return entry === undefined ? Promise.reject(unknownProvider(name, providerNames)) : entry();
+  };
 
-    const only = providerNames[0];
-    if (providerNames.length === 1 && only !== undefined) {
-      return { providerName: only, modelId: ref };
-    }
-
-    throw new AgentError(
-      "model/unknown-alias",
-      `Ambiguous model "${ref}". Several providers are configured (${providerNames.join(", ")}) — write it as "provider${PROVIDER_SEPARATOR}model" or define a profile in config.models.`,
-      { details: { requested: ref, providers: providerNames } },
-    );
-  }
+  const registry = createProviderRegistry(
+    Object.fromEntries(providerNames.map((name) => [name, async () => (await builtFor(name)).provider])),
+  );
 
   return {
     providerNames: () => [...providerNames],
     profileNames: () => Object.keys(config.models),
-    provider: instantiate,
+    provider: registry.provider,
 
     keyOrigin(name: string): ProviderKeyOrigin {
       return (
-        entries.get(name)?.origin ?? {
+        keys.get(name)?.origin ?? {
           source: "none",
           variable: config.providers[name]?.apiKeyEnv ?? defaultApiKeyEnv(name),
         }
@@ -262,18 +295,12 @@ export function createProviderRegistry(
 
     async oauthMethod(name: string): Promise<OAuthMethod | undefined> {
       const providerConfig = config.providers[name];
-      if (providerConfig === undefined) {
-        throw new AgentError(
-          "provider/unknown",
-          `Unknown provider "${name}". Configured: ${providerNames.join(", ") || "(none)"}.`,
-          { details: { requested: name, configured: providerNames } },
-        );
-      }
+      if (providerConfig === undefined) throw unknownProvider(name, providerNames);
       return loadOAuthMethod(name, providerConfig.type);
     },
 
     async listModels(name, fetchImpl = globalThis.fetch): Promise<CatalogModel[]> {
-      const endpoint = (await instantiate(name)).modelsEndpoint;
+      const endpoint = (await builtFor(name)).instance.modelsEndpoint;
       if (endpoint === undefined) {
         throw new AgentError(
           "provider/request-failed",
@@ -282,7 +309,7 @@ export function createProviderRegistry(
         );
       }
 
-      const apiKey = entries.get(name)?.apiKey ?? "";
+      const apiKey = keys.get(name)?.apiKey ?? "";
 
       let response: Response;
       try {
@@ -313,7 +340,7 @@ export function createProviderRegistry(
       return parseModelCatalog(await response.json());
     },
 
-    async resolve(ref?: string, options: ResolveOptions = {}): Promise<ResolvedModel> {
+    async resolve(ref?: string, resolveOptions: ResolveOptions = {}): Promise<RegistryModel> {
       const requested = ref ?? config.defaultModel;
       if (requested === undefined || requested === "") {
         // What is wrong, and nothing about how to fix it: the commands are the
@@ -326,35 +353,74 @@ export function createProviderRegistry(
       }
 
       const profile = config.models[requested];
-      const target = profile?.model ?? requested;
-      const { providerName, modelId } = splitRef(target);
-
-      if (modelId === "") {
-        throw new AgentError("model/unknown-alias", `Model reference "${target}" has no model id.`, {
-          details: { requested: target },
-        });
-      }
-
-      const provider = await instantiate(providerName);
+      const { providerName, modelId } = splitRef(profile?.model ?? requested, providerNames);
       const settings = profile === undefined ? {} : settingsFromProfile(profile);
-      if (options.reasoning === "provider-default") delete settings.reasoning;
-      else if (options.reasoning !== undefined) settings.reasoning = options.reasoning;
 
-      return {
+      const model = (await registry.provider(providerName)).model(modelId, {
         ref: requested,
-        providerName,
-        modelId,
-        model: provider.languageModel(modelId),
-        settings,
-        // The factory writes the vendor's fields; the core names none of them.
-        requestFields: (key) =>
-          provider.requestFields?.(cacheOptionsFor(config, providerName, key)) ?? {},
-        info: lookupInView(
-          capabilities,
-          catalogView(providerName, config.providers[providerName]?.type),
-          modelId,
-        ),
-      };
+        settings: withReasoning(settings, resolveOptions.reasoning),
+        // A price written by hand states this user's bill; the catalog's is the public one.
+        ...(profile?.pricing === undefined ? {} : { pricing: profile.pricing }),
+      });
+      return { ...model, ref: requested };
     },
   };
+}
+
+/**
+ * Builds once and hands every later caller the same promise, so two resolves
+ * at once share one build. A failed build is forgotten and tried again.
+ */
+function once<T>(build: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
+    pending ??= build().catch((error: unknown) => {
+      pending = undefined;
+      throw error;
+    });
+    return pending;
+  };
+}
+
+function withReasoning(settings: ModelCallSettings, reasoning: ReasoningEffort | undefined): ModelCallSettings {
+  const next = { ...settings };
+  if (reasoning === "provider-default") delete next.reasoning;
+  else if (reasoning !== undefined) next.reasoning = reasoning;
+  return next;
+}
+
+function unknownProvider(name: string, names: readonly string[]): AgentError {
+  return new AgentError(
+    "provider/unknown",
+    `Unknown provider "${name}". Configured: ${names.join(", ") || "(none)"}.`,
+    { details: { requested: name, configured: [...names] } },
+  );
+}
+
+function splitRef(ref: string, names: readonly string[]): { providerName: string; modelId: string } {
+  const separatorAt = ref.indexOf(PROVIDER_SEPARATOR);
+  const prefix = separatorAt > 0 ? ref.slice(0, separatorAt) : undefined;
+
+  let split: { providerName: string; modelId: string } | undefined;
+  // `vendor/model:free` is a model id with the separator in it. A prefix
+  // without a slash stays a provider, so one since removed is still an error.
+  if (prefix !== undefined && (!prefix.includes("/") || names.includes(prefix))) {
+    split = { providerName: prefix, modelId: ref.slice(separatorAt + PROVIDER_SEPARATOR.length) };
+  } else if (names.length === 1 && names[0] !== undefined) {
+    split = { providerName: names[0], modelId: ref };
+  }
+
+  if (split === undefined) {
+    throw new AgentError(
+      "model/unknown-alias",
+      `Ambiguous model "${ref}". Several providers are configured (${names.join(", ")}) — write it as "provider${PROVIDER_SEPARATOR}model" or define a profile in config.models.`,
+      { details: { requested: ref, providers: [...names] } },
+    );
+  }
+  if (split.modelId === "") {
+    throw new AgentError("model/unknown-alias", `Model reference "${ref}" has no model id.`, {
+      details: { requested: ref },
+    });
+  }
+  return split;
 }

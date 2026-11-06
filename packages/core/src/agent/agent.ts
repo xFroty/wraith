@@ -1,11 +1,10 @@
-import type { RequestFields } from "../providers/cache";
-import type { ModelCallSettings, ResolvedModel } from "../providers/types";
+import { type Model, toModel } from "../providers/model";
+import type { AgentLanguageModel } from "../providers/types";
 import type { Compactor } from "./compact";
-import { type ModelPrices, resolvePrices } from "./cost";
+import type { ModelPrices } from "./cost";
 import { type Logger, noopLogger } from "../logger";
 import { type StopCondition, isStepCount } from "./stop";
 import { type ToolRunner, emptyToolRunner } from "./tools";
-import type { AgentLanguageModel } from "../providers/types";
 
 /**
  * Everything the loop needs, assembled once and reused.
@@ -15,24 +14,21 @@ import type { AgentLanguageModel } from "../providers/types";
  */
 
 export interface AgentOptions {
-  model: AgentLanguageModel;
-  modelId: string;
-  providerName: string;
-  /** Profile the model was named by, when one was used. Recorded in sessions. */
-  modelRef?: string;
+  /**
+   * A `Model` from a provider or a registry, or a bare AI SDK model. A bare one
+   * brings its own ids and nothing else: no prices, no window, no cache fields.
+   */
+  model: Model | AgentLanguageModel;
   system?: string;
-  settings?: ModelCallSettings;
-  /** What a request keyed by the session sends to stay on its cache. Absent: nothing. */
-  requestFields?: (key: string | undefined) => RequestFields;
   tools?: ToolRunner;
   /**
-   * What this model costs. Injected, not looked up: the core owns no catalog,
+   * What this model costs, over what the model says. The core owns no catalog,
    * and a host with no prices gets no cost figure rather than an invented one.
    */
   pricing?: ModelPrices;
   /**
-   * Window size, for `run-start`. A remote front end cannot reach the
-   * capability catalog, so without this only the CLI draws a context meter.
+   * Window size, over what the model says, for `run-start`. A remote front end
+   * cannot reach the capability catalog, so it draws its meter from this.
    */
   contextLimit?: number;
   /** Absent means no compaction. */
@@ -45,13 +41,8 @@ export interface AgentOptions {
 }
 
 export interface Agent {
-  readonly model: AgentLanguageModel;
-  readonly modelId: string;
-  readonly providerName: string;
-  readonly modelRef: string | undefined;
+  readonly model: Model;
   readonly system: string | undefined;
-  readonly settings: ModelCallSettings;
-  readonly requestFields: (key: string | undefined) => RequestFields;
   readonly tools: ToolRunner;
   readonly pricing: ModelPrices | undefined;
   readonly contextLimit: number | undefined;
@@ -71,19 +62,15 @@ function defaultIdGenerator(): (prefix: string) => string {
 }
 
 export function createAgent(options: AgentOptions): Agent {
+  const model = toModel(options.model);
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
 
   return {
-    model: options.model,
-    modelId: options.modelId,
-    providerName: options.providerName,
-    modelRef: options.modelRef,
+    model,
     system: options.system,
-    settings: options.settings ?? {},
-    requestFields: options.requestFields ?? (() => ({})),
     tools: options.tools ?? emptyToolRunner,
-    pricing: options.pricing,
-    contextLimit: options.contextLimit,
+    pricing: options.pricing ?? model.pricing,
+    contextLimit: options.contextLimit ?? model.contextLimit,
     compactor: options.compactor,
     maxSteps,
     stopWhen: options.stopWhen ?? isStepCount(maxSteps),
@@ -91,33 +78,4 @@ export function createAgent(options: AgentOptions): Agent {
     now: options.now ?? Date.now,
     newId: options.newId ?? defaultIdGenerator(),
   };
-}
-
-/**
- * Builds an agent straight from a resolved model, carrying its call settings.
- *
- * `pricing` and `contextLimit` default to the resolved model's `info`; values
- * a host passes win. No lookup happens here: `info` comes in with the model.
- */
-export function agentForModel(
-  resolved: ResolvedModel,
-  options: Omit<
-    AgentOptions,
-    "model" | "modelId" | "providerName" | "modelRef" | "settings" | "requestFields"
-  > = {},
-): Agent {
-  const pricing = options.pricing ?? resolvePrices(resolved.info);
-  const contextLimit = options.contextLimit ?? resolved.info?.contextLimit;
-
-  return createAgent({
-    ...options,
-    model: resolved.model,
-    modelId: resolved.modelId,
-    providerName: resolved.providerName,
-    modelRef: resolved.ref,
-    settings: resolved.settings,
-    requestFields: resolved.requestFields,
-    ...(pricing === undefined ? {} : { pricing }),
-    ...(contextLimit === undefined ? {} : { contextLimit }),
-  });
 }

@@ -21,15 +21,15 @@ import { dirname, join, relative } from "node:path";
 import {
   SERVICE_KEY_ENV,
   TOOL_POLICY_GUIDANCE,
-  agentForModel,
   builtinToolSource,
   composeSystemPrompt,
+  createAgent,
   createFileSessionStore,
   createPermissionPolicy,
-  createProviderRegistry,
   createToolRegistry,
   hostOf,
   loadConfig,
+  registryFromConfig,
   run,
   sessionSideDir,
   toPosix,
@@ -115,7 +115,7 @@ export async function main(prompt: string): Promise<void> {
   const store = createFileSessionStore({ dir: sessionsDir });
   const session = await store.create({ meta: { source: "example" } });
 
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const model = await providers.resolve(config.defaultModel);
 
   const outside = outsideFor(sessionsDir, session.id);
@@ -161,7 +161,8 @@ export async function main(prompt: string): Promise<void> {
     deny: config.tools.deny,
   });
 
-  const agent = agentForModel(model, {
+  const agent = createAgent({
+    model,
     tools,
     maxSteps: config.limits.maxSteps,
     // The only way the model learns the directory exists. A relative path

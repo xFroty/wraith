@@ -17,7 +17,8 @@ a library. It has no opinion about your terminal, your server or your UI.
 
 **It is:**
 
-- multi-provider — providers are declared in configuration, never in code
+- multi-provider — a provider is a value: made in code (`openrouter({ apiKey })`)
+  or declared in configuration and resolved by name
 - a tool loop you own — tools reach the model without an `execute` function, so
   execution, approval and history stay on your side
 - a permission policy — allow / ask / deny, with rules on tool names, path globs,
@@ -49,13 +50,13 @@ agent the built-in tools, asks before anything is written, and prints the answer
 
 ```ts
 import {
-  agentForModel,
   builtinToolSource,
+  createAgent,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   loadConfig,
+  registryFromConfig,
   run,
   type ApprovalDecision,
   type ApprovalRequest,
@@ -72,7 +73,7 @@ export async function ask(prompt: string): Promise<void> {
   // Your own project, so its settings are welcome — see rule 49 before running on anyone else's.
   const { config } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, { env: (name) => process.env[name] });
+  const providers = registryFromConfig(config, { env: (name) => process.env[name] });
   const model = await providers.resolve(config.defaultModel); // async — see rule 1
 
   const tools = await createToolRegistry({
@@ -83,7 +84,7 @@ export async function ask(prompt: string): Promise<void> {
     deny: config.tools.deny,
   });
 
-  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
   const stream = run(agent, { session, prompt });
@@ -98,6 +99,31 @@ export async function ask(prompt: string): Promise<void> {
   await tools.close();
 }
 ```
+
+Without a config file, the provider is a value you make. Each built-in one has
+its own subpath, so the core's index never loads a vendor's SDK:
+
+```ts
+import { createAgent, createProviderRegistry, fromAiSdk } from "@wraith-ai/core";
+import { openrouter } from "@wraith-ai/core/providers/openrouter";
+import { openaiCompatible } from "@wraith-ai/core/providers/openai-compatible";
+
+const agent = createAgent({ model: openrouter({ apiKey }).model("anthropic/claude-opus-5") });
+
+// Several, resolved by "name:model" — the reference a session records and a resume asks for.
+const providers = createProviderRegistry({
+  openrouter: openrouter({ apiKey }),
+  local: openaiCompatible({ baseURL: "http://localhost:11434/v1" }),
+  // Made on first use, so its SDK loads only if somebody asks for it.
+  mistral: async () => fromAiSdk("mistral", (await import("@ai-sdk/mistral")).createMistral({ apiKey })),
+});
+const model = await providers.resolve("local:llama3.2");
+```
+
+`createAgent` also takes a bare AI SDK model. It runs, and it brings nothing
+but its ids: no prices, no window, no prompt-cache fields, and no reference for
+a resumed session to ask for again. `fromAiSdk(name, sdk, { capabilities })`
+turns any AI SDK provider into one that brings all four.
 
 A tool of your own is an async function with a schema. It never talks to the
 model, never prints, and never asks for permission — the policy does that:
@@ -226,19 +252,20 @@ a `contextLimit` — a compactor that cannot know when to fire would be built,
 wired, and silently idle, so the decision to run without one is yours to write:
 
 ```ts
-import { agentForModel, catalogTables, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
+import { catalogTables, createAgent, createCompactor, createModelsDevCapabilities } from "@wraith-ai/core";
 
 const capabilities = createModelsDevCapabilities({ storage, tables: catalogTables(config.providers) });
 await capabilities.load();               // reads storage; never calls out
-const providers = createProviderRegistry(config, { env, capabilities });
+const providers = registryFromConfig(config, { env, capabilities });
 const model = await providers.resolve(config.defaultModel);
-const contextLimit = model.info?.contextLimit; // read through the provider's view of the catalog
+const contextLimit = model.contextLimit; // read through the provider's view of the catalog
 
-const agent = agentForModel(model, {
+const agent = createAgent({
+  model,
   tools,
   ...(contextLimit === undefined
     ? {}                                  // unknown window: no compaction, run anyway
-    : { compactor: createCompactor({ model: model.model, contextLimit }) }),
+    : { compactor: createCompactor({ model, contextLimit }) }),
 });
 ```
 
@@ -323,8 +350,8 @@ still draw them. Three facts carry everything:
 | `run-finish.usage` | the running total, with `costSource` |
 
 ```ts
-// Prices and the window come off the resolved model; pass your own to override.
-const agent = agentForModel(model, { tools });
+// Prices and the window come off the model; pass your own to override.
+const agent = createAgent({ model, tools });
 
 // The percentage is against the compaction threshold, never the raw window —
 // one function, shared with the compactor, so the two cannot disagree.
@@ -365,8 +392,9 @@ facts and nothing else.
 Numbered because they are rules, not advice. Each one is something the types
 will not tell you.
 
-1. **`providers.resolve()` is asynchronous.** Provider SDKs are loaded lazily, so
-   resolving a model returns a promise. `await` it.
+1. **`providers.resolve()` is asynchronous.** A registry loads a provider's SDK
+   the first time that provider is asked for, so resolving returns a promise.
+   `await` it. `provider.model(id)` on a provider you hold is synchronous.
 2. **`for await` throws away the run result.** `run()` is a generator whose
    *return* value carries the messages, usage and finish reason. Drive it with
    `while (!next.done) { … next = await stream.next(); }` and read `next.value`
@@ -491,10 +519,11 @@ will not tell you.
     only ever *add* knowledge: an id it does not know still answers "I don't
     know", which is the same thing an empty catalog says.
 26. **The session id is the cache's routing key, and the run sets it.** Every
-    request of `run(agent, { session })` carries `requestFields(session.id)`, so
-    one conversation lands on the machine holding its cached prefix. A model
+    request of `run(agent, { session })` carries `model.requestFields(session.id)`,
+    so one conversation lands on the machine holding its cached prefix. A model
     knows no session, so one agent can serve many, and the session may be
-    opened after the model is resolved.
+    opened after the model is resolved. A bare AI SDK model has no fields to
+    send: wrap its provider with `fromAiSdk` to get them.
 27. **Never put a clock in the system prompt.** A date, a step counter or
     anything else that changes between steps invalidates the cached prefix on
     every single request. Put changing facts in the last user message. The same
@@ -548,11 +577,12 @@ will not tell you.
     `resolveAuxiliaryModel(providers, { ref, inheritFrom })` covers the
     classifier, the compactor and the titler: `"inherit"` means the run's own
     model, anything else is an ordinary profile — a local Ollama judging a run
-    on OpenRouter is two references, not a special mode. Hand each its fields:
-    ``requestFields: model.requestFields(`classifier:${session.id}`)`` keeps
-    the judge's prefix from evicting the run's. The compactor takes the function,
-    `requestFields: model.requestFields`, and the run keys it by the session.
-36. **Leave `env` out of `createProviderRegistry` unless the process's
+    on OpenRouter is two references, not a special mode. Hand each the `Model`
+    and a key of its own: ``createClassifierApproval({ model, cacheKey:
+    `classifier:${session.id}` })`` keeps the judge's prefix from evicting the
+    run's, and the titler takes `cacheKey` the same way. The compactor takes no
+    key: the run passes it the session's. Prices come with the model.
+36. **Leave `env` out of `registryFromConfig` unless the process's
     environment is yours to spend.** That option is the *only* way an API key can
     reach the registry from the environment, and the environment wins over a
     key in the config object. A multi-tenant server that passes
@@ -620,7 +650,7 @@ will not tell you.
     session was cached with (rule 27).
 44. **Changing the model mid-session means assembling again.** There is no
     setter, so switching is a second
-    `resolve` + `createToolRegistry` + `agentForModel`, and the old registry has
+    `resolve` + `createToolRegistry` + `createAgent`, and the old registry has
     to be closed or every switch leaks one. Build the new one *before* closing
     the old, or a model name the registry rejects leaves you with no agent and a
     live conversation. Changing the permission mode must *not* go this way: a
@@ -676,8 +706,10 @@ will not tell you.
 50. **A provider of type `"openai-codex"` runs on one person's ChatGPT
     subscription, not on a key — and only works if you give the registry
     somewhere to keep the sign-in.** Pass `credentials` to
-    `createProviderRegistry`: `memoryCredentialStore({ codex: { access, refresh,
-    expires } })` for one user in one process, or your own `CredentialStore`.
+    `registryFromConfig`, or to `openaiCodex({ credentials })` from
+    `@wraith-ai/core/providers/openai-codex`: `memoryCredentialStore({ codex:
+    { access, refresh, expires } })` for one user in one process, or your own
+    `CredentialStore`.
     Its `modify` must run one call at a time per provider, **across processes
     too** if two of them share the sign-in: a refresh token works once, and two
     refreshes of the same one can cost the sign-in. `keyOrigin()` answers
@@ -716,10 +748,10 @@ will not tell you.
     its own profile's effort. Do not rebuild the ref from `session.meta`: a
     profile renamed since would resolve as a bare model id on the only provider
     and quietly pick the wrong model.
-55. **Hand the classifier its model's catalog entry: `modelInfo: resolved.info`.**
-    The first stage should think as little as the model allows, and only the
-    catalog says how little that is — `none` where the model has it, otherwise
-    its lowest level. Left out, it asks for `low`, which nearly every reasoning
+55. **Hand the classifier a `Model`, not a bare SDK model.** The first stage
+    should think as little as the model allows, and only the model's catalog
+    entry says how little that is — `none` where the model has it, otherwise
+    its lowest level. With no entry, it asks for `low`, which nearly every reasoning
     model takes; a fixed `none` is refused by models without that level
     (GPT-6.1 Sol, GPT-6 Astra), and a refused first stage is "unsure", so every
     question goes to a person and the classifier looks switched off.
@@ -1300,7 +1332,7 @@ Each of these compiles, runs, and is wrong.
 **Building an agent with no capabilities and expecting compaction.**
 
 ```ts
-const providers = createProviderRegistry(config, { env: (n) => process.env[n] });
+const providers = registryFromConfig(config, { env: (n) => process.env[n] });
 // no `capabilities` → every lookup answers null → no contextLimit → no compactor
 ```
 

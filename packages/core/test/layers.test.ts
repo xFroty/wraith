@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 /**
  * L0 — architectural guard.
@@ -133,5 +133,56 @@ describe("L0 architectural guard", () => {
       rule.roots.flatMap((root) => walk(join(repoRoot, root))),
     );
     expect(scanned.length).toBeGreaterThan(0);
+  });
+});
+
+const VENDOR_SDK = /^(?:@ai-sdk\/|@openrouter\/)/;
+
+function moduleFile(from: string, specifier: string): string {
+  const base = resolve(dirname(from), specifier);
+  const found = [`${base}.ts`, `${base}.tsx`, join(base, "index.ts"), base].find(
+    (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
+  );
+  if (found === undefined) throw new Error(`cannot resolve ${specifier} from ${from}`);
+  return found;
+}
+
+/** Vendor SDKs a module loads as it loads, with the import that brings each in. */
+function vendorsLoadedBy(entry: string): { modules: number; vendors: string[] } {
+  // Bun's own scanner: type-only imports are erased, `import()` is told apart.
+  const ts = new Bun.Transpiler({ loader: "ts" });
+  const tsx = new Bun.Transpiler({ loader: "tsx" });
+  const seen = new Set<string>();
+  const vendors: string[] = [];
+
+  const visit = (file: string): void => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const transpiler = file.endsWith(".tsx") ? tsx : ts;
+    for (const { kind, path } of transpiler.scanImports(readFileSync(file, "utf8"))) {
+      if (kind !== "import-statement") continue;
+      if (path.startsWith(".")) visit(moduleFile(file, path));
+      else if (VENDOR_SDK.test(path)) vendors.push(`${posix(relative(repoRoot, file))} -> ${path}`);
+    }
+  };
+
+  visit(entry);
+  return { modules: seen.size, vendors };
+}
+
+/**
+ * Every host loads the core's index, so a vendor SDK reached from it is loaded
+ * for a host that never calls that vendor. Constructors live at subpaths.
+ */
+describe("the core's entry point", () => {
+  test("loads no vendor SDK until a provider is asked for", () => {
+    const { modules, vendors } = vendorsLoadedBy(join(repoRoot, "packages/core/src/index.ts"));
+    expect(modules).toBeGreaterThan(50);
+    expect(vendors).toEqual([]);
+  });
+
+  test("the check sees a vendor SDK when one is imported", () => {
+    const entry = join(repoRoot, "packages/core/src/providers/factories/openrouter.ts");
+    expect(vendorsLoadedBy(entry).vendors).not.toEqual([]);
   });
 });

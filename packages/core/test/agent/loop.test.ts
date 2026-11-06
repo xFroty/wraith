@@ -6,8 +6,9 @@ import {
   scriptedModel,
   sequentialIds,
   stubToolRunner,
+  testModel,
 } from "@wraith-ai/testing";
-import { createAgent } from "../../src/agent/agent";
+import { type AgentOptions, createAgent } from "../../src/agent/agent";
 import type { Compactor } from "../../src/agent/compact";
 import { createInbox } from "../../src/agent/inbox";
 import { run } from "../../src/agent/loop";
@@ -15,6 +16,7 @@ import { userMessage } from "../../src/agent/messages";
 import { isStepCount } from "../../src/agent/stop";
 import type { ToolRunner } from "../../src/agent/tools";
 import { isAgentError } from "../../src/errors";
+import type { Model } from "../../src/providers/model";
 import { applyRecords } from "../../src/session/format";
 import { createSession } from "../../src/session/session";
 
@@ -27,13 +29,11 @@ import { createSession } from "../../src/session/session";
 
 function agentWith(
   steps: Parameters<typeof scriptedModel>[0],
-  overrides: Partial<Parameters<typeof createAgent>[0]> = {},
+  { model, ...overrides }: Partial<Omit<AgentOptions, "model">> & { model?: Partial<Model> } = {},
 ) {
   const scripted = scriptedModel(steps);
   const agent = createAgent({
-    model: scripted.model as never,
-    modelId: "vendor/model",
-    providerName: "stub",
+    model: testModel(scripted.model, model),
     now: fixedClock(),
     newId: sequentialIds(),
     ...overrides,
@@ -51,9 +51,11 @@ describe("the request's cache fields", () => {
   test("are keyed by the session the run is given, so one agent serves many", async () => {
     const keys: (string | undefined)[] = [];
     const { agent, scripted } = agentWith([{ text: "a" }, { text: "b" }], {
-      requestFields: (key) => {
-        keys.push(key);
-        return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
+      model: {
+        requestFields: (key) => {
+          keys.push(key);
+          return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
+        },
       },
     });
 
@@ -572,7 +574,7 @@ describe("session records", () => {
   });
 
   test("names the model that wrote the turn, and stops repeating itself", async () => {
-    const { agent } = agentWith([{ text: "one" }], { modelRef: "cheap" });
+    const { agent } = agentWith([{ text: "one" }], { model: { ref: "cheap" } });
     const start = session();
 
     const first = await collect(run(agent, { session: start, prompt: "hi" }));
@@ -590,11 +592,11 @@ describe("session records", () => {
   });
 
   test("a session resumed with another model records the switch", async () => {
-    const first = agentWith([{ text: "one" }], { modelRef: "cheap" });
+    const first = agentWith([{ text: "one" }], { model: { ref: "cheap" } });
     const start = session();
     const before = await collect(run(first.agent, { session: start, prompt: "hi" }));
 
-    const { agent: other } = agentWith([{ text: "two" }], { modelId: "vendor/other" });
+    const { agent: other } = agentWith([{ text: "two" }], { model: { modelId: "vendor/other" } });
     const resumed = applyRecords(start, before.result.records);
     const after = await collect(run(other, { session: resumed, prompt: "again" }));
 
@@ -875,7 +877,7 @@ describe("effort", () => {
   test("each answer is stamped with the level it ran at, and nothing else is", async () => {
     const { agent } = agentWith(
       [{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }, { text: "done" }],
-      { tools: recordingTools(), settings: { reasoning: "high" } },
+      { tools: recordingTools(), model: { settings: { reasoning: "high" } } },
     );
 
     const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
@@ -885,13 +887,15 @@ describe("effort", () => {
   });
 
   test("no choice, no stamp", async () => {
-    const { agent } = agentWith([{ text: "done" }], { settings: { reasoning: "provider-default" } });
+    const { agent } = agentWith([{ text: "done" }], { model: { settings: { reasoning: "provider-default" } } });
     const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
     expect(stamps(result.messages)).toEqual([undefined, undefined]);
   });
 
   test("the session remembers the level, once, beside the identity", async () => {
-    const { agent } = agentWith([{ text: "one" }, { text: "two" }], { settings: { reasoning: "high" } });
+    const { agent } = agentWith([{ text: "one" }, { text: "two" }], {
+      model: { settings: { reasoning: "high" } },
+    });
     const first = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     expect(first.result.records).toContainEqual({ type: "meta", meta: { reasoning: "high" } });
@@ -903,13 +907,16 @@ describe("effort", () => {
   });
 
   test("a change of effort keeps the prompt the session was sent", async () => {
-    const before = agentWith([{ text: "hi" }], { system: "Today: 2026-09-24", settings: { reasoning: "high" } });
+    const before = agentWith([{ text: "hi" }], {
+      system: "Today: 2026-09-24",
+      model: { settings: { reasoning: "high" } },
+    });
     const { result } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
     const resumed = applyRecords(session(), result.records);
 
     const { agent, scripted } = agentWith([{ text: "again" }], {
       system: "Today: 2026-09-25",
-      settings: { reasoning: "low" },
+      model: { settings: { reasoning: "low" } },
     });
     const after = await collect(run(agent, { session: resumed, prompt: "again" }));
 
@@ -922,7 +929,7 @@ describe("effort", () => {
   });
 
   test("going back to no choice is remembered as null, not left standing", async () => {
-    const before = agentWith([{ text: "hi" }], { settings: { reasoning: "high" } });
+    const before = agentWith([{ text: "hi" }], { model: { settings: { reasoning: "high" } } });
     const { result } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
     const resumed = applyRecords(session(), result.records);
 
@@ -967,7 +974,7 @@ describe("a session keeps the system prompt it was sent", () => {
     const { resumed } = await yesterday();
     const { agent, scripted } = agentWith([{ text: "again" }], {
       system: "Today: 2026-09-25",
-      modelId: "vendor/other",
+      model: { modelId: "vendor/other" },
     });
 
     const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));

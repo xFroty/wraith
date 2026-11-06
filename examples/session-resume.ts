@@ -11,17 +11,17 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
-  agentForModel,
   applyRecords,
   builtinToolSource,
   catalogTables,
+  createAgent,
   createCompactor,
   createFileSessionStore,
   createModelsDevCapabilities,
   createPermissionPolicy,
-  createProviderRegistry,
   createToolRegistry,
   loadConfig,
+  registryFromConfig,
   resumeModel,
   run,
   type AgentEvent,
@@ -81,7 +81,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   });
   await capabilities.load();
 
-  const providers = createProviderRegistry(config, {
+  const providers = registryFromConfig(config, {
     env: (name) => process.env[name],
     capabilities,
   });
@@ -93,7 +93,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     last.reasoning === undefined ? {} : { reasoning: last.reasoning },
   );
 
-  const contextLimit = model.info?.contextLimit;
+  const contextLimit = model.contextLimit;
 
   const tools = await createToolRegistry({
     sources: [builtinToolSource()],
@@ -103,7 +103,8 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     deny: config.tools.deny,
   });
 
-  const agent = agentForModel(model, {
+  const agent = createAgent({
+    model,
     tools,
     maxSteps: config.limits.maxSteps,
     // No context limit means no compaction: missing catalog data must never
@@ -111,7 +112,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     ...(config.compaction.enabled && contextLimit !== undefined
       ? {
           compactor: createCompactor({
-            model: model.model,
+            model,
             contextLimit,
             policy: {
               keepLastTurns: config.compaction.keepLastTurns,

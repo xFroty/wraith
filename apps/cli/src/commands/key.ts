@@ -1,7 +1,7 @@
 import {
   APP_NAME,
   SERVICE_KEY_ENV,
-  createProviderRegistry,
+  registryFromConfig,
   type LoadedConfig,
   type ProviderKeyOrigin,
   type ServiceName,
@@ -108,7 +108,7 @@ export async function keySet(provider: string | undefined, io: CliIO, scope: Sco
 export function keyList(scope: Scope): string {
   const loaded = loadHostConfig(scope);
   const { config, paths, credentialProviders, strandedCredentials, workspaceEnvKeys } = loaded;
-  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
+  const registry = registryFromConfig(config, { env: providerEnv(loaded) });
   const stored = new Set(credentialProviders);
   // An environment variable looks the same from the shell and from a workspace
   // file; only the second is a problem, and the core detects it for all hosts.

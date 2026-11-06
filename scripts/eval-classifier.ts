@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import {
   classifyCall,
-  createProviderRegistry,
+  registryFromConfig,
   loadConfig,
   quickestEffort,
   resolveAuxiliaryModel,
@@ -56,7 +56,7 @@ async function main(): Promise<number> {
   // The catalog and the sign-ins the CLI uses, so this runs on the same model,
   // with the same first-stage effort, that `--auto` does — Codex included.
   const { capabilities } = await loadCapabilities(config, paths.cacheDir);
-  const registry = createProviderRegistry(config, {
+  const registry = registryFromConfig(config, {
     env: (variable) => process.env[variable],
     capabilities,
     credentials: fileCredentialStore(paths.userOAuthDir),
@@ -65,7 +65,7 @@ async function main(): Promise<number> {
     ref: argument("model") ?? config.permissions.classifier.model,
     inheritFrom: config.defaultModel ?? "",
   });
-  // Shown, not passed: the classifier works it out from `modelInfo` itself.
+  // Shown, not passed: the classifier works it out from the model's `info` itself.
   const firstStage = quickestEffort(model.info) ?? "nothing sent";
 
   const only = argument("only");
@@ -81,9 +81,7 @@ async function main(): Promise<number> {
     const outcome = await classifyCall(
       { request: requestOf(testCase), messages: testCase.messages },
       {
-        model: model.model,
-        requestFields: model.requestFields(undefined),
-        modelInfo: model.info,
+        model,
         decides: config.permissions.classifier.decides,
         blockRules: config.permissions.classifier.blockRules,
         allowExceptions: config.permissions.classifier.allowExceptions,

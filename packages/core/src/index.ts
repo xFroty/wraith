@@ -102,13 +102,29 @@ export {
 export {
   PROVIDER_SEPARATOR,
   createProviderRegistry,
+  registryFromConfig,
   resolveAuxiliaryModel,
   type AuxiliaryModelOptions,
+  type ConfiguredRegistry,
+  type ProviderEntry,
   type ProviderKeyOrigin,
   type ProviderRegistry,
-  type ProviderRegistryOptions,
+  type RegistryFromConfigOptions,
+  type RegistryModel,
   type ResolveOptions,
 } from "./providers/registry";
+
+export {
+  fromAiSdk,
+  isModel,
+  providerFrom,
+  toModel,
+  type Model,
+  type ModelOverrides,
+  type Provider,
+  type ProviderOptions,
+  type ProviderSetup,
+} from "./providers/model";
 
 export {
   DEFAULT_CACHE_OPTIONS,
@@ -201,7 +217,7 @@ export {
   type Usage,
 } from "./events/types";
 
-export { createAgent, agentForModel, type Agent, type AgentOptions } from "./agent/agent";
+export { createAgent, type Agent, type AgentOptions } from "./agent/agent";
 
 export { run, type RunDeps, type RunInput, type RunResult } from "./agent/loop";
 
@@ -555,10 +571,10 @@ export {
 
 export {
   settingsFromProfile,
+  type AgentLanguageModel,
   type ModelCallSettings,
   type ProviderFactory,
   type ProviderFactoryContext,
   type ProviderFactoryLoader,
   type ProviderInstance,
-  type ResolvedModel,
 } from "./providers/types";

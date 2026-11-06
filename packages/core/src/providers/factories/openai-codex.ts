@@ -3,7 +3,9 @@ import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import { WRAITH, type AppIdentity } from "../../app";
 import { AgentError } from "../../errors";
 import type { CacheOptions, RequestFields } from "../cache";
-import type { OAuthCredential } from "../oauth";
+import { type Provider, type ProviderOptions, providerFromFactory } from "../model";
+import { type CredentialStore, credentialSource, type OAuthCredential } from "../oauth";
+import { builtinOAuthMethods } from "../oauth/methods";
 import { codexAccountId } from "../oauth/openai-codex";
 import type { ProviderFactory, ProviderInstance } from "../types";
 
@@ -288,3 +290,26 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
     requestFields: codexRequestFields,
   };
 };
+
+export interface OpenAICodexOptions extends ProviderOptions {
+  /** Where the ChatGPT sign-in is kept and refreshed; the CLI's `login` writes one. */
+  credentials: CredentialStore;
+}
+
+/**
+ * Codex on a ChatGPT subscription, from code. One person, their own account:
+ * never back a server for many users with one subscription.
+ */
+export function openaiCodex(options: OpenAICodexOptions): Provider {
+  const name = options.name ?? "openai-codex";
+  const app = options.app ?? WRAITH;
+  let source: (() => Promise<OAuthCredential>) | undefined;
+  // Loaded on the first request, so building the provider stays synchronous.
+  const credential = async (): Promise<OAuthCredential> => {
+    const signIn = builtinOAuthMethods["openai-codex"];
+    if (signIn === undefined) throw new AgentError("provider/load-failed", "No ChatGPT sign-in method is built in.");
+    source ??= credentialSource(options.credentials, name, await signIn(app));
+    return source();
+  };
+  return providerFromFactory(factory, "openai-codex", { ...options, name, credential });
+}

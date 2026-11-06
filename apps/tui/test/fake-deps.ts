@@ -26,6 +26,7 @@ import {
   scriptedSummary,
   sequentialIds,
   stubToolRunner,
+  testModel,
   type ScriptedStep,
 } from "@wraith-ai/testing";
 import type {
@@ -306,9 +307,7 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
           };
 
     const agent = createAgent({
-      model: model as never,
-      modelId: request.model ?? "vendor/model",
-      providerName: "stub",
+      model: testModel(model as never, { modelId: request.model ?? "vendor/model" }),
       tools: runnerFor(request),
       maxSteps: 4,
       now: fixedClock(),

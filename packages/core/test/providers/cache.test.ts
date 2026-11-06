@@ -7,7 +7,7 @@ import {
   mergeProviderOptions,
   withRequestFields,
 } from "../../src/providers/cache";
-import { createProviderRegistry } from "../../src/providers/registry";
+import { registryFromConfig } from "../../src/providers/registry";
 import type { ModelCallSettings, ProviderFactory } from "../../src/providers/types";
 
 /**
@@ -33,7 +33,7 @@ function recordingFactory(seen: CacheOptions[], withFields = false): ProviderFac
 }
 
 function registryFor(input: ConfigInput, seen: CacheOptions[] = [], withFields = false) {
-  return createProviderRegistry(configSchema.parse(input), {
+  return registryFromConfig(configSchema.parse(input), {
     factories: { stub: async () => recordingFactory(seen, withFields) },
   });
 }

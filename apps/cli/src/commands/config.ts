@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import {
   AgentError,
   APP_NAME,
-  createProviderRegistry,
+  registryFromConfig,
   defaultApiKeyEnv,
   redactConfig,
   withHostSettings,
@@ -23,7 +23,7 @@ export function configShow(scope: Scope): string {
 
   // The winning source comes from the registry, not a copy of its order here:
   // a copy goes wrong once the registry's order changes.
-  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
+  const registry = registryFromConfig(config, { env: providerEnv(loaded) });
   const stored = new Set(credentialProviders);
 
   const keyStatus = Object.entries(config.providers).map(([name, provider]) => {

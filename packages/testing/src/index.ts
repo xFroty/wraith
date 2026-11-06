@@ -16,6 +16,8 @@ export {
   type ScriptedToolCall,
 } from "./mock-model";
 
+export { testModel } from "./test-model";
+
 export { collect, eventsOfType, type Collected } from "./collect";
 
 export {

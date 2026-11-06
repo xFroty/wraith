@@ -4,7 +4,7 @@ import {
   AgentError,
   APP_NAME,
   builtinOAuthMethods,
-  createProviderRegistry,
+  registryFromConfig,
   type LoginAttempt,
   type OAuthMethod,
   type OAuthMethodLoader,
@@ -189,7 +189,7 @@ export async function login(
 
   const loaded = loadHostConfig(scope);
   const { config, paths } = loaded;
-  const registry = createProviderRegistry(config, {
+  const registry = registryFromConfig(config, {
     env: providerEnv(loaded),
     ...(options.oauthMethods === undefined ? {} : { oauthMethods: options.oauthMethods }),
   });

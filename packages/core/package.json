@@ -6,7 +6,10 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./snapshot": "./src/snapshot/index.ts"
+    "./snapshot": "./src/snapshot/index.ts",
+    "./providers/openrouter": "./src/providers/openrouter.ts",
+    "./providers/openai-compatible": "./src/providers/openai-compatible.ts",
+    "./providers/openai-codex": "./src/providers/openai-codex.ts"
   },
   "devDependencies": {
     "@types/turndown": "^5.0.6",

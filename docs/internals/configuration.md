@@ -127,7 +127,7 @@ changes.
 
 ## API keys
 
-**Core does not discover secrets; the host passes them resolved.** `createProviderRegistry`
+**Core does not discover secrets; the host passes them resolved.** `registryFromConfig`
 takes the environment as an `env` option, and a host that passes none reads no environment.
 A library builds `Config` itself and passes `apiKey` directly.
 
