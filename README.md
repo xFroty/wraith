@@ -59,26 +59,46 @@ rules say. The shell can; every command goes through the policy like any other c
 
 ## Using it as a library
 
-A host that already has its settings skips file discovery entirely:
+A conversation with a model, start to finish:
 
 ```ts
-import { configSchema, createAgent, registryFromConfig } from "@wraith-ai/core";
+import { createAgent, createConversation } from "@wraith-ai/core";
+import { openrouter } from "@wraith-ai/core/providers/openrouter";
+
+const model = openrouter({ apiKey: process.env.OPENROUTER_API_KEY ?? "" }).model("anthropic/claude-opus-5");
+const chat = createConversation({ agent: createAgent({ model }) });
+
+chat.subscribe((event) => {
+  if (event.type === "text-delta") process.stdout.write(event.text);
+});
+
+await chat.send("What is a prompt cache?");
+await chat.send("Why does the session matter for it?"); // the same conversation, second turn
+```
+
+`createAgent` only assembles the configuration — model, tools, limits — and
+runs nothing; one agent can serve any number of sessions. The conversation holds
+one session and runs its turns, one at a time; `send` settles when the turn is
+done. This agent has no tools, and its session lives in memory: pass `tools`
+(`createToolRegistry`) and a `store` (`createFileSessionStore`) to change either.
+
+With providers and profiles in a config object instead:
+
+```ts
+import { configSchema, registryFromConfig } from "@wraith-ai/core";
 
 const config = configSchema.parse({
-  providers: { openrouter: { type: "openrouter", apiKey: process.env.OPENROUTER_KEY } },
+  providers: { openrouter: { type: "openrouter", apiKey: process.env.OPENROUTER_API_KEY } },
   models: { default: "openrouter:anthropic/claude-opus-5" },
   defaultModel: "default",
 });
-const agent = createAgent({ model: await registryFromConfig(config).resolve() });
+const model = await registryFromConfig(config).resolve(); // async: loads the vendor's SDK
 ```
 
-Or with no config at all:
-
-```ts
-import { openrouter } from "@wraith-ai/core/providers/openrouter";
-
-const agent = createAgent({ model: openrouter({ apiKey }).model("anthropic/claude-opus-5") });
-```
+Without a conversation, `run(agent, { session, prompt })` is one turn as an
+event stream — for a server or an eval harness that keeps sessions itself.
+[`examples/full-control.ts`](./examples/full-control.ts) shows what that host
+then has to do on its own.
 
 ## Development
 
