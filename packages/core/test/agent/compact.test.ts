@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scriptedSummary } from "@wraith-ai/testing";
+import { scriptedSummary, testModel } from "@wraith-ai/testing";
 import {
   COMPACTION_TEMPLATE,
   applyCompaction,
@@ -257,13 +257,14 @@ describe("createCompactor", () => {
     const scripted = summarizer();
     const keys: (string | undefined)[] = [];
     const compactor = createCompactor({
-      model: scripted.model as never,
+      model: testModel(scripted.model, {
+        requestFields: (key) => {
+          keys.push(key);
+          return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
+        },
+      }),
       contextLimit: 300,
       policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
-      requestFields: (key) => {
-        keys.push(key);
-        return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
-      },
     });
     await compactor.maybeCompact({ messages: conversation(6), cacheKey: "session-1" });
 

@@ -8,6 +8,7 @@ import {
   scriptedAnswers,
   scriptedModel,
   sequentialIds,
+  testModel,
   type TempDir,
 } from "@wraith-ai/testing";
 import { createAgent } from "../../src/agent/agent";
@@ -98,9 +99,7 @@ async function writeNote(scenario: Scenario = {}) {
   ]);
 
   const agent = createAgent({
-    model: scripted.model as never,
-    modelId: "vendor/model",
-    providerName: "stub",
+    model: testModel(scripted.model),
     tools: registry,
     now: fixedClock(),
     newId: sequentialIds(),
@@ -339,9 +338,7 @@ describe("the workspace boundary", () => {
     ]);
 
     const agent = createAgent({
-      model: scripted.model as never,
-      modelId: "vendor/model",
-      providerName: "stub",
+      model: testModel(scripted.model),
       tools: registry,
       now: fixedClock(),
       newId: sequentialIds(),
@@ -403,9 +400,7 @@ describe("an approval in flight", () => {
     ]);
 
     const agent = createAgent({
-      model: scripted.model as never,
-      modelId: "vendor/model",
-      providerName: "stub",
+      model: testModel(scripted.model),
       tools: registry,
       now: fixedClock(),
       newId: sequentialIds(),
@@ -440,9 +435,7 @@ describe("an approval in flight", () => {
     ]);
 
     const agent = createAgent({
-      model: scripted.model as never,
-      modelId: "vendor/model",
-      providerName: "stub",
+      model: testModel(scripted.model),
       tools: {
         modelTools: {},
         execute: async (call) => ({
@@ -501,9 +494,7 @@ describe("several calls in one step", () => {
     ]);
 
     const agent = createAgent({
-      model: scripted.model as never,
-      modelId: "vendor/model",
-      providerName: "stub",
+      model: testModel(scripted.model),
       tools: registry,
       now: fixedClock(),
       newId: sequentialIds(),

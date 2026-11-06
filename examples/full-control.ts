@@ -10,12 +10,12 @@
  */
 
 import {
-  agentForModel,
   applyRecords,
+  createAgent,
   createFileSessionStore,
   createInbox,
-  createProviderRegistry,
   loadConfig,
+  registryFromConfig,
   run,
   type Agent,
   type InboxQueue,
@@ -51,11 +51,11 @@ async function turn(
 
 export async function main(prompts: readonly string[]): Promise<void> {
   const { config, paths } = loadConfig({ cwd: process.cwd(), project: "trusted" });
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
 
   let session = await store.create({ meta: { source: "example" } });
-  const agent = agentForModel(await providers.resolve());
+  const agent = createAgent({ model: await providers.resolve() });
   // (3) One inbox per session, created before anything that writes into it.
   const inbox = createInbox();
 

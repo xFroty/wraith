@@ -14,15 +14,15 @@
  */
 
 import {
-  agentForModel,
   builtinToolSource,
   chainApproval,
+  createAgent,
   createClassifierApproval,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   loadConfig,
+  registryFromConfig,
   resolveAuxiliaryModel,
   run,
   type AgentEvent,
@@ -60,7 +60,7 @@ export async function main(prompt: string): Promise<void> {
   const cwd = process.cwd();
   const { config } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const model = await providers.resolve(config.defaultModel);
   const session = createSession(`session-${String(Date.now())}`);
 
@@ -75,11 +75,11 @@ export async function main(prompt: string): Promise<void> {
    */
   const judgeModel = await resolveAuxiliaryModel(providers, {
     ref: config.permissions.classifier.model,
-    inheritFrom: config.defaultModel ?? "",
+    inheritFrom: model.ref,
   });
   const judge = createClassifierApproval({
-    model: judgeModel.model,
-    requestFields: judgeModel.requestFields(`classifier:${session.id}`),
+    model: judgeModel,
+    cacheKey: `classifier:${session.id}`,
     // Tell it what counts as "inside". Left unset it assumes the workspace and
     // nothing else — safe, but it says nothing about your hosts and accounts.
     environment: `Inside the trust boundary: the repository at ${cwd}. Everything else is outside it.`,
@@ -103,7 +103,7 @@ export async function main(prompt: string): Promise<void> {
     deny: config.tools.deny,
   });
 
-  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const stream = run(agent, { session, prompt });
 
   let next = await stream.next();

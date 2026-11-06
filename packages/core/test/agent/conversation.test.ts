@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixedClock, scriptedModel, sequentialIds, stubToolRunner } from "@wraith-ai/testing";
+import { fixedClock, scriptedModel, sequentialIds, stubToolRunner, testModel } from "@wraith-ai/testing";
 import { createAgent } from "../../src/agent/agent";
 import { createConversation, type ConversationEvent } from "../../src/agent/conversation";
 import { createInbox } from "../../src/agent/inbox";
@@ -21,9 +21,7 @@ type Steps = Parameters<typeof scriptedModel>[0];
 function agentWith(steps: Steps, tools?: ToolRunner, modelId = "vendor/model") {
   const scripted = scriptedModel(steps);
   const agent = createAgent({
-    model: scripted.model as never,
-    modelId,
-    providerName: "stub",
+    model: testModel(scripted.model, { modelId }),
     now: fixedClock(),
     newId: sequentialIds(),
     ...(tools === undefined ? {} : { tools }),

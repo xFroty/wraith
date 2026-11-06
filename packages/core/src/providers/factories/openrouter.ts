@@ -2,6 +2,7 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import { WRAITH } from "../../app";
 import type { CacheOptions, RequestFields } from "../cache";
+import { type Provider, type ProviderOptions, providerFromFactory } from "../model";
 import {
   type ExplicitEffort,
   explicitEffort,
@@ -153,3 +154,12 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
     modelsEndpoint: modelsEndpointFor(baseURL),
   };
 };
+
+export interface OpenRouterOptions extends ProviderOptions {
+  apiKey: string;
+}
+
+/** OpenRouter from code: `openrouter({ apiKey }).model("anthropic/claude-sonnet-5.5")`. */
+export function openrouter(options: OpenRouterOptions): Provider {
+  return providerFromFactory(factory, "openrouter", options);
+}

@@ -1,6 +1,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { AgentError } from "../../errors";
 import type { CacheOptions, ProviderOptionsMap } from "../cache";
+import { type Provider, type ProviderOptions, providerFromFactory } from "../model";
 import type { ProviderFactory, ProviderInstance } from "../types";
 import { modelsEndpointFor } from "./shared";
 
@@ -65,3 +66,14 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
     modelsEndpoint: modelsEndpointFor(baseURL),
   };
 };
+
+export interface OpenAICompatibleOptions extends ProviderOptions {
+  baseURL: string;
+  /** Optional: a local runtime takes any key or none. */
+  apiKey?: string;
+}
+
+/** An OpenAI-shaped endpoint from code: `openaiCompatible({ name: "ollama", baseURL }).model("qwen3")`. */
+export function openaiCompatible(options: OpenAICompatibleOptions): Provider {
+  return providerFromFactory(factory, "openai-compatible", options);
+}

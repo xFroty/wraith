@@ -1,37 +1,34 @@
 import {
   AgentError,
-  agentForModel,
   chainApproval,
   checkoutMeta,
+  createAgent,
   createClassifierApproval,
   createCompactor,
   createInbox,
   createLayeredPolicy,
   createMcpServers,
   createPermissionPolicy,
-  createProviderRegistry,
   createTaskRegistry,
   createTitler,
   createToolRegistry,
   defaultCompactionPolicy,
   inCheckout,
+  registryFromConfig,
   resolveAuxiliaryModel,
-  resolvePrices,
   resumeModel,
   type Agent,
   type AppPaths,
   type ApprovalHandler,
   type CompactionPolicy,
-  type Config,
+  type ConfiguredRegistry,
   type InboxQueue,
   type McpServers,
   type ModelCapabilities,
   type ModelMessage,
-  type ModelPrices,
   type PermissionPolicy,
-  type ProviderRegistry,
   type ReasoningEffort,
-  type ResolvedModel,
+  type RegistryModel,
   type Session,
   type SessionPlace,
   type SessionRecordInput,
@@ -71,7 +68,7 @@ export interface Workspace {
   capabilities: ModelCapabilities;
   /** Present when there is a catalog that can be refreshed in the background. */
   catalog: CapabilitiesForRun["catalog"];
-  registry: ProviderRegistry;
+  registry: ConfiguredRegistry;
   store: SessionStore;
   /**
    * Anything surprising about where the API key came from, returned as lines:
@@ -111,8 +108,8 @@ type Loaded = ReturnType<typeof loadHostConfig>;
 const CATALOG_WAIT_MS = 3_000;
 
 /** The one place a registry is made, at start and on every reload. */
-function registryFor(loaded: Loaded, capabilities: ModelCapabilities): ProviderRegistry {
-  return createProviderRegistry(loaded.config, {
+function registryFor(loaded: Loaded, capabilities: ModelCapabilities): ConfiguredRegistry {
+  return registryFromConfig(loaded.config, {
     env: providerEnv(loaded),
     capabilities,
     credentials: fileCredentialStore(loaded.paths.userOAuthDir),
@@ -243,7 +240,7 @@ export function sessionRuntime(workspace: Workspace, session: Session): SessionR
 
 export interface Build {
   agent: Agent;
-  resolved: ResolvedModel;
+  resolved: RegistryModel;
   /** What the catalog says the model's window is, when it says anything. */
   contextLimit?: number;
   /**
@@ -324,26 +321,21 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
 
   if (options.modes.includes("auto")) {
     try {
+      // Its own model, prices and catalog entry, not the run's: a cheap judge
+      // billed at the conversation's rate is invisible to every test.
       const classifierModel = await resolveAuxiliaryModel(workspace.registry, {
         ref: classifierConfig.model,
         inheritFrom: resolved.ref,
       });
-      const classifierPricing = pricesFor(config, classifierModel);
 
       classifier = createClassifierApproval({
-        model: classifierModel.model,
+        model: classifierModel,
         // Its own key, so the judge's prompt and the run's do not evict one
         // another from the provider's cache.
-        requestFields: classifierModel.requestFields(`classifier:${options.session.id}`),
-        // Its own prices, not the run's: a cheap judge billed at the
-        // conversation's rate is invisible to every test.
-        ...(classifierPricing === undefined ? {} : { pricing: classifierPricing }),
+        cacheKey: `classifier:${options.session.id}`,
         decides: classifierConfig.decides,
         onUnsure: classifierConfig.onUnsure,
         escalateAfter: classifierConfig.escalateAfter,
-        // So the first stage thinks as little as this model takes: a bare
-        // `none` can be refused, and then every question falls to a person.
-        modelInfo: classifierModel.info,
         // Empty means "use the default", composed here because the core may not
         // read the disk.
         environment:
@@ -390,7 +382,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     deny: config.tools.deny,
   });
 
-  const contextLimit = resolved.info?.contextLimit;
+  const contextLimit = resolved.contextLimit;
 
   const contextPolicy: CompactionPolicy = {
     ...defaultCompactionPolicy,
@@ -406,18 +398,13 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
         })
       : undefined;
 
-  const compactionPricing =
-    compactionModel === undefined ? undefined : pricesFor(config, compactionModel);
-
   const compactor =
     compactionModel === undefined || contextLimit === undefined
       ? undefined
       : createCompactor({
-          // Reads `compaction.model`, resolved above.
-          model: compactionModel.model,
-          // Keyed by the session the run passes, as the run's own requests are.
-          requestFields: compactionModel.requestFields,
-          ...(compactionPricing === undefined ? {} : { pricing: compactionPricing }),
+          // Reads `compaction.model`, resolved above, with its own prices; its
+          // requests are keyed by the session the run passes.
+          model: compactionModel,
           contextLimit,
           policy: contextPolicy,
         });
@@ -434,15 +421,13 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     ...(tools.onDemandTools === undefined ? {} : { onDemandTools: tools.onDemandTools }),
   };
 
-  const pricing = pricesFor(config, resolved);
-  const agent = agentForModel(resolved, {
+  // Prices and window travel with the model, so the bill and the context meter
+  // reach a front end that has no catalog of its own.
+  const agent = createAgent({
+    model: resolved,
     system: await loadSystemPrompt(paths, cwd, resolved.modelId, outside),
     tools: runner,
     maxSteps: options.maxSteps ?? config.limits.maxSteps,
-    // Prices and window travel with the agent so the bill and the context meter
-    // reach a front end that has no catalog of its own.
-    ...(pricing === undefined ? {} : { pricing }),
-    ...(contextLimit === undefined ? {} : { contextLimit }),
     // No window size means no compactor: one that cannot know when to fire is a
     // feature that looks present and does nothing.
     ...(compactor === undefined ? {} : { compactor }),
@@ -495,16 +480,6 @@ export async function buildForSession(
 }
 
 /**
- * What a model costs: the profile's own price, else the catalog's.
- *
- * Each model in a build gets its own, since the run, the compactor and the
- * classifier can be three different models. One rate for all three is wrong.
- */
-function pricesFor(config: Config, model: ResolvedModel): ModelPrices | undefined {
-  return resolvePrices(model.info, config.models[model.ref]?.pricing);
-}
-
-/**
  * A name for the session, written by a model, as records ready to append.
  *
  * Returns no records when titling is switched off, when there is no model to
@@ -531,13 +506,11 @@ export async function titleRecords(
     return [];
   }
 
-  const pricing = pricesFor(workspace.config, model);
   const titler = createTitler({
-    model: model.model,
+    model,
     // Its own key, so the titling request does not evict the conversation's
     // prompt from the provider's cache.
-    requestFields: model.requestFields(`title:${input.session.id}`),
-    ...(pricing === undefined ? {} : { pricing }),
+    cacheKey: `title:${input.session.id}`,
   });
 
   const suggestion = await titler.suggest(input.messages);

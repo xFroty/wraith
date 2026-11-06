@@ -12,16 +12,16 @@
  */
 
 import {
-  agentForModel,
   builtinToolSource,
+  createAgent,
   createConversation,
   createFileSessionStore,
   createMcpServers,
   createPermissionPolicy,
-  createProviderRegistry,
   createToolRegistry,
   loadConfig,
   onDemandNames,
+  registryFromConfig,
   type McpServerConfig,
 } from "@wraith-ai/core";
 
@@ -38,7 +38,7 @@ const servers: Record<string, McpServerConfig> = {
 export async function main(prompt: string): Promise<void> {
   const cwd = process.cwd();
   const { config, paths } = loadConfig({ cwd, project: "trusted" });
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
   const session = await store.create({ meta: { source: "example" } });
 
@@ -64,7 +64,7 @@ export async function main(prompt: string): Promise<void> {
   });
   // The registry itself is the runner: a wrapper of your own must pass
   // `onDemandTools` on, or the model is never told what it can call.
-  const agent = agentForModel(await providers.resolve(), { tools });
+  const agent = createAgent({ model: await providers.resolve(), tools });
   const chat = createConversation({ agent, session, store });
 
   chat.subscribe((event) => {

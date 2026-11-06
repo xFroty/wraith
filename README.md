@@ -62,13 +62,22 @@ rules say. The shell can; every command goes through the policy like any other c
 A host that already has its settings skips file discovery entirely:
 
 ```ts
-import { configSchema, createProviderRegistry } from "@wraith-ai/core";
+import { configSchema, createAgent, registryFromConfig } from "@wraith-ai/core";
 
 const config = configSchema.parse({
   providers: { openrouter: { type: "openrouter", apiKey: process.env.OPENROUTER_KEY } },
   models: { default: "openrouter:anthropic/claude-opus-5" },
   defaultModel: "default",
 });
+const agent = createAgent({ model: await registryFromConfig(config).resolve() });
+```
+
+Or with no config at all:
+
+```ts
+import { openrouter } from "@wraith-ai/core/providers/openrouter";
+
+const agent = createAgent({ model: openrouter({ apiKey }).model("anthropic/claude-opus-5") });
 ```
 
 ## Development

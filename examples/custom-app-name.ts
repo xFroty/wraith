@@ -15,14 +15,14 @@
  */
 
 import {
-  agentForModel,
   builtinToolSource,
+  createAgent,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   defineApp,
   loadConfig,
+  registryFromConfig,
   run,
   type AgentEvent,
 } from "@wraith-ai/core";
@@ -51,7 +51,7 @@ export async function main(prompt: string): Promise<void> {
   // stored API keys all land under your name rather than ours.
   const { config, paths } = loadConfig({ app: FORGE, cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, {
+  const providers = registryFromConfig(config, {
     env: (variable) => process.env[variable],
     // Only branding, but the kind that wastes somebody's afternoon: without it
     // "set defaultModel in .wraith/config.json" sends your user to a file that
@@ -66,7 +66,7 @@ export async function main(prompt: string): Promise<void> {
     policy: createPermissionPolicy(config.permissions, { cwd }),
   });
 
-  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
   // Absent when started from the home directory: its `.forge` is the user's own.

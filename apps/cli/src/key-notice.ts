@@ -1,7 +1,7 @@
 import {
   APP_NAME,
   SERVICE_KEY_ENV,
-  createProviderRegistry,
+  registryFromConfig,
   type LoadedConfig,
 } from "@wraith-ai/core";
 import { loadsDotEnv, providerEnv } from "./trust";
@@ -18,7 +18,7 @@ export function surprisingKeySources(loaded: LoadedConfig): string[] {
   // The same environment the run resolves keys from, or a note names a key
   // the run does not use.
   const env = providerEnv(loaded);
-  const registry = createProviderRegistry(config, { env });
+  const registry = registryFromConfig(config, { env });
   const stored = new Set(credentialProviders);
   const declaredInWorkspace = new Set(loadsDotEnv() ? workspaceEnvKeys : []);
 

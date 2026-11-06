@@ -9,8 +9,9 @@ import type {
   ApprovalResolution,
 } from "../permissions/types";
 import { DEFAULT_CLASSIFIER_DECIDES, type ReasoningEffort } from "../config/schema";
-import { type RequestFields, withRequestFields } from "../providers/cache";
+import { withRequestFields } from "../providers/cache";
 import type { ModelInfo } from "../providers/capabilities";
+import { type Model, toModel } from "../providers/model";
 import { quickestEffort } from "../providers/turn-effort";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import type { DangerLevel } from "../tools/define";
@@ -66,28 +67,29 @@ export interface ClassifierPromptOptions {
 }
 
 export interface ClassifierOptions extends ClassifierPromptOptions {
-  model: AgentLanguageModel;
+  /** The judge's own model; its prices and catalog entry come with it. */
+  model: Model | AgentLanguageModel;
+  /**
+   * The judge's cache key, such as `classifier:<sessionId>`: a key of its own
+   * keeps its prompt from evicting the run's. Absent sends no routing key.
+   */
+  cacheKey?: string;
   /** Danger levels it may settle; anything else it stays silent about. */
   decides?: readonly DangerLevel[];
   /** What a timeout, provider error or unparseable answer means. */
   onUnsure?: "ask" | "deny";
   escalateAfter?: { consecutive: number; total: number };
   /**
-   * `ResolvedModel.info`: what the catalog knows about `model`. Absent or null
+   * What the catalog knows about the model, over the model's own `info`. Null
    * means `low` (`quickestEffort`); models without a `none` level refuse it.
    * A refused first stage sends every question to a person.
    */
   modelInfo?: ModelInfo | null;
   settings?: ModelCallSettings;
-  /**
-   * The cache fields of the judge's own key, from `requestFields("classifier:…")`:
-   * a key of its own keeps its prompt from evicting the run's.
-   */
-  requestFields?: RequestFields;
   timeoutMs?: number;
   logger?: Logger;
   /**
-   * Prices for the classifier's own model. Absent means the verdict is recorded
+   * Prices over the model's own. Absent on both means the verdict is recorded
    * without a cost.
    */
   pricing?: ModelPrices;
@@ -313,7 +315,7 @@ export async function classifyCall(
       system,
       `${prefix}\n\n${STAGE_1_INSTRUCTION}`,
       STAGE_1_MAX_TOKENS,
-      quickestEffort(options.modelInfo),
+      quickestEffort(options.modelInfo === undefined ? toModel(options.model).info : options.modelInfo),
     );
     usage = addUsage(usage, stage1.usage);
     first = stage1.text;
@@ -370,15 +372,17 @@ async function callModel(
   reasoning?: ReasoningEffort,
 ): Promise<ModelAnswer> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const model = toModel(options.model);
 
   // The SDK's option types are keyed on the shape of the call, so one cast
-  // keeps the rest plain.
+  // keeps the rest plain. The model's own settings stay out: each stage picks
+  // its effort, and a profile's would override it.
   const callOptions = {
-    model: options.model,
+    model: model.languageModel,
     system,
     prompt,
     ...(reasoning === undefined ? {} : { reasoning }),
-    ...withRequestFields(options.settings ?? {}, options.requestFields ?? {}),
+    ...withRequestFields(options.settings ?? {}, model.requestFields(options.cacheKey)),
     maxOutputTokens,
     abortSignal: signal,
   } as Parameters<typeof generateText>[0];
@@ -388,7 +392,7 @@ async function callModel(
     text: generated.text.trim(),
     // Its own rates, not the run's: a cheap judge billed at the conversation's
     // rate passes any test that only checks the cost is above zero.
-    usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
+    usage: priceCall(normaliseUsage(generated.usage), options.pricing ?? model.pricing, {
       providerUsage: (generated.usage as { raw?: unknown }).raw,
       metadata: generated.providerMetadata,
     }),

@@ -49,6 +49,8 @@ the code needs it.
 ## Models, cache and cost
 
 - No model id in the code. → [providers](./providers.md)
+- Providers and models are values; the core's index loads no vendor SDK, a registry loads one
+  on first use. → [providers](./providers.md)
 - Choosing a model writes the user's default, never the project's. → [providers](./providers.md)
 - The capability catalog never gates; unknown is not "no". → [providers](./providers.md)
 - The system prompt is frozen per session; nothing that changes goes into it. → [providers](./providers.md)

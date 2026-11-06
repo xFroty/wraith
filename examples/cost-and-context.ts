@@ -19,15 +19,15 @@
  */
 
 import {
-  agentForModel,
   builtinToolSource,
   contextUsage,
+  createAgent,
   createPermissionPolicy,
-  createProviderRegistry,
   createSession,
   createToolRegistry,
   defaultCompactionPolicy,
   loadConfig,
+  registryFromConfig,
   run,
   type AgentEvent,
   type Usage,
@@ -44,7 +44,7 @@ export async function main(prompt: string): Promise<void> {
   const cwd = process.cwd();
   const { config } = loadConfig({ cwd, project: "trusted" });
 
-  const providers = createProviderRegistry(config, { env: (variable) => process.env[variable] });
+  const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const model = await providers.resolve(config.defaultModel);
 
   const tools = await createToolRegistry({
@@ -56,7 +56,7 @@ export async function main(prompt: string): Promise<void> {
   // Prices and the window come off the resolved model, so a host with a catalog
   // gets both without asking for either. Passing `pricing` explicitly overrides
   // them — that is the hook for a gateway whose rates the catalog cannot know.
-  const agent = agentForModel(model, { tools, maxSteps: config.limits.maxSteps });
+  const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
   const bar: Bar = { usage: {} };

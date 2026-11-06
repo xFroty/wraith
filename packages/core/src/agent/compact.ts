@@ -1,6 +1,7 @@
 import { generateText } from "ai";
 import { type Usage, normaliseUsage } from "../events/types";
-import { type RequestFields, withRequestFields } from "../providers/cache";
+import { withRequestFields } from "../providers/cache";
+import { type Model, toModel } from "../providers/model";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { summaryMessage } from "../session/format";
 import { type ModelPrices, priceCall } from "./cost";
@@ -83,9 +84,14 @@ export interface Compactor {
 }
 
 export interface CompactorOptions {
-  model: AgentLanguageModel;
   /**
-   * Window size, usually from `ModelCapabilities`. Required.
+   * The summarising model, which may be cheaper than the run's: its own prices
+   * come with it, and its requests are keyed by the session the run passes.
+   */
+  model: Model | AgentLanguageModel;
+  /**
+   * The window of the **run's** model, not the summariser's: it decides when
+   * the conversation is full. Required.
    *
    * A host with no window size must decide not to build a compactor at all,
    * and say so in its own code. Missing data never blocks a run.
@@ -95,12 +101,7 @@ export interface CompactorOptions {
   /** Overrides the built-in summarization template. */
   template?: string;
   settings?: ModelCallSettings;
-  /** What a request keyed by the session sends to stay on its cache. */
-  requestFields?: (key: string | undefined) => RequestFields;
-  /**
-   * Prices for *this* model, not the run's: compaction may run on a cheaper
-   * model than the conversation, and the run's rate would give the wrong cost.
-   */
+  /** Prices over the summarising model's own. */
   pricing?: ModelPrices;
 }
 
@@ -266,6 +267,8 @@ const TAIL_SHARE = 0.25;
 export function createCompactor(options: CompactorOptions): Compactor {
   const policy = { ...defaultCompactionPolicy, ...options.policy };
   const template = options.template ?? COMPACTION_TEMPLATE;
+  const model = toModel(options.model);
+  const pricing = options.pricing ?? model.pricing;
 
   /** Everything after the decision to compact, shared so both roads bill alike. */
   const summarize = async (
@@ -284,10 +287,10 @@ export function createCompactor(options: CompactorOptions): Compactor {
     // Same boundary cast as the loop: the SDK's option types are keyed on the
     // shape of the call, so one cast here keeps the rest of the file plain.
     const callOptions = {
-      model: options.model,
+      model: model.languageModel,
       system: template,
       prompt: `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`,
-      ...withRequestFields(options.settings ?? {}, options.requestFields?.(input.cacheKey) ?? {}),
+      ...withRequestFields(options.settings ?? {}, model.requestFields(input.cacheKey)),
       maxOutputTokens: policy.summaryMaxTokens,
       ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
     } as Parameters<typeof generateText>[0];
@@ -310,7 +313,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
       tokensAfter: estimateTokens(compacted),
       // Priced here, where the model that ran is known. The loop folds this
       // into the session total through the one door every spend goes through.
-      usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
+      usage: priceCall(normaliseUsage(generated.usage), pricing, {
         providerUsage: (generated.usage as { raw?: unknown }).raw,
         metadata: generated.providerMetadata,
       }),

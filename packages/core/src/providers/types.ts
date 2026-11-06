@@ -2,7 +2,6 @@ import type { LanguageModel } from "ai";
 import type { AppIdentity } from "../app";
 import type { ModelProfile, ProviderConfig, ReasoningEffort } from "../config/schema";
 import type { CacheOptions, CacheSupport, RequestFields } from "./cache";
-import type { ModelInfo } from "./capabilities";
 import type { OAuthCredential } from "./oauth";
 
 /**
@@ -58,23 +57,7 @@ export type ProviderFactory = (context: ProviderFactoryContext) => ProviderInsta
  */
 export type ProviderFactoryLoader = () => Promise<ProviderFactory>;
 
-/** Everything needed to make one call, assembled from a profile. */
-export interface ResolvedModel {
-  /** Profile name when one was used, otherwise the raw reference. */
-  readonly ref: string;
-  readonly providerName: string;
-  readonly modelId: string;
-  readonly model: AgentLanguageModel;
-  readonly settings: ModelCallSettings;
-  /** What the capability source knows, or null when it knows nothing. */
-  readonly info: ModelInfo | null;
-  /**
-   * What a call keyed by `key` sends to stay on its cache. The key is a
-   * session id, or a side mechanism's own; absent means no routing hint.
-   */
-  requestFields(key: string | undefined): RequestFields;
-}
-
+/** What a profile sets on every call to its model. */
 export interface ModelCallSettings {
   reasoning?: ReasoningEffort;
   temperature?: number;

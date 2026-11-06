@@ -1,7 +1,7 @@
 import {
   APP_NAME,
   PROJECT_DIR_NAME,
-  createProviderRegistry,
+  registryFromConfig,
   type CatalogModel,
 } from "@wraith-ai/core";
 import { capabilityCachePath, loadCapabilities } from "../capabilities";
@@ -13,7 +13,7 @@ import { providerEnv, type Scope } from "../trust";
 export function modelsList(scope: Scope): string {
   const loaded = loadHostConfig(scope);
   const { config } = loaded;
-  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
+  const registry = registryFromConfig(config, { env: providerEnv(loaded) });
 
   const lines: string[] = ["providers:"];
   for (const name of registry.providerNames()) {
@@ -112,7 +112,7 @@ export function formatRemoteModels(
 export async function modelsRemote(scope: Scope, providerName?: string): Promise<string> {
   const loaded = loadHostConfig(scope);
   const { config } = loaded;
-  const registry = createProviderRegistry(config, { env: providerEnv(loaded) });
+  const registry = registryFromConfig(config, { env: providerEnv(loaded) });
 
   const names = registry.providerNames();
   const name = providerName ?? names[0];

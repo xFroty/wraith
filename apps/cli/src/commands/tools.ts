@@ -4,7 +4,7 @@ import {
   createMcpServers,
   createPermissionPolicy,
   describeCall,
-  createProviderRegistry,
+  registryFromConfig,
   createToolRegistry,
   resolveAuxiliaryModel,
   type AppPaths,
@@ -235,7 +235,7 @@ async function explainCall(
   const { messages, source } = await transcriptFor(options, assembled);
   const classifier = assembled.config.permissions.classifier;
   const { capabilities } = await loadCapabilities(assembled.config, assembled.paths.cacheDir);
-  const providers = createProviderRegistry(assembled.config, {
+  const providers = registryFromConfig(assembled.config, {
     env: providerEnv(assembled.loaded),
     capabilities,
     credentials: fileCredentialStore(assembled.paths.userOAuthDir),
@@ -261,9 +261,8 @@ async function explainCall(
       messages,
     },
     {
-      model: model.model,
-      // No session behind a one-off question, so no routing key either.
-      requestFields: model.requestFields(undefined),
+      // No session behind a one-off question, so no cache key either.
+      model,
       decides: classifier.decides,
       onUnsure: classifier.onUnsure,
       environment:

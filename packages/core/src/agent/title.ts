@@ -1,6 +1,7 @@
 import { generateText } from "ai";
 import { normaliseUsage, type Usage } from "../events/types";
-import { type RequestFields, withRequestFields } from "../providers/cache";
+import { withRequestFields } from "../providers/cache";
+import { type Model, toModel } from "../providers/model";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { type ModelPrices, priceCall } from "./cost";
 import type { ModelMessage } from "./messages";
@@ -30,12 +31,13 @@ Read the exchange and reply with a title for it. Rules:
 const HARD_LIMIT = 80;
 
 export interface TitlerOptions {
-  model: AgentLanguageModel;
-  /** The titler's own prices; it is usually a cheaper model than the run's. */
+  /** The titler's own model; it is usually a cheaper one than the run's. */
+  model: Model | AgentLanguageModel;
+  /** Its own cache key, such as `title:<sessionId>`, so it does not evict the run's prompt. */
+  cacheKey?: string;
+  /** Prices over the model's own. */
   pricing?: ModelPrices;
   settings?: ModelCallSettings;
-  /** The cache fields of the titler's own key, from `requestFields("title:…")`. */
-  requestFields?: RequestFields;
   template?: string;
 }
 
@@ -53,6 +55,8 @@ export interface Titler {
 
 export function createTitler(options: TitlerOptions): Titler {
   const template = options.template ?? TITLE_TEMPLATE;
+  const model = toModel(options.model);
+  const pricing = options.pricing ?? model.pricing;
 
   return {
     async suggest(messages, callOptions = {}) {
@@ -61,10 +65,10 @@ export function createTitler(options: TitlerOptions): Titler {
       // Same boundary cast as the compactor: the SDK's option types are keyed
       // on the shape of the call, so one cast keeps the rest of the file plain.
       const request = {
-        model: options.model,
+        model: model.languageModel,
         system: template,
         prompt: `Here is the exchange to name:\n\n${renderTranscript(messages)}`,
-        ...withRequestFields(options.settings ?? {}, options.requestFields ?? {}),
+        ...withRequestFields(options.settings ?? {}, model.requestFields(options.cacheKey)),
         // Budget covers reasoning too: a model that thinks first spends the
         // allowance, and `text` comes back blank.
         maxOutputTokens: 200,
@@ -84,7 +88,7 @@ export function createTitler(options: TitlerOptions): Titler {
 
       return {
         title,
-        usage: priceCall(normaliseUsage(generated.usage), options.pricing, {
+        usage: priceCall(normaliseUsage(generated.usage), pricing, {
           providerUsage: (generated.usage as { raw?: unknown }).raw,
           metadata: generated.providerMetadata,
         }),

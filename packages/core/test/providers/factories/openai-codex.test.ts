@@ -5,7 +5,7 @@ import { isAgentError } from "../../../src/errors";
 import { withRequestFields } from "../../../src/providers/cache";
 import { collectStream } from "../../../src/providers/factories/openai-codex";
 import { type CredentialStore, memoryCredentialStore } from "../../../src/providers/oauth";
-import { createProviderRegistry } from "../../../src/providers/registry";
+import { registryFromConfig } from "../../../src/providers/registry";
 import { SEARCH_TOOLS_NAME } from "../../../src/tools/on-demand";
 
 /**
@@ -87,7 +87,7 @@ function registry(
     providers: { codex: { type: "openai-codex", baseURL: `http://127.0.0.1:${String(server.port)}/codex` } },
     defaultModel: "codex:gpt-5.5",
   });
-  return createProviderRegistry(config, store === null ? {} : { credentials: store });
+  return registryFromConfig(config, store === null ? {} : { credentials: store });
 }
 
 const history: ModelMessage[] = [
@@ -110,7 +110,7 @@ describe("a turn through the Codex backend", () => {
   test("reaches {baseURL}/responses signed in, with the session on its headers", async () => {
     const resolved = await registry().resolve();
     const result = streamText({
-      model: resolved.model,
+      model: resolved.languageModel,
       prompt: "hi",
       ...withRequestFields(resolved.settings, resolved.requestFields("session-1")),
     } as StreamOptions);
@@ -128,7 +128,7 @@ describe("a turn through the Codex backend", () => {
   test("the body is what the backend takes, whatever the caller asked for", async () => {
     const resolved = await registry().resolve();
     const result = streamText({
-      model: resolved.model,
+      model: resolved.languageModel,
       system: "SYSTEM PROMPT",
       messages: history,
       maxOutputTokens: 100,
@@ -187,7 +187,7 @@ describe("a turn through the Codex backend", () => {
       { role: "user", content: "now this" },
     ];
     const resolved = await registry().resolve();
-    const result = streamText({ model: resolved.model, messages: twoParts, ...resolved.settings } as StreamOptions);
+    const result = streamText({ model: resolved.languageModel, messages: twoParts, ...resolved.settings } as StreamOptions);
     await result.text;
 
     const input = seen[0]?.body["input"] as Array<Record<string, unknown>>;
@@ -221,7 +221,7 @@ describe("a turn through the Codex backend", () => {
     const send = async (name: string) => {
       seen = [];
       const resolved = await registry().resolve();
-      const result = streamText({ model: resolved.model, messages: searched(name), tools: tools(name), ...resolved.settings } as StreamOptions);
+      const result = streamText({ model: resolved.languageModel, messages: searched(name), tools: tools(name), ...resolved.settings } as StreamOptions);
       await result.text;
       return seen[0]?.body["input"] as Array<Record<string, unknown>>;
     };
@@ -240,7 +240,7 @@ describe("a turn through the Codex backend", () => {
 
   test("generateText is served from the stream the backend insists on", async () => {
     const resolved = await registry().resolve();
-    const result = await generateText({ model: resolved.model, prompt: "hi", ...resolved.settings } as GenerateOptions);
+    const result = await generateText({ model: resolved.languageModel, prompt: "hi", ...resolved.settings } as GenerateOptions);
 
     expect(seen[0]?.body["stream"]).toBe(true);
     expect(result.text).toBe("Hello");
@@ -264,7 +264,7 @@ describe("what the backend refuses", () => {
       );
     const resolved = await registry().resolve();
 
-    const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
+    const error = await generateText({ model: resolved.languageModel, prompt: "hi" }).catch((e: unknown) => e);
 
     expect(isAgentError(error) && error.code).toBe("provider/rate-limited");
     expect(error instanceof Error && error.message).toContain("plus plan");
@@ -276,7 +276,7 @@ describe("what the backend refuses", () => {
     reply = () => new Response("", { status: 401 });
     const resolved = await registry().resolve();
 
-    const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
+    const error = await generateText({ model: resolved.languageModel, prompt: "hi" }).catch((e: unknown) => e);
 
     expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
     expect(isAgentError(error) && error.message).toBe('ChatGPT rejected the sign-in for "codex".');
@@ -286,7 +286,7 @@ describe("what the backend refuses", () => {
   test("no sign-in on file stops before any request", async () => {
     const resolved = await registry(memoryCredentialStore()).resolve();
 
-    const error = await generateText({ model: resolved.model, prompt: "hi" }).catch((e: unknown) => e);
+    const error = await generateText({ model: resolved.languageModel, prompt: "hi" }).catch((e: unknown) => e);
 
     expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
     expect(seen).toHaveLength(0);
@@ -305,7 +305,7 @@ describe("the registry and a provider that signs in", () => {
     const config = configSchema.parse({
       providers: { codex: { type: "openai-codex" }, openrouter: { type: "openrouter" } },
     });
-    const providers = createProviderRegistry(config);
+    const providers = registryFromConfig(config);
 
     expect(providers.keyOrigin("codex")).toEqual({ source: "sign-in" });
     expect(providers.keyOrigin("openrouter").source).toBe("none");
@@ -314,7 +314,7 @@ describe("the registry and a provider that signs in", () => {
   });
 
   test("an unknown provider is an error, not a quiet undefined", async () => {
-    const providers = createProviderRegistry(configSchema.parse({}));
+    const providers = registryFromConfig(configSchema.parse({}));
     const error = await providers.oauthMethod("nope").catch((e: unknown) => e);
     expect(isAgentError(error) && error.code).toBe("provider/unknown");
   });

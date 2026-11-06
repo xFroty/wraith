@@ -8,12 +8,31 @@ name, then `provider:model`, then a bare id when exactly one provider is configu
 split on the **first** colon, so slugs keep their slashes.
 
 Provider types: `openrouter`, `openai-compatible` (Ollama, LM Studio, vLLM, company gateways)
-and `openai-codex` (a ChatGPT subscription). Another provider is a `ProviderFactory` passed to
-`createProviderRegistry(config, { factories })`; core does not change.
+and `openai-codex` (a ChatGPT subscription). Another type is a `ProviderFactory` passed to
+`registryFromConfig(config, { factories })`; from code, `fromAiSdk(name, sdk)` wraps any AI SDK
+provider. Core does not change.
 
 - **Factories load lazily** (`providers/factories/index.ts` maps names to `import()`), so the
   binary and the start do not pay for every vendor's SDK. That is why `registry.resolve()` is
   async. A failed import is `provider/load-failed` with a hint about the missing package.
+
+## Providers and models as values
+
+A `Provider` is `{ name, model(id) }`; a `Model` carries the SDK model, the profile's settings,
+the catalog entry, prices, window and `requestFields(key)`. `createAgent`, the compactor, the
+classifier and the titler all take a `Model`, so prices and cache fields cannot be forgotten
+on the way. A bare AI SDK model is accepted and brings only its ids.
+
+- **The core's index never loads a vendor SDK.** The constructors (`openrouter()`,
+  `openaiCompatible()`, `openaiCodex()`) live at subpaths (`@wraith-ai/core/providers/*`);
+  importing one loads that vendor only. `layers.test.ts` walks the index's static imports.
+- **Two registries, one `resolve`.** `createProviderRegistry(entries)` holds providers made in
+  code; `registryFromConfig(config)` adds profiles, the default model, key origins and sign-in.
+  Making either loads nothing. An entry may be `() => Promise<Provider>`; it is built on first
+  use, once (`once()`: concurrent resolves share one build, a failed build is tried again).
+- **A model is named after the reference it was resolved by**, and its `providerName` is the
+  registry's key, not the provider's own name. The session records both, and a resume asks the
+  same registry for them again.
 - **A key is needed to build a model, not to list models.** Catalogs are public; requiring a
   key to discover models would be a circle.
 - `reasoning` is the AI SDK's portable effort setting; `providerOptions` stays as the escape

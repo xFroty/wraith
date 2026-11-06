@@ -47,6 +47,8 @@ The user-facing name comes only from `APP_NAME` in `packages/core/src/app.ts` (`
 
 - `ai`, `@ai-sdk/*` and `@openrouter/*` are imported only in `core/src/agent/` and
   `core/src/providers/`.
+- Nothing `core/src/index.ts` loads imports a vendor SDK. Provider constructors are exported
+  only from their subpaths, `@wraith-ai/core/providers/*`.
 - `process.env` is read only in `core/src/config/load.ts`.
 - No `Bun.*` in `packages/*`; they use `node:` APIs so core runs on Node hosts too.
 - `node:fs` and `node:child_process` only in `core/src/tools/`, `core/src/config/` and

@@ -1,4 +1,4 @@
-import type { Config, CredentialStore, ProviderRegistry } from "@wraith-ai/core";
+import type { Config, CredentialStore, ConfiguredRegistry } from "@wraith-ai/core";
 import { SIGN_IN_ALIASES } from "./commands/login";
 
 /**
@@ -25,7 +25,7 @@ export interface ProviderStatus {
  * local endpoint does, OpenRouter does not. The model id is not used; building
  * the object is what throws.
  */
-async function worksWithoutKey(registry: ProviderRegistry, name: string): Promise<boolean> {
+async function worksWithoutKey(registry: ConfiguredRegistry, name: string): Promise<boolean> {
   try {
     await registry.resolve(`${name}:probe`);
     return true;
@@ -41,7 +41,7 @@ async function worksWithoutKey(registry: ProviderRegistry, name: string): Promis
  */
 export async function providerStatus(
   config: Config,
-  registry: ProviderRegistry,
+  registry: ConfiguredRegistry,
   credentials: CredentialStore,
   only?: string,
 ): Promise<ProviderStatus[]> {

@@ -176,7 +176,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         ...(request.human === undefined ? {} : { human: request.human }),
       });
       // Flattened, not passed through: `TuiBuild` is the TUI's own shape, and
-      // `ResolvedModel` would make `apps/tui` depend on a provider type.
+      // `Model` would make `apps/tui` depend on a provider type.
       return {
         agent: built.agent,
         modelRef: built.resolved.ref,

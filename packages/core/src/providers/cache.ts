@@ -52,11 +52,15 @@ export function cacheOptionsFor(
   };
 
   if (local?.dialect !== undefined) options.dialect = local.dialect;
-  // A key longer than a provider accepts is left out: the provider rejects or
-  // truncates it, and either way two sessions can collide.
-  if (key !== undefined && key !== "" && key.length <= 256) options.key = key;
+  return withCacheKey(options, key);
+}
 
-  return options;
+/**
+ * A key longer than a provider accepts is left out: the provider rejects or
+ * truncates it, and either way two sessions can collide.
+ */
+export function withCacheKey(cache: CacheOptions, key: string | undefined): CacheOptions {
+  return key !== undefined && key !== "" && key.length <= 256 ? { ...cache, key } : cache;
 }
 
 export type ProviderOptionsMap = Record<string, Record<string, unknown>>;
