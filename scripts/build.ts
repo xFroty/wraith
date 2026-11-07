@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -451,6 +452,8 @@ async function main(): Promise<number> {
     // in the source tree, whether it succeeded or not — and it restores what it
     // knows the files should be, never what it happened to find there.
     writeFileSync(vendorFile, VENDOR_PLACEHOLDER, "utf8");
+    // The copied ripgrep made the file executable, and writing keeps the mode: git saw 100755.
+    chmodSync(vendorFile, 0o644);
     writeFileSync(snapshotFile, SNAPSHOT_STUB, "utf8");
   }
 
