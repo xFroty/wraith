@@ -83,6 +83,21 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
         return;
       }
 
+      // Said by the stream and printed by nobody: the wait goes on, and so does the spinner.
+      if (
+        event.type === "response-start" ||
+        event.type === "reasoning-start" ||
+        event.type === "reasoning-end" ||
+        event.type === "text-start" ||
+        (event.type === "reasoning-delta" && options.reasoning !== true)
+      ) {
+        return;
+      }
+      if (event.type === "tool-input-start") {
+        if (!openLine) spinner.start(`preparing ${event.toolName}…`);
+        return;
+      }
+
       // Stopped before anything is printed, or the frame stays in the output.
       // Restarted after the write: a `--verbose` step line is not overwritten.
       spinner.stop();

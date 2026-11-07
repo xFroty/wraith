@@ -104,6 +104,28 @@ describe("progress inside the renderer", () => {
     renderer.finish();
   });
 
+  /**
+   * Found after `response-start` arrived: it stopped the spinner at the first chunk, which
+   * OpenAI sends at once, and encrypted reasoning then sat on a blank screen.
+   */
+  test("keeps turning through what the stream announces, and names a call being written", () => {
+    const err: string[] = [];
+    const io = { ...captureIO({ colour: true }), err: { write: (text: string) => void err.push(text) } };
+    const renderer = createRenderer(io, { json: false, progress: true });
+
+    renderer.handle(event({ type: "step-start", step: 0 }));
+    renderer.handle(event({ type: "response-start", step: 0 }));
+    renderer.handle(event({ type: "reasoning-start", step: 0, index: 0 }));
+    // Hidden reasoning prints nothing, so it must not stop the wait either.
+    renderer.handle(event({ type: "reasoning-delta", step: 0, index: 0, text: "weighing it" }));
+    renderer.handle(event({ type: "reasoning-end", step: 0, index: 0, text: "weighing it" }));
+    expect(err.at(-1)).toContain("thinking…");
+
+    renderer.handle(event({ type: "tool-input-start", toolCallId: "c1", toolName: "write_file" }));
+    expect(err.at(-1)).toContain("preparing write_file…");
+    renderer.finish();
+  });
+
   test("does not start over a line the reasoning left open", () => {
     const io = captureIO({ colour: true });
     const renderer = createRenderer(io, { json: false, progress: true, reasoning: true });
