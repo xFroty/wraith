@@ -97,14 +97,19 @@ export type AgentEvent = EventBase &
       }
     /** The summary did not happen; the run goes on without it, or ends if cancelled. */
     | { type: "compaction-failed"; error: SerializedError }
-    | { type: "text-delta"; text: string }
     /**
-     * Said only when the provider says it: encrypted reasoning on OpenRouter has no start.
-     * A start ends with `reasoning-end` or with the step, when the run is cancelled or fails.
+     * A part of the step's answer, text or reasoning, is `(step, index)`: `index` counts the
+     * step's parts in the order they start. Every start gets exactly one end, carrying the
+     * part's whole text, also when the stream breaks off inside it.
      */
-    | { type: "reasoning-start" }
-    | { type: "reasoning-delta"; text: string }
-    | { type: "reasoning-end" }
+    | { type: "text-start"; step: number; index: number }
+    | { type: "text-delta"; step: number; index: number; text: string }
+    | { type: "text-end"; step: number; index: number; text: string }
+    /** Said only when the provider says it: encrypted reasoning on OpenRouter has no start. */
+    | { type: "reasoning-start"; step: number; index: number }
+    | { type: "reasoning-delta"; step: number; index: number; text: string }
+    /** `text` is empty when the reasoning came encrypted. */
+    | { type: "reasoning-end"; step: number; index: number; text: string }
     /** The model began writing a call's arguments, which can stream for a long time. */
     | { type: "tool-input-start"; toolCallId: string; toolName: string }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }

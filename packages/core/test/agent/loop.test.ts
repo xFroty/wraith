@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MockLanguageModelV4 } from "ai/test";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import {
   collect,
   eventsOfType,
@@ -17,6 +17,7 @@ import { userMessage } from "../../src/agent/messages";
 import { isStepCount } from "../../src/agent/stop";
 import type { ToolRunner } from "../../src/agent/tools";
 import { isAgentError } from "../../src/errors";
+import type { AgentEvent } from "../../src/events/types";
 import type { Model } from "../../src/providers/model";
 import { applyRecords } from "../../src/session/format";
 import { createSession } from "../../src/session/session";
@@ -44,6 +45,41 @@ function agentWith(
 
 function session() {
   return createSession("session-1", {}, 0);
+}
+
+/**
+ * A model that streams exactly these provider chunks, one request after another, each opened
+ * and finished the way a provider does: for parts the scripted model cannot shape.
+ */
+function streamsOf(...requests: readonly (readonly Record<string, unknown>[])[]) {
+  let call = 0;
+  return new MockLanguageModelV4({
+    doStream: async () => {
+      const chunks = requests[Math.min(call, requests.length - 1)] ?? [];
+      call += 1;
+      const calls = chunks.some((chunk) => chunk["type"] === "tool-call");
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            ...chunks,
+            {
+              type: "finish",
+              finishReason: { unified: calls ? "tool-calls" : "stop", raw: undefined },
+              usage: { inputTokens: { total: 0 }, outputTokens: { total: 0 } },
+            },
+          ] as never[],
+        }),
+      };
+    },
+  });
+}
+
+/** Text and reasoning events as `type step:index`, in the order they came. */
+function partsOf(events: readonly AgentEvent[]): string[] {
+  return events.flatMap((event) =>
+    "index" in event ? [`${event.type} ${String(event.step)}:${String(event.index)}`] : [],
+  );
 }
 
 // What a record says, without when it was made: the clock is not what these tests are about.
@@ -90,7 +126,9 @@ describe("a plain answer", () => {
       "run-start",
       "step-start",
       "response-start",
+      "text-start",
       "text-delta",
+      "text-end",
       "step-finish",
       "run-finish",
     ]);
@@ -152,7 +190,9 @@ describe("what the model is doing, for a status line", () => {
       "reasoning-start",
       "reasoning-delta",
       "reasoning-end",
+      "text-start",
       "text-delta",
+      "text-end",
       "step-finish",
       "run-finish",
     ]);
@@ -174,6 +214,113 @@ describe("what the model is doing, for a status line", () => {
       toolName: "write_file",
     });
     expect(types.indexOf("tool-input-start")).toBeLessThan(types.indexOf("tool-call"));
+  });
+
+  test("parts are numbered per step in the order they start, though the SDK's ids repeat", async () => {
+    // Both requests name their parts `txt-0` and `reasoning-0`, as openai-compatible does.
+    const agent = createAgent({
+      model: testModel(
+        streamsOf(
+          [
+            { type: "reasoning-start", id: "reasoning-0" },
+            { type: "reasoning-delta", id: "reasoning-0", delta: "weighing it" },
+            { type: "reasoning-end", id: "reasoning-0" },
+            { type: "text-start", id: "txt-0" },
+            { type: "text-delta", id: "txt-0", delta: "Looking. " },
+            { type: "text-end", id: "txt-0" },
+            { type: "tool-call", toolCallId: "c1", toolName: "read_file", input: "{}" },
+          ],
+          [
+            { type: "text-start", id: "txt-0" },
+            { type: "text-delta", id: "txt-0", delta: "Done." },
+            { type: "text-end", id: "txt-0" },
+          ],
+        ),
+      ),
+      tools: recordingTools(),
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const { events } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(partsOf(events)).toEqual([
+      "reasoning-start 0:0",
+      "reasoning-delta 0:0",
+      "reasoning-end 0:0",
+      "text-start 0:1",
+      "text-delta 0:1",
+      "text-end 0:1",
+      "text-start 1:0",
+      "text-delta 1:0",
+      "text-end 1:0",
+    ]);
+  });
+
+  test("a part's end carries its whole text, and encrypted reasoning ends empty", async () => {
+    const agent = createAgent({
+      model: testModel(
+        streamsOf([
+          { type: "reasoning-start", id: "rs_1", providerMetadata: { openai: { itemId: "rs_1" } } },
+          { type: "reasoning-end", id: "rs_1" },
+          { type: "text-start", id: "msg_1" },
+          { type: "text-delta", id: "msg_1", delta: "Hello " },
+          { type: "text-delta", id: "msg_1", delta: "there." },
+          { type: "text-end", id: "msg_1" },
+        ]),
+      ),
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const { events } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(eventsOfType(events, "reasoning-end")[0]?.text).toBe("");
+    expect(eventsOfType(events, "text-end")[0]?.text).toBe("Hello there.");
+  });
+
+  test("a part the stream breaks off inside still gets its end, before the error", async () => {
+    const broken = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          async start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "txt-0" });
+            controller.enqueue({ type: "text-delta", id: "txt-0", delta: "half a sen" });
+            // An error drops whatever is still queued, so the chunks are read first.
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            controller.error(new Error("connection reset"));
+          },
+        }),
+      }),
+    });
+    const agent = createAgent({ model: testModel(broken), now: fixedClock(), newId: sequentialIds() });
+
+    const { types, events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(result.reason).toBe("error");
+    expect(types.slice(-3)).toEqual(["text-delta", "text-end", "error"]);
+    expect(eventsOfType(events, "text-end")[0]?.text).toBe("half a sen");
+  });
+
+  /**
+   * OpenRouter's completion model streams deltas with no start. The SDK keeps none of it for
+   * the history and reports an error instead, so the screen shows none of it either.
+   */
+  test("a delta that comes without its start ends the run with the SDK's error", async () => {
+    const agent = createAgent({
+      model: testModel(streamsOf([{ type: "text-delta", id: "a", delta: "no start" }])),
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(result.reason).toBe("error");
+    expect(eventsOfType(events, "error")[0]?.error.message).toContain("text part a not found");
+    expect(partsOf(events)).toEqual([]);
+    expect(result.text).toBe("");
+    expect(result.messages.at(-1)?.role).toBe("user");
   });
 
   test("a request that fails before any answer never says the answer started", async () => {
@@ -213,7 +360,9 @@ describe("one tool call", () => {
       "run-start",
       "step-start",
       "response-start",
+      "text-start",
       "text-delta",
+      "text-end",
       "tool-input-start",
       "tool-call",
       "step-finish",
@@ -221,7 +370,9 @@ describe("one tool call", () => {
       "tool-result",
       "step-start",
       "response-start",
+      "text-start",
       "text-delta",
+      "text-end",
       "step-finish",
       "run-finish",
     ]);
@@ -752,7 +903,9 @@ describe("compaction", () => {
       "step-start",
       "compaction",
       "response-start",
+      "text-start",
       "text-delta",
+      "text-end",
       "step-finish",
       "run-finish",
     ]);
@@ -1370,7 +1523,9 @@ describe("the inbox", () => {
       "step-start",
       "delivery",
       "response-start",
+      "text-start",
       "text-delta",
+      "text-end",
       "step-finish",
       "run-finish",
     ]);

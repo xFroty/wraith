@@ -322,6 +322,11 @@ export async function* run(
      */
     let stepProviderUsage: unknown;
 
+    // The SDK's ids name a part only within one request; outside the loop a part is (step, index).
+    let nextPart = 0;
+    const texts = new Map<string, { index: number; text: string }>();
+    const reasonings = new Map<string, { index: number; text: string }>();
+
     try {
       for await (const part of result.fullStream) {
         switch (part.type) {
@@ -334,19 +339,48 @@ export async function* run(
             stepProviderUsage = (part.usage as { raw?: unknown }).raw;
             stepMetadata = part.providerMetadata;
             break;
-          case "text-delta":
+          case "text-start": {
+            const index = nextPart++;
+            texts.set(part.id, { index, text: "" });
+            yield event({ type: "text-start", step, index });
+            break;
+          }
+          case "text-delta": {
+            const open = texts.get(part.id);
+            // The SDK answers a delta with no start with an error part, which ends the run.
+            if (open === undefined) break;
+            open.text += part.text;
             text += part.text;
-            yield event({ type: "text-delta", text: part.text });
+            yield event({ type: "text-delta", step, index: open.index, text: part.text });
             break;
-          case "reasoning-start":
-            yield event({ type: "reasoning-start" });
+          }
+          case "text-end": {
+            const open = texts.get(part.id);
+            if (open === undefined) break;
+            texts.delete(part.id);
+            yield event({ type: "text-end", step, index: open.index, text: open.text });
             break;
-          case "reasoning-delta":
-            yield event({ type: "reasoning-delta", text: part.text });
+          }
+          case "reasoning-start": {
+            const index = nextPart++;
+            reasonings.set(part.id, { index, text: "" });
+            yield event({ type: "reasoning-start", step, index });
             break;
-          case "reasoning-end":
-            yield event({ type: "reasoning-end" });
+          }
+          case "reasoning-delta": {
+            const open = reasonings.get(part.id);
+            if (open === undefined) break;
+            open.text += part.text;
+            yield event({ type: "reasoning-delta", step, index: open.index, text: part.text });
             break;
+          }
+          case "reasoning-end": {
+            const open = reasonings.get(part.id);
+            if (open === undefined) break;
+            reasonings.delete(part.id);
+            yield event({ type: "reasoning-end", step, index: open.index, text: open.text });
+            break;
+          }
           case "tool-input-start":
             yield event({ type: "tool-input-start", toolCallId: part.id, toolName: part.toolName });
             break;
@@ -370,6 +404,14 @@ export async function* run(
       }
     } catch (error) {
       streamError = error;
+    }
+
+    // Every start gets its end, also when the stream broke off inside a part.
+    for (const open of texts.values()) {
+      yield event({ type: "text-end", step, index: open.index, text: open.text });
+    }
+    for (const open of reasonings.values()) {
+      yield event({ type: "reasoning-end", step, index: open.index, text: open.text });
     }
 
     if (aborted) {

@@ -1311,6 +1311,18 @@ turn is not: `run-finish.durationMs` is the reading the run's `finish` record
 keeps, so a resumed session can end each turn with the same number the live
 one showed.
 
+Text and reasoning arrive in parts, and a part is `(step, index)`: the step,
+and the part's place among that step's text and reasoning parts in the order
+they started. The SDK's own ids name a part only within one request and come
+back in the next step, so they never leave the loop. `text-start` opens a part,
+every `text-delta` carries its `step` and `index`, and `text-end` closes it with
+the part's whole text; reasoning works the same way, and its end is empty when
+the reasoning came encrypted. Every start gets exactly one end, also when the
+stream breaks off inside a part, so a bubble opened on a start always closes. A
+screen draws from the deltas; a host that wants finished pieces — a bot posting
+to a chat, a server storing messages — can read the ends alone. Key parts by
+both numbers rather than assuming one closes before the next opens.
+
 Switching a live process to another session — a picker, a `/resume` — is more
 than swapping `Session`. The run keys its own requests by the session it is
 given, but the classifier's and the titler's fields were built from the old
