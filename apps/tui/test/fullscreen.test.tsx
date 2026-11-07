@@ -486,7 +486,8 @@ describe("clicking a menu while a turn runs", () => {
     await until(() => now().includes("done"), "the turn to finish", now);
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(130);
-  });
+    // A whole turn through the frame, like the screen tests: the default 5 s ran out under load.
+  }, 20_000);
 });
 
 describe("selecting in the composer", () => {
