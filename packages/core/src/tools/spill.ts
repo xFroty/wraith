@@ -53,6 +53,7 @@ export function openSpill(
   const file = join(dir, name);
 
   let descriptor: number | undefined;
+  let opened = false;
   let bytes = 0;
   let capped = false;
   let failed = false;
@@ -76,6 +77,7 @@ export function openSpill(
         if (descriptor === undefined) {
           mkdirSync(dir, { recursive: true });
           descriptor = openSync(file, "w");
+          opened = true;
         }
         writeSync(descriptor, part);
         bytes += part.length;
@@ -96,7 +98,8 @@ export function openSpill(
       }
 
       if (failed) {
-        rmSync(file, { force: true });
+        // Only a file that was made: removing one behind a blocked directory throws on Linux.
+        if (opened) rmSync(file, { force: true });
         return undefined;
       }
       return bytes === 0 ? undefined : { path: toPosix(file), bytes, capped };
