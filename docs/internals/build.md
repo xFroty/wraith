@@ -36,7 +36,9 @@ bun scripts/build.ts --bytecode        # opt-in, see below
   ```
 
   Running from source says `0.0.0-dev`. A test checks the binary does not, because this breaks
-  silently. On Windows the same value goes into the file metadata.
+  silently. A Windows binary built on Windows carries the same value in its file metadata; one
+  cross-compiled elsewhere, as CI does, has none, because Bun refuses the metadata flags off
+  Windows, and the build says so.
 - **`--bytecode` is opt-in.** It cannot compile with the TUI in the graph: `yoga-layout`, which
   Ink depends on, loads WebAssembly with a top-level `await` that sits behind no flag (and
   `--bytecode` rejects top-level await even with `--compile`). It bought about 11 ms of a ~260 ms

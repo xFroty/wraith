@@ -350,7 +350,10 @@ async function compile(
     'process.env.NODE_ENV="production"',
   ];
 
-  if (target.windows) {
+  // Bun sets file metadata only when it compiles on Windows; elsewhere the flags fail the build.
+  if (target.windows && process.platform !== "win32") {
+    log(`${name}: no file metadata (title, version), which only a Windows host can write`);
+  } else if (target.windows) {
     // No --windows-icon: there is no .ico in the repository. Deliberately
     // skipped rather than overlooked. --windows-hide-console is wrong
     // for a CLI and is not used.
