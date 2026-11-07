@@ -206,12 +206,14 @@ describe("what the session owns outside the workspace", () => {
    */
   test("the name bash prints is kept from the agent, even when the root has one", async () => {
     const root = workspace();
-    const session = outside("s1", "/tmp/wraith/project/s1/scratchpad");
+    // Not `/tmp/…`: on Linux that is the real path itself, and the two cannot be told apart.
+    const alias = "/c/Users/me/AppData/Local/Temp/wraith/project/s1/scratchpad";
+    const session = outside("s1", alias);
 
     const block = await environmentBlock(pathsFor(root), root, undefined, session);
 
     expect(block).toContain(`Scratch directory: ${session.scratchpad.replaceAll("\\", "/")}`);
-    expect(block).not.toContain("/tmp/wraith/project/s1/scratchpad");
+    expect(block).not.toContain(alias);
   });
 
   /**
