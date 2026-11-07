@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { hostMessage, onDemandNotice, type AgentEvent } from "@wraith-ai/core";
-import { formatEvent, oneLine, usageLine } from "../src/format-event";
+import { formatEvent, formatFinish, oneLine, usageLine } from "../src/format-event";
 import { ansiTheme, plainTheme } from "../src/theme";
 
 /**
@@ -117,6 +117,15 @@ describe("results and endings", () => {
     });
     expect(rendered.lines?.[0]).toBe("");
     expect(rendered.lines?.[1]).toContain("stop");
+  });
+
+  test("the reason is followed by how long the run took", () => {
+    const rendered = format({ type: "run-finish", reason: "stop", usage: {}, text: "", durationMs: 83_000 });
+    expect(rendered.lines?.[1]).toBe("stop  1m 23s  no usage reported");
+  });
+
+  test("a run whose length was never recorded says none, rather than zero", () => {
+    expect(formatFinish("stop", {}, plainTheme)[1]).toBe("stop  no usage reported");
   });
 
   test("a run error is rendered like any other failure", () => {

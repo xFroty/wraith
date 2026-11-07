@@ -91,6 +91,29 @@ describe("turns, one after another", () => {
     expect(chat.session.messages).toHaveLength(2);
   });
 
+  // Found on a resumed chat: a five-minute turn showed its prompt at the minute it ended.
+  test("a prompt is dated when it was sent, not when its turn was written", async () => {
+    const scripted = scriptedModel([callTool, { text: "done" }]);
+    const agent = createAgent({
+      model: testModel(scripted.model),
+      now: fixedClock(60_000, 60_000),
+      newId: sequentialIds(),
+      tools: stubToolRunner(),
+    });
+    const store = createMemorySessionStore({ now: () => 9_000_000 });
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+
+    await chat.send("hello");
+
+    const records = (await store.records(session.id)) ?? [];
+    const prompt = records.find((entry) => entry.type === "message" && entry.message.role === "user");
+    const finish = records.find((entry) => entry.type === "finish");
+    expect(prompt?.ts).toBeLessThan(finish?.ts ?? 0);
+    expect(finish?.ts).toBeLessThan(9_000_000);
+    expect(records.at(-1)).toMatchObject({ type: "checkpoint", ts: 9_000_000 });
+  });
+
   test("with one, each run is written once, before the turn is said to have ended", async () => {
     const { agent } = agentWith([{ text: "hi" }]);
     const store = createMemorySessionStore();

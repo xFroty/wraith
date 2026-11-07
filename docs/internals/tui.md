@@ -20,6 +20,11 @@ Ink down and up would be a second place to break.
   only when the session was started with `--yolo`.
 - The status bar does not sum usage itself: run usage resets per run, so costs come from the
   store's session summaries.
+- **The activity line's clock is the front end's; the turn's length is the core's.** The line
+  ticks from `activity.since`, kept in the store so `/tui` does not restart it, and costs one
+  full repaint a second during a turn. The line that closes a turn shows the `durationMs` the
+  run recorded, live and after a resume alike. The line and a blank row on either side exist
+  over the composer only during a turn, so `hit.ts` counts all three when it places the menu.
 - Every list over the composer opens through `openList(spec)` in the controller; `App.tsx` and
   `OverlayPanel.tsx` know no list by name. A new panel is one call, not a branch in three files.
 - The approval card waits until the keyboard has been quiet for a second, so a keystroke meant

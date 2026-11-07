@@ -483,6 +483,10 @@ will not tell you.
     saying who let each guarded call through and what deciding cost. Appending
     them keeps the full history and lets a reload reproduce the view. Drop them
     and an unattended run leaves no trace of the decisions it made.
+    Each record the run returns carries `ts`, the moment the run made it, and
+    the run is written whole after it ends. A store of your own keeps a `ts` it
+    is given and dates only records that arrive without one; otherwise a
+    resumed session shows every prompt at the minute its turn ended.
     With `createFileSessionStore`, a session's file opens with its first
     message: one nobody wrote in leaves nothing on disk, is missing from
     `list()`, and exists only in the store instance that created it. A store of
@@ -1292,6 +1296,20 @@ appears twice: once live, once as the event that says it was asked.
 
 If you cancel a turn while a card is open, refuse the card as well. Aborting
 alone leaves the tool call waiting on a question nobody is going to answer.
+
+A model can think for a minute without a word reaching the screen, and silence
+reads as a hang. The events say what the turn is doing, step by step:
+`step-start` means a request is out; `response-start` means the first chunk of
+its answer arrived, before which nothing has come back from the provider at
+all; `reasoning-start` and `reasoning-end` bracket reasoning; `tool-input-start`
+names a call whose arguments are still streaming, which for a large write takes
+a while; `tool-start` names one that runs. Reasoning is announced only when the
+provider announces it — encrypted reasoning through OpenRouter has no start —
+and a start the run never closes, because it was cancelled or failed, ends with
+the step. The clock between those events is yours to tick. The length of the
+turn is not: `run-finish.durationMs` is the reading the run's `finish` record
+keeps, so a resumed session can end each turn with the same number the live
+one showed.
 
 Switching a live process to another session — a picker, a `/resume` — is more
 than swapping `Session`. The run keys its own requests by the session it is

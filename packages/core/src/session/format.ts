@@ -147,8 +147,11 @@ export type SessionRecord = RecordBase &
      * never reaches the model.
      */
     | { type: "change"; toolCallId: string; change: FileChange }
-    /** How a run ended, and the error when there was one. */
-    | { type: "finish"; reason: FinishReason; error?: SerializedError }
+    /**
+     * How a run ended, and the error when there was one. `durationMs` is absent in journals
+     * written before it existed, and absent means unknown, never instant.
+     */
+    | { type: "finish"; reason: FinishReason; error?: SerializedError; durationMs?: number }
     /** A background task changing state. Its ending enters the conversation as a message. */
     | TaskRecord
     /**
@@ -174,8 +177,11 @@ export type SessionRecordType = SessionRecord["type"];
 /** Omit over a union collapses it to the shared keys, so distribute first. */
 type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;
 
-/** What a caller hands to `append`. The store stamps `seq` and `ts`. */
-export type SessionRecordInput = DistributiveOmit<SessionRecord, "seq" | "ts">;
+/**
+ * What a caller hands to `append`. The store stamps `seq`, and `ts` only where the caller did
+ * not say when the record was made: a run is written whole after it ends.
+ */
+export type SessionRecordInput = DistributiveOmit<SessionRecord, "seq" | "ts"> & { ts?: number };
 
 const RECORD_TYPES: readonly SessionRecordType[] = [
   "header",
@@ -201,7 +207,9 @@ export function stampRecords(
   startSeq: number,
   ts: number,
 ): SessionRecord[] {
-  return inputs.map((input, index) => ({ ...input, seq: startSeq + index, ts }) as SessionRecord);
+  return inputs.map(
+    (input, index) => ({ ...input, seq: startSeq + index, ts: input.ts ?? ts }) as SessionRecord,
+  );
 }
 
 function corrupt(message: string, details: Record<string, unknown> = {}): AgentError {
@@ -438,6 +446,9 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
       };
       const error = asRecord(source.error);
       if (error !== null) record.error = readError(error, where);
+      if (typeof source.durationMs === "number" && Number.isFinite(source.durationMs)) {
+        record.durationMs = source.durationMs;
+      }
       return record;
     }
     case "task":

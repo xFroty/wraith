@@ -78,6 +78,12 @@ the first message is written the session is listed and readable from a new store
 
 ### What the journal remembers
 
+- **When each thing happened.** A run is appended whole after it ends, so the loop dates
+  every record as it makes it, with the agent's clock, and the store dates only records that
+  arrive undated. A prompt stamped at write time showed, after a resume, the minute its turn
+  ended. The `checkpoint` keeps the write time: `updatedAt` and the order of `list()` mean
+  "last written". A run's length is the `finish` record's `durationMs`, not a difference of
+  two `ts`: a journal does not say where a run began.
 - **The model of every turn.** The loop appends a `meta` record with model, provider and
   profile at the start of a run, only when it differs from what the session already has. A
   session may be resumed with another model; without this nobody can tell who wrote which

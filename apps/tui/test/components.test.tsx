@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { renderToString } from "ink";
 import { defaultCompactionPolicy } from "@wraith-ai/core";
 import { plainText } from "@wraith-ai/testing";
+import { ActivityLine, activityStyle, clockText } from "../src/components/ActivityLine";
 import { ApprovalCard } from "../src/components/ApprovalCard";
 import { StatusBar } from "../src/components/StatusBar";
-import type { TuiState } from "../src/state";
+import type { Activity, TuiState } from "../src/state";
 
 /**
  * The two components carrying information that is not a line of transcript.
@@ -83,6 +84,53 @@ describe("the status bar", () => {
    */
   test("marks the running cost as an estimate", () => {
     expect(drawn(<StatusBar state={state({ costMicros: 12_345 })} />)).toContain("~$0.0123");
+  });
+});
+
+describe("the activity line", () => {
+  const busy = (activity: Partial<Activity> = {}, patch: Partial<TuiState> = {}): TuiState =>
+    state({
+      status: "running",
+      activity: { since: Date.now(), kind: "waiting", tools: [], ...activity },
+      ...patch,
+    });
+
+  test("says nothing between turns", () => {
+    expect(drawn(<ActivityLine state={state()} />).trim()).toBe("");
+  });
+
+  test("names what the turn is doing and how long it has run", () => {
+    const line = drawn(<ActivityLine state={busy({ kind: "thinking", since: Date.now() - 83_000 })} />);
+    expect(line.trim()).toBe("✻ Thinking… (1m 23s)");
+  });
+
+  test("calls running side by side read as the first one and how many more", () => {
+    const line = drawn(<ActivityLine state={busy({ kind: "running", tools: ["grep", "glob", "read_file"] })} />);
+    expect(line).toContain("Running grep +2…");
+  });
+
+  test("a card waiting on a person says so, whatever the model was doing", () => {
+    const line = drawn(<ActivityLine state={busy({ kind: "running", tools: ["bash"] }, asking())} />);
+    expect(line).toContain("Waiting for you…");
+  });
+
+  test("is faded until the model answers, and lit from its first chunk on", () => {
+    const of = (kind: Activity["kind"], card = false) =>
+      activityStyle({ since: 0, kind, tools: [] }, card);
+    expect(of("waiting")).toEqual({ dimColor: true });
+    expect(of("working").color).toBeDefined();
+    // The model answered long ago; it is a person who is being waited on.
+    expect(of("waiting", true).color).toBeDefined();
+  });
+
+  test("a terminal without Unicode gets an ASCII star", () => {
+    expect(drawn(<ActivityLine state={busy({}, { glyphs: "ascii" })} />).trim()).toBe("* Waiting… (0s)");
+  });
+
+  test("the clock counts whole seconds, so it never says 0 ms", () => {
+    expect(clockText(400)).toBe("0s");
+    expect(clockText(59_999)).toBe("59s");
+    expect(clockText(64_000)).toBe("1m 04s");
   });
 });
 

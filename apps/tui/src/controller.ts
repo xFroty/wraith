@@ -78,6 +78,7 @@ import {
   nextApprovalMode,
   spaced,
   tag,
+  type ActivityKind,
   type ApprovalMode,
   type FrameMode,
   type OpenApproval,
@@ -725,7 +726,7 @@ export async function createController(
           push(
             tag(
               record.error === undefined
-                ? formatFinish(record.reason, usage, theme)
+                ? formatFinish(record.reason, usage, theme, record.durationMs)
                 : [formatError(record.error, theme, deps.hint)],
               "tool",
             ),
@@ -861,6 +862,57 @@ export async function createController(
     const toolStream = createToolStream({ ...format, theme });
     /** The queue as it was last drawn, so an unchanged one buys no frame. */
     let queued: readonly string[] = [];
+    /** Calls between their `tool-start` and their result, for the activity line. */
+    const running = new Map<string, string>();
+
+    // Compared by value: a stream of deltas in one state must not buy a frame each.
+    const doing = (kind: ActivityKind, tools: readonly string[] = []): void => {
+      store.update((state) => {
+        const now = state.activity;
+        if (now === undefined) return {};
+        if (now.kind === kind && now.tools.join("\n") === tools.join("\n")) return {};
+        return { activity: { since: now.since, kind, tools } };
+      });
+    };
+
+    /** What the line over the composer says. Every step fades it until the model answers. */
+    const track = (event: AgentEvent): void => {
+      switch (event.type) {
+        case "step-start":
+        case "compaction":
+        case "compaction-failed":
+          doing("waiting");
+          return;
+        case "response-start":
+        case "reasoning-end":
+          doing("working");
+          return;
+        case "reasoning-start":
+        case "reasoning-delta":
+          doing("thinking");
+          return;
+        case "text-delta":
+          doing("writing");
+          return;
+        case "tool-input-start":
+          doing("preparing", [event.toolName]);
+          return;
+        case "tool-start":
+          running.set(event.toolCallId, event.toolName);
+          doing("running", [...running.values()]);
+          return;
+        case "tool-result":
+        case "tool-error":
+          running.delete(event.toolCallId);
+          if (running.size > 0) doing("running", [...running.values()]);
+          return;
+        case "compaction-start":
+          doing("compacting");
+          return;
+        default:
+          return;
+      }
+    };
 
     const flushInline = (): void => {
       if (inline === "") return;
@@ -919,6 +971,7 @@ export async function createController(
     };
 
     const handle = (event: AgentEvent): void => {
+      track(event);
       if (event.type === "text-delta") {
         proseOpen = true;
         const settled = prose.push(event.text);
@@ -1024,6 +1077,7 @@ export async function createController(
     // A run the inbox started has no prompt; what woke it is drawn as it is delivered.
     store.update((state) => ({
       status: "running",
+      activity: { since: Date.now(), kind: "waiting", tools: [] },
       hint: undefined,
       transcript:
         prompt === undefined
@@ -1041,7 +1095,7 @@ export async function createController(
       decision: "denied",
       reason: "the turn ended before this was answered",
     });
-    store.update({ status: "idle", pending: [], approvalChoice: 0 });
+    store.update({ status: "idle", activity: undefined, pending: [], approvalChoice: 0 });
   };
 
   const afterTurn = async (): Promise<void> => {

@@ -63,6 +63,8 @@ export interface TuiTheme {
   /** The composer's marker: lit when it takes input, dim while a turn runs. */
   readonly prompt: TextStyle;
   readonly promptBusy: TextStyle;
+  /** What a running turn is doing, once the model has answered; faded before that. */
+  readonly activity: TextStyle;
   /** The border around a picker or a menu. */
   readonly panel: TextStyle;
 
@@ -108,6 +110,7 @@ export const tuiTheme: TuiTheme = {
   selected: { color: palette.blue, bold: true },
   prompt: { color: palette.blue },
   promptBusy: { dimColor: true },
+  activity: { color: palette.yellow },
   panel: { color: palette.teal },
 
   accent: {

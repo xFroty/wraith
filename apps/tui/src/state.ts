@@ -182,6 +182,27 @@ export interface ModelIdentity {
   effort?: string | undefined;
 }
 
+/**
+ * What the turn is doing, as its events last said. `waiting` is the only kind in which
+ * nothing has come back from the model yet, and the line is drawn faded for it.
+ */
+export type ActivityKind =
+  | "waiting"
+  | "working"
+  | "thinking"
+  | "writing"
+  | "preparing"
+  | "running"
+  | "compacting";
+
+export interface Activity {
+  /** When the turn began. Kept here, so `/tui` does not start the clock again. */
+  readonly since: number;
+  readonly kind: ActivityKind;
+  /** The tools `preparing` and `running` are about, in the order they started. */
+  readonly tools: readonly string[];
+}
+
 /** How the model reads in the chrome: the id, and the effort when one is set. */
 export function modelCaption(model: ModelIdentity): string {
   const id = `${model.provider}:${model.id}`;
@@ -217,6 +238,8 @@ export interface TuiState {
   /** Background tasks still running, for the footer. */
   tasksRunning?: number | undefined;
   status: TurnStatus;
+  /** The line over the composer during a turn; absent between turns. */
+  activity?: Activity | undefined;
   permission: ApprovalMode;
   /**
    * Modes `Shift+Tab` may reach in this session, in cycle order. Fixed at

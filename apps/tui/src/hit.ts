@@ -20,6 +20,8 @@ const RULE_ROWS = 1;
 const TEXT_LEFT = 4;
 /** The same on the right: a padding column and the border. */
 const TEXT_RIGHT = 2;
+/** `ActivityLine`: one truncated row with a blank row above and below it. */
+const ACTIVITY_ROWS = 3;
 
 export interface PanelLayout {
   title: boolean;
@@ -36,6 +38,8 @@ export interface FrameLayout {
   cursor: number;
   /** A hint line, which sits above the composer's frame. */
   hint: boolean;
+  /** The line saying what a turn is doing, above the hint; drawn only during a turn. */
+  activity: boolean;
   panel?: PanelLayout | undefined;
 }
 
@@ -88,7 +92,8 @@ export function hitTest(layout: FrameLayout, click: { row: number; column: numbe
   // first row that can be clicked.
   const height = 2 + (panel.title ? 1 : 0) + (window.above > 0 ? 1 : 0) + window.count +
     (window.below > 0 ? 1 : 0) + 1;
-  const panelTop = composerTop - RULE_ROWS - (layout.hint ? 1 : 0) - height;
+  const panelTop =
+    composerTop - RULE_ROWS - (layout.hint ? 1 : 0) - (layout.activity ? ACTIVITY_ROWS : 0) - height;
   const firstRow = panelTop + 1 + (panel.title ? 1 : 0) + (window.above > 0 ? 1 : 0);
 
   if (click.row >= firstRow && click.row < firstRow + window.count) {

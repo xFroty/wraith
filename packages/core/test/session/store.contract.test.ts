@@ -176,6 +176,23 @@ for (const [name, make] of implementations) {
       expect(last?.type === "checkpoint" && last.messages).toBe(2);
     });
 
+    test("a record keeps the time it was made; the store dates only what came undated", async () => {
+      const store = open();
+      const created = await store.create();
+      await store.append(created.id, [
+        { type: "message", message: userMessage("sent earlier"), ts: 5 },
+        { type: "title", title: "named now", source: "user" },
+      ]);
+
+      const records = (await harness.reopen().records(created.id)) ?? [];
+      const [dated, undated, checkpoint] = records.slice(-3);
+      expect(dated).toMatchObject({ type: "message", ts: 5 });
+      expect(undated?.ts).toBeGreaterThan(created.createdAt);
+      expect(checkpoint).toMatchObject({ type: "checkpoint", ts: undated?.ts });
+      // The listing says when the session was last written, whatever its records say.
+      expect((await store.list())[0]?.updatedAt).toBe(checkpoint?.ts);
+    });
+
     // Every listed session has said something: whether one that has not is
     // listed at all belongs to the implementation.
     test("lists most recently updated first, and honours a limit", async () => {

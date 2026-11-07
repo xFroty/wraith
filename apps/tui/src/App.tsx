@@ -282,6 +282,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       draft: current.draft,
       cursor: current.cursor,
       hint: current.hint !== undefined,
+      activity: current.activity !== undefined,
       ...(overlay === undefined
         ? {}
         : {

@@ -1,4 +1,5 @@
 import { Box, Static, Text, useWindowSize } from "ink";
+import { ActivityLine } from "../components/ActivityLine";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
 import { EntryField } from "../components/EntryField";
@@ -44,6 +45,7 @@ export function Classic({ state }: ClassicProps) {
         <OverlayPanel state={state} />
         <EntryField state={state} />
         <ApprovalCard state={state} />
+        <ActivityLine state={state} />
         <Composer state={state} />
         <StatusBar state={state} />
       </Box>

@@ -281,6 +281,47 @@ describe("a turn", () => {
     await controller.close();
   });
 
+  test("the activity line follows the turn, fades at every step, and goes when it ends", async () => {
+    const workspace = await fakeDeps({
+      steps: [
+        { reasoning: "which file", toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "done" },
+      ],
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+    const seen: string[] = [];
+    const clocks = new Set<number>();
+    const unsubscribe = controller.store.subscribe(() => {
+      const activity = controller.store.get().activity;
+      if (activity === undefined) return;
+      clocks.add(activity.since);
+      const said = [activity.kind, ...activity.tools].join(" ");
+      if (seen.at(-1) !== said) seen.push(said);
+    });
+
+    controller.submit("go");
+    await until(() => controller.store.get().approval !== undefined, "the approval card");
+    controller.approveRest();
+    await idle(controller);
+    unsubscribe();
+
+    expect(seen).toEqual([
+      "waiting",
+      "working",
+      "thinking",
+      "working",
+      "preparing probe",
+      "running probe",
+      "waiting",
+      "working",
+      "writing",
+    ]);
+    // One clock for the whole turn: a step does not start it again.
+    expect(clocks.size).toBe(1);
+    expect(controller.store.get().activity).toBeUndefined();
+    await controller.close();
+  });
+
   test("a cancelled turn ends without leaving a card waiting on nobody", async () => {
     const workspace = await fakeDeps({
       steps: [{ toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] }],

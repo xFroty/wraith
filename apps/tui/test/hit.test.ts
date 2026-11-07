@@ -18,6 +18,7 @@ const BASE: FrameLayout = {
   draft: "hello",
   cursor: 5,
   hint: false,
+  activity: false,
 };
 
 describe("the composer", () => {
@@ -89,6 +90,18 @@ describe("the panel", () => {
 
   test("a hint pushes the panel up by its row", () => {
     expect(hitTest({ ...layout, hint: true }, { row: 15, column: 5 })).toEqual({
+      target: "panel",
+      index: 0,
+    });
+  });
+
+  test("a running turn's activity line pushes the panel up by its rows, the hint by another", () => {
+    // The line and a blank row on either side of it: three rows.
+    expect(hitTest({ ...layout, activity: true }, { row: 13, column: 5 })).toEqual({
+      target: "panel",
+      index: 0,
+    });
+    expect(hitTest({ ...layout, activity: true, hint: true }, { row: 12, column: 5 })).toEqual({
       target: "panel",
       index: 0,
     });

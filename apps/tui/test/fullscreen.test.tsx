@@ -449,6 +449,46 @@ describe("clicking the composer", () => {
   });
 });
 
+describe("clicking a menu while a turn runs", () => {
+  /**
+   * The activity line is a row over the composer that exists only during a turn, so the
+   * menu above it sits one row higher than it does between turns.
+   */
+  test("takes the row under the pointer, not its neighbour", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const workspace = await fakeDeps({
+      steps: [{ toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] }, { text: "done" }],
+      permission: "auto",
+      // Held, so the turn stays in its tool with no card over the composer.
+      classifier: async () => {
+        await gate;
+        return { decision: "approved", decidedBy: "classifier", reason: "held for the test" };
+      },
+    });
+    const running = await open(workspace, { mouse: true });
+
+    await press(running, "go", RETURN);
+    await until(() => running.screen().includes("Running probe"), "the activity line", running.screen);
+    await press(running, "/co");
+    await until(() => running.screen().includes("/context"), "the command menu", running.screen);
+
+    const at = locate(running, "/context");
+    await press(running, pressAt(at.row, at.column), releaseAt(at.row, at.column));
+    const now = (): string =>
+      screenOf(running.terminal.output(), { columns: 80, rows: 24 }).rows.join("\n");
+    await until(() => !now().includes("/compact"), "the menu to close", now);
+    expect(now()).toContain("/context");
+
+    release();
+    await until(() => now().includes("done"), "the turn to finish", now);
+    await press(running, ETX, ETX);
+    expect(await running.exit).toBe(130);
+  });
+});
+
 describe("selecting in the composer", () => {
   test("a drag over typed text copies it", async () => {
     const workspace = await fakeDeps();

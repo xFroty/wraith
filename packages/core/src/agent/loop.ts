@@ -69,6 +69,7 @@ export async function* run(
   const parentRunId = deps.parentRunId ?? null;
   const controller = new AbortController();
   const signal = deps.signal ?? controller.signal;
+  const startedAt = agent.now();
 
   const event = (payload: AgentEventPayload): AgentEvent =>
     ({ runId, parentRunId, ts: agent.now(), ...payload }) as AgentEvent;
@@ -78,10 +79,16 @@ export async function* run(
   // Which model wrote which turn, written only when it changes. A model change
   // is also when the prompt cache resets.
   const records: SessionRecordInput[] = [];
+  // Dated when made: the host writes the whole run after it ends, and a replay shows these times.
+  const keep = <T extends SessionRecordInput>(record: T): T => {
+    const dated = { ...record, ts: agent.now() };
+    records.push(dated);
+    return dated;
+  };
   const identity = modelIdentity(agent);
   const modelChanged = identityChanged(input.session.meta, identity);
   if (modelChanged) {
-    records.push({ type: "meta", meta: identity });
+    keep({ type: "meta", meta: identity });
   }
 
   // Beside the identity, not in it: an identity change sends a fresh system
@@ -89,7 +96,7 @@ export async function* run(
   // absent, for the key-by-key merge.
   const effort = explicitEffort(agent.model.settings.reasoning);
   if ((input.session.meta.reasoning ?? null) !== (effort ?? null)) {
-    records.push({ type: "meta", meta: { reasoning: effort ?? null } });
+    keep({ type: "meta", meta: { reasoning: effort ?? null } });
   }
 
   // Reuses the prompt this session was last sent with, not the one the host
@@ -100,7 +107,7 @@ export async function* run(
     modelChanged || input.session.system === undefined ? agent.system : input.session.system;
   const useSystem = (next: string | undefined): void => {
     system = next;
-    if (next !== undefined) records.push({ type: "system", text: next });
+    if (next !== undefined) keep({ type: "system", text: next });
   };
   if (system !== input.session.system) useSystem(system);
 
@@ -123,8 +130,7 @@ export async function* run(
       }
       const message = messageOf(record);
       if (message !== undefined) messages = [...messages, message];
-      records.push(record);
-      delivered.push(event({ type: "delivery", record }));
+      delivered.push(event({ type: "delivery", record: keep(record) }));
     }
     return delivered;
   };
@@ -146,14 +152,13 @@ export async function* run(
 
     const record: InboxRecord = { type: "message", message: hostMessage(notice) };
     messages = [...messages, record.message];
-    records.push(record);
-    return [event({ type: "delivery", record })];
+    return [event({ type: "delivery", record: keep(record) })];
   };
 
   if (input.prompt !== undefined) {
     const prompt = userMessage(input.prompt);
     messages = [...messages, prompt];
-    records.push({ type: "message", message: prompt });
+    keep({ type: "message", message: prompt });
   }
   // What waits takes the prompt's place. Having neither is the host's mistake,
   // raised before any event, so nothing reaches a log.
@@ -174,13 +179,24 @@ export async function* run(
 
   const addUsageRecord = (delta: Usage): void => {
     usage = addUsage(usage, delta);
-    records.push({ type: "usage", usage: delta });
+    keep({ type: "usage", usage: delta });
   };
 
   // Recorded so a resumed conversation can end each turn the way the live one did.
-  const finish = (reason: FinishReason, error?: SerializedError): RunResult => {
-    records.push({ type: "finish", reason, ...(error === undefined ? {} : { error }) });
+  const finish = (
+    reason: FinishReason,
+    error?: SerializedError,
+    durationMs = agent.now() - startedAt,
+  ): RunResult => {
+    keep({ type: "finish", reason, durationMs, ...(error === undefined ? {} : { error }) });
     return { runId, messages, records, usage, text, reason };
+  };
+
+  // One reading of the clock for the event and the record, so the live line and a replay agree.
+  const close = function* (reason: FinishReason): Generator<AgentEvent, RunResult> {
+    const durationMs = agent.now() - startedAt;
+    yield event({ type: "run-finish", reason, usage, text, durationMs });
+    return finish(reason, undefined, durationMs);
   };
 
   yield event({
@@ -245,7 +261,7 @@ export async function* run(
         // Rebuilt here rather than taken from the compactor, so the live
         // history and the one a reload projects are the same by construction.
         messages = applyCompaction(messages, compacted);
-        records.push({
+        keep({
           type: "compaction",
           summary: compacted.summary,
           keptMessages: compacted.keptMessages,
@@ -309,6 +325,10 @@ export async function* run(
     try {
       for await (const part of result.fullStream) {
         switch (part.type) {
+          // The SDK sends it with the first chunk after the stream opens, not with the headers.
+          case "start-step":
+            yield event({ type: "response-start", step });
+            break;
           case "finish-step":
             stepUsage = normaliseUsage(part.usage);
             stepProviderUsage = (part.usage as { raw?: unknown }).raw;
@@ -318,8 +338,17 @@ export async function* run(
             text += part.text;
             yield event({ type: "text-delta", text: part.text });
             break;
+          case "reasoning-start":
+            yield event({ type: "reasoning-start" });
+            break;
           case "reasoning-delta":
             yield event({ type: "reasoning-delta", text: part.text });
+            break;
+          case "reasoning-end":
+            yield event({ type: "reasoning-end" });
+            break;
+          case "tool-input-start":
+            yield event({ type: "tool-input-start", toolCallId: part.id, toolName: part.toolName });
             break;
           case "tool-call":
             yield event({
@@ -372,7 +401,7 @@ export async function* run(
     const routed = routedProvider(stepMetadata);
     if (routed !== undefined && routed !== lastRoutedProvider) {
       lastRoutedProvider = routed;
-      records.push({ type: "meta", meta: { routedProvider: routed } });
+      keep({ type: "meta", meta: { routedProvider: routed } });
     }
 
     // The SDK's tool-call object carries provider bookkeeping we do not want
@@ -390,16 +419,14 @@ export async function* run(
       new Set(calls.map((call) => call.toolCallId)),
     ).map((message) => stampEffort(message, effort));
     messages = [...messages, ...responseMessages];
-    for (const message of responseMessages) records.push({ type: "message", message });
+    for (const message of responseMessages) keep({ type: "message", message });
     // `usage` stays the running total: consumers already read it, and its
     // meaning must not change quietly. `stepUsage` is the per-step figure, so
     // no front end derives it from two totals, where front ends could disagree.
     yield event({ type: "step-finish", step, usage, stepUsage: priced });
 
     if (calls.length === 0) {
-      const reason = toFinishReason(await result.finishReason);
-      yield event({ type: "run-finish", reason, usage, text });
-      return finish(reason);
+      return yield* close(toFinishReason(await result.finishReason));
     }
 
     /**
@@ -419,7 +446,7 @@ export async function* run(
       };
       if (payload.reason !== undefined) record.reason = payload.reason;
       if (payload.usage !== undefined) record.usage = payload.usage;
-      records.push(record);
+      keep(record);
 
       // A classifier answers on a model of its own, outside this loop, so this
       // is the only door its tokens have into the session's bill. Compaction's
@@ -451,27 +478,23 @@ export async function* run(
     // Beside the result, never in it: the model gets `output` alone.
     for (const outcome of outcomes) {
       if (outcome.change !== undefined) {
-        records.push({ type: "change", toolCallId: outcome.toolCallId, change: outcome.change });
+        keep({ type: "change", toolCallId: outcome.toolCallId, change: outcome.change });
       }
     }
 
     const resultMessage = toolResultMessage(outcomes);
     messages = [...messages, resultMessage];
-    records.push({ type: "message", message: resultMessage });
+    keep({ type: "message", message: resultMessage });
 
     const state = {
       step: step + 1,
       toolCalls: calls.map((call) => call.toolName),
       usage,
     };
-    if (agent.stopWhen(state)) {
-      yield event({ type: "run-finish", reason: "max-steps", usage, text });
-      return finish("max-steps");
-    }
+    if (agent.stopWhen(state)) return yield* close("max-steps");
   }
 
-  yield event({ type: "run-finish", reason: "max-steps", usage, text });
-  return finish("max-steps");
+  return yield* close("max-steps");
 }
 
 /**

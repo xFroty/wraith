@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MockLanguageModelV4 } from "ai/test";
 import {
   collect,
   eventsOfType,
@@ -45,6 +46,14 @@ function session() {
   return createSession("session-1", {}, 0);
 }
 
+// What a record says, without when it was made: the clock is not what these tests are about.
+function undated(record: object | undefined): Record<string, unknown> | undefined {
+  if (record === undefined) return undefined;
+  const copy: Record<string, unknown> = { ...record };
+  delete copy["ts"];
+  return copy;
+}
+
 const recordingTools = (output: unknown = "ok") => stubToolRunner({ output });
 
 describe("the request's cache fields", () => {
@@ -80,6 +89,7 @@ describe("a plain answer", () => {
     expect(types).toEqual([
       "run-start",
       "step-start",
+      "response-start",
       "text-delta",
       "step-finish",
       "run-finish",
@@ -114,6 +124,73 @@ describe("a plain answer", () => {
   });
 });
 
+describe("what the model is doing, for a status line", () => {
+  test("each step says when its answer starts arriving", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { types, events } = await collect(run(agent, { session: session(), prompt: "read" }));
+
+    expect(eventsOfType(events, "response-start").map((event) => event.step)).toEqual([0, 1]);
+    expect(types.slice(1, 4)).toEqual(["step-start", "response-start", "tool-input-start"]);
+  });
+
+  test("reasoning is bracketed, so a front end can say the model is thinking", async () => {
+    const { agent } = agentWith([{ reasoning: "weighing it", text: "ok" }]);
+
+    const { types } = await collect(run(agent, { session: session(), prompt: "think" }));
+
+    expect(types).toEqual([
+      "run-start",
+      "step-start",
+      "response-start",
+      "reasoning-start",
+      "reasoning-delta",
+      "reasoning-end",
+      "text-delta",
+      "step-finish",
+      "run-finish",
+    ]);
+  });
+
+  test("a call is named while its arguments are still being written", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "write_file", input: { path: "a.txt" } }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools() },
+    );
+
+    const { types, events } = await collect(run(agent, { session: session(), prompt: "write" }));
+
+    expect(eventsOfType(events, "tool-input-start")[0]).toMatchObject({
+      toolCallId: "c1",
+      toolName: "write_file",
+    });
+    expect(types.indexOf("tool-input-start")).toBeLessThan(types.indexOf("tool-call"));
+  });
+
+  test("a request that fails before any answer never says the answer started", async () => {
+    const failing = new MockLanguageModelV4({
+      doStream: async () => {
+        throw new Error("connection refused");
+      },
+    });
+    const agent = createAgent({ model: testModel(failing), now: fixedClock(), newId: sequentialIds() });
+
+    const { types, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(result.reason).toBe("error");
+    expect(types).not.toContain("response-start");
+  });
+});
+
 describe("one tool call", () => {
   test("runs the tool and feeds the result back for a second step", async () => {
     const tools = recordingTools("file contents");
@@ -135,12 +212,15 @@ describe("one tool call", () => {
     expect(types).toEqual([
       "run-start",
       "step-start",
+      "response-start",
       "text-delta",
+      "tool-input-start",
       "tool-call",
       "step-finish",
       "tool-start",
       "tool-result",
       "step-start",
+      "response-start",
       "text-delta",
       "step-finish",
       "run-finish",
@@ -578,7 +658,7 @@ describe("session records", () => {
     const start = session();
 
     const first = await collect(run(agent, { session: start, prompt: "hi" }));
-    expect(first.result.records[0]).toEqual({
+    expect(undated(first.result.records[0])).toEqual({
       type: "meta",
       meta: { model: "vendor/model", provider: "stub", profile: "cheap" },
     });
@@ -602,7 +682,7 @@ describe("session records", () => {
 
     // The moment the model changes is also the moment the prompt cache resets,
     // so it has to be visible in the log rather than inferred afterwards.
-    expect(after.result.records[0]).toEqual({
+    expect(undated(after.result.records[0])).toEqual({
       type: "meta",
       meta: { model: "vendor/other", provider: "stub", profile: null },
     });
@@ -671,6 +751,7 @@ describe("compaction", () => {
       "run-start",
       "step-start",
       "compaction",
+      "response-start",
       "text-delta",
       "step-finish",
       "run-finish",
@@ -898,7 +979,7 @@ describe("effort", () => {
     });
     const first = await collect(run(agent, { session: session(), prompt: "hi" }));
 
-    expect(first.result.records).toContainEqual({ type: "meta", meta: { reasoning: "high" } });
+    expect(first.result.records.map(undated)).toContainEqual({ type: "meta", meta: { reasoning: "high" } });
     const resumed = applyRecords(session(), first.result.records);
     expect(resumed.meta).toMatchObject({ model: "vendor/model", reasoning: "high" });
 
@@ -924,7 +1005,7 @@ describe("effort", () => {
       (part) => part.role === "system",
     )?.content;
     expect(system).toBe("Today: 2026-09-24");
-    expect(after.result.records).toContainEqual({ type: "meta", meta: { reasoning: "low" } });
+    expect(after.result.records.map(undated)).toContainEqual({ type: "meta", meta: { reasoning: "low" } });
     expect(after.result.records.some((record) => record.type === "system")).toBe(false);
   });
 
@@ -956,7 +1037,7 @@ describe("a session keeps the system prompt it was sent", () => {
 
   test("a new session records the prompt it sent", async () => {
     const { result, resumed } = await yesterday();
-    expect(result.records).toContainEqual({ type: "system", text: "Today: 2026-09-24" });
+    expect(result.records.map(undated)).toContainEqual({ type: "system", text: "Today: 2026-09-24" });
     expect(resumed.system).toBe("Today: 2026-09-24");
   });
 
@@ -980,7 +1061,7 @@ describe("a session keeps the system prompt it was sent", () => {
     const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
 
     expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-25");
-    expect(result.records).toContainEqual({ type: "system", text: "Today: 2026-09-25" });
+    expect(result.records.map(undated)).toContainEqual({ type: "system", text: "Today: 2026-09-25" });
   });
 
   test("a compaction switches to the fresh prompt, since the prefix is rewritten anyway", async () => {
@@ -1010,6 +1091,36 @@ describe("a session keeps the system prompt it was sent", () => {
 });
 
 describe("how a run ends, for a replay to draw", () => {
+  test("the run's length is one reading, kept by the event and the record alike", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools(), now: fixedClock(1_000, 250) },
+    );
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "read" }));
+
+    const live = eventsOfType(events, "run-finish")[0]?.durationMs;
+    const kept = result.records.at(-1);
+    expect(live).toBeGreaterThan(0);
+    expect(kept).toMatchObject({ type: "finish", reason: "stop", durationMs: live });
+  });
+
+  test("a cancelled run still records how long it ran", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { agent } = agentWith([{ text: "never" }], { now: fixedClock(1_000, 250) });
+
+    const { result } = await collect(
+      run(agent, { session: session(), prompt: "hi" }, { signal: controller.signal }),
+    );
+
+    const kept = result.records.at(-1);
+    expect(kept?.type === "finish" ? kept.durationMs : undefined).toBeGreaterThan(0);
+  });
+
   test("an error is recorded with the finish", async () => {
     const controller = new AbortController();
     controller.abort();
@@ -1047,7 +1158,7 @@ describe("how a run ends, for a replay to draw", () => {
 
     const { events, result } = await collect(run(agent, { session: session(), prompt: "edit" }));
 
-    expect(result.records).toContainEqual({ type: "change", toolCallId: "c1", change });
+    expect(result.records.map(undated)).toContainEqual({ type: "change", toolCallId: "c1", change });
     expect(eventsOfType(events, "tool-result")[0]?.change).toEqual(change);
     expect(JSON.stringify(scripted.calls[1])).not.toContain("SECRET-DIFF");
   });
@@ -1258,6 +1369,7 @@ describe("the inbox", () => {
       "tool-result",
       "step-start",
       "delivery",
+      "response-start",
       "text-delta",
       "step-finish",
       "run-finish",
@@ -1273,7 +1385,7 @@ describe("the inbox", () => {
     );
 
     const delivered = eventsOfType(events, "delivery")[0]?.record;
-    expect(delivered).toEqual(typed("one more thing"));
+    expect(undated(delivered)).toEqual(typed("one more thing"));
     expect(result.records.find((record) => record === delivered)).toBeDefined();
   });
 
@@ -1293,7 +1405,7 @@ describe("the inbox", () => {
       "message",
       "finish",
     ]);
-    expect(result.records[2]).toEqual(typed("the build finished"));
+    expect(undated(result.records[2])).toEqual(typed("the build finished"));
     expect(JSON.stringify(scripted.calls[0])).toContain("the build finished");
   });
 
@@ -1332,7 +1444,7 @@ describe("the inbox", () => {
     );
 
     expect(result.reason).toBe("aborted");
-    expect(result.records).toContainEqual(typed("do not lose me"));
+    expect(result.records.map(undated)).toContainEqual(typed("do not lose me"));
     expect(result.messages).toContainEqual(userMessage("do not lose me"));
   });
 

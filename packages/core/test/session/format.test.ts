@@ -158,6 +158,17 @@ describe("project", () => {
     expect(session.messages).toHaveLength(1);
   });
 
+  test("a finish keeps how long its run took, and an older finish reads as unknown", () => {
+    const header = encodeRecord(log()[0] as SessionRecord);
+    const timed = JSON.stringify({ seq: 1, ts: 1, type: "finish", reason: "stop", durationMs: 83_000 });
+    const older = JSON.stringify({ seq: 2, ts: 2, type: "finish", reason: "stop" });
+
+    const [first, second] = decodeLog(`${header}\n${timed}\n${older}\n`).records.slice(1);
+
+    expect(first).toMatchObject({ type: "finish", durationMs: 83_000 });
+    expect(second).not.toHaveProperty("durationMs");
+  });
+
   test("a finish with a reason this build does not know is corruption, not a guess", () => {
     const line = JSON.stringify({ seq: 1, ts: 1, type: "finish", reason: "exploded" });
     const header = encodeRecord(log()[0] as SessionRecord);

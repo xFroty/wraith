@@ -59,6 +59,12 @@ function chunksFor(step: ScriptedStep, index: number): unknown[] {
   }
 
   for (const call of step.toolCalls ?? []) {
+    // Every provider we ship streams the arguments before the finished call.
+    chunks.push(
+      { type: "tool-input-start", id: call.toolCallId, toolName: call.toolName },
+      { type: "tool-input-delta", id: call.toolCallId, delta: JSON.stringify(call.input) },
+      { type: "tool-input-end", id: call.toolCallId },
+    );
     chunks.push({
       type: "tool-call",
       toolCallId: call.toolCallId,

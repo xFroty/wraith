@@ -18,6 +18,8 @@ export interface Glyphs {
   readonly down: string;
   /** What a call's first line under it hangs from. */
   readonly branch: string;
+  /** Opens the line that says what a running turn is doing. */
+  readonly activity: string;
 }
 
 const UNICODE: Glyphs = {
@@ -33,6 +35,7 @@ const UNICODE: Glyphs = {
   thumb: "█",
   down: "▼",
   branch: "⎿",
+  activity: "✻",
 };
 
 // Every glyph one column wide: the frame counts columns, and a fallback that
@@ -51,6 +54,7 @@ const ASCII: Glyphs = {
   down: "v",
   // The one ASCII letter shaped like the corner: down, then right.
   branch: "L",
+  activity: "*",
 };
 
 export function glyphsFor(set: GlyphSet): Glyphs {

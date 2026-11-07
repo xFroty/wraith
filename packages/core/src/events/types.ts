@@ -77,6 +77,11 @@ export type AgentEvent = EventBase &
         contextLimit?: number;
       }
     | { type: "step-start"; step: number }
+    /**
+     * The first chunk of the step's answer. Before it, a request is out and nothing has come
+     * back; after it, the model is working even when its reasoning is encrypted.
+     */
+    | { type: "response-start"; step: number }
     /** A summary is being written; ends with `compaction` or `compaction-failed`, never neither. */
     | { type: "compaction-start" }
     /**
@@ -93,7 +98,15 @@ export type AgentEvent = EventBase &
     /** The summary did not happen; the run goes on without it, or ends if cancelled. */
     | { type: "compaction-failed"; error: SerializedError }
     | { type: "text-delta"; text: string }
+    /**
+     * Said only when the provider says it: encrypted reasoning on OpenRouter has no start.
+     * A start ends with `reasoning-end` or with the step, when the run is cancelled or fails.
+     */
+    | { type: "reasoning-start" }
     | { type: "reasoning-delta"; text: string }
+    | { type: "reasoning-end" }
+    /** The model began writing a call's arguments, which can stream for a long time. */
+    | { type: "tool-input-start"; toolCallId: string; toolName: string }
     | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
     /** Running now, not just asked for — what tells a call in a group from one still queued. */
     | { type: "tool-start"; toolCallId: string; toolName: string }
@@ -137,7 +150,8 @@ export type AgentEvent = EventBase &
     | { type: "tool-error"; toolCallId: string; toolName: string; error: SerializedError }
     /** `usage` is the run's running total; `stepUsage` is this request alone. */
     | { type: "step-finish"; step: number; usage: Usage; stepUsage: Usage }
-    | { type: "run-finish"; reason: FinishReason; usage: Usage; text: string }
+    /** `durationMs` is the same reading the run's `finish` record keeps, so a replay agrees. */
+    | { type: "run-finish"; reason: FinishReason; usage: Usage; text: string; durationMs: number }
     | { type: "error"; error: SerializedError }
     /** Something from outside entered the conversation: the record that went into the log. */
     | { type: "delivery"; record: InboxRecord }

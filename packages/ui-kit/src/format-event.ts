@@ -1,4 +1,5 @@
 import {
+  formatDuration,
   onDemandNames,
   type AgentEvent,
   type ApprovalDecidedBy,
@@ -113,7 +114,7 @@ export function formatEvent(
       return options.verbose === true ? { lines: [theme.dim(`  ${usageLine(event.usage)}`)] } : EMPTY;
 
     case "run-finish":
-      return { lines: formatFinish(event.reason, event.usage, theme) };
+      return { lines: formatFinish(event.reason, event.usage, theme, event.durationMs) };
 
     case "error":
       return { lines: [formatError(event.error, theme, options.hint)] };
@@ -154,8 +155,15 @@ export function formatCompaction(
   );
 }
 
-export function formatFinish(reason: FinishReason, usage: Usage, theme: Theme): string[] {
-  return ["", theme.dim(`${reason}  ${usageLine(usage)}`)];
+/** A run from a journal older than the field has no length, and says none rather than zero. */
+export function formatFinish(
+  reason: FinishReason,
+  usage: Usage,
+  theme: Theme,
+  durationMs?: number,
+): string[] {
+  const took = durationMs === undefined ? "" : `  ${formatDuration(durationMs)}`;
+  return ["", theme.dim(`${reason}${took}  ${usageLine(usage)}`)];
 }
 
 export function formatError(error: SerializedError, theme: Theme, hint?: ErrorHint): string {
