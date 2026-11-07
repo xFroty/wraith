@@ -1,5 +1,5 @@
 import { access } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { win32 } from "node:path";
 import { runProcess } from "../bin";
 
 /**
@@ -24,8 +24,9 @@ export interface FindBashDeps {
  * Windows build.
  */
 export function bashPathFromExecPath(execPath: string): string {
-  const root = resolve(execPath.trim(), "..", "..", "..");
-  return join(root, "bin", "bash.exe");
+  // Git for Windows prints a Windows path; the host's own rules would take `C:/` for relative.
+  const root = win32.resolve(execPath.trim(), "..", "..", "..");
+  return win32.join(root, "bin", "bash.exe");
 }
 
 export const defaultFindBashDeps: FindBashDeps = {

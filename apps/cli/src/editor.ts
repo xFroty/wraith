@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { join, win32 } from "node:path";
 
 /**
  * Hands a conversation to the user's editor. It writes to disk and reads the
@@ -76,8 +76,9 @@ const WINDOWED = new Set([
 export function editorName(command: string): string {
   const quoted = /^\s*"([^"]+)"/.exec(command);
   const first = quoted?.[1] ?? command.trim().split(/\s+/)[0] ?? "";
-  const name = basename(first);
-  return name.slice(0, name.length - extname(name).length).toLowerCase();
+  // Windows rules split on both slashes; POSIX ones would keep a `C:\…` path whole.
+  const name = win32.basename(first);
+  return name.slice(0, name.length - win32.extname(name).length).toLowerCase();
 }
 
 export function opensAWindow(command: string): boolean {
