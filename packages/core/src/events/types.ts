@@ -1,6 +1,7 @@
 import type { InboxRecord } from "../agent/inbox";
 import type { SerializedError } from "../errors";
 import type { ApprovalDecidedBy, ApprovalDecision } from "../permissions/types";
+import type { SessionRecordInput } from "../session/format";
 import type { FileChange } from "../tools/change";
 import type { DangerLevel } from "../tools/define";
 
@@ -160,6 +161,11 @@ export type AgentEvent = EventBase &
     | { type: "error"; error: SerializedError }
     /** Something from outside entered the conversation: the record that went into the log. */
     | { type: "delivery"; record: InboxRecord }
+    /**
+     * A record for the session's journal, sent as the run makes it and in journal order.
+     * What a host stores; a screen has nothing to draw from it.
+     */
+    | { type: "record"; record: SessionRecordInput }
   );
 
 export type AgentEventType = AgentEvent["type"];

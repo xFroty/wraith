@@ -971,6 +971,8 @@ export async function createController(
     };
 
     const handle = (event: AgentEvent): void => {
+      // The journal's copy of what other events already drew.
+      if (event.type === "record") return;
       track(event);
       if (event.type === "text-delta") {
         proseOpen = true;
