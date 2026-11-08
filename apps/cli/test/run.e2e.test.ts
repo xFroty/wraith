@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createFileSessionStore } from "@wraith-ai/core";
 import { writeTrust } from "../src/trust";
 import {
   type FakeProvider,
@@ -175,6 +176,32 @@ describe("wraith run — a process that dies mid-turn", () => {
     expect(resumed).toContain("read a.txt");
     expect(resumed).toContain("the contents of a");
   }, 60_000);
+});
+
+describe("wraith run --session, after a process that left a task running", () => {
+  test("tells the model the task is gone", async () => {
+    active = await harness([{ text: "starting it" }, { text: "noted" }]);
+    const first = await active.run(["run", "start the server", "--json"]);
+    const id = (JSON.parse(first.stdout.split("\n")[0] ?? "{}") as { sessionId?: string }).sessionId ?? "";
+    // What a process killed while its task ran leaves behind: a start and no end.
+    const projects = join(active.home, "projects");
+    const sessions = join(projects, readdirSync(projects)[0] ?? "", "sessions");
+    await createFileSessionStore({ dir: sessions }).append(id, [
+      {
+        type: "task",
+        id: "k3f9qa",
+        state: "started",
+        label: "bash(bun run dev)",
+        toolName: "bash",
+        toolCallId: "call-1",
+      },
+    ]);
+
+    const { code } = await active.run(["run", "--session", id, "is the server up?"]);
+
+    expect(code).toBe(0);
+    expect(JSON.stringify(active.provider.requests.at(-1))).toContain("k3f9qa is gone");
+  });
 });
 
 describe("wraith run", () => {

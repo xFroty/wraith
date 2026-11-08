@@ -72,6 +72,8 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   // One inbox for the tasks and for the run: with two, a task would end and
   // nobody would hear.
   const runtime = sessionRuntime(workspace, session);
+  // What the last process left running is gone; the model hears so with this prompt.
+  if (!opened.startedFresh) runtime.tasks.recover((await workspace.store.records(session.id)) ?? []);
 
   // A resumed session carries on with its own model and effort unless
   // `--model` names another.
