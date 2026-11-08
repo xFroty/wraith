@@ -131,7 +131,6 @@ export function createConversation(options: ConversationOptions): Conversation {
       if (agent === undefined) throw noAgent();
       const input = prompt === undefined ? { session } : { session, prompt };
       const stream = run(agent, input, { signal: abort.signal, inbox });
-      const cancel = abort;
       try {
         let next = await stream.next();
         while (next.done !== true) {
@@ -147,8 +146,8 @@ export function createConversation(options: ConversationOptions): Conversation {
         }
         emit({ type: "turn-end", result: next.value });
       } catch (error) {
-        // A write that failed ends the run: what it did next would be missing from the log.
-        cancel.abort();
+        // A write that failed ends the run, as any host that stops reading does:
+        // what it did next would be missing from the log.
         await stream.return(undefined as never);
         throw error;
       }
