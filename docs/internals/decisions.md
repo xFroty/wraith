@@ -21,6 +21,8 @@ the code needs it.
 - `AgentEvent` only grows; renderers ignore unknown types. → [overview](./overview.md)
 - No description field on `tool-call` until a consumer without tool access exists. → [cli](./cli.md)
 - The conversation object hides no host decisions. → [conversation](./conversation.md)
+- A conversation writes each record before the run goes on and keeps in memory only what it
+  wrote; a write that fails ends the run. → [conversation](./conversation.md)
 
 ## Permissions
 

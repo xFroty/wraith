@@ -31,20 +31,28 @@ async function turn(
   inbox: InboxQueue,
   prompt?: string,
 ): Promise<Session> {
-  const stream = run(agent, prompt === undefined ? { session } : { session, prompt }, { inbox });
-  let next = await stream.next();
-  while (!next.done) {
-    if (next.value.type === "text-delta") process.stdout.write(next.value.text);
-    next = await stream.next();
+  const input = prompt === undefined ? { session } : { session, prompt };
+  const stop = new AbortController();
+  let moved = session;
+  try {
+    for await (const event of run(agent, input, { inbox, signal: stop.signal })) {
+      if (event.type === "record") {
+        // (1) The log grows here and only here, a record at a time, before the
+        // run goes on: a process that dies mid-turn then loses one event's worth,
+        // not the turn. Everything the run took from the inbox is among them.
+        await store.append(moved.id, [event.record]);
+        // (2) The session moves on by the records it wrote, never by a second read
+        // of the log, and never ahead of it.
+        moved = applyRecords(moved, [event.record]);
+      }
+      if (event.type === "text-delta") process.stdout.write(event.text);
+    }
+  } catch (error) {
+    // (3) A write that failed ends the run: what it did next would be missing
+    // from the log. Leaving `for await` closes the run; the abort stops its request.
+    stop.abort();
+    throw error;
   }
-  const result = next.value;
-
-  // (1) The next turn continues from what the run returned, never from a second
-  // read of the log: compaction may have rewritten the history mid-run.
-  const moved = { ...applyRecords(session, result.records), messages: result.messages };
-  // (2) The log grows here and only here, by `records`, never by `messages`.
-  // Everything the run took from the inbox is among them.
-  await store.append(moved.id, result.records);
   process.stdout.write("\n");
   return moved;
 }
@@ -56,18 +64,18 @@ export async function main(prompts: readonly string[]): Promise<void> {
 
   let session = await store.create({ meta: { source: "example" } });
   const agent = createAgent({ model: await providers.resolve() });
-  // (3) One inbox per session, created before anything that writes into it.
+  // (4) One inbox per session, created before anything that writes into it.
   const inbox = createInbox();
 
-  // (4) One run at a time: this loop is the only place a run starts.
+  // (5) One run at a time: this loop is the only place a run starts.
   for (const prompt of prompts) {
     session = await turn(agent, store, session, inbox, prompt);
-    // (5) Before going idle, look again: something worth a run may have arrived
+    // (6) Before going idle, look again: something worth a run may have arrived
     // after the run's last look at the inbox.
     while (inbox.wakes()) session = await turn(agent, store, session, inbox);
   }
 
-  // (6) What nobody took goes into the log anyway, or a resumed session never learns of it.
+  // (7) What nobody took goes into the log anyway, or a resumed session never learns of it.
   const left = inbox.take();
   if (left.length > 0) await store.append(session.id, left);
 

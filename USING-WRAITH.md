@@ -934,8 +934,11 @@ will not tell you.
 
 68. **Many turns on one session are `createConversation({ agent, session, store,
     inbox })`, and it does the writing.** It carries the history from one run to
-    the next (rule 43), writes each run's records (rule 20), and queues a prompt
-    sent while a run is in flight. `send()` settles when the conversation is idle
+    the next (rule 43), writes each record before the run goes on (rule 20), and
+    queues a prompt sent while a run is in flight. A record enters
+    `chat.session` only once it is written, and a write that fails ends the run
+    with a `turn-error`, so the session in memory is the one a resume reads.
+    `send()` settles when the conversation is idle
     again; a failure arrives as a `turn-error` event, because a run the inbox
     started has nobody awaiting it. Every write of one conversation queues behind
     the one before — the file store does not order writes within a process, and
