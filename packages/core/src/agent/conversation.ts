@@ -131,16 +131,27 @@ export function createConversation(options: ConversationOptions): Conversation {
       if (agent === undefined) throw noAgent();
       const input = prompt === undefined ? { session } : { session, prompt };
       const stream = run(agent, input, { signal: abort.signal, inbox });
-      let next = await stream.next();
-      while (next.done !== true) {
-        emit(next.value);
-        next = await stream.next();
+      const cancel = abort;
+      try {
+        let next = await stream.next();
+        while (next.done !== true) {
+          const event = next.value;
+          // Written before the run goes on, and kept in memory only once written,
+          // so the session a resume reads is the one this conversation continues.
+          if (event.type === "record") {
+            await write([event.record]);
+            session = applyRecords(session, [event.record]);
+          }
+          emit(event);
+          next = await stream.next();
+        }
+        emit({ type: "turn-end", result: next.value });
+      } catch (error) {
+        // A write that failed ends the run: what it did next would be missing from the log.
+        cancel.abort();
+        await stream.return(undefined as never);
+        throw error;
       }
-      const result = next.value;
-      // From what the run returned, never from a second read of the log.
-      session = { ...applyRecords(session, result.records), messages: result.messages };
-      await write(result.records);
-      emit({ type: "turn-end", result });
     } catch (error) {
       // A run the inbox started has nobody awaiting it, so a rejection alone would vanish.
       emit({ type: "turn-error", error: serializeError(error) });
@@ -222,7 +233,7 @@ export function createConversation(options: ConversationOptions): Conversation {
     },
     append: async (records) => {
       // The run builds its history from the session it started with, so a
-      // message slipped in now would be gone from it at the end of the turn.
+      // message slipped in now would sit in the log where the model never saw it.
       if (driving !== undefined && records.some(shapesHistory)) {
         throw new AgentError(
           "conversation/busy",

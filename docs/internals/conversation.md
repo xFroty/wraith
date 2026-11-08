@@ -126,9 +126,13 @@ path.
 
 Every front end needs the same rules, and each breaks silently when written by hand:
 
-- the next turn starts from `result.messages` and `applyRecords`, not from re-reading the journal;
-- `result.records` go to the store once, after the run; writes are chained, because the file
-  store does not serialise appends within a process;
+- each `record` event is written before the run goes on, so a process that dies mid-turn
+  loses at most what one event held, not the turn and the files it already changed;
+- a record enters the session in memory only once it is written, and a write that fails ends
+  the run. Memory first would let the two differ by one record, and the record missing from
+  disk could be the call a written result answers, a history every provider rejects;
+- the next turn starts from that session, not from re-reading the journal;
+- writes are chained, because the file store does not serialise appends within a process;
 - one run at a time;
 - a run starts without a prompt when something that wakes arrives;
 - the inbox is checked again before going idle, and what is left is written at `close()`.

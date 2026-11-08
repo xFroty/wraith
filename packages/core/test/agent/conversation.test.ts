@@ -114,7 +114,7 @@ describe("turns, one after another", () => {
     expect(records.at(-1)).toMatchObject({ type: "checkpoint", ts: 9_000_000 });
   });
 
-  test("with one, each run is written once, before the turn is said to have ended", async () => {
+  test("with one, the whole run is written before the turn is said to have ended", async () => {
     const { agent } = agentWith([{ text: "hi" }]);
     const store = createMemorySessionStore();
     const session = await store.create();
@@ -129,6 +129,58 @@ describe("turns, one after another", () => {
     const records = (await store.records(session.id)) ?? [];
     expect(records.filter((entry) => entry.type === "message")).toHaveLength(2);
     expect(seen[0]).toBe(records.length);
+  });
+
+  // A process that dies while the tool runs must not take the call that asked for it.
+  test("by the time a tool runs, the call that asked for it is in the log", async () => {
+    const held = heldTool();
+    const { agent } = agentWith([callTool, { text: "done" }], held.tools);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+
+    const running = chat.send("read it");
+    await held.inside;
+    const logged = (await store.get(session.id))?.messages ?? [];
+    held.release();
+    await running;
+
+    expect(logged.map((message) => message.role)).toEqual(["user", "assistant"]);
+    expect(JSON.stringify(logged[1])).toContain('"toolCallId":"c1"');
+    expect(chat.session.messages).toEqual((await store.get(session.id))?.messages ?? []);
+  });
+
+  test("a write that fails ends the run, and the session keeps only what the log has", async () => {
+    let ran = 0;
+    const stub = stubToolRunner();
+    const tools: ToolRunner = {
+      modelTools: stub.modelTools,
+      execute: async (call, context) => {
+        ran += 1;
+        return stub.execute(call, context);
+      },
+    };
+    const { agent } = agentWith([callTool, { text: "done" }], tools);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const full: SessionStore = {
+      ...store,
+      append: async (id, records) => {
+        const first = records[0];
+        if (first?.type === "message" && first.message.role === "assistant") throw new Error("disk full");
+        return store.append(id, records);
+      },
+    };
+    const chat = createConversation({ agent, session, store: full });
+    const events = record(chat);
+
+    await chat.send("read it");
+
+    expect(events.find((event) => event.type === "turn-error")).toMatchObject({
+      error: { message: "disk full" },
+    });
+    expect(ran).toBe(0);
+    expect(chat.session.messages).toEqual((await store.get(session.id))?.messages ?? []);
   });
 
   test("a send while busy waits its turn, and clearQueue takes it back", async () => {
@@ -554,7 +606,11 @@ describe("around the runs", () => {
     expect(events.find((event) => event.type === "turn-error")).toMatchObject({
       error: { message: "disk full" },
     });
-    expect(scripted.calls).toHaveLength(2);
+    // The first write was the first turn's first record, so that turn ended before asking the model.
+    expect(scripted.calls).toHaveLength(1);
+    expect(JSON.stringify(scripted.calls[0])).toContain("second");
+    expect(JSON.stringify(scripted.calls[0])).not.toContain("first");
+    expect(chat.session.messages).toEqual((await store.get(session.id))?.messages ?? []);
   });
 
   test("the history it keeps is the one the log replays", async () => {

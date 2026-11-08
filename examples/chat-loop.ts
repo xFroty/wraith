@@ -1,8 +1,9 @@
 /**
  * Many turns on one session, in one process — what a chat is, minus the screen.
  *
- * `createConversation` runs the turns: each one continues from what the last
- * returned, its records are written once, one run at a time (rules 1 and 2).
+ * `createConversation` runs the turns: each record is written as the run makes
+ * it, and the next turn continues from what was written, one run at a time
+ * (rules 1 and 2).
  * What stays with the host is marked (3) to (5) below — naming, totals and the
  * permission mode — because another host may want each of them differently.
  * For the same rules written out over bare `run()`, see full-control.ts.
