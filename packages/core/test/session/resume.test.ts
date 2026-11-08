@@ -80,31 +80,28 @@ describe("a session that was compacted", () => {
       false,
     );
     const runOne = await collect(run(one.agent, { session: created, prompt: "read a.txt" }));
-    await first.append(created.id, runOne.result.records);
+    await first.append(created.id, runOne.records);
 
     // Turn two, after a restart, with a compactor that will fire immediately.
     const second = openStore();
     const resumed = await second.get(created.id);
-    expect(resumed?.messages).toEqual(runOne.result.messages);
+    expect(resumed?.messages).toEqual(applyRecords(created, runOne.records).messages);
 
     const two = agentWith([{ text: "Anything else?" }], true);
     const runTwo = await collect(
       run(two.agent, { session: resumed ?? created, prompt: "and b.txt?" }),
     );
-    await second.append(created.id, runTwo.result.records);
+    await second.append(created.id, runTwo.records);
 
     expect(runTwo.types).toContain("compaction");
     expect(summarizer.calls).toHaveLength(1);
 
-    // What the store projects must match what the run believed, or a resumed
-    // session would drift from a live one.
+    // What the store projects must match what the session in memory became, or a
+    // resumed session would drift from a live one.
     const third = openStore();
     const reloaded = await third.get(created.id);
-    expect(reloaded?.messages).toEqual(runTwo.result.messages);
+    expect(reloaded?.messages).toEqual(applyRecords(resumed ?? created, runTwo.records).messages);
     expect(JSON.stringify(reloaded?.messages[0])).toContain("Read a.txt.");
-    expect(applyRecords(resumed ?? created, runTwo.result.records).messages).toEqual(
-      runTwo.result.messages,
-    );
   });
 
   test("keeps the full history in the log even though the model no longer sees it", async () => {
@@ -114,19 +111,20 @@ describe("a session that was compacted", () => {
     const created = await store.create();
     const one = agentWith([{ text: "first answer" }], false);
     const runOne = await collect(run(one.agent, { session: created, prompt: "first question" }));
-    await store.append(created.id, runOne.result.records);
+    await store.append(created.id, runOne.records);
 
     const resumed = (await store.get(created.id)) ?? created;
     const two = agentWith([{ text: "second answer" }], true);
     const runTwo = await collect(run(two.agent, { session: resumed, prompt: "second question" }));
-    await store.append(created.id, runTwo.result.records);
+    await store.append(created.id, runTwo.records);
 
     const records = (await store.records(created.id)) ?? [];
     const messages = records.filter((record) => record.type === "message");
+    const seen = applyRecords(resumed, runTwo.records).messages;
 
-    expect(messages.length).toBeGreaterThan(runTwo.result.messages.length);
+    expect(messages.length).toBeGreaterThan(seen.length);
     expect(JSON.stringify(messages)).toContain("first question");
-    expect(JSON.stringify(runTwo.result.messages)).not.toContain("first question");
+    expect(JSON.stringify(seen)).not.toContain("first question");
     expect(records.map((record) => record.seq)).toEqual(records.map((_, index) => index));
   });
 
@@ -143,7 +141,7 @@ describe("a session that was compacted", () => {
       false,
     );
     const runOne = await collect(run(one.agent, { session: created, prompt: "read a.txt" }));
-    await store.append(created.id, runOne.result.records);
+    await store.append(created.id, runOne.records);
 
     const resumed = (await store.get(created.id)) ?? created;
     const two = agentWith([{ text: "done" }], true);
@@ -157,7 +155,9 @@ describe("a session that was compacted", () => {
     const toolCalls = JSON.stringify(sentToModel).match(/"tool-call"/g) ?? [];
 
     expect(toolResults).toHaveLength(toolCalls.length);
-    expect(runTwo.result.messages.some((message) => message.role === "tool")).toBe(false);
+    expect(applyRecords(resumed, runTwo.records).messages.some((message) => message.role === "tool")).toBe(
+      false,
+    );
   });
 });
 
@@ -182,7 +182,7 @@ describe("a session appended to after a restart", () => {
     const runOne = await collect(
       run(one.agent, { session: created, prompt: "the original question" }),
     );
-    await first.append(created.id, runOne.result.records);
+    await first.append(created.id, runOne.records);
 
     const beforeRestart = (await first.list()).find((row) => row.id === created.id);
     expect(beforeRestart?.title).toBe("the original question");
@@ -194,7 +194,7 @@ describe("a session appended to after a restart", () => {
     const runTwo = await collect(
       run(two.agent, { session: resumed, prompt: "a completely different question" }),
     );
-    await second.append(created.id, runTwo.result.records);
+    await second.append(created.id, runTwo.records);
 
     const afterRestart = (await second.list()).find((row) => row.id === created.id);
     expect(afterRestart?.title).toBe("the original question");

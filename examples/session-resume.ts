@@ -24,7 +24,6 @@ import {
   registryFromConfig,
   resumeModel,
   run,
-  type AgentEvent,
   type ApprovalDecision,
   type ApprovalRequest,
   type CapabilityStorage,
@@ -124,12 +123,14 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
       : {}),
   });
 
-  const stream = run(agent, { session, prompt });
-
-  // `for await` would throw away the return value, and with it the records.
-  let next = await stream.next();
-  while (!next.done) {
-    const event: AgentEvent = next.value;
+  let updated = session;
+  for await (const event of run(agent, { session, prompt })) {
+    // Each record is stored before the run goes on, and the session in memory
+    // moves forward by it the same way a reload would project it.
+    if (event.type === "record") {
+      await store.append(session.id, [event.record]);
+      updated = applyRecords(updated, [event.record]);
+    }
     if (event.type === "text-delta") process.stdout.write(event.text);
     if (event.type === "compaction") {
       process.stdout.write(
@@ -137,14 +138,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
           `${String(event.tokensBefore)} → ${String(event.tokensAfter)} tokens]\n`,
       );
     }
-    next = await stream.next();
   }
-
-  // The run produced records; the store appends them and the in-memory session
-  // moves forward the same way a reload would project it.
-  const result = next.value;
-  await store.append(session.id, result.records);
-  const updated = applyRecords(session, result.records);
 
   await tools.close();
   // Cache counters are printed because prompt caching fails silently: a prompt

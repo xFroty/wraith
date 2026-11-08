@@ -9,7 +9,7 @@ import {
   stubToolRunner,
   testModel,
 } from "@wraith-ai/testing";
-import { type AgentOptions, createAgent } from "../../src/agent/agent";
+import { type Agent, type AgentOptions, createAgent } from "../../src/agent/agent";
 import type { Compactor } from "../../src/agent/compact";
 import { createInbox } from "../../src/agent/inbox";
 import { run } from "../../src/agent/loop";
@@ -19,8 +19,8 @@ import type { ToolRunner } from "../../src/agent/tools";
 import { isAgentError } from "../../src/errors";
 import type { AgentEvent } from "../../src/events/types";
 import type { Model } from "../../src/providers/model";
-import { applyRecords } from "../../src/session/format";
-import { createSession } from "../../src/session/session";
+import { applyRecords, type SessionRecordInput } from "../../src/session/format";
+import { createSession, type Session } from "../../src/session/session";
 
 /**
  * L2 — the heart of the milestone.
@@ -45,6 +45,30 @@ function agentWith(
 
 function session() {
   return createSession("session-1", {}, 0);
+}
+
+/** The history a run leaves: the session it started from with the run's records applied. */
+function historyAfter(records: readonly SessionRecordInput[], start: Session = session()) {
+  return applyRecords(start, records, 1).messages;
+}
+
+/**
+ * The records replay the history the run lived: a run resumed from them sends the model what
+ * the last request sent, then the last answer and the new prompt. Compared as sent, because
+ * that is the prefix a resumed session's cache depends on.
+ */
+async function expectResumeContinues(
+  agent: Agent,
+  scripted: { calls: unknown[] },
+  start: Session,
+  records: readonly SessionRecordInput[],
+) {
+  const last = scripted.calls.at(-1) as { role: string }[];
+  await collect(run(agent, { session: applyRecords(start, records, 1), prompt: "and then?" }));
+  const resumed = scripted.calls.at(-1) as { role: string }[];
+
+  expect(resumed.slice(0, last.length)).toEqual(last);
+  expect(resumed.slice(last.length).map((message) => message.role)).toEqual(["assistant", "user"]);
 }
 
 /**
@@ -132,7 +156,7 @@ describe("a plain answer", () => {
       "step-finish",
       "run-finish",
     ]);
-    expect(result.text).toBe("Hello there.");
+    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("Hello there.");
     expect(result.reason).toBe("stop");
     expect(eventsOfType(events, "run-finish")[0]?.usage).toEqual({
       inputTokens: 10,
@@ -314,13 +338,12 @@ describe("what the model is doing, for a status line", () => {
       newId: sequentialIds(),
     });
 
-    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const { events, records, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     expect(result.reason).toBe("error");
     expect(eventsOfType(events, "error")[0]?.error.message).toContain("text part a not found");
     expect(partsOf(events)).toEqual([]);
-    expect(result.text).toBe("");
-    expect(result.messages.at(-1)?.role).toBe("user");
+    expect(applyRecords(session(), records, 1).messages.at(-1)?.role).toBe("user");
   });
 
   test("a request that fails before any answer never says the answer started", async () => {
@@ -352,7 +375,7 @@ describe("one tool call", () => {
       { tools },
     );
 
-    const { types, result } = await collect(
+    const { types, events } = await collect(
       run(agent, { session: session(), prompt: "read a.txt" }),
     );
 
@@ -380,7 +403,7 @@ describe("one tool call", () => {
     expect(tools.seen).toEqual([
       { toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } },
     ]);
-    expect(result.text).toBe("Looking. It says hello.");
+    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("Looking. It says hello.");
     expect(scripted.calls).toHaveLength(2);
   });
 
@@ -560,7 +583,7 @@ describe("parallel tool calls", () => {
       { tools },
     );
 
-    const { events, result } = await collect(run(agent, { session: session(), prompt: "go" }));
+    const { events, records } = await collect(run(agent, { session: session(), prompt: "go" }));
 
     // The stream reports completions as they happen …
     expect(eventsOfType(events, "tool-result").map((event) => event.toolCallId)).toEqual([
@@ -575,7 +598,7 @@ describe("parallel tool calls", () => {
       [];
 
     expect(idsIn(scripted.calls[1] as ToolMessage[])).toEqual(["slow", "fast"]);
-    const logged = result.records.flatMap((record) =>
+    const logged = records.flatMap((record) =>
       record.type === "message" ? [record.message as unknown as ToolMessage] : [],
     );
     expect(idsIn(logged)).toEqual(["slow", "fast"]);
@@ -624,14 +647,14 @@ describe("tools kept off the list", () => {
       tools: onDemandRunner([["mcp__docs__search"]]),
     });
 
-    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const { events, records } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     expect(JSON.stringify(scripted.calls[0])).toContain("mcp__docs__search");
-    const notice = result.messages.find((message) => notices([message]).length > 0);
+    const notice = historyAfter(records).find((message) => notices([message]).length > 0);
     expect(notice?.role).toBe("user");
     expect(notice?.providerOptions).toEqual({ origin: { by: "host" } });
     expect(eventsOfType(events, "delivery")).toHaveLength(1);
-    expect(result.records.some((record) => record.type === "message" && notices([record.message]).length > 0)).toBe(true);
+    expect(records.some((record) => record.type === "message" && notices([record.message]).length > 0)).toBe(true);
   });
 
   test("a tool that appears mid-turn is named at the next step, and only once", async () => {
@@ -641,11 +664,11 @@ describe("tools kept off the list", () => {
       { tools: onDemandRunner([[], ["mcp__docs__search"]]) },
     );
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const { records } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     expect(JSON.stringify(scripted.calls[0])).not.toContain(TAG);
     expect(JSON.stringify(scripted.calls[1])).toContain("mcp__docs__search");
-    expect(notices(result.messages)).toHaveLength(1);
+    expect(notices(historyAfter(records))).toHaveLength(1);
   });
 
   test("never change the tool list the requests open with", async () => {
@@ -673,10 +696,10 @@ describe("tools kept off the list", () => {
     const turn = await collect(run(first.agent, { session: session(), prompt: "hi" }));
 
     const second = agentWith([{ text: "two" }], { tools: onDemandRunner([["mcp__docs__search"]]) });
-    const resumed = createSession("session-1", { messages: turn.result.messages }, 0);
+    const resumed = createSession("session-1", { messages: historyAfter(turn.records) }, 0);
     const again = await collect(run(second.agent, { session: resumed, prompt: "again" }));
 
-    expect(notices(again.result.messages)).toHaveLength(1);
+    expect(notices(historyAfter(again.records, resumed))).toHaveLength(1);
   });
 
   test("a tool that went away is said too", async () => {
@@ -685,9 +708,9 @@ describe("tools kept off the list", () => {
       tools: onDemandRunner([["mcp__docs__search"], []]),
     });
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const { records } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
-    const said = notices(result.messages);
+    const said = notices(historyAfter(records));
     expect(said).toHaveLength(2);
     expect(said[1]).toContain("No tools are reachable");
   });
@@ -745,11 +768,10 @@ describe("a failing tool", () => {
       const { agent, scripted } = agentWith([{ toolCalls: [call] }, { text: "sorry" }], {
         tools: recordingTools(),
       });
-      const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
+      const { records } = await collect(run(agent, { session: session(), prompt: "go" }));
 
-      expect(resultsFor(result.messages)).toEqual(["c1"]);
       expect(resultsFor(scripted.calls[1] as unknown[])).toEqual(["c1"]);
-      expect(resultsFor(applyRecords(session(), result.records, 1).messages)).toEqual(["c1"]);
+      expect(resultsFor(historyAfter(records))).toEqual(["c1"]);
     }
   });
 });
@@ -764,16 +786,8 @@ describe("records as events", () => {
       { tools: recordingTools("contents") },
     );
 
-    const stream = run(agent, { session: session(), prompt: "read" });
     const seen: AgentEvent[] = [];
-    let next = await stream.next();
-    while (next.done !== true) {
-      seen.push(next.value);
-      next = await stream.next();
-    }
-
-    const records = seen.flatMap((event) => (event.type === "record" ? [event.record] : []));
-    expect(records).toEqual(next.value.records);
+    for await (const event of run(agent, { session: session(), prompt: "read" })) seen.push(event);
 
     const landmarks = ["run-start", "step-start", "step-finish", "tool-result", "run-finish"];
     const lines = seen.flatMap((event) =>
@@ -801,7 +815,6 @@ describe("records as events", () => {
       "run-finish",
     ]);
   });
-
 });
 
 describe("a history a stopped run left behind", () => {
@@ -825,24 +838,24 @@ describe("a history a stopped run left behind", () => {
     const { agent, scripted } = agentWith([{ text: "looking again" }]);
     const start = stopped();
 
-    const { result } = await collect(run(agent, { session: start, prompt: "carry on" }));
+    const { records } = await collect(run(agent, { session: start, prompt: "carry on" }));
 
     const sent = scripted.calls[0] as { role: string }[];
     expect(sent.map((message) => message.role)).toEqual(["user", "assistant", "tool", "user"]);
     expect(JSON.stringify(sent[2])).toContain("read_file was interrupted");
-    expect(applyRecords(start, result.records, 1).messages).toEqual(result.messages);
+    await expectResumeContinues(agent, scripted, start, records);
   });
 
   test("is answered once: the next run finds the answer in the log", async () => {
     const { agent } = agentWith([{ text: "one" }, { text: "two" }]);
     const first = await collect(run(agent, { session: stopped(), prompt: "carry on" }));
-    const resumed = applyRecords(stopped(), first.result.records, 1);
+    const resumed = applyRecords(stopped(), first.records, 1);
 
     const second = await collect(run(agent, { session: resumed, prompt: "and now" }));
 
     const answers = (messages: readonly { role: string }[]) =>
       messages.filter((message) => message.role === "tool");
-    expect(answers(second.result.messages)).toHaveLength(1);
+    expect(answers(historyAfter(second.records, resumed))).toHaveLength(1);
   });
 });
 
@@ -882,9 +895,9 @@ describe("session records", () => {
       { tools: recordingTools("contents") },
     );
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "read a.txt" }));
+    const { records } = await collect(run(agent, { session: session(), prompt: "read a.txt" }));
 
-    expect(result.records.map((record) => record.type)).toEqual([
+    expect(records.map((record) => record.type)).toEqual([
       "meta", // which model is writing from here on
       "message", // the user prompt
       "usage",
@@ -901,17 +914,17 @@ describe("session records", () => {
     const start = session();
 
     const first = await collect(run(agent, { session: start, prompt: "hi" }));
-    expect(undated(first.result.records[0])).toEqual({
+    expect(undated(first.records[0])).toEqual({
       type: "meta",
       meta: { model: "vendor/model", provider: "stub", profile: "cheap" },
     });
-    expect(applyRecords(start, first.result.records).meta).toMatchObject({ profile: "cheap" });
+    expect(applyRecords(start, first.records).meta).toMatchObject({ profile: "cheap" });
 
     // Second turn of the same session: the identity did not change, so the log
     // gains nothing. Without this the record would repeat once per turn.
-    const next = applyRecords(start, first.result.records);
+    const next = applyRecords(start, first.records);
     const second = await collect(run(agent, { session: next, prompt: "again" }));
-    expect(second.result.records.map((record) => record.type)).not.toContain("meta");
+    expect(second.records.map((record) => record.type)).not.toContain("meta");
   });
 
   test("a session resumed with another model records the switch", async () => {
@@ -920,23 +933,23 @@ describe("session records", () => {
     const before = await collect(run(first.agent, { session: start, prompt: "hi" }));
 
     const { agent: other } = agentWith([{ text: "two" }], { model: { modelId: "vendor/other" } });
-    const resumed = applyRecords(start, before.result.records);
+    const resumed = applyRecords(start, before.records);
     const after = await collect(run(other, { session: resumed, prompt: "again" }));
 
     // The moment the model changes is also the moment the prompt cache resets,
     // so it has to be visible in the log rather than inferred afterwards.
-    expect(undated(after.result.records[0])).toEqual({
+    expect(undated(after.records[0])).toEqual({
       type: "meta",
       meta: { model: "vendor/other", provider: "stub", profile: null },
     });
 
     // Found by running it: meta records merge key by key, so a profile that is
     // simply left out keeps standing next to a model it never ran on.
-    expect(applyRecords(resumed, after.result.records).meta.profile).toBeNull();
+    expect(applyRecords(resumed, after.records).meta.profile).toBeNull();
   });
 
-  test("replaying the records reproduces the run's history exactly", async () => {
-    const { agent } = agentWith(
+  test("a run resumed from the records sends the history the run lived", async () => {
+    const { agent, scripted } = agentWith(
       [
         { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
         { text: "done" },
@@ -945,9 +958,9 @@ describe("session records", () => {
     );
 
     const start = session();
-    const { result } = await collect(run(agent, { session: start, prompt: "go" }));
+    const { records } = await collect(run(agent, { session: start, prompt: "go" }));
 
-    expect(applyRecords(start, result.records, 1).messages).toEqual(result.messages);
+    await expectResumeContinues(agent, scripted, start, records);
   });
 
   test("usage records add up to the run's total", async () => {
@@ -955,8 +968,8 @@ describe("session records", () => {
       { text: "hi", inputTokens: 10, outputTokens: 4 },
     ]);
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
-    const usageRecords = result.records.filter((record) => record.type === "usage");
+    const { result, records } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const usageRecords = records.filter((record) => record.type === "usage");
 
     expect(applyRecords(session(), usageRecords, 1).usage).toEqual(result.usage);
   });
@@ -988,7 +1001,7 @@ describe("compaction", () => {
     });
 
     const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
-    const { types, events, result } = await collect(run(agent, { session: seeded, prompt: "next" }));
+    const { types, events, records } = await collect(run(agent, { session: seeded, prompt: "next" }));
 
     expect(types).toEqual([
       "run-start",
@@ -1004,23 +1017,24 @@ describe("compaction", () => {
     expect(eventsOfType(events, "compaction")[0]?.droppedMessages).toBe(1);
     expect(JSON.stringify(scripted.calls[0])).toContain("we were reading files");
     expect(JSON.stringify(scripted.calls[0])).not.toContain("old talk");
-    expect(JSON.stringify(result.messages[0])).toContain("compacted away");
+    const history = historyAfter(records, seeded);
+    expect(JSON.stringify(history[0])).toContain("compacted away");
     // summary + the prompt that survived + the assistant's reply
-    expect(result.messages).toHaveLength(3);
+    expect(history).toHaveLength(3);
   });
 
   test("writes a compaction record and bills the summary to the session", async () => {
-    const { agent } = agentWith([{ text: "ok", inputTokens: 5, outputTokens: 1 }], {
+    const { agent, scripted } = agentWith([{ text: "ok", inputTokens: 5, outputTokens: 1 }], {
       compactor: fakeCompactor(),
     });
 
     const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
-    const { result } = await collect(run(agent, { session: seeded, prompt: "next" }));
+    const { result, records } = await collect(run(agent, { session: seeded, prompt: "next" }));
 
-    const compaction = result.records.find((record) => record.type === "compaction");
+    const compaction = records.find((record) => record.type === "compaction");
     expect(compaction).toMatchObject({ keptMessages: 1, droppedMessages: 1 });
     expect(result.usage.inputTokens).toBe(35);
-    expect(applyRecords(seeded, result.records, 1).messages).toEqual(result.messages);
+    await expectResumeContinues(agent, scripted, seeded, records);
   });
 
   test("no compactor means no compaction events at all", async () => {
@@ -1038,12 +1052,12 @@ describe("compaction", () => {
     };
     const { agent } = agentWith([{ text: "carrying on" }], { compactor: failing });
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "next" }));
+    const { events, records, result } = await collect(run(agent, { session: session(), prompt: "next" }));
 
     expect(result.reason).toBe("stop");
-    expect(result.text).toBe("carrying on");
-    expect(result.records.some((record) => record.type === "compaction")).toBe(false);
-    expect(result.records.filter((record) => record.type === "message")).toHaveLength(2);
+    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("carrying on");
+    expect(records.some((record) => record.type === "compaction")).toBe(false);
+    expect(records.filter((record) => record.type === "message")).toHaveLength(2);
   });
 
   /** A compactor that starts writing, then does what `finish` says. */
@@ -1080,9 +1094,7 @@ describe("compaction", () => {
       startsThen(async () => null),
     ]) {
       const { agent } = agentWith([{ text: "carrying on" }], { compactor });
-      const { types, events, result } = await collect(
-        run(agent, { session: session(), prompt: "next" }),
-      );
+      const { types, events } = await collect(run(agent, { session: session(), prompt: "next" }));
 
       expect(types.slice(0, 4)).toEqual([
         "run-start",
@@ -1091,7 +1103,7 @@ describe("compaction", () => {
         "compaction-failed",
       ]);
       expect(eventsOfType(events, "compaction-failed")[0]?.error.message).not.toBe("");
-      expect(result.text).toBe("carrying on");
+      expect(eventsOfType(events, "run-finish")[0]?.text).toBe("carrying on");
     }
   });
 
@@ -1119,14 +1131,14 @@ describe("compaction", () => {
       { compactor: cancelledMidway, tools: stubToolRunner({ names: ["write_file"] }) },
     );
 
-    const { result, types } = await collect(
+    const { result, types, records } = await collect(
       run(agent, { session: session(), prompt: "go" }, { signal: controller.signal }),
     );
 
     expect(result.reason).toBe("aborted");
     expect(types.at(-1)).toBe("error");
     // The prompt, the call and its result: everything that already touched the disk.
-    const messages = result.records.filter((record) => record.type === "message");
+    const messages = records.filter((record) => record.type === "message");
     expect(messages.map((record) => record.message.role)).toEqual(["user", "assistant", "tool"]);
   });
 });
@@ -1137,7 +1149,7 @@ describe("prompt caching", () => {
       { text: "hi", inputTokens: 100, outputTokens: 5, cacheReadTokens: 80, cacheWriteTokens: 20 },
     ]);
 
-    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const { events, result, records } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     expect(eventsOfType(events, "run-finish")[0]?.usage).toMatchObject({
       cacheReadTokens: 80,
@@ -1146,7 +1158,7 @@ describe("prompt caching", () => {
     expect(result.usage.cacheReadTokens).toBe(80);
     // The log carries them too, or `sessions show` would report a bill that
     // silently omits the cheap tokens.
-    const usageRecords = result.records.filter((record) => record.type === "usage");
+    const usageRecords = records.filter((record) => record.type === "usage");
     expect(usageRecords[0]).toMatchObject({ usage: { cacheReadTokens: 80 } });
   });
 
@@ -1201,21 +1213,21 @@ describe("effort", () => {
     messages.map((message) => (message as { providerOptions?: { turn?: unknown } }).providerOptions?.turn);
 
   test("each answer is stamped with the level it ran at, and nothing else is", async () => {
-    const { agent } = agentWith(
+    const { agent, scripted } = agentWith(
       [{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }, { text: "done" }],
       { tools: recordingTools(), model: { settings: { reasoning: "high" } } },
     );
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
+    const { records } = await collect(run(agent, { session: session(), prompt: "go" }));
 
-    expect(stamps(result.messages)).toEqual([undefined, { effort: "high" }, undefined, { effort: "high" }]);
-    expect(applyRecords(session(), result.records).messages).toEqual(result.messages);
+    expect(stamps(historyAfter(records))).toEqual([undefined, { effort: "high" }, undefined, { effort: "high" }]);
+    await expectResumeContinues(agent, scripted, session(), records);
   });
 
   test("no choice, no stamp", async () => {
     const { agent } = agentWith([{ text: "done" }], { model: { settings: { reasoning: "provider-default" } } });
-    const { result } = await collect(run(agent, { session: session(), prompt: "go" }));
-    expect(stamps(result.messages)).toEqual([undefined, undefined]);
+    const { records } = await collect(run(agent, { session: session(), prompt: "go" }));
+    expect(stamps(historyAfter(records))).toEqual([undefined, undefined]);
   });
 
   test("the session remembers the level, once, beside the identity", async () => {
@@ -1224,12 +1236,12 @@ describe("effort", () => {
     });
     const first = await collect(run(agent, { session: session(), prompt: "hi" }));
 
-    expect(first.result.records.map(undated)).toContainEqual({ type: "meta", meta: { reasoning: "high" } });
-    const resumed = applyRecords(session(), first.result.records);
+    expect(first.records.map(undated)).toContainEqual({ type: "meta", meta: { reasoning: "high" } });
+    const resumed = applyRecords(session(), first.records);
     expect(resumed.meta).toMatchObject({ model: "vendor/model", reasoning: "high" });
 
     const second = await collect(run(agent, { session: resumed, prompt: "again" }));
-    expect(second.result.records.map((record) => record.type)).not.toContain("meta");
+    expect(second.records.map((record) => record.type)).not.toContain("meta");
   });
 
   test("a change of effort keeps the prompt the session was sent", async () => {
@@ -1237,8 +1249,8 @@ describe("effort", () => {
       system: "Today: 2026-09-24",
       model: { settings: { reasoning: "high" } },
     });
-    const { result } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
-    const resumed = applyRecords(session(), result.records);
+    const { records } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
+    const resumed = applyRecords(session(), records);
 
     const { agent, scripted } = agentWith([{ text: "again" }], {
       system: "Today: 2026-09-25",
@@ -1250,18 +1262,18 @@ describe("effort", () => {
       (part) => part.role === "system",
     )?.content;
     expect(system).toBe("Today: 2026-09-24");
-    expect(after.result.records.map(undated)).toContainEqual({ type: "meta", meta: { reasoning: "low" } });
-    expect(after.result.records.some((record) => record.type === "system")).toBe(false);
+    expect(after.records.map(undated)).toContainEqual({ type: "meta", meta: { reasoning: "low" } });
+    expect(after.records.some((record) => record.type === "system")).toBe(false);
   });
 
   test("going back to no choice is remembered as null, not left standing", async () => {
     const before = agentWith([{ text: "hi" }], { model: { settings: { reasoning: "high" } } });
-    const { result } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
-    const resumed = applyRecords(session(), result.records);
+    const { records } = await collect(run(before.agent, { session: session(), prompt: "hi" }));
+    const resumed = applyRecords(session(), records);
 
     const { agent } = agentWith([{ text: "again" }]);
     const after = await collect(run(agent, { session: resumed, prompt: "again" }));
-    expect(applyRecords(resumed, after.result.records).meta.reasoning).toBeNull();
+    expect(applyRecords(resumed, after.records).meta.reasoning).toBeNull();
   });
 });
 
@@ -1276,13 +1288,13 @@ describe("a session keeps the system prompt it was sent", () => {
 
   async function yesterday() {
     const { agent } = agentWith([{ text: "hi" }], { system: "Today: 2026-09-24" });
-    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
-    return { result, resumed: applyRecords(session(), result.records, 1) };
+    const { records } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    return { records, resumed: applyRecords(session(), records, 1) };
   }
 
   test("a new session records the prompt it sent", async () => {
-    const { result, resumed } = await yesterday();
-    expect(result.records.map(undated)).toContainEqual({ type: "system", text: "Today: 2026-09-24" });
+    const { records, resumed } = await yesterday();
+    expect(records.map(undated)).toContainEqual({ type: "system", text: "Today: 2026-09-24" });
     expect(resumed.system).toBe("Today: 2026-09-24");
   });
 
@@ -1290,10 +1302,10 @@ describe("a session keeps the system prompt it was sent", () => {
     const { resumed } = await yesterday();
     const { agent, scripted } = agentWith([{ text: "again" }], { system: "Today: 2026-09-25" });
 
-    const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
+    const { records } = await collect(run(agent, { session: resumed, prompt: "again" }));
 
     expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-24");
-    expect(result.records.some((record) => record.type === "system")).toBe(false);
+    expect(records.some((record) => record.type === "system")).toBe(false);
   });
 
   test("another model gets the fresh prompt, because its cache starts empty anyway", async () => {
@@ -1303,10 +1315,10 @@ describe("a session keeps the system prompt it was sent", () => {
       model: { modelId: "vendor/other" },
     });
 
-    const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
+    const { records } = await collect(run(agent, { session: resumed, prompt: "again" }));
 
     expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-25");
-    expect(result.records.map(undated)).toContainEqual({ type: "system", text: "Today: 2026-09-25" });
+    expect(records.map(undated)).toContainEqual({ type: "system", text: "Today: 2026-09-25" });
   });
 
   test("a compaction switches to the fresh prompt, since the prefix is rewritten anyway", async () => {
@@ -1328,10 +1340,10 @@ describe("a session keeps the system prompt it was sent", () => {
       compactor,
     });
 
-    const { result } = await collect(run(agent, { session: resumed, prompt: "again" }));
+    const { records } = await collect(run(agent, { session: resumed, prompt: "again" }));
 
     expect(systemOf(scripted.calls[0])).toBe("Today: 2026-09-25");
-    expect(applyRecords(resumed, result.records, 2).system).toBe("Today: 2026-09-25");
+    expect(applyRecords(resumed, records, 2).system).toBe("Today: 2026-09-25");
   });
 });
 
@@ -1345,10 +1357,10 @@ describe("how a run ends, for a replay to draw", () => {
       { tools: recordingTools(), now: fixedClock(1_000, 250) },
     );
 
-    const { events, result } = await collect(run(agent, { session: session(), prompt: "read" }));
+    const { events, records } = await collect(run(agent, { session: session(), prompt: "read" }));
 
     const live = eventsOfType(events, "run-finish")[0]?.durationMs;
-    const kept = result.records.at(-1);
+    const kept = records.at(-1);
     expect(live).toBeGreaterThan(0);
     expect(kept).toMatchObject({ type: "finish", reason: "stop", durationMs: live });
   });
@@ -1358,11 +1370,11 @@ describe("how a run ends, for a replay to draw", () => {
     controller.abort();
     const { agent } = agentWith([{ text: "never" }], { now: fixedClock(1_000, 250) });
 
-    const { result } = await collect(
+    const { records } = await collect(
       run(agent, { session: session(), prompt: "hi" }, { signal: controller.signal }),
     );
 
-    const kept = result.records.at(-1);
+    const kept = records.at(-1);
     expect(kept?.type === "finish" ? kept.durationMs : undefined).toBeGreaterThan(0);
   });
 
@@ -1371,11 +1383,11 @@ describe("how a run ends, for a replay to draw", () => {
     controller.abort();
     const { agent } = agentWith([{ text: "never" }]);
 
-    const { result } = await collect(
+    const { records } = await collect(
       run(agent, { session: session(), prompt: "hi" }, { signal: controller.signal }),
     );
 
-    expect(result.records.at(-1)).toMatchObject({
+    expect(records.at(-1)).toMatchObject({
       type: "finish",
       reason: "aborted",
       error: { code: "run/aborted" },
@@ -1401,9 +1413,9 @@ describe("how a run ends, for a replay to draw", () => {
       { tools },
     );
 
-    const { events, result } = await collect(run(agent, { session: session(), prompt: "edit" }));
+    const { events, records } = await collect(run(agent, { session: session(), prompt: "edit" }));
 
-    expect(result.records.map(undated)).toContainEqual({ type: "change", toolCallId: "c1", change });
+    expect(records.map(undated)).toContainEqual({ type: "change", toolCallId: "c1", change });
     expect(eventsOfType(events, "tool-result")[0]?.change).toEqual(change);
     expect(JSON.stringify(scripted.calls[1])).not.toContain("SECRET-DIFF");
   });
@@ -1472,11 +1484,11 @@ describe("cost and context", () => {
   test("no prices means no cost, all the way into the log", async () => {
     const { agent } = agentWith([{ text: "hi", inputTokens: 10, outputTokens: 2 }]);
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const { result, records } = await collect(run(agent, { session: session(), prompt: "hi" }));
 
     expect(result.usage.costMicros).toBeUndefined();
     expect(result.usage.costSource).toBeUndefined();
-    const usageRecords = result.records.filter((record) => record.type === "usage");
+    const usageRecords = records.filter((record) => record.type === "usage");
     expect(usageRecords[0]).toMatchObject({ usage: { inputTokens: 10 } });
     const [first] = usageRecords;
     expect(first?.type === "usage" ? first.usage.costMicros : "no record").toBeUndefined();
@@ -1546,8 +1558,8 @@ describe("cost and context", () => {
       { tools: recordingTools() },
     );
 
-    const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
-    const routed = result.records.filter(
+    const { records } = await collect(run(agent, { session: session(), prompt: "hi" }));
+    const routed = records.filter(
       (record) => record.type === "meta" && "routedProvider" in record.meta,
     );
 
@@ -1594,7 +1606,7 @@ describe("the inbox", () => {
     );
 
     expect(withInbox.types).toEqual(plain.types);
-    expect(withInbox.result.records).toEqual(plain.result.records);
+    expect(withInbox.records).toEqual(plain.records);
   });
 
   test("what arrives while a tool runs is in front of the model on its next call", async () => {
@@ -1627,13 +1639,13 @@ describe("the inbox", () => {
     const inbox = createInbox();
     const { agent } = agentWith(oneCallThenDone, { tools: toolsThatDeliver(inbox, "one more thing") });
 
-    const { events, result } = await collect(
+    const { events, records } = await collect(
       run(agent, { session: session(), prompt: "go" }, { inbox }),
     );
 
     const delivered = eventsOfType(events, "delivery")[0]?.record;
     expect(undated(delivered)).toEqual(typed("one more thing"));
-    expect(result.records.find((record) => record === delivered)).toBeDefined();
+    expect(records.find((record) => record === delivered)).toBeDefined();
   });
 
   test("a run with no prompt starts from what is waiting", async () => {
@@ -1641,10 +1653,10 @@ describe("the inbox", () => {
     inbox.push(typed("the build finished"));
     const { agent, scripted } = agentWith([{ text: "Noted." }], { system: "be brief" });
 
-    const { types, result } = await collect(run(agent, { session: session() }, { inbox }));
+    const { types, records } = await collect(run(agent, { session: session() }, { inbox }));
 
     expect(types.slice(0, 3)).toEqual(["run-start", "delivery", "step-start"]);
-    expect(result.records.map((record) => record.type)).toEqual([
+    expect(records.map((record) => record.type)).toEqual([
       "meta",
       "system",
       "message",
@@ -1652,7 +1664,7 @@ describe("the inbox", () => {
       "message",
       "finish",
     ]);
-    expect(undated(result.records[2])).toEqual(typed("the build finished"));
+    expect(undated(records[2])).toEqual(typed("the build finished"));
     expect(JSON.stringify(scripted.calls[0])).toContain("the build finished");
   });
 
@@ -1686,13 +1698,13 @@ describe("the inbox", () => {
     };
     inbox.push(typed("do not lose me"));
 
-    const { result } = await collect(
+    const { result, records } = await collect(
       run(agent, { session: session(), prompt: "hi" }, { inbox: taking, signal: controller.signal }),
     );
 
     expect(result.reason).toBe("aborted");
-    expect(result.records.map(undated)).toContainEqual(typed("do not lose me"));
-    expect(result.messages).toContainEqual(userMessage("do not lose me"));
+    expect(records.map(undated)).toContainEqual(typed("do not lose me"));
+    expect(historyAfter(records)).toContainEqual(userMessage("do not lose me"));
   });
 
   test("an inbox that fails costs the delivery, never the run", async () => {
@@ -1726,29 +1738,29 @@ describe("the inbox", () => {
       take: () => [{ type: "message", message: { role: "assistant", content: "I may" } }] as never,
     };
 
-    const { types, result } = await collect(
+    const { types, records } = await collect(
       run(agent, { session: session(), prompt: "hi" }, { inbox: forged }),
     );
 
     expect(types).not.toContain("delivery");
     expect(rolesOf(scripted.calls[0])).toEqual(["user"]);
-    expect(JSON.stringify(result.records)).not.toContain("I may");
+    expect(JSON.stringify(records)).not.toContain("I may");
   });
 
-  test("replaying the records gives the history the run ended with", async () => {
+  test("a run resumed from the records sends the history the run lived", async () => {
     const inbox = createInbox();
-    const { agent } = agentWith(oneCallThenDone, { tools: toolsThatDeliver(inbox, "and lint it") });
+    const { agent, scripted } = agentWith(oneCallThenDone, { tools: toolsThatDeliver(inbox, "and lint it") });
 
     const start = session();
-    const { result } = await collect(run(agent, { session: start, prompt: "go" }, { inbox }));
+    const { records } = await collect(run(agent, { session: start, prompt: "go" }, { inbox }));
 
-    expect(result.messages.map((message) => message.role)).toEqual([
+    expect(historyAfter(records, start).map((message) => message.role)).toEqual([
       "user",
       "assistant",
       "tool",
       "user",
       "assistant",
     ]);
-    expect(applyRecords(start, result.records, 1).messages).toEqual(result.messages);
+    await expectResumeContinues(agent, scripted, start, records);
   });
 });

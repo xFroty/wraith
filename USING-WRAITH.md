@@ -87,15 +87,10 @@ export async function ask(prompt: string): Promise<void> {
   const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 
-  const stream = run(agent, { session, prompt });
-
-  let next = await stream.next();
-  while (!next.done) {
-    if (next.value.type === "text-delta") process.stdout.write(next.value.text);
-    next = await stream.next();
+  // One turn, kept nowhere: section 3 writes the session's `record` events to a store.
+  for await (const event of run(agent, { session, prompt })) {
+    if (event.type === "text-delta") process.stdout.write(event.text);
   }
-
-  session.messages = next.value.messages; // enough for one turn; for a second, rule 43
   await tools.close();
 }
 ```
@@ -173,9 +168,10 @@ log** of records, and the `Session` object you hold is a projection of that log 
 so writing never rewrites megabytes, and a crash costs one line rather than a
 history.
 
-`run()` never touches storage. It hands back `result.records`: everything the
-run added, in order. You append them and move your own copy forward with the
-same rule the store replays on load.
+`run()` never touches storage. Every record it adds to the session leaves as a
+`record` event, in order, before the run goes on. You append each one and move
+your own copy forward with the same rule the store replays on load — after the
+write, never before it, so your copy is never ahead of the log.
 
 ```ts
 import {
@@ -199,13 +195,13 @@ async function open(id?: string): Promise<Session> {
 }
 
 const session = await open(process.argv[3]);
-const stream = run(agent, { session, prompt: "carry on" });
+let updated = session;
 
-let next = await stream.next();
-while (!next.done) next = await stream.next();
-
-await store.append(session.id, next.value.records);
-const updated = applyRecords(session, next.value.records);
+for await (const event of run(agent, { session, prompt: "carry on" })) {
+  if (event.type !== "record") continue;
+  await store.append(session.id, [event.record]);
+  updated = applyRecords(updated, [event.record]);
+}
 ```
 
 `createMemorySessionStore()` implements the same port for a server that keeps
@@ -395,10 +391,12 @@ will not tell you.
 1. **`providers.resolve()` is asynchronous.** A registry loads a provider's SDK
    the first time that provider is asked for, so resolving returns a promise.
    `await` it. `provider.model(id)` on a provider you hold is synchronous.
-2. **`for await` throws away the run result.** `run()` is a generator whose
-   *return* value carries the messages, usage and finish reason. Drive it with
-   `while (!next.done) { … next = await stream.next(); }` and read `next.value`
-   at the end, or you will silently lose the conversation history.
+2. **What a run adds to the session is in its events, not in its return value.**
+   Every record leaves as a `record` event, so `for await` loses nothing you
+   must store. The return value says how the run ended — `reason` and the run's
+   `usage` — and `for await` drops it; drive the generator by hand with
+   `while (!next.done) { … next = await stream.next(); }` when you need it, as
+   `wraith run` does for its exit code.
 3. **Tools go to the model without `execute`.** Never pass a tool with an
    `execute` function to `streamText` yourself; the registry hands the model
    `{ description, inputSchema }` and runs the tool on our side. That is what
@@ -477,16 +475,21 @@ will not tell you.
     hand it over as `builtinToolSource({ ripgrep: { bundled, cacheDir } })` —
     and do not copy it out with `fs.copyFile`, which cannot read a compiled
     binary's virtual filesystem. `readFile` can.
-20. **Persist `result.records`, not `result.messages`.** The messages are the
-    model's current view — after compaction, most of them are gone. The records
-    are what happened: messages, usage, compaction, and the `approval` records
-    saying who let each guarded call through and what deciding cost. Appending
-    them keeps the full history and lets a reload reproduce the view. Drop them
-    and an unattended run leaves no trace of the decisions it made.
-    Each record the run returns carries `ts`, the moment the run made it, and
-    the run is written whole after it ends. A store of your own keeps a `ts` it
-    is given and dates only records that arrive without one; otherwise a
-    resumed session shows every prompt at the minute its turn ended.
+20. **Persist every `record` event, as it comes.** The records are what
+    happened: messages, usage, compaction, and the `approval` records saying who
+    let each guarded call through and what deciding cost. Appending them keeps
+    the full history and lets a reload reproduce what the model saw; after
+    compaction most of the old messages are gone from that view, and still in
+    the log. Drop them and an unattended run leaves no trace of the decisions it
+    made. Write each one before you pull the next event: the run waits, so a
+    process that dies mid-turn loses one event's worth, not the turn and the
+    tool calls that already changed files. A history that ends on a call
+    without its result — the process died between the two — is answered by the
+    next run, which tells the model the call may or may not have happened.
+    Each record carries `ts`, the moment the run made it. A store of your own
+    keeps a `ts` it is given and dates only records that arrive without one;
+    otherwise a session written in batches shows every prompt at the minute its
+    batch was written.
     With `createFileSessionStore`, a session's file opens with its first
     message: one nobody wrote in leaves nothing on disk, is missing from
     `list()`, and exists only in the store instance that created it. A store of
@@ -641,17 +644,19 @@ will not tell you.
     still be absent from `sessions show` an hour later. If it matters after the
     process exits, follow it all the way to a record and write the regression
     that walks both halves.
-43. **Between turns, the history comes from `RunResult.messages`.** Not from
-    re-reading the store, and not from appending the answer to your own copy.
-    Compaction can rewrite the history in the middle of a run, and the result is
-    by definition "the history as the model now sees it, compaction applied". A
-    second road to the same place is the illness `applyCompaction` already cured
-    once here. Everything else the session carries comes from the records:
-    `{ ...applyRecords(session, result.records), messages: result.messages }`.
-    A session advanced by its messages alone keeps a stale `meta` and no
-    `system`, so every turn looks like a model change to the loop — it logs the
-    whole system prompt again each time and never keeps to the prompt the
-    session was cached with (rule 27).
+43. **Between turns, the history comes from the records you wrote.** Not from
+    re-reading the store, and not from appending the answer to your own copy:
+    `session = applyRecords(session, [record])` for each `record` event, once it
+    is written. Compaction can rewrite the history in the middle of a run, and
+    applying its record does exactly what the store does on load, so there is
+    one road to the history the model now sees — a second one is the illness
+    `applyCompaction` already cured once here. Apply a record only after the
+    write succeeds: applied first, a failed write leaves your copy one record
+    ahead of the log, and that record can be the call a written result answers,
+    a history every provider rejects. A session advanced by its messages alone
+    keeps a stale `meta` and no `system`, so every turn looks like a model
+    change to the loop — it logs the whole system prompt again each time and
+    never keeps to the prompt the session was cached with (rule 27).
 44. **Changing the model mid-session means assembling again.** There is no
     setter, so switching is a second
     `resolve` + `createToolRegistry` + `createAgent`, and the old registry has
@@ -691,7 +696,7 @@ will not tell you.
     one message are two read-modify-writes the model meant in order.
 48. **Tool results can arrive out of order; the history never is.** Inside a
     group a fast read's `tool-result` overtakes a slow one's. The tool message
-    and `result.records` keep the order the model asked in. If you draw tools
+    and the `record` events keep the order the model asked in. If you draw tools
     yourself instead of through `createToolStream`, pair by `toolCallId`, and
     show a call as waiting only until its `tool-start` — calls running side by
     side are not queued, they are only printed later.
@@ -1244,14 +1249,15 @@ Three more things worth knowing before turning it on:
 
 ## 6. Building an interactive front end
 
-`run()` is one prompt in and one `RunResult` out. A conversation is many of
-those on one session in one process. Five rules cover it, and
+`run()` is one prompt in and one stream of events out. A conversation is many
+of those on one session in one process. Five rules cover it, and
 `createConversation` (rule 68) keeps the first two for you;
 `examples/chat-loop.ts` is all five with no screen attached, and our own TUI is
 that file with a frame around it.
 
-1. **History from the run** (rule 43), **records to the store** (rule 20). The
-   conversation does both; a host that drives `run()` itself does them by hand.
+1. **Records to the store as they come** (rule 20), **history from what was
+   written** (rule 43). The conversation does both; a host that drives `run()`
+   itself does them by hand.
 2. **Input during a turn steers; it never blocks.** A turn takes minutes. A
    composer that stops accepting characters while one is in flight is worse than
    having nowhere to put them — `steer()` takes the line into the run in flight

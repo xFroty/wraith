@@ -104,15 +104,10 @@ export async function main(prompt: string): Promise<void> {
   });
 
   const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
-  const stream = run(agent, { session, prompt });
 
-  let next = await stream.next();
-  while (!next.done) {
-    render(next.value);
-    next = await stream.next();
-  }
+  // One turn, nothing kept: a host that keeps the session stores each `record` event.
+  for await (const event of run(agent, { session, prompt })) render(event);
 
-  session.messages = next.value.messages;
   await tools.close();
 }
 

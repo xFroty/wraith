@@ -44,19 +44,37 @@ identity. The bump buys an older build opening a newer journal "update wraith" i
 
 ### Who writes
 
-Not the loop. `RunResult.records` is what the run added, in order, and the host closes the
-turn:
+Not the loop. Every record it makes leaves as a `record` event before its next event, and the
+host writes it before pulling that event, so the run waits on the write:
 
 ```ts
-const next = applyRecords(session, result.records);
-await store.append(next.id, result.records);
+for await (const event of run(agent, { session, prompt })) {
+  if (event.type !== "record") continue;
+  await store.append(session.id, [event.record]);
+  session = applyRecords(session, [event.record]);
+}
 ```
 
-The loop does not know whether history lives on disk, in Postgres or nowhere. Invariant, with
-a test: `applyRecords(session, result.records).messages` equals `result.messages`, so a
-session behaves the same before and after a restart. `createConversation` does this for you
-and chains its writes; `FileSessionStore` does not serialise writes within a process, and two
-appends at once would take the same `seq`.
+The loop does not know whether history lives on disk, in Postgres or nowhere. A process that
+dies mid-turn loses what one event held, not the turn with the calls that already changed
+files. The records are the only copy of what the run added; `RunResult` says how it ended and
+repeats none of them, since a second copy is one a host can write twice.
+
+- **A record enters memory only once it is written.** Applied first, a failed write leaves the
+  session one record ahead of the log, and that record can be the call a written result
+  answers. `createConversation` ends the run when a write fails.
+- **A history that ends on calls without results** — the process died between a step and its
+  tools — gets them answered by the next run, before anything new, with a result saying the
+  call may or may not have happened. Codex answers such calls "aborted", pi "No result
+  provided".
+- **A checkpoint closes every append**, so writing one record at a time made journals about 10%
+  larger than writing a run at once (measured on 91 real sessions; one append is about 0.35 ms).
+  Batching would buffer records in the host, which is the loss this change removes.
+- A test resumes a run from its records and checks that the model is sent what the last request
+  sent, then the last answer: the prefix a resumed session's cache depends on.
+
+`createConversation` does this for you and chains its writes; `FileSessionStore` does not
+serialise writes within a process, and two appends at once would take the same `seq`.
 
 A second process appending to the same journal is detected, not locked, and only partly: the
 store remembers the file size at its cursor and compares it before writing, so a process that
@@ -78,10 +96,9 @@ the first message is written the session is listed and readable from a new store
 
 ### What the journal remembers
 
-- **When each thing happened.** A run is appended whole after it ends, so the loop dates
-  every record as it makes it, with the agent's clock, and the store dates only records that
-  arrive undated. A prompt stamped at write time showed, after a resume, the minute its turn
-  ended. The `checkpoint` keeps the write time: `updatedAt` and the order of `list()` mean
+- **When each thing happened.** The loop dates every record as it makes it, with the agent's
+  clock, and the store dates only records that arrive undated. A prompt stamped at write time
+  showed, after a resume, the minute its turn ended, when turns were written whole. The `checkpoint` keeps the write time: `updatedAt` and the order of `list()` mean
   "last written". A run's length is the `finish` record's `durationMs`, not a difference of
   two `ts`: a journal does not say where a run began.
 - **The model of every turn.** The loop appends a `meta` record with model, provider and
