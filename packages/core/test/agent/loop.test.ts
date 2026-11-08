@@ -754,6 +754,56 @@ describe("a failing tool", () => {
   });
 });
 
+describe("records as events", () => {
+  test("leave in the order the run made them, each before the event that follows it", async () => {
+    const { agent } = agentWith(
+      [
+        { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
+        { text: "done" },
+      ],
+      { tools: recordingTools("contents") },
+    );
+
+    const stream = run(agent, { session: session(), prompt: "read" });
+    const seen: AgentEvent[] = [];
+    let next = await stream.next();
+    while (next.done !== true) {
+      seen.push(next.value);
+      next = await stream.next();
+    }
+
+    const records = seen.flatMap((event) => (event.type === "record" ? [event.record] : []));
+    expect(records).toEqual(next.value.records);
+
+    const landmarks = ["run-start", "step-start", "step-finish", "tool-result", "run-finish"];
+    const lines = seen.flatMap((event) =>
+      event.type === "record"
+        ? [`record ${event.record.type}`]
+        : landmarks.includes(event.type)
+          ? [event.type]
+          : [],
+    );
+    expect(lines).toEqual([
+      "run-start", // first, always: a script takes the session's id from it
+      "record meta",
+      "record message", // the prompt
+      "step-start",
+      "record usage",
+      "record message", // the call, before the step is said to be over
+      "step-finish",
+      "tool-result",
+      "record message", // its result, before the next request goes out
+      "step-start",
+      "record usage",
+      "record message",
+      "step-finish",
+      "record finish", // before the last event, for a host that stops reading there
+      "run-finish",
+    ]);
+  });
+
+});
+
 describe("a history a stopped run left behind", () => {
   // The process ended after the step that asked for the call and before its result.
   function stopped() {

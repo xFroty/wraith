@@ -66,10 +66,43 @@ export interface RunResult {
   reason: FinishReason;
 }
 
+/**
+ * Each record leaves as a `record` event before the loop's next event, `run-start`
+ * excepted, so a host that writes them as they come loses at most one event's worth.
+ */
 export async function* run(
   agent: Agent,
   input: RunInput,
   deps: RunDeps = {},
+): AsyncGenerator<AgentEvent, RunResult> {
+  const held: AgentEvent[] = [];
+  const steps = loop(agent, input, deps, (event) => held.push(event));
+  try {
+    let next = await steps.next();
+    while (next.done !== true) {
+      // Nothing goes before `run-start`: a script takes the session's id from the first line.
+      if (next.value.type !== "run-start") yield* held.splice(0);
+      yield next.value;
+      next = await steps.next();
+    }
+    yield* held.splice(0);
+    return next.value;
+  } finally {
+    // A host that stops reading closes only this generator. The loop is closed
+    // here, as `yield*` would close it, rather than left suspended mid-step.
+    await steps.return(undefined as never);
+  }
+}
+
+/**
+ * `hold` takes the record events: `keep` is called from callbacks that cannot
+ * yield, so `run()` sends them out at the loop's next yield.
+ */
+async function* loop(
+  agent: Agent,
+  input: RunInput,
+  deps: RunDeps,
+  hold: (event: AgentEvent) => void,
 ): AsyncGenerator<AgentEvent, RunResult> {
   const runId = agent.newId("run");
   const parentRunId = deps.parentRunId ?? null;
@@ -85,10 +118,11 @@ export async function* run(
   // Which model wrote which turn, written only when it changes. A model change
   // is also when the prompt cache resets.
   const records: SessionRecordInput[] = [];
-  // Dated when made: the host writes the whole run after it ends, and a replay shows these times.
+  // Dated when made, and the event carries the same reading, so a replay shows these times.
   const keep = <T extends SessionRecordInput>(record: T): T => {
     const dated = { ...record, ts: agent.now() };
     records.push(dated);
+    hold({ runId, parentRunId, ts: dated.ts, type: "record", record: dated });
     return dated;
   };
   const identity = modelIdentity(agent);
@@ -211,10 +245,12 @@ export async function* run(
   };
 
   // One reading of the clock for the event and the record, so the live line and a replay agree.
+  // The record goes before the event, so a host that stops reading at `run-finish` has it.
   const close = function* (reason: FinishReason): Generator<AgentEvent, RunResult> {
     const durationMs = agent.now() - startedAt;
+    const result = finish(reason, undefined, durationMs);
     yield event({ type: "run-finish", reason, usage, text, durationMs });
-    return finish(reason, undefined, durationMs);
+    return result;
   };
 
   yield event({

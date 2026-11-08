@@ -85,6 +85,7 @@ export function textRenderer(io: CliIO, options: TextRendererOptions = {}): Rend
 
       // Said by the stream and printed by nobody: the wait goes on, and so does the spinner.
       if (
+        event.type === "record" ||
         event.type === "response-start" ||
         event.type === "reasoning-start" ||
         event.type === "reasoning-end" ||

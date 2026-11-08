@@ -127,9 +127,11 @@ host (CLI/TUI)                 core run()                       AI SDK → provi
 ```
 
 `run()` is an async generator: it yields `AgentEvent`s and returns a `RunResult` whose
-`records` are what the run added to the session. **The loop stores nothing itself**; the host
-writes the records to its `SessionStore`. Note that `for await` drops a generator's return
-value — read it with manual `next()` calls, or let `createConversation` do it.
+`records` are what the run added to the session. Each of those records also leaves as a
+`record` event as soon as the loop next yields, so a host can write them as they come.
+**The loop stores nothing itself**; the host writes the records to its `SessionStore`. Note
+that `for await` drops a generator's return value — read it with manual `next()` calls, or let
+`createConversation` do it.
 
 A run stops on a step without tool calls, on `maxSteps`, on an abort signal, or on a
 `stopWhen` condition built from `agent/stop.ts` (step count, a named tool was called, a token
