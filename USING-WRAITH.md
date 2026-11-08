@@ -997,11 +997,15 @@ will not tell you.
     says the tasks were stopped. `stopRunningProcesses()` (rule 56) is still
     yours on every way out.
 
-74. **A resumed session says which tasks the last process left behind.** A task
-    whose process died with the host has a start in the log and no end. Push
-    `{ type: "task", id, state: "lost", label }` for each of
-    `unfinishedTasks(await store.records(id))` into the inbox; the model hears it
-    with the next turn instead of waiting for a server that is gone.
+74. **A resumed session says which tasks the last process left behind:
+    `tasks.recover(records)`.** A task whose process died with the host has a
+    start in the log and no end. Give the registry the session's records — the
+    ones you read to show the history, so the log is read once — and it puts a
+    `lost` record for each such task into its inbox; the model hears it with the
+    next turn instead of waiting for a server that is gone. A task the registry
+    itself ran is never called lost, so a host that keeps tasks across
+    conversations may call it on every reopen, and a second call says nothing
+    twice.
 
 75. **On Windows, a stopped `bash` call takes everything it started — give the
     helper a home: `builtinToolSource({ cacheDir: paths.cacheDir })`.** Git Bash

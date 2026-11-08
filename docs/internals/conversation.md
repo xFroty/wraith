@@ -139,7 +139,7 @@ Every front end needs the same rules, and each breaks silently when written by h
 
 **The conversation hides no decisions.** Anything another host might do differently stays with
 the host: titles, cost totals, the approval mode, stopping tasks at the end of a session,
-marking unfinished tasks `lost` on resume (`unfinishedTasks`). It uses only symbols core
+calling `tasks.recover(records)` on resume. It uses only symbols core
 exports; a test next to the layer guard checks that every import in `conversation.ts` is
 exported from `src/index.ts`, so it could be rewritten outside core. `run()` stays public for
 other rhythms: an eval harness, a sub-agent, a run without a session.
@@ -171,7 +171,7 @@ channel (`tasks.subscribe`), because a task ends outside any run.
 | `/new`, `/resume` another session | stopped by the host; `stopped` records go to the old session |
 | normal exit | the same, then `stopRunningProcesses()` |
 | end of a `wraith run` turn | stopped |
-| crash | the journal keeps a start without an end; resume marks it `lost` |
+| crash | the journal keeps a start without an end; on resume `tasks.recover(records)` marks it `lost`, never a task the registry itself ran |
 
 One accepted gap: the `started` record reaches the journal at the next inbox drain. If the turn
 is interrupted exactly between the tool result and that drain and the process then dies, the
