@@ -396,7 +396,8 @@ will not tell you.
    must store. The return value says how the run ended — `reason` and the run's
    `usage` — and `for await` drops it; drive the generator by hand with
    `while (!next.done) { … next = await stream.next(); }` when you need it, as
-   `wraith run` does for its exit code.
+   `createConversation` does to hand it over in `turn-end`. The reason is also
+   in the `finish` record, which every run that does not throw sends.
 3. **Tools go to the model without `execute`.** Never pass a tool with an
    `execute` function to `streamText` yourself; the registry hands the model
    `{ description, inputSchema }` and runs the tool on our side. That is what
