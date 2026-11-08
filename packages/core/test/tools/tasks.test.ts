@@ -329,6 +329,63 @@ describe("a task's log", () => {
   });
 });
 
+describe("recovering a session's tasks", () => {
+  // What a journal holds for a task that was started by a process that is gone.
+  const startedBefore = (id: string) => ({
+    type: "task" as const,
+    id,
+    state: "started" as const,
+    label: `bash(${id})`,
+    toolName: "bash",
+    toolCallId: `call-${id}`,
+  });
+
+  test("a task the log started and never ended, and this registry does not run, is lost", () => {
+    const { inbox, tasks } = harness();
+
+    const lost = tasks.recover([startedBefore("old")]);
+
+    expect(lost).toEqual([{ id: "old", label: "bash(old)" }]);
+    expect(inbox.wakes()).toBe(false);
+    expect(inbox.take()).toEqual([{ type: "task", id: "old", state: "lost", label: "bash(old)" }]);
+  });
+
+  test("a task that ended in the log is not", () => {
+    const { inbox, tasks } = harness();
+
+    tasks.recover([
+      startedBefore("done"),
+      { type: "task", id: "done", state: "finished", label: "bash(done)", durationMs: 5, output: "ok" },
+    ]);
+
+    expect(inbox.take()).toEqual([]);
+  });
+
+  // A server keeps tasks across conversations: reopening one must not call them gone.
+  test("a task this registry still runs, or ended before its record was written, is not", async () => {
+    const { inbox, tasks } = harness();
+    tasks.open(spec).background(deferred().promise);
+    const quick = deferred<unknown>();
+    tasks.open({ ...spec, toolCallId: "c2" }).background(quick.promise);
+    quick.resolve("ok");
+    await settled();
+    const journal = inbox.take().filter((record) => record.type === "task" && record.state === "started");
+
+    expect(tasks.recover(journal)).toEqual([]);
+    expect(inbox.take()).toEqual([]);
+  });
+
+  test("says each loss once, however often it is asked", () => {
+    const { inbox, tasks } = harness();
+
+    tasks.recover([startedBefore("old")]);
+    const again = tasks.recover([startedBefore("old")]);
+
+    expect(again).toEqual([]);
+    expect(inbox.take()).toHaveLength(1);
+  });
+});
+
 describe("task_stop", () => {
   const context = {} as never;
 

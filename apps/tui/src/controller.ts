@@ -7,7 +7,6 @@ import {
   isAgentError,
   isHostMessage,
   onDemandNames,
-  unfinishedTasks,
   type Agent,
   type AgentEvent,
   type ApprovalHandler,
@@ -1166,13 +1165,6 @@ export async function createController(
     store.update({ tasksRunning: undefined, queue: [] });
   };
 
-  /** What a previous process left running is gone; the model hears so with the next turn. */
-  const announceLost = (records: readonly SessionRecord[]): void => {
-    for (const task of unfinishedTasks(records)) {
-      runtime?.inbox.push({ type: "task", id: task.id, state: "lost", label: task.label });
-    }
-  };
-
   const taskRows = (): SelectRow<string>[] =>
     (runtime?.tasks.list() ?? []).map((task) => ({
       value: task.id,
@@ -2246,7 +2238,8 @@ export async function createController(
       }
 
       const notice = await rebuildFor(session);
-      announceLost(records);
+      // What a previous process left running is gone; the model hears so with the next turn.
+      runtime?.tasks.recover(records);
       deps.onSession?.(session);
       store.update({
         queue: [],
@@ -2727,7 +2720,7 @@ export async function createController(
   // uses, so the history reads the same wherever it is printed.
   if (deps.session.messages.length > 0) {
     const records = (await deps.store.records(deps.session.id)) ?? [];
-    announceLost(records);
+    runtime?.tasks.recover(records);
     store.update((state) => ({
       transcript: [...state.transcript, ...replay(records, build?.tools)],
     }));

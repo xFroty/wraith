@@ -23,7 +23,6 @@ import {
   defineTool,
   loadConfig,
   registryFromConfig,
-  unfinishedTasks,
   type ApprovalRequest,
   type ApprovalResolution,
 } from "@wraith-ai/core";
@@ -89,10 +88,8 @@ export async function main(prompts: readonly string[]): Promise<void> {
   // that answers one prompt and leaves, as `wraith run` does.
   const chat = createConversation({ agent, session, store, inbox });
 
-  // A resumed session would say which tasks the last process left behind:
-  for (const task of unfinishedTasks((await store.records(session.id)) ?? [])) {
-    inbox.push({ type: "task", id: task.id, state: "lost", label: task.label });
-  }
+  // A resumed session says which tasks the last process left behind.
+  tasks.recover((await store.records(session.id)) ?? []);
 
   chat.subscribe((event) => {
     if (event.type === "text-delta") process.stdout.write(event.text);

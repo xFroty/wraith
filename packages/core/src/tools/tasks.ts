@@ -5,7 +5,12 @@ import { z } from "zod";
 import type { InboxQueue } from "../agent/inbox";
 import { AgentError, serializeError } from "../errors";
 import { toPosix } from "../paths";
-import type { TaskStopper } from "../session/format";
+import {
+  type SessionRecord,
+  type SessionRecordInput,
+  type TaskStopper,
+  unfinishedTasks,
+} from "../session/format";
 import { defineTool, type AgentTool, type ToolTask } from "./define";
 import { SPILL_LIMIT_BYTES } from "./spill";
 
@@ -52,6 +57,13 @@ export interface TaskRegistry {
   stop(id: string, by: "user" | "model"): boolean;
   /** Called when the list changes. */
   subscribe(listener: () => void): () => void;
+  /**
+   * Tasks a session's log started and never ended, which this registry did not
+   * run: the process that ran them is gone. Each goes to the inbox as `lost`,
+   * once and without waking, and is returned. A task this registry ran is never
+   * lost here, so a host that keeps tasks across conversations calls it safely.
+   */
+  recover(records: readonly (SessionRecord | SessionRecordInput)[]): { id: string; label: string }[];
   /** Stops what is left. Their records go to the inbox at once. */
   close(): void;
 }
@@ -105,6 +117,10 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
   const entries = new Map<string, Entry>();
   const ended: TaskSnapshot[] = [];
   const listeners = new Set<() => void>();
+  // Every task this registry opened, ended ones too: one whose end is still on its
+  // way to the log is not lost. And every loss already said, so it is said once.
+  const ran = new Set<string>();
+  const announced = new Set<string>();
 
   const changed = (): void => {
     for (const listener of listeners) listener();
@@ -240,6 +256,7 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
         status: "open",
       };
       entries.set(id, entry);
+      ran.add(id);
       const outputPath = entry.log === undefined ? undefined : toPosix(entry.log.path);
 
       return {
@@ -316,6 +333,15 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
       return () => {
         listeners.delete(listener);
       };
+    },
+
+    recover(records) {
+      const lost = unfinishedTasks(records).filter((task) => !ran.has(task.id) && !announced.has(task.id));
+      for (const task of lost) {
+        announced.add(task.id);
+        options.inbox.push({ type: "task", id: task.id, state: "lost", label: task.label });
+      }
+      return lost;
     },
 
     close() {
