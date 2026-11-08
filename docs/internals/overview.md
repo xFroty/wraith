@@ -131,6 +131,13 @@ as a `record` event before the loop's next event, and the host writes each one b
 more. **The loop stores nothing itself.** The generator returns a `RunResult`: how the run
 ended and what it cost, nothing a host must store, so `for await` loses nothing that matters.
 
+**A host that stops reading ends the run.** The loop moves only when the host pulls, so a host
+that left could never receive the rest; `run()` aborts its own signal, joined to the host's
+with `AbortSignal.any`, and the model's request and the running tools stop. Closing the
+generator alone is not enough: the SDK hands out `fullStream` as one branch of a tee, and
+cancelling one branch leaves the request open. pi, Codex, gemini-cli and opencode stop a run
+only when told to, because their loops run whether or not anyone reads.
+
 A run stops on a step without tool calls, on `maxSteps`, on an abort signal, or on a
 `stopWhen` condition built from `agent/stop.ts` (step count, a named tool was called, a token
 count, `anyOf`). All are ours and testable without a model.

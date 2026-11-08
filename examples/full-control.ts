@@ -32,26 +32,20 @@ async function turn(
   prompt?: string,
 ): Promise<Session> {
   const input = prompt === undefined ? { session } : { session, prompt };
-  const stop = new AbortController();
   let moved = session;
-  try {
-    for await (const event of run(agent, input, { inbox, signal: stop.signal })) {
-      if (event.type === "record") {
-        // (1) The log grows here and only here, a record at a time, before the
-        // run goes on: a process that dies mid-turn then loses one event's worth,
-        // not the turn. Everything the run took from the inbox is among them.
-        await store.append(moved.id, [event.record]);
-        // (2) The session moves on by the records it wrote, never by a second read
-        // of the log, and never ahead of it.
-        moved = applyRecords(moved, [event.record]);
-      }
-      if (event.type === "text-delta") process.stdout.write(event.text);
+  // (3) A write that throws leaves the loop, and leaving it ends the run, its
+  // request and its tools: what the run did next would be missing from the log.
+  for await (const event of run(agent, input, { inbox })) {
+    if (event.type === "record") {
+      // (1) The log grows here and only here, a record at a time, before the
+      // run goes on: a process that dies mid-turn then loses one event's worth,
+      // not the turn. Everything the run took from the inbox is among them.
+      await store.append(moved.id, [event.record]);
+      // (2) The session moves on by the records it wrote, never by a second read
+      // of the log, and never ahead of it.
+      moved = applyRecords(moved, [event.record]);
     }
-  } catch (error) {
-    // (3) A write that failed ends the run: what it did next would be missing
-    // from the log. Leaving `for await` closes the run; the abort stops its request.
-    stop.abort();
-    throw error;
+    if (event.type === "text-delta") process.stdout.write(event.text);
   }
   process.stdout.write("\n");
   return moved;

@@ -817,6 +817,67 @@ describe("records as events", () => {
   });
 });
 
+describe("a host that stops reading", () => {
+  test("ends the run: the model's request is aborted", async () => {
+    let cancelled = false;
+    const writing = new MockLanguageModelV4({
+      doStream: async (options: { abortSignal?: AbortSignal }) => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "t" });
+            controller.enqueue({ type: "text-delta", id: "t", delta: "still writing" });
+            options.abortSignal?.addEventListener("abort", () => {
+              cancelled = true;
+            });
+          },
+        }),
+      }),
+    });
+    const agent = createAgent({ model: testModel(writing), now: fixedClock(), newId: sequentialIds() });
+
+    for await (const event of run(agent, { session: session(), prompt: "go" })) {
+      if (event.type === "text-delta") break;
+    }
+
+    expect(cancelled).toBe(true);
+  });
+
+  test("ends the run: a tool still running is told to stop", async () => {
+    let stopped = false;
+    const waiting: ToolRunner = {
+      ...recordingTools(),
+      execute: (call, context) =>
+        new Promise((resolve) => {
+          context.signal.addEventListener("abort", () => {
+            stopped = true;
+            resolve({ toolCallId: call.toolCallId, toolName: call.toolName, output: "stopped" });
+          });
+        }),
+    };
+    const { agent } = agentWith([{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }], {
+      tools: waiting,
+    });
+
+    for await (const event of run(agent, { session: session(), prompt: "go" })) {
+      if (event.type === "tool-start") break;
+    }
+
+    expect(stopped).toBe(true);
+  });
+
+  test("leaves the host's own signal as it was", async () => {
+    const host = new AbortController();
+    const { agent } = agentWith([{ text: "a long answer" }]);
+
+    for await (const event of run(agent, { session: session(), prompt: "go" }, { signal: host.signal })) {
+      if (event.type === "text-delta") break;
+    }
+
+    expect(host.signal.aborted).toBe(false);
+  });
+});
+
 describe("a history a stopped run left behind", () => {
   // The process ended after the step that asked for the call and before its result.
   function stopped() {

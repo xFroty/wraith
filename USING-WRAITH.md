@@ -398,6 +398,11 @@ will not tell you.
    `while (!next.done) { … next = await stream.next(); }` when you need it, as
    `createConversation` does to hand it over in `turn-end`. The reason is also
    in the `finish` record, which every run that does not throw sends.
+   **Leaving the stream early ends the run.** `break`, `return` or a throw out of
+   `for await` closes the generator, and the run aborts the model's request and
+   tells the tools still running to stop; your own `signal` is left as it was.
+   A `while` loop left early closes nothing, so close it yourself:
+   `try { … } finally { await stream.return() }`.
 3. **Tools go to the model without `execute`.** Never pass a tool with an
    `execute` function to `streamText` yourself; the registry hands the model
    `{ description, inputSchema }` and runs the tool on our side. That is what

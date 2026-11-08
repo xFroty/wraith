@@ -72,8 +72,12 @@ export async function* run(
   input: RunInput,
   deps: RunDeps = {},
 ): AsyncGenerator<AgentEvent, RunResult> {
+  // Ours, because only its owner may abort the host's signal, which may outlive this run.
+  const stop = new AbortController();
+  const signal = deps.signal === undefined ? stop.signal : AbortSignal.any([deps.signal, stop.signal]);
   const held: AgentEvent[] = [];
-  const steps = loop(agent, input, deps, (event) => held.push(event));
+  const steps = loop(agent, input, { ...deps, signal }, (event) => held.push(event));
+  let ended = false;
   try {
     let next = await steps.next();
     while (next.done !== true) {
@@ -83,10 +87,13 @@ export async function* run(
       next = await steps.next();
     }
     yield* held.splice(0);
+    ended = true;
     return next.value;
   } finally {
-    // A host that stops reading closes only this generator. The loop is closed
-    // here, as `yield*` would close it, rather than left suspended mid-step.
+    // A host that stops reading gets nothing more, so nothing goes on without it: the
+    // model's request is aborted and the tools still running are told to stop.
+    if (!ended) stop.abort();
+    // Closed as `yield*` would close it, rather than left suspended mid-step.
     await steps.return(undefined as never);
   }
 }
@@ -98,13 +105,12 @@ export async function* run(
 async function* loop(
   agent: Agent,
   input: RunInput,
-  deps: RunDeps,
+  deps: RunDeps & { signal: AbortSignal },
   hold: (event: AgentEvent) => void,
 ): AsyncGenerator<AgentEvent, RunResult> {
   const runId = agent.newId("run");
   const parentRunId = deps.parentRunId ?? null;
-  const controller = new AbortController();
-  const signal = deps.signal ?? controller.signal;
+  const { signal } = deps;
   const startedAt = agent.now();
 
   const event = (payload: AgentEventPayload): AgentEvent =>
