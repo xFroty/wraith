@@ -470,13 +470,13 @@ describe("an approval in flight", () => {
       newId: sequentialIds(),
     });
 
-    const { types, result } = await collect(
+    const { types, records } = await collect(
       run(agent, { session: createSession("session-1", {}, 0), prompt: "go" }),
     );
 
     expect(types).toContain("tool-approval-resolved");
     // Once, not twice: both routes out of the runner write the same record.
-    expect(result.records.filter((record) => record.type === "approval")).toHaveLength(1);
+    expect(records.filter((record) => record.type === "approval")).toHaveLength(1);
   });
 });
 
@@ -557,7 +557,7 @@ describe("what the log remembers about a decision", () => {
       }),
     });
 
-    const approvals = result.result.records.filter((record) => record.type === "approval");
+    const approvals = result.records.filter((record) => record.type === "approval");
     expect(approvals).toHaveLength(1);
     expect(approvals[0]).toMatchObject({
       toolName: "write_file",
@@ -585,10 +585,10 @@ describe("what the log remembers about a decision", () => {
     });
 
     const withoutJudge = await writeNote();
-    const judged = applyRecords(createSession("session-1", {}, 0), result.result.records).usage;
+    const judged = applyRecords(createSession("session-1", {}, 0), result.records).usage;
     const plain = applyRecords(
       createSession("session-1", {}, 0),
-      withoutJudge.result.records,
+      withoutJudge.records,
     ).usage;
 
     expect((judged.inputTokens ?? 0) - (plain.inputTokens ?? 0)).toBe(200);
@@ -598,7 +598,7 @@ describe("what the log remembers about a decision", () => {
   test("records a refusal with the author it actually had", async () => {
     const result = await writeNote({ withoutHandler: true });
 
-    const approvals = result.result.records.filter((record) => record.type === "approval");
+    const approvals = result.records.filter((record) => record.type === "approval");
     expect(approvals[0]).toMatchObject({
       decision: "denied",
       decidedBy: "unattended",
@@ -609,6 +609,6 @@ describe("what the log remembers about a decision", () => {
   test("writes nothing when the policy never asks", async () => {
     const result = await writeNote({ permissions: { mode: "yolo" } });
 
-    expect(result.result.records.some((record) => record.type === "approval")).toBe(false);
+    expect(result.records.some((record) => record.type === "approval")).toBe(false);
   });
 });

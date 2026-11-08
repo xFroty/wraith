@@ -27,8 +27,8 @@ other, and the conversation knows nothing about tasks.
 conversation: a line typed during a turn, or a task's end.
 
 - `take()` removes for good; there are no acknowledgements. In exchange the loop guarantees
-  that everything it took is in `RunResult.records` on every exit path: finish, abort, error,
-  step limit.
+  that everything it took goes out as a `record` event on every exit path: finish, abort,
+  error, step limit.
 - The one who pushes sets the wake flag. `wakes()` is a question and starts nothing; only the
   host or the conversation asks it, never the loop.
 - `recall()` returns only what the user typed (`send()`) and nobody took yet. Task records

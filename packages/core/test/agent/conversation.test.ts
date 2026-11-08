@@ -416,19 +416,18 @@ describe("around the runs", () => {
     const first = agentWith([{ text: "one" }]);
     const second = agentWith([{ text: "two" }], undefined, "vendor/other");
     const chat = createConversation({ agent: first.agent });
-    const ends: string[] = [];
+    const models: string[] = [];
     chat.subscribe((event) => {
-      if (event.type !== "turn-end") return;
-      for (const entry of event.result.records) {
-        if (entry.type === "meta" && typeof entry.meta.model === "string") ends.push(entry.meta.model);
-      }
+      if (event.type !== "record") return;
+      const entry = event.record;
+      if (entry.type === "meta" && typeof entry.meta.model === "string") models.push(entry.meta.model);
     });
 
     await chat.send("a");
     chat.use(second.agent);
     await chat.send("b");
 
-    expect(ends).toEqual(["vendor/model", "vendor/other"]);
+    expect(models).toEqual(["vendor/model", "vendor/other"]);
   });
 
   test("append() moves the session on and writes", async () => {

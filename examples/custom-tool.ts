@@ -90,14 +90,13 @@ export async function main(prompt: string): Promise<void> {
   const stream = run(agent, { session, prompt });
 
   // `for await` would throw the generator's return value away, and that value
-  // is the run's result. Drive it by hand instead.
+  // is how the run ended. Drive it by hand instead.
   let next = await stream.next();
   while (!next.done) {
     render(next.value, describer);
     next = await stream.next();
   }
 
-  session.messages = next.value.messages;
   process.stdout.write(`\n\n[${next.value.reason}] ${JSON.stringify(next.value.usage)}\n`);
 
   await tools.close();

@@ -92,7 +92,9 @@ Each of these compiles and passes the existing tests:
   adding a session record type without bumping `SESSION_FORMAT_VERSION`.
 - **Calling `loadConfig` or `setConfigValue` directly in `apps/cli`** instead of through
   `host-config.ts`. Host settings silently disappear.
-- **`for await` over `run()`** drops the generator's return value, which holds the records.
+- **A host that applies a `record` event to its session before writing it.** A failed write
+  then leaves memory one record ahead of the log, and that record can be the call a written
+  result answers: a history every provider rejects on resume.
 - **`createCompactor({ model, contextLimit })`** takes the summarising model and the window of the
   run's model, not the summariser's.
 - **Changing a rule in the host but not in `examples/` and `USING-WRAITH.md`.** Examples compile

@@ -178,17 +178,12 @@ export async function main(prompt: string): Promise<void> {
   });
 
   try {
-    const stream = run(agent, { session, prompt });
-
-    let next = await stream.next();
-    while (!next.done) {
-      render(next.value);
-      next = await stream.next();
+    for await (const event of run(agent, { session, prompt })) {
+      render(event);
+      // The stored tool result keeps the path of a saved page, and the page lies
+      // beside this log — so a resumed session can still read it.
+      if (event.type === "record") await store.append(session.id, [event.record]);
     }
-
-    // The stored tool result keeps the path of a saved page, and the page lies
-    // beside this log — so a resumed session can still read it.
-    await store.append(session.id, next.value.records);
     process.stderr.write(`\nsession ${session.id}\n`);
   } finally {
     await tools.close();

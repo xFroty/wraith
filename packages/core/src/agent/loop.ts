@@ -52,17 +52,14 @@ export interface RunDeps {
   inbox?: Inbox;
 }
 
+/**
+ * How a run ended. What it added to the session went out as `record` events,
+ * and nothing here repeats it: a second copy is one a host can write twice.
+ */
 export interface RunResult {
   runId: string;
-  /** History as the model now sees it: compaction already applied. */
-  messages: ModelMessage[];
-  /**
-   * What this run added to the session, in order, ready for a `SessionStore`.
-   * The loop produces them and stores nothing itself.
-   */
-  records: SessionRecordInput[];
+  /** The run's total, also of a run that ended without `run-finish`. */
   usage: Usage;
-  text: string;
   reason: FinishReason;
 }
 
@@ -115,16 +112,15 @@ async function* loop(
 
   let messages: ModelMessage[] = [...input.session.messages];
 
-  // Which model wrote which turn, written only when it changes. A model change
-  // is also when the prompt cache resets.
-  const records: SessionRecordInput[] = [];
   // Dated when made, and the event carries the same reading, so a replay shows these times.
   const keep = <T extends SessionRecordInput>(record: T): T => {
     const dated = { ...record, ts: agent.now() };
-    records.push(dated);
     hold({ runId, parentRunId, ts: dated.ts, type: "record", record: dated });
     return dated;
   };
+
+  // Which model wrote which turn, written only when it changes. A model change
+  // is also when the prompt cache resets.
   const identity = modelIdentity(agent);
   const modelChanged = identityChanged(input.session.meta, identity);
   if (modelChanged) {
@@ -151,7 +147,7 @@ async function* loop(
   };
   if (system !== input.session.system) useSystem(system);
 
-  // Into `records` at once, so what was taken survives every way out of the run.
+  // Kept at once, so what was taken survives every way out of the run.
   const takeInbox = async (): Promise<AgentEvent[]> => {
     let taken: InboxRecord[] = [];
     try {
@@ -241,7 +237,7 @@ async function* loop(
     durationMs = agent.now() - startedAt,
   ): RunResult => {
     keep({ type: "finish", reason, durationMs, ...(error === undefined ? {} : { error }) });
-    return { runId, messages, records, usage, text, reason };
+    return { runId, usage, reason };
   };
 
   // One reading of the clock for the event and the record, so the live line and a replay agree.
