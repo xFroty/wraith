@@ -36,7 +36,19 @@ interface Harness {
   home: string;
   provider: FakeProvider;
   run(args: string[], stdin?: string): Promise<{ stdout: string; stderr: string; code: number }>;
+  /** The same process, handed over running, for a test that ends it from outside. */
+  start(args: string[]): ReturnType<typeof spawnWraith>;
   cleanup(): Promise<void>;
+}
+
+function spawnWraith(workspace: string, home: string, args: string[], stdin?: string) {
+  return Bun.spawn(["bun", "run", entrypoint, ...args], {
+    cwd: workspace,
+    env: { ...process.env, WRAITH_HOME: home, LOCAL_API_KEY: "not-checked", NO_COLOR: "1" },
+    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
 }
 
 interface HarnessOptions {
@@ -107,14 +119,9 @@ async function harness(
     workspace,
     home,
     provider,
+    start: (args) => spawnWraith(workspace, home, args),
     async run(args, stdin) {
-      const proc = Bun.spawn(["bun", "run", entrypoint, ...args], {
-        cwd: workspace,
-        env: { ...process.env, WRAITH_HOME: home, LOCAL_API_KEY: "not-checked", NO_COLOR: "1" },
-        stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
-        stdout: "pipe",
-        stderr: "pipe",
-      });
+      const proc = spawnWraith(workspace, home, args, stdin);
       const [stdout, stderr, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
@@ -134,6 +141,40 @@ let active: Harness | undefined;
 afterEach(async () => {
   await active?.cleanup();
   active = undefined;
+});
+
+describe("wraith run — a process that dies mid-turn", () => {
+  // A turn used to reach the log only when it ended: killed mid-turn, the process left nothing.
+  test("keeps what the turn did, and the next run carries on from it", async () => {
+    let asked!: () => void;
+    const secondRequest = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    active = await harness([
+      { toolCall: { name: "read_file", arguments: { path: "a.txt" } } },
+      // Never answered: the process is killed while it waits.
+      () => {
+        asked();
+        return new Promise<ScriptedTurn>(() => {});
+      },
+      { text: "carrying on" },
+    ]);
+    writeFileSync(join(active.workspace, "a.txt"), "the contents of a", "utf8");
+
+    const killed = active.start(["run", "read a.txt", "--json"]);
+    await secondRequest;
+    killed.kill();
+    const stdout = await new Response(killed.stdout).text();
+    await killed.exited;
+    const id = (JSON.parse(stdout.split("\n")[0] ?? "{}") as { sessionId?: string }).sessionId ?? "";
+
+    const { code } = await active.run(["run", "--session", id, "carry on"]);
+
+    expect(code).toBe(0);
+    const resumed = JSON.stringify(active.provider.requests.at(-1));
+    expect(resumed).toContain("read a.txt");
+    expect(resumed).toContain("the contents of a");
+  }, 60_000);
 });
 
 describe("wraith run", () => {
