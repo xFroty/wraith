@@ -7,6 +7,7 @@ import {
   summaryMessage,
   toolResultMessage,
   toolResultValue,
+  unansweredCalls,
   userMessage,
   withUserPrompt,
   withoutResultsFor,
@@ -97,6 +98,46 @@ describe("withoutResultsFor", () => {
       assistant,
       { role: "tool", content: [result("theirs")] },
     ]);
+  });
+});
+
+describe("unansweredCalls", () => {
+  const call = (toolCallId: string) => ({
+    type: "tool-call" as const,
+    toolCallId,
+    toolName: "read_file",
+    input: {},
+  });
+  const result = (toolCallId: string) => ({
+    type: "tool-result" as const,
+    toolCallId,
+    toolName: "read_file",
+    output: { type: "text" as const, value: "ok" },
+  });
+
+  test("finds the calls of the last assistant turn that nothing answers", () => {
+    const history: ModelMessage[] = [
+      userMessage("go"),
+      { role: "assistant", content: [call("a"), call("b")] },
+      { role: "tool", content: [result("a")] },
+    ];
+    expect(unansweredCalls(history)).toEqual([{ toolCallId: "b", toolName: "read_file" }]);
+  });
+
+  test("counts a result the provider put in the assistant turn itself", () => {
+    const history: ModelMessage[] = [{ role: "assistant", content: [call("a"), result("a")] }];
+    expect(unansweredCalls(history)).toEqual([]);
+  });
+
+  test("finds nothing once the history moved on past the assistant turn", () => {
+    const history: ModelMessage[] = [
+      { role: "assistant", content: [call("a")] },
+      { role: "tool", content: [result("a")] },
+      { role: "assistant", content: "done" },
+      userMessage("thanks"),
+    ];
+    expect(unansweredCalls(history)).toEqual([]);
+    expect(unansweredCalls([])).toEqual([]);
   });
 });
 

@@ -102,6 +102,38 @@ export function withoutResultsFor(
 }
 
 /**
+ * Calls of the history's last assistant message that no result follows. The
+ * loop writes a step's calls and results back to back, so a gap can only be
+ * at the end, where a run stopped between the two.
+ */
+export function unansweredCalls(
+  messages: readonly ModelMessage[],
+): { toolCallId: string; toolName: string }[] {
+  const answered = new Set<string>();
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index] as ModelMessage;
+    if (message.role === "tool") {
+      for (const part of message.content) {
+        if (part.type === "tool-result") answered.add(part.toolCallId);
+      }
+      continue;
+    }
+    if (message.role !== "assistant" || typeof message.content === "string") return [];
+
+    // A provider-executed tool carries its result in the same message.
+    for (const part of message.content) {
+      if (part.type === "tool-result") answered.add(part.toolCallId);
+    }
+    return message.content.flatMap((part) =>
+      part.type === "tool-call" && !answered.has(part.toolCallId)
+        ? [{ toolCallId: part.toolCallId, toolName: part.toolName }]
+        : [],
+    );
+  }
+  return [];
+}
+
+/**
  * One tool message carrying every result of a step. Parallel calls belong in a
  * single message: splitting them teaches the model to stop calling tools in
  * parallel.
