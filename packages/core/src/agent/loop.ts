@@ -17,7 +17,13 @@ import type { Agent } from "./agent";
 import { applyCompaction, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
 import type { Inbox, InboxRecord } from "./inbox";
-import { hostMessage, toolResultMessage, userMessage, withoutResultsFor } from "./messages";
+import {
+  hostMessage,
+  toolResultMessage,
+  unansweredCalls,
+  userMessage,
+  withoutResultsFor,
+} from "./messages";
 import { lastOnDemandNotice, onDemandNotice } from "./on-demand";
 import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
@@ -154,6 +160,18 @@ export async function* run(
     messages = [...messages, record.message];
     return [event({ type: "delivery", record: keep(record) })];
   };
+
+  // A run that stopped between a step and its tools left calls without results,
+  // and every provider rejects that history. They are answered before anything new enters.
+  const unanswered = unansweredCalls(messages);
+  if (unanswered.length > 0) {
+    agent.logger.warn("answering tool calls an earlier run left without results", {
+      calls: unanswered.length,
+    });
+    const answers = toolResultMessage(unanswered.map(interrupted));
+    messages = [...messages, answers];
+    keep({ type: "message", message: answers });
+  }
 
   if (input.prompt !== undefined) {
     const prompt = userMessage(input.prompt);
@@ -560,6 +578,21 @@ function identityChanged(meta: Record<string, unknown>, identity: Record<string,
     meta.provider !== identity.provider ||
     meta.profile !== identity.profile
   );
+}
+
+/** Whether it ran is unknown, so the model is told to look before doing it again. */
+function interrupted(call: { toolCallId: string; toolName: string }): ToolOutcome {
+  return {
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    error: serializeError(
+      new AgentError(
+        "run/aborted",
+        `${call.toolName} was interrupted: the run ended before it returned, so it may or may not have taken effect. Check before repeating it.`,
+        { details: { toolName: call.toolName } },
+      ),
+    ),
+  };
 }
 
 const KNOWN_REASONS: readonly FinishReason[] = [

@@ -754,6 +754,48 @@ describe("a failing tool", () => {
   });
 });
 
+describe("a history a stopped run left behind", () => {
+  // The process ended after the step that asked for the call and before its result.
+  function stopped() {
+    return {
+      ...session(),
+      messages: [
+        userMessage("read it"),
+        {
+          role: "assistant" as const,
+          content: [
+            { type: "tool-call" as const, toolCallId: "c1", toolName: "read_file", input: {} },
+          ],
+        },
+      ],
+    };
+  }
+
+  test("gets its calls answered before the new prompt, or every provider rejects it", async () => {
+    const { agent, scripted } = agentWith([{ text: "looking again" }]);
+    const start = stopped();
+
+    const { result } = await collect(run(agent, { session: start, prompt: "carry on" }));
+
+    const sent = scripted.calls[0] as { role: string }[];
+    expect(sent.map((message) => message.role)).toEqual(["user", "assistant", "tool", "user"]);
+    expect(JSON.stringify(sent[2])).toContain("read_file was interrupted");
+    expect(applyRecords(start, result.records, 1).messages).toEqual(result.messages);
+  });
+
+  test("is answered once: the next run finds the answer in the log", async () => {
+    const { agent } = agentWith([{ text: "one" }, { text: "two" }]);
+    const first = await collect(run(agent, { session: stopped(), prompt: "carry on" }));
+    const resumed = applyRecords(stopped(), first.result.records, 1);
+
+    const second = await collect(run(agent, { session: resumed, prompt: "and now" }));
+
+    const answers = (messages: readonly { role: string }[]) =>
+      messages.filter((message) => message.role === "tool");
+    expect(answers(second.result.messages)).toHaveLength(1);
+  });
+});
+
 describe("stopping", () => {
   test("maxSteps ends the run instead of looping forever", async () => {
     const { agent } = agentWith(
