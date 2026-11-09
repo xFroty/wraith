@@ -723,13 +723,16 @@ will not tell you.
     somewhere to keep the sign-in.** Pass `credentials` to
     `registryFromConfig`, or to `openaiCodex({ credentials })` from
     `@wraith-ai/core/providers/openai-codex`: `memoryCredentialStore({ codex:
-    { access, refresh, expires } })` for one user in one process, or your own
+    { access, refresh, expires } })` for one user in one process,
+    `fileCredentialStore(dir)`, which locks its files, or your own
     `CredentialStore`.
     Its `modify` must run one call at a time per provider, **across processes
     too** if two of them share the sign-in: a refresh token works once, and two
     refreshes of the same one can cost the sign-in. `keyOrigin()` answers
-    `{ source: "sign-in" }` for these providers and `oauthMethod(name).begin()`
-    starts a login. Without a store the model fails to build with
+    `{ source: "sign-in" }` for these providers and `registry.signIn(name)`
+    starts a login — the same `SignIn` an MCP server gives (rule 76): you open
+    `url`, a pasted answer goes to `complete`, and `done` settles once the
+    credential is stored. Without a store the model fails to build with
     `config/not-signed-in`. **One subscription serves one person.** OpenAI
     tolerates third-party tools on a personal account and flags a subscription
     turned into API traffic for others — so never back a multi-tenant server
@@ -1036,6 +1039,33 @@ will not tell you.
     const tools = await createToolRegistry({ sources: [builtinToolSource(), mcp.toolSource()], cwd, policy });
     ```
 
+    **A server that asks for a sign-in waits until you start one.** Give
+    `createMcpServers` an `auth` store — `fileMcpAuthStore(dir)`, which locks
+    its files because a refresh token works once, `memoryMcpAuthStore()`, or
+    your own `McpAuthStore` — and such a server shows as `needs-sign-in`, never
+    starting a browser by itself; without a store it is `failed`, saying so.
+    `mcp.signIn(name)` registers a client if the server lets it, listens on
+    127.0.0.1 and gives you `url`: opening it is yours, since only you know
+    where the person is. `done` settles once the tokens are stored and the
+    server connected again. An address pasted by somebody whose browser is on
+    another machine, or one your own callback route received
+    (`signIn(name, { redirectUrl })`, then `complete(request.url)`), goes to
+    `signIn.complete(address)`; a wrong one fails that call and the sign-in
+    keeps waiting. Expired tokens are refreshed on the next 401; a refused
+    refresh puts the server back to `needs-sign-in`. An entry with its own
+    `Authorization` header is never signed in. `examples/mcp-sign-in.ts` is the
+    whole of it, the pasted address included.
+
+    ```ts
+    const mcp = createMcpServers({ linear: { url: "https://mcp.linear.app/mcp" } }, { cwd, env, auth: fileMcpAuthStore(dir) });
+    await mcp.settled();
+    if (mcp.status()[0]?.state === "needs-sign-in") {
+      const signIn = await mcp.signIn("linear");
+      console.log(`Open ${signIn.url}`);
+      await signIn.done;
+    }
+    ```
+
 77. **MCP tools are not on the model's list; `search_tools` and `call_tool` are.**
     A source with `onDemand: true` keeps its tools in the registry's catalog, and
     the registry adds the two tools that reach them. Not `tool_search`, and do
@@ -1101,6 +1131,8 @@ wraith key list                                 # which source wins, never the k
 wraith key set exa                              # optional: lifts web search off the free quota
 wraith login codex                              # sign in with ChatGPT; adds the provider if missing
 wraith logout codex                             # forget that sign-in
+wraith mcp add linear --url https://mcp.linear.app/mcp
+wraith mcp login linear                         # a browser sign-in; over SSH, paste where the browser ended up
 wraith run "add a test for parseArgs" --json
 echo "what changed?" | wraith run --json        # prompt on stdin
 wraith run "and now fix it" --session <id>      # continue that conversation

@@ -4,6 +4,7 @@ import {
   createMcpServers,
   createPermissionPolicy,
   describeCall,
+  fileCredentialStore,
   registryFromConfig,
   createToolRegistry,
   resolveAuxiliaryModel,
@@ -18,7 +19,7 @@ import {
 } from "@wraith-ai/core";
 import { loadCapabilities } from "../capabilities";
 import { loadHostConfig } from "../host-config";
-import { fileCredentialStore } from "../oauth-store";
+import { mcpAuthStore } from "../oauth-store";
 import { trustBoundary } from "../prompt";
 import {
   dropEmptyScratchpad,
@@ -75,7 +76,12 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   const mcp =
     Object.keys(config.mcpServers).length === 0
       ? undefined
-      : createMcpServers(config.mcpServers, { cwd: options.cwd, env: mcpEnv(loaded), jobDir: paths.cacheDir });
+      : createMcpServers(config.mcpServers, {
+          cwd: options.cwd,
+          env: mcpEnv(loaded),
+          jobDir: paths.cacheDir,
+          auth: mcpAuthStore(paths),
+        });
   await mcp?.settled();
 
   const registry = await createToolRegistry({

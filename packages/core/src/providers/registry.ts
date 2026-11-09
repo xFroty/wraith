@@ -7,12 +7,14 @@ import { type CatalogModel, parseModelCatalog } from "./catalog";
 import { catalogView } from "./catalog-view";
 import { builtinProviderFactories } from "./factories/index";
 import { type Model, type Provider, providerFrom } from "./model";
+import type { SignIn } from "../sign-in/attempt";
 import {
   type CredentialStore,
   credentialSource,
   type OAuthCredential,
   type OAuthMethod,
   type OAuthMethodLoader,
+  startProviderSignIn,
 } from "./oauth";
 import { builtinOAuthMethods } from "./oauth/methods";
 import {
@@ -138,6 +140,11 @@ export interface ConfiguredRegistry extends ProviderRegistry {
   keyOrigin(name: string): ProviderKeyOrigin;
   /** How this provider signs in, or undefined when it takes a key. */
   oauthMethod(name: string): Promise<OAuthMethod | undefined>;
+  /**
+   * Starts a browser sign-in for a provider that signs in, into `credentials`.
+   * Opening `url` is the host's; `done` settles once the sign-in is stored.
+   */
+  signIn(name: string): Promise<SignIn<void>>;
 }
 
 export interface AuxiliaryModelOptions {
@@ -297,6 +304,23 @@ export function registryFromConfig(
       const providerConfig = config.providers[name];
       if (providerConfig === undefined) throw unknownProvider(name, providerNames);
       return loadOAuthMethod(name, providerConfig.type);
+    },
+
+    async signIn(name: string): Promise<SignIn<void>> {
+      const providerConfig = config.providers[name];
+      if (providerConfig === undefined) throw unknownProvider(name, providerNames);
+      const method = await loadOAuthMethod(name, providerConfig.type);
+      if (method === undefined) {
+        throw new AgentError("config/invalid", `Provider "${name}" takes an API key, not a sign-in.`, {
+          details: { provider: name },
+        });
+      }
+      if (options.credentials === undefined) {
+        throw new AgentError("config/not-signed-in", "There is nowhere to keep a sign-in: give the registry a credential store.", {
+          details: { provider: name },
+        });
+      }
+      return startProviderSignIn(name, method, options.credentials, app.name);
     },
 
     async listModels(name, fetchImpl = globalThis.fetch): Promise<CatalogModel[]> {

@@ -12,7 +12,7 @@ import { configInit, configPath, configSet, configShow } from "./commands/config
 import { doctor } from "./commands/doctor";
 import { keyList, keyRemove, keySet } from "./commands/key";
 import { login, logout } from "./commands/login";
-import { mcpAdd, mcpGet, mcpList, mcpRemove } from "./commands/mcp";
+import { mcpAdd, mcpGet, mcpList, mcpLogin, mcpLogout, mcpRemove } from "./commands/mcp";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
 import { runCommand, type RunOptions } from "./commands/run";
 import {
@@ -72,6 +72,8 @@ Commands:
   mcp list               Connect to every MCP server and say how it went
   mcp get <name>         Show one server's entry and where it is written
   mcp remove <name>      Remove a server from the file that has it
+  mcp login <name>       Sign in to a server at a URL that asks for it
+  mcp logout <name>      Forget that sign-in
   models                 List configured providers and model profiles
   models remote [name]   Ask a provider which models it currently offers
   models refresh         Update the model capability catalog from models.dev
@@ -107,6 +109,7 @@ Options:
   -e, --env KEY=VALUE   With "mcp add": a variable for the server; repeatable
   -H, --header "N: v"   With "mcp add": a header for the server; repeatable
   -s, --scope <scope>   With "mcp add" and "mcp remove": user (default), project or local
+      --no-browser      With "mcp login": print the address, open nothing
   -v, --version         Print the version and exit
   -h, --help            Print this help and exit
 
@@ -281,6 +284,10 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
           );
         case "get":
           return answer(await mcpGet(argument, scope));
+        case "login":
+          return answer(await mcpLogin(argument, io, scope, { noBrowser: flag("no-browser") }));
+        case "logout":
+          return answer(await mcpLogout(argument, scope));
         case "remove":
         case "rm":
           return answer(
@@ -366,6 +373,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         env: { type: "string", short: "e", multiple: true },
         header: { type: "string", short: "H", multiple: true },
         scope: { type: "string", short: "s" },
+        "no-browser": { type: "boolean" },
       },
       allowPositionals: true,
       strict: true,

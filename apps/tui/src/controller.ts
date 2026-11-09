@@ -1217,6 +1217,8 @@ export async function createController(
         return "connecting…";
       case "disabled":
         return "off";
+      case "needs-sign-in":
+        return "needs a sign-in";
       case "failed":
         return `failed: ${server.error?.split("\n")[0] ?? "no reason given"}`;
     }
@@ -1226,7 +1228,10 @@ export async function createController(
     (deps.mcp?.status() ?? []).map((server) => ({
       value: server.name,
       label: server.name,
-      hint: server.state === "failed" ? theme.warning(mcpState(server)) : theme.dim(mcpState(server)),
+      hint:
+        server.state === "failed" || server.state === "needs-sign-in"
+          ? theme.warning(mcpState(server))
+          : theme.dim(mcpState(server)),
     }));
 
   const mcpServerRows = (name: string): SelectRow<string>[] => {
@@ -1234,6 +1239,7 @@ export async function createController(
     if (server === undefined) return [];
     const off = server.state === "disabled";
     return [
+      ...(server.state === "needs-sign-in" ? [{ value: "sign-in", label: "sign in" }] : []),
       ...(off ? [] : [{ value: "reconnect", label: "reconnect" }]),
       ...(server.state === "connected" && server.tools > 0 ? [{ value: "tools", label: "list its tools" }] : []),
       ...(server.state === "failed" ? [{ value: "error", label: "show the whole error" }] : []),
@@ -1287,6 +1293,11 @@ export async function createController(
     if (mcp === undefined) return;
     try {
       switch (action) {
+        case "sign-in": {
+          const start = mcp.signIn?.bind(mcp);
+          await signInTo(name, start === undefined ? undefined : () => start(name), `${APP_NAME} mcp login ${name}`, () => {});
+          return;
+        }
         case "reconnect":
           openMcp();
           await mcp.reconnect(name);
@@ -2040,16 +2051,21 @@ export async function createController(
    * time: it is where an address is pasted when the browser cannot come back by
    * itself, and the only thing on screen `Esc` can cancel.
    */
-  const signInTo = async (name: string, then: () => void): Promise<void> => {
+  const signInTo = async (
+    name: string,
+    start: (() => Promise<SignInHandle>) | undefined,
+    fromTerminal: string,
+    then: () => void,
+  ): Promise<void> => {
     store.update({ overlay: undefined });
-    if (deps.signIn === undefined) {
-      say([theme.dim(`sign in from a terminal: ${APP_NAME} login ${name}`)]);
+    if (start === undefined) {
+      say([theme.dim(`sign in from a terminal: ${fromTerminal}`)]);
       return;
     }
 
     let handle: SignInHandle;
     try {
-      handle = await deps.signIn(name);
+      handle = await start();
     } catch (error) {
       fail(problem(error));
       return;
@@ -2065,35 +2081,56 @@ export async function createController(
     ]);
 
     let stopped = false;
-    askAll(
-      [
-        {
-          field: "address",
-          title: `sign in to ${name}`,
-          label: handle.listening
-            ? "waiting for the browser — or paste the address it ended up on:"
-            : "paste the address the browser ended up on:",
+    let over = false;
+    let waiting: typeof flow;
+    const ask = (): void => {
+      askAll(
+        [
+          {
+            field: "address",
+            title: `sign in to ${name}`,
+            label: handle.listening
+              ? "waiting for the browser — or paste the address it ended up on:"
+              : "paste the address the browser ended up on:",
+          },
+        ],
+        async (answers) => {
+          try {
+            await handle.paste(answers["address"] ?? "");
+          } catch (error) {
+            // A wrong address leaves the sign-in waiting, so the field comes back for another.
+            if (over) return;
+            say([theme.warning(error instanceof Error ? error.message : String(error))]);
+            ask();
+          }
         },
-      ],
-      async (answers) => handle.paste(answers["address"] ?? ""),
-      () => {
-        stopped = true;
-        handle.cancel();
-      },
-    );
-    const waiting = flow;
+        () => {
+          stopped = true;
+          handle.cancel();
+        },
+      );
+      waiting = flow;
+    };
+    ask();
 
     try {
       await handle.done;
     } catch (error) {
+      over = true;
       if (flow === waiting) endFlow();
       if (!stopped) fail(problem(error));
       return;
     }
+    over = true;
     // Still open when the browser came back by itself.
     if (flow === waiting) endFlow();
     say([theme.success(`signed in to ${name}`)]);
     then();
+  };
+
+  const signInToProvider = (name: string, then: () => void): Promise<void> => {
+    const start = deps.signIn;
+    return signInTo(name, start === undefined ? undefined : () => start(name), `${APP_NAME} login ${name}`, then);
   };
 
   /**
@@ -2102,7 +2139,7 @@ export async function createController(
    */
   const connect = (provider: { name: string; signsIn: boolean }, then: () => void): void => {
     if (provider.signsIn) {
-      void signInTo(provider.name, then);
+      void signInToProvider(provider.name, then);
       return;
     }
     askAll(
@@ -2172,7 +2209,7 @@ export async function createController(
         answers["key"] ?? "",
       );
       if (!written) return;
-      if (signsIn(type)) void signInTo(name, afterConnect(name));
+      if (signsIn(type)) void signInToProvider(name, afterConnect(name));
       else afterConnect(name)();
     });
   };

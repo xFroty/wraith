@@ -185,6 +185,11 @@ second copy of the provider types that `ai` depends on.
   generalise: "provider with OAuth" is not a category here.
 - Credentials live in `~/.wraith/oauth/<provider>.json` behind a `CredentialStore` port, not
   in `credentials.json` (which `loadConfig` reads once; a token must be read per request).
+  `fileCredentialStore` is in core, so a library host gets the lock without writing one.
+- `registry.signIn(name)` is the same `SignIn` as an MCP server's (see [tools](./tools.md)):
+  core listens on port 1455, the only redirect the Codex client takes, and the host opens
+  the page. A taken port leaves a pasted answer, and a bare code is taken too, since that is
+  sometimes all the page shows.
 - **The store has a file lock from day one.** The refresh token is single-use; two processes
   refreshing at once lose the sign-in, and a server may revoke the winner's token too. Under
   the lock the store re-reads the file and refreshes only if the token is still stale; a

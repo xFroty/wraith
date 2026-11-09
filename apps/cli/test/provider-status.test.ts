@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isAgentError } from "@wraith-ai/core";
+import { fileCredentialStore, isAgentError } from "@wraith-ai/core";
 import { openWorkspace, type Workspace } from "../src/assemble";
 import { storeKey } from "../src/credentials";
-import { fileCredentialStore } from "../src/oauth-store";
 import { providerStatus } from "../src/provider-status";
 
 /**

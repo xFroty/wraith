@@ -10,13 +10,16 @@ import {
   type Transport,
 } from "@modelcontextprotocol/client";
 import { WRAITH } from "../../app";
-import { AgentError } from "../../errors";
+import { AgentError, isAgentError } from "../../errors";
 import { noopLogger, type Logger } from "../../logger";
+import { SIGN_IN_TIMEOUT_MS, type SignIn } from "../../sign-in/attempt";
 import { CORE_VERSION } from "../../version";
 import type { AgentTool } from "../define";
 import type { ToolSource } from "../source";
+import type { McpAuthStore } from "./auth-store";
 import { serverEnvironment } from "./command";
-import { checkMcpServer, type McpServerConfig, type ResolvedMcpServer } from "./config";
+import { checkMcpServer, type McpOAuthSettings, type McpServerConfig, type ResolvedMcpServer } from "./config";
+import { connectionAuth, startMcpSignIn } from "./sign-in";
 import { ServerProcessTransport } from "./stdio";
 import { mcpTool, type McpCall } from "./tools";
 
@@ -33,7 +36,8 @@ export const MCP_SOURCE_ID = "mcp";
 /** For the handshake and the first tool list; a cold `npx` download takes most of it. */
 const STARTUP_TIMEOUT_MS = 30_000;
 
-export type McpServerState = "connecting" | "connected" | "failed" | "disabled";
+/** `needs-sign-in`: the server wants a sign-in, and none is stored or the stored one cannot be refreshed. */
+export type McpServerState = "connecting" | "connected" | "needs-sign-in" | "failed" | "disabled";
 
 export interface McpServerStatus {
   name: string;
@@ -55,8 +59,22 @@ export interface McpServersOptions {
   logger?: Logger;
   /** Where the job-object helper is kept on Windows. */
   jobDir?: string;
+  /**
+   * Where sign-ins to servers at a URL are kept. Without it a server that asks
+   * for one fails, saying so, and `signIn` refuses.
+   */
+  auth?: McpAuthStore;
   /** Replaces the transports, for tests. */
   transportFor?: (server: ResolvedMcpServer, name: string) => Transport;
+}
+
+export interface McpSignInOptions {
+  /**
+   * The host's own address for the browser to come back to, whose route passes
+   * what it receives to `complete`. Without it, a port on 127.0.0.1.
+   */
+  redirectUrl?: string;
+  timeoutMs?: number;
 }
 
 export interface McpServers {
@@ -69,6 +87,14 @@ export interface McpServers {
   /** Starts what was added, stops what was removed, restarts what changed. */
   update(servers: Readonly<Record<string, McpServerConfig>>): void;
   reconnect(name: string): Promise<void>;
+  /**
+   * Starts a browser sign-in to a server at a URL. Opening `url` is the host's;
+   * `done` settles once the tokens are stored and the server connected again,
+   * with how that went. Servers never start one by themselves.
+   */
+  signIn(name: string, options?: McpSignInOptions): Promise<SignIn<McpServerStatus>>;
+  /** Forgets the stored sign-in and connects again, which then asks for a new one. */
+  signOut(name: string): Promise<void>;
   /** Resolves when every server has connected or failed. For a listing, never for a chat. */
   settled(): Promise<void>;
   close(): Promise<void>;
@@ -106,19 +132,33 @@ export function createMcpServers(
     }
   };
 
+  const notConnected = (connection: Connection): AgentError => {
+    const why =
+      connection.status.state === "needs-sign-in"
+        ? ": it needs a sign-in."
+        : connection.status.error === undefined
+          ? "."
+          : `: ${connection.status.error}`;
+    return new AgentError("mcp/unavailable", `The MCP server "${connection.name}" is not connected${why}`, {
+      details: { server: connection.name },
+    });
+  };
+
   const callFor =
     (connection: Connection): McpCall =>
     async (toolName, args, { signal, timeoutMs }) => {
       const client = connection.client;
-      if (connection.status.state !== "connected" || client === undefined) {
-        const why = connection.status.error === undefined ? "." : `: ${connection.status.error}`;
-        throw new AgentError("mcp/unavailable", `The MCP server "${connection.name}" is not connected${why}`, {
-          details: { server: connection.name },
-        });
-      }
+      if (connection.status.state !== "connected" || client === undefined) throw notConnected(connection);
       try {
         return await client.callTool({ name: toolName, arguments: args }, { signal, timeout: timeoutMs });
       } catch (error) {
+        // The sign-in ran out mid-session: the server's tools go until somebody signs in again.
+        if (signInNeeded(error)) {
+          connection.tools = [];
+          connection.status = { ...connection.status, state: "needs-sign-in", tools: 0 };
+          notify();
+          throw notConnected(connection);
+        }
         if (error instanceof AgentError || signal.aborted) throw error;
         const timedOut = error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout;
         throw new AgentError(
@@ -139,7 +179,15 @@ export function createMcpServers(
   const transportFor = (server: ResolvedMcpServer, name: string): Transport => {
     if (options.transportFor !== undefined) return options.transportFor(server, name);
     if (server.transport === "http") {
-      return new StreamableHTTPClientTransport(server.url, { requestInit: { headers: server.headers } });
+      // A token the entry sends itself is the host's to manage; a sign-in would replace it.
+      const authProvider =
+        options.auth === undefined || hasAuthorization(server.headers)
+          ? undefined
+          : connectionAuth({ name, url: server.url.href, oauth: server.oauth }, options.auth);
+      return new StreamableHTTPClientTransport(server.url, {
+        requestInit: { headers: server.headers },
+        ...(authProvider === undefined ? {} : { authProvider }),
+      });
     }
     return new ServerProcessTransport({
       command: server.command,
@@ -198,7 +246,7 @@ export function createMcpServers(
           state: "failed",
           transport: server.transport,
           tools: 0,
-          error: reasonOf(new Error("The connection closed."), transport),
+          error: reasonOf(new Error("The connection closed."), transport, server, options.auth !== undefined),
         };
         notify();
       };
@@ -206,13 +254,15 @@ export function createMcpServers(
     } catch (error) {
       if (!current()) return;
       connection.tools = [];
-      connection.status = {
-        name: connection.name,
-        state: "failed",
-        transport: server.transport,
-        tools: 0,
-        error: reasonOf(error, transport),
-      };
+      connection.status = signInNeeded(error)
+        ? { name: connection.name, state: "needs-sign-in", transport: server.transport, tools: 0 }
+        : {
+            name: connection.name,
+            state: "failed",
+            transport: server.transport,
+            tools: 0,
+            error: reasonOf(error, transport, server, options.auth !== undefined),
+          };
       notify();
       await client.close().catch(() => undefined);
     } finally {
@@ -280,6 +330,33 @@ export function createMcpServers(
 
   update(servers);
 
+  const reconnect = async (name: string): Promise<void> => {
+    const connection = connections.get(name);
+    if (connection === undefined || closed) return;
+    await stop(connection);
+    start(connection);
+    await connection.attempt;
+  };
+
+  /** The server a sign-in is for, or why there can be none. */
+  const signInTarget = (name: string): { url: string; oauth: McpOAuthSettings; store: McpAuthStore } => {
+    const refuse = (message: string): AgentError =>
+      new AgentError("mcp/sign-in-failed", message, { details: { server: name } });
+    const connection = connections.get(name);
+    if (connection === undefined || closed) throw refuse(`No MCP server "${name}".`);
+    const check = checkMcpServer(name, connection.config, options.env);
+    if (check.kind === "disabled") throw refuse(`The MCP server "${name}" is turned off.`);
+    if (check.kind === "invalid") throw refuse(check.reason);
+    if (check.server.transport !== "http") throw refuse(`"${name}" runs as a command; only a server at a URL signs in.`);
+    if (hasAuthorization(check.server.headers)) {
+      throw refuse(`"${name}" sends its own Authorization header; remove it from "headers" to sign in instead.`);
+    }
+    if (options.auth === undefined) throw refuse('There is nowhere to keep a sign-in: give createMcpServers an "auth" store.');
+    return { url: check.server.url.href, oauth: check.server.oauth, store: options.auth };
+  };
+
+  const signingIn = new Set<SignIn<McpServerStatus>>();
+
   return {
     toolSource: () => ({
       id: MCP_SOURCE_ID,
@@ -305,12 +382,36 @@ export function createMcpServers(
       if (!closed) update(next);
     },
 
-    async reconnect(name) {
-      const connection = connections.get(name);
-      if (connection === undefined || closed) return;
-      await stop(connection);
-      start(connection);
-      await connection.attempt;
+    reconnect,
+
+    async signIn(name, signInOptions = {}) {
+      const target = signInTarget(name);
+      const signIn = await startMcpSignIn<McpServerStatus>({
+        server: { name, url: target.url, oauth: target.oauth },
+        store: target.store,
+        appName: clientInfo.name,
+        timeoutMs: signInOptions.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
+        ...(signInOptions.redirectUrl === undefined ? {} : { redirectUrl: signInOptions.redirectUrl }),
+        signedIn: async () => {
+          await reconnect(name);
+          const status = connections.get(name)?.status;
+          // Removed from the config while the browser was open: the tokens are kept for when it returns.
+          if (status === undefined) throw new AgentError("mcp/unavailable", `No MCP server "${name}" any more.`);
+          return { ...status };
+        },
+      });
+      signingIn.add(signIn);
+      signIn.done.then(
+        () => signingIn.delete(signIn),
+        () => signingIn.delete(signIn),
+      );
+      return signIn;
+    },
+
+    async signOut(name) {
+      const target = signInTarget(name);
+      await target.store.delete(name, target.url);
+      await reconnect(name);
     },
 
     async settled() {
@@ -319,16 +420,37 @@ export function createMcpServers(
 
     async close() {
       closed = true;
+      // Each holds a port open.
+      for (const signIn of signingIn) signIn.cancel();
       await Promise.all([...connections.values()].map(stop));
       listeners.clear();
     },
   };
 }
 
+function hasAuthorization(headers: Readonly<Record<string, string>>): boolean {
+  return Object.keys(headers).some((header) => header.toLowerCase() === "authorization");
+}
+
+/** Our own refusal can reach here wrapped by the transport or the client. */
+function signInNeeded(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current !== undefined && current !== null; depth += 1) {
+    if (isAgentError(current) && current.code === "mcp/needs-sign-in") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /** What a person should read, preferring what the process itself left behind. */
-function reasonOf(error: unknown, transport: Transport): string {
+function reasonOf(error: unknown, transport: Transport, server: ResolvedMcpServer, canSignIn: boolean): string {
   if (UnauthorizedError[Symbol.hasInstance](error) || (error instanceof SdkHttpError && error.status === 401)) {
-    return 'The server asks for a sign-in, which is not supported yet. Give it a token in "headers".';
+    if (server.transport === "http" && hasAuthorization(server.headers)) {
+      return 'The server refused the Authorization header from "headers".';
+    }
+    if (!canSignIn) {
+      return 'The server asks for a sign-in, and there is nowhere to keep one: give createMcpServers an "auth" store, or a token in "headers".';
+    }
   }
   if (transport instanceof ServerProcessTransport) {
     const failure = transport.failure();

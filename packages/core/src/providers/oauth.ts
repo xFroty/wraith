@@ -1,12 +1,13 @@
 import type { AppIdentity } from "../app";
 import { AgentError } from "../errors";
+import { openSignIn, SIGN_IN_TIMEOUT_MS, type SignIn } from "../sign-in/attempt";
 
 /**
  * Signing in with a subscription instead of a key.
  *
  * The core knows the protocol: when a token is stale and how to refresh it.
- * The host knows the disk. The store is the whole of that boundary: nothing
- * here opens a file.
+ * Where the tokens live is the store's, which the host picks; nothing here
+ * opens a file.
  */
 
 export interface OAuthCredential {
@@ -67,6 +68,32 @@ export const REFRESH_TIMEOUT_MS = 15_000;
 
 export interface CredentialSourceOptions {
   now?: () => number;
+}
+
+/**
+ * A browser sign-in whose credential lands in `store`. Opening `url` is the
+ * host's; `done` settles once the credential is stored.
+ */
+export async function startProviderSignIn(
+  provider: string,
+  method: OAuthMethod,
+  store: CredentialStore,
+  appName: string,
+): Promise<SignIn<void>> {
+  const attempt = await method.begin();
+  return openSignIn<void>({
+    // The method's client takes this one address only: a taken port leaves a pasted answer.
+    redirect: { ...attempt.redirect, anyPortIfTaken: false },
+    prepare: async () => ({ url: attempt.url, state: new URL(attempt.url).searchParams.get("state") ?? "" }),
+    finish: async (code) => {
+      const credential = await attempt.complete(code);
+      await store.modify(provider, async () => credential);
+    },
+    failure: (message, cause) => new AgentError("config/not-signed-in", message, { cause, details: { provider } }),
+    acceptsBareCode: true,
+    timeoutMs: SIGN_IN_TIMEOUT_MS,
+    appName,
+  });
 }
 
 /** Names no command: how somebody signs in is the host's to say. */

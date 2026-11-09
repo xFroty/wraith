@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isAgentError, type OAuthCredential } from "@wraith-ai/core";
-import { fileCredentialStore } from "../src/oauth-store";
+import { fileCredentialStore } from "../../src/config/credential-file-store";
+import { isAgentError } from "../../src/errors";
+import type { OAuthCredential } from "../../src/providers/oauth";
 
 /**
  * The lock is the point of this file: a refresh token is single-use,

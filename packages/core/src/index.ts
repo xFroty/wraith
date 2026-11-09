@@ -158,6 +158,7 @@ export {
 } from "./providers/oauth";
 
 export { builtinOAuthMethods } from "./providers/oauth/methods";
+export { fileCredentialStore } from "./config/credential-file-store";
 
 export {
   capabilitiesFromTable,
@@ -426,6 +427,7 @@ export {
   checkMcpServer,
   expandVariables,
   mcpServerSchema,
+  type McpOAuthSettings,
   type McpServerCheck,
   type McpServerConfig,
   type ResolvedMcpServer,
@@ -438,7 +440,17 @@ export {
   type McpServerStatus,
   type McpServers,
   type McpServersOptions,
+  type McpSignInOptions,
 } from "./tools/mcp/servers";
+
+export {
+  fileMcpAuthStore,
+  memoryMcpAuthStore,
+  type McpAuthEntry,
+  type McpAuthStore,
+} from "./tools/mcp/auth-store";
+
+export type { SignIn } from "./sign-in/attempt";
 
 export {
   CALL_TOOL_NAME,

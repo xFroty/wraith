@@ -39,6 +39,8 @@ export interface McpHandle {
    * answers with the file it wrote. The servers follow at once.
    */
   setEnabled(name: string, enabled: boolean): Promise<string>;
+  /** A browser sign-in to a server that asks for one. Absent: only the terminal command can. */
+  signIn?(name: string): Promise<SignInHandle>;
 }
 
 export interface TuiBuild {
@@ -210,7 +212,8 @@ export interface SignInHandle {
   listening: boolean;
   /** Settles once the sign-in is stored and usable; fails with why it was not. */
   done: Promise<void>;
-  paste(address: string): void;
+  /** May fail for an address that is not the answer; the sign-in then waits for another. */
+  paste(address: string): void | Promise<void>;
   cancel(): void;
 }
 

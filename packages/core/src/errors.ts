@@ -38,7 +38,9 @@ export type AgentErrorCode =
   | "tool/unknown-task"
   | "tool/failed"
   | "mcp/unavailable"
-  | "mcp/tool-error";
+  | "mcp/tool-error"
+  | "mcp/needs-sign-in"
+  | "mcp/sign-in-failed";
 
 export interface AgentErrorOptions {
   cause?: unknown;

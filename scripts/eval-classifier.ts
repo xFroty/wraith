@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import {
   classifyCall,
+  fileCredentialStore,
   registryFromConfig,
   loadConfig,
   quickestEffort,
@@ -8,7 +9,6 @@ import {
   type ApprovalRequest,
 } from "@wraith-ai/core";
 import { loadCapabilities } from "../apps/cli/src/capabilities";
-import { fileCredentialStore } from "../apps/cli/src/oauth-store";
 import { APPROVAL_CASES, type ApprovalCase } from "../packages/core/test/fixtures/approval-cases";
 
 /**

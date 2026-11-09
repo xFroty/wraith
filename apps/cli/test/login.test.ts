@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isAgentError, type OAuthMethod } from "@wraith-ai/core";
-import { login as signIn, logout as signOut, startSignIn } from "../src/commands/login";
+import { configSchema, fileCredentialStore, isAgentError, registryFromConfig, type OAuthMethod } from "@wraith-ai/core";
+import { login as signIn, logout as signOut, noBrowserHere } from "../src/commands/login";
 import { type CliIO, captureIO } from "../src/io";
 
 /**
- * `login` owns the browser, the port and the paste; the protocol is the core's
- * and is covered there. A stub method stands in for auth.openai.com, and a
- * `fetch` to the callback port stands in for the browser coming back.
+ * `login` owns the browser and the paste; the protocol and the port are the
+ * core's and are covered there. A stub method stands in for auth.openai.com,
+ * and a `fetch` to the callback port stands in for the browser coming back.
  */
 
 let home: string;
@@ -40,8 +40,9 @@ function stubMethod(port: number): OAuthMethod & { answers: string[] } {
   };
 }
 
+// A display and no SSH, so the stub browser is asked to open the page wherever the test runs.
 const login = (provider: string | undefined, io: CliIO, method: OAuthMethod, openBrowser: (url: string) => void) =>
-  signIn(provider, io, scope(), { openBrowser, oauthMethods: { "openai-codex": async () => method } });
+  signIn(provider, io, scope(), { openBrowser, oauthMethods: { "openai-codex": async () => method }, env: { DISPLAY: ":0" } });
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "wraith-login-"));
@@ -70,7 +71,7 @@ describe("login", () => {
 
     expect(output).toContain("Signed in to codex");
     expect(io.stderr()).toContain("https://auth.example.test/authorize?state=s");
-    expect(method.answers[0]).toContain("code=abc");
+    expect(method.answers).toEqual(["abc"]);
     expect(JSON.parse(readFileSync(join(home, "oauth", "codex.json"), "utf8"))).toMatchObject({
       access: "access-token",
     });
@@ -100,7 +101,25 @@ describe("login", () => {
       const output = await login("codex", io, method, () => undefined);
 
       expect(output).toContain("Signed in to codex");
-      expect(method.answers[0]).toContain("code=pasted");
+      expect(method.answers).toEqual(["pasted"]);
+    } finally {
+      await squatter.stop(true);
+    }
+  });
+
+  test("a bare code is enough when that is all the page showed, and a wrong address is asked again", async () => {
+    const port = await freePort();
+    const squatter = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response() });
+    try {
+      const method = stubMethod(port);
+      const pasted = [`http://localhost:${String(port)}/auth/callback?code=old&state=other`, "bare-code"];
+      const io = captureIO({ interactive: true, readLine: async () => pasted.shift() });
+
+      const output = await login("codex", io, method, () => undefined);
+
+      expect(output).toContain("Signed in to codex");
+      expect(io.stderr()).toContain("belongs to another sign-in");
+      expect(method.answers).toEqual(["bare-code"]);
     } finally {
       await squatter.stop(true);
     }
@@ -128,16 +147,19 @@ describe("login", () => {
       })();
     });
 
-    expect(method.answers).toHaveLength(1);
-    expect(method.answers[0]).toContain("code=real");
+    expect(method.answers).toEqual(["real"]);
   });
 
   /** The chat's provider screen cancels with `Esc`; a listener left behind would refuse the next try. */
   test("a cancelled sign-in stores nothing and frees the port", async () => {
     const port = await freePort();
     const oauthDir = join(home, "oauth");
+    const registry = registryFromConfig(configSchema.parse({ providers: { codex: { type: "openai-codex" } } }), {
+      credentials: fileCredentialStore(oauthDir),
+      oauthMethods: { "openai-codex": async () => stubMethod(port) },
+    });
 
-    const first = await startSignIn("codex", stubMethod(port), oauthDir);
+    const first = await registry.signIn("codex");
     expect(first.listening).toBe(true);
     first.cancel();
 
@@ -145,7 +167,7 @@ describe("login", () => {
     expect(isAgentError(error) && error.code).toBe("config/not-signed-in");
     expect(existsSync(join(oauthDir, "codex.json"))).toBe(false);
 
-    const second = await startSignIn("codex", stubMethod(port), oauthDir);
+    const second = await registry.signIn("codex");
     expect(second.listening).toBe(true);
     second.cancel();
     await second.done.catch(() => undefined);
@@ -213,5 +235,24 @@ describe("logout", () => {
 
   test("says so when there was nothing to forget", async () => {
     expect(await signOut("codex", scope())).toBe("codex is not signed in.");
+  });
+});
+
+describe("whether a browser here would reach the person", () => {
+  test.each([
+    ["an SSH session", { SSH_CONNECTION: "10.0.0.1 50000 10.0.0.2 22" }, "darwin", "SSH"],
+    ["an SSH terminal", { SSH_TTY: "/dev/pts/1" }, "linux", "SSH"],
+    ["Linux without a display", {}, "linux", "no display"],
+  ] as const)("not in %s", (_, env, platform, why) => {
+    expect(noBrowserHere(env, platform)).toContain(why);
+  });
+
+  test.each([
+    ["Linux with X", { DISPLAY: ":0" }, "linux"],
+    ["Linux with Wayland", { WAYLAND_DISPLAY: "wayland-0" }, "linux"],
+    ["Windows", {}, "win32"],
+    ["macOS", {}, "darwin"],
+  ] as const)("yes on %s", (_, env, platform) => {
+    expect(noBrowserHere(env, platform)).toBeUndefined();
   });
 });

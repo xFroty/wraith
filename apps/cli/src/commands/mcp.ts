@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import {
   AgentError,
   APP_NAME,
@@ -12,12 +13,15 @@ import {
   type McpServerStatus,
 } from "@wraith-ai/core";
 import { loadHostConfig, setHostConfigValue } from "../host-config";
+import type { CliIO } from "../io";
+import { mcpAuthStore } from "../oauth-store";
 import { mcpEnv, type Scope } from "../trust";
+import { noBrowserHere, showSignIn } from "./login";
 
 /**
- * `mcp add|list|get|remove`: the servers in the config files, without opening
- * a session. The three scopes are the three files that already exist; `user`
- * is the default, as for a model picked with `/model`.
+ * `mcp add|list|get|remove|login|logout`: the servers in the config files,
+ * without opening a session. The three scopes are the three files that already
+ * exist; `user` is the default, as for a model picked with `/model`.
  */
 
 const SCOPES: Record<string, ConfigLayer> = { user: "user", project: "project", local: "projectLocal" };
@@ -100,17 +104,82 @@ export async function mcpList(scope: Scope): Promise<McpResult> {
     return { output: `No MCP servers. Add one with "${APP_NAME} mcp add <name> -- <command>".`, failed: false };
   }
 
-  const mcp = createMcpServers(servers, { cwd: scope.cwd, env: mcpEnv(loaded), jobDir: loaded.paths.cacheDir });
+  const mcp = createMcpServers(servers, {
+    cwd: scope.cwd,
+    env: mcpEnv(loaded),
+    jobDir: loaded.paths.cacheDir,
+    auth: mcpAuthStore(loaded.paths),
+  });
   try {
     await mcp.settled();
     const status = mcp.status();
     return {
       output: status.map(describeStatus).join("\n"),
-      failed: status.some((server) => server.state === "failed"),
+      failed: status.some((server) => server.state === "failed" || server.state === "needs-sign-in"),
     };
   } finally {
     await mcp.close();
   }
+}
+
+export interface McpLoginOptions {
+  noBrowser: boolean;
+  /** Replaced in tests, which have no browser to open. */
+  openBrowser?: (url: string) => void;
+  /** For telling an SSH session or a machine without a display; the process's own by default. */
+  env?: Readonly<Record<string, string | undefined>>;
+}
+
+/** The entry and the URL its sign-in is kept under, or why it has none. */
+function httpServer(name: string | undefined, usage: string, scope: Scope) {
+  if (name === undefined) throw refuse(usage);
+  const loaded = loadHostConfig(scope);
+  const entry = loaded.config.mcpServers[name];
+  if (entry === undefined) throw refuse(`No MCP server "${name}". "${APP_NAME} mcp list" shows them.`);
+  const check = checkMcpServer(name, entry, mcpEnv(loaded));
+  if (check.kind === "invalid") throw refuse(check.reason);
+  if (check.kind === "disabled") throw refuse(`"${name}" is turned off.`);
+  if (check.server.transport !== "http") throw refuse(`"${name}" runs as a command; only a server at a URL signs in.`);
+  return { name, entry, url: check.server.url.href, loaded, store: mcpAuthStore(loaded.paths) };
+}
+
+/** A browser sign-in to one server, shown the way `login` shows one. */
+export async function mcpLogin(name: string | undefined, io: CliIO, scope: Scope, options: McpLoginOptions): Promise<string> {
+  const server = httpServer(name, `Usage: ${APP_NAME} mcp login <name> [--no-browser]`, scope);
+  const mcp = createMcpServers(
+    { [server.name]: server.entry },
+    { cwd: scope.cwd, env: mcpEnv(server.loaded), jobDir: server.loaded.paths.cacheDir, auth: server.store },
+  );
+
+  try {
+    await mcp.settled();
+    if (mcp.status()[0]?.state === "connected") {
+      return (await server.store.read(server.name, server.url)) === undefined
+        ? `"${server.name}" connects without a sign-in.`
+        : `Already signed in to "${server.name}". To sign in as somebody else: ${APP_NAME} mcp logout ${server.name}`;
+    }
+
+    const signIn = await mcp.signIn(server.name);
+    showSignIn(signIn, io, {
+      noBrowser: options.noBrowser ? "--no-browser was given" : noBrowserHere(options.env ?? process.env, process.platform),
+      openBrowser: options.openBrowser,
+    });
+    const status = await signIn.done;
+
+    const kept = `The sign-in is kept in ${join(server.loaded.paths.userOAuthDir, "mcp")}.`;
+    return status.state === "connected"
+      ? `Signed in to "${server.name}": ${String(status.tools)} tools. ${kept}`
+      : `Signed in to "${server.name}", but it did not connect: ${status.error ?? status.state}`;
+  } finally {
+    await mcp.close();
+  }
+}
+
+export async function mcpLogout(name: string | undefined, scope: Scope): Promise<string> {
+  const server = httpServer(name, `Usage: ${APP_NAME} mcp logout <name>`, scope);
+  if ((await server.store.read(server.name, server.url)) === undefined) return `"${server.name}" is not signed in.`;
+  await server.store.delete(server.name, server.url);
+  return `Signed out of "${server.name}".`;
 }
 
 export async function mcpGet(name: string | undefined, scope: Scope): Promise<string> {
@@ -210,6 +279,8 @@ function describeStatus(server: McpServerStatus): string {
       ? `✓ ${server.name}${via}: ${String(server.tools)} tools`
       : server.state === "disabled"
         ? `- ${server.name}: turned off`
-        : `✗ ${server.name}${via}: ${server.error ?? server.state}`;
+        : server.state === "needs-sign-in"
+          ? `✗ ${server.name}${via}: needs a sign-in — ${APP_NAME} mcp login ${server.name}`
+          : `✗ ${server.name}${via}: ${server.error ?? server.state}`;
   return head.split("\n").join("\n    ");
 }

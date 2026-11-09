@@ -1374,6 +1374,48 @@ describe("MCP servers", () => {
     await controller.close();
   });
 
+  test("a server that needs a sign-in offers one, and a wrong address only asks again", async () => {
+    const wiki: McpServerStatus = { name: "wiki", state: "needs-sign-in", transport: "http", tools: 0 };
+    const host = servers([wiki]);
+    let finish: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    host.mcp.signIn = async (name) => {
+      host.calls.push(`sign in ${name}`);
+      return {
+        url: "https://auth.example/authorize?client_id=x",
+        listening: true,
+        done,
+        paste: async (address) => {
+          if (address !== "http://127.0.0.1:5000/callback?code=c&state=s") throw new Error("This address belongs to another sign-in.");
+          finish();
+        },
+        cancel: () => undefined,
+      };
+    };
+    const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);
+
+    controller.submit("/mcp");
+    expect(stripAnsi(controller.store.get().overlay?.rows[0]?.hint ?? "")).toBe("needs a sign-in");
+    controller.acceptOverlay(0);
+    expect((controller.store.get().overlay?.rows ?? []).map((row) => row.value)).toEqual(["sign-in", "reconnect", "off"]);
+    controller.acceptOverlay(0);
+
+    await until(() => controller.store.get().entry?.title === "sign in to wiki", "the field for the address");
+    expect(transcript(controller)).toContain("https://auth.example/authorize?client_id=x");
+    controller.typeEntry("http://127.0.0.1:5000/callback?code=c&state=old");
+    controller.acceptEntry();
+    await until(() => transcript(controller).includes("belongs to another sign-in"), "the reason");
+    await until(() => controller.store.get().entry?.title === "sign in to wiki", "the field again");
+
+    controller.typeEntry("http://127.0.0.1:5000/callback?code=c&state=s");
+    controller.acceptEntry();
+    await until(() => transcript(controller).includes("signed in to wiki"), "the sign-in");
+    expect(controller.store.get().entry).toBeUndefined();
+    await controller.close();
+  });
+
   test("a connected server lists the names its tools are called by", async () => {
     const host = servers([docs]);
     const controller = await createController((await fakeDeps({ mcp: host.mcp })).deps, OPTIONS);

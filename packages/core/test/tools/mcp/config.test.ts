@@ -32,6 +32,18 @@ describe("an MCP server entry", () => {
     if (check.kind !== "ok" || check.server.transport !== "http") throw new Error("not http");
     expect(check.server.url.href).toBe("https://api.githubcopilot.com/mcp/");
     expect(check.server.headers).toEqual({ Authorization: "Bearer ghp_secret" });
+    expect(check.server.oauth).toEqual({});
+  });
+
+  test("with a client of its own for signing in, the secret filled in from the environment", () => {
+    const check = checkMcpServer(
+      "github",
+      { url: "https://example.com/mcp", oauth: { clientId: "Iv1.abc", clientSecret: "${GITHUB_TOKEN}", callbackPort: 8765 } },
+      env,
+    );
+
+    if (check.kind !== "ok" || check.server.transport !== "http") throw new Error("not http");
+    expect(check.server.oauth).toEqual({ clientId: "Iv1.abc", clientSecret: "ghp_secret", callbackPort: 8765 });
   });
 
   test("turned off is off, whatever else it lacks", () => {
@@ -45,6 +57,8 @@ describe("an MCP server entry", () => {
     ["an unknown transport", { type: "ws", url: "wss://example.com" }, "Unknown transport"],
     ["a working directory for a URL", { url: "https://example.com/mcp", cwd: "tools" }, '"cwd"'],
     ["headers for a command", { command: "x", headers: { a: "b" } }, '"headers"'],
+    ["a sign-in for a command", { command: "x", oauth: { callbackPort: 8765 } }, '"oauth"'],
+    ["a client secret without its client", { url: "https://example.com/mcp", oauth: { clientSecret: "s" } }, '"oauth.clientId"'],
     ["a URL that is not one", { url: "not a url" }, "is not a URL"],
     ["a URL that is not http", { url: "file:///etc/passwd" }, "not an http"],
     ["a variable nobody set", { command: "x", env: { KEY: "${MISSING_KEY}" } }, "MISSING_KEY"],
