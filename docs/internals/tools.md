@@ -172,3 +172,30 @@ say what it will touch.
   the program.
 - `mcpServers` sits in the same three config files, in Claude Code's entry format, with
   `${VAR}` expansion. An untrusted project's servers are never read.
+
+### Signing in to a server at a URL
+
+The SDK speaks OAuth (discovery, registration, PKCE, the exchange); `tools/mcp/sign-in.ts`
+decides when it may. The browser part is shared with other sign-ins in `sign-in/`.
+
+- **A connection never starts a sign-in.** Its auth provider sends the stored token and, after
+  a 401, refreshes; with nothing to refresh, or a refresh refused, the server is
+  `needs-sign-in`. It never registers a client either: a connection that did would leave a
+  registration behind on every start of a server nobody signed in to.
+- **The refresh is the SDK's `refreshAuthorization`, not its `auth()`**, which prints to the
+  console and takes an unreachable server for a lost sign-in. A server that is down is
+  `failed` and keeps its tokens; only `invalid_grant` and its kin mean signing in again.
+- **The refresh runs under the store's lock and looks again first.** Refresh tokens work once;
+  two processes refreshing together lose the sign-in, which the race test catches.
+- **`signIn` is the host's to call and `url` the host's to open.** Core listens on
+  127.0.0.1 (never all interfaces) unless the host gives its own `redirectUrl`. The port
+  answers and `complete(address)` share one check: a wrong address fails that call and the
+  sign-in waits on; a refusal from the server ends it. The page says "signed in" only after
+  the exchange. The PKCE verifier and discovery live in the sign-in's memory, not the store.
+- Tokens are keyed by server name and URL: two names for one URL are two accounts.
+- No Client ID Metadata Document: it needs a URL we host for good, and every server tried
+  that offers one also takes registration. A client registered by hand goes in
+  `oauth.clientId`; a fixed `oauth.callbackPort` is for such clients and for `ssh -L`.
+- The CLI opens no browser over SSH or on Linux without a display, and always offers to paste
+  the address the browser ended up on; other agents that skip the paste leave SSH users with
+  port forwarding as the only way.

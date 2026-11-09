@@ -1,8 +1,8 @@
 import {
-  AgentError,
   CORE_VERSION,
   describeTools,
   explicitEffort,
+  fileCredentialStore,
   resumeModel,
   type Session,
 } from "@wraith-ai/core";
@@ -25,7 +25,6 @@ import { hintFor } from "../hints";
 import { setHostConfigValue } from "../host-config";
 import { type CliIO, writeLine } from "../io";
 import { modelOptions } from "../model-options";
-import { fileCredentialStore } from "../oauth-store";
 import { providerStatus } from "../provider-status";
 import { sweepScratch } from "../roots";
 import { settingsWriter } from "../settings";
@@ -38,7 +37,7 @@ import {
   underWsl,
 } from "../terminal";
 import { doctor } from "./doctor";
-import { addSignInProvider, openBrowser, startSignIn } from "./login";
+import { addSignInProvider, noBrowserHere, openBrowser } from "./login";
 import { toolsList } from "./tools";
 
 /**
@@ -248,18 +247,14 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       const scope = { cwd: options.cwd, project: options.project };
       if ((await addSignInProvider(scope, provider)) !== undefined) await workspace.reloadCatalog();
 
-      const method = await workspace.registry.oauthMethod(provider);
-      if (method === undefined) {
-        throw new AgentError("config/invalid", `"${provider}" takes an API key, not a sign-in.`);
-      }
-      const signIn = await startSignIn(provider, method, workspace.paths.userOAuthDir);
-      openBrowser(signIn.url);
+      const signIn = await workspace.registry.signIn(provider);
+      if (noBrowserHere(process.env, process.platform) === undefined) openBrowser(signIn.url);
       return {
         url: signIn.url,
         listening: signIn.listening,
         // Made again so the status the provider screen reads next is today's.
         done: signIn.done.then(() => void workspace.reload()),
-        paste: signIn.paste,
+        paste: signIn.complete,
         cancel: signIn.cancel,
       };
     },
@@ -282,6 +277,18 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         const file = await setHostConfigValue(workspace.paths, { path: `mcpServers.${name}.enabled`, value: enabled });
         workspace.reload();
         return file;
+      },
+      // As `wraith mcp login`: the page opens here unless nobody here could see it.
+      signIn: async (name) => {
+        const signIn = await workspace.mcp.signIn(name);
+        if (noBrowserHere(process.env, process.platform) === undefined) openBrowser(signIn.url);
+        return {
+          url: signIn.url,
+          listening: signIn.listening,
+          done: signIn.done.then(() => undefined),
+          paste: signIn.complete,
+          cancel: signIn.cancel,
+        };
       },
     },
     notices: tmuxNotice === undefined ? workspace.notices : [...workspace.notices, tmuxNotice],

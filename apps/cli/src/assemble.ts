@@ -13,6 +13,7 @@ import {
   createTitler,
   createToolRegistry,
   defaultCompactionPolicy,
+  fileCredentialStore,
   inCheckout,
   registryFromConfig,
   resolveAuxiliaryModel,
@@ -43,7 +44,7 @@ import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { loadHostConfig, type HostConfig } from "./host-config";
 import { surprisingKeySources } from "./key-notice";
-import { fileCredentialStore } from "./oauth-store";
+import { mcpAuthStore } from "./oauth-store";
 import { loadSystemPrompt, trustBoundary } from "./prompt";
 import { dropEmptyScratchpad, dropEmptyTasksDir, sessionRoots, touchScratchpad } from "./roots";
 import { openSessionStore } from "./store";
@@ -135,6 +136,7 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
       cwd: scope.cwd,
       env: mcpEnv(loaded),
       jobDir: paths.cacheDir,
+      auth: mcpAuthStore(paths),
     }),
     reload: () => {
       const again = loadHostConfig(scope);

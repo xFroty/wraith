@@ -8,13 +8,13 @@ import {
   describeBash,
   describeJobRunner,
   describeRipgrep,
+  fileCredentialStore,
   isDevBuild,
   jobRunner,
 } from "@wraith-ai/core";
 import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
 import { loadHostConfig } from "../host-config";
-import { fileCredentialStore } from "../oauth-store";
 import { bundledRipgrep } from "../ripgrep";
 import { describeSearch } from "../tool-options";
 import { loadsDotEnv, mcpEnv, providerEnv, type Scope, trustReport } from "../trust";

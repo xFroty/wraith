@@ -6,11 +6,13 @@
  * registry. Their tools are not on the model's list: it finds them with
  * `search_tools` and calls them through `call_tool`, and the loop tells it the
  * names. And a rule written for the name the model calls them by decides,
- * like for any tool.
+ * like for any tool. A server that asks for a sign-in waits for one:
+ * `examples/mcp-sign-in.ts` gives it.
  *
  * Run it with:  bun run examples/mcp.ts "what does the context7 server know about bun test?"
  */
 
+import { join } from "node:path";
 import {
   builtinToolSource,
   createAgent,
@@ -19,6 +21,7 @@ import {
   createMcpServers,
   createPermissionPolicy,
   createToolRegistry,
+  fileMcpAuthStore,
   loadConfig,
   onDemandNames,
   registryFromConfig,
@@ -46,7 +49,8 @@ export async function main(prompt: string): Promise<void> {
   // starting is named to the model at the first step after it connects.
   const mcp = createMcpServers(
     { ...config.mcpServers, ...servers },
-    { cwd, env: process.env, jobDir: paths.cacheDir },
+    // Where `wraith mcp login` keeps its sign-ins, so a server signed in there connects here.
+    { cwd, env: process.env, jobDir: paths.cacheDir, auth: fileMcpAuthStore(join(paths.userOAuthDir, "mcp")) },
   );
 
   const policy = createPermissionPolicy(
@@ -79,6 +83,7 @@ export async function main(prompt: string): Promise<void> {
   const unsubscribe = mcp.subscribe(() => {
     for (const server of mcp.status()) {
       if (server.state === "failed") process.stderr.write(`MCP ${server.name}: ${server.error ?? "failed"}\n`);
+      if (server.state === "needs-sign-in") process.stderr.write(`MCP ${server.name}: needs a sign-in\n`);
     }
   });
 

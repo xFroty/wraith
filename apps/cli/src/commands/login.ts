@@ -1,44 +1,36 @@
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
 import {
   AgentError,
   APP_NAME,
   builtinOAuthMethods,
+  fileCredentialStore,
   registryFromConfig,
-  type LoginAttempt,
-  type OAuthMethod,
   type OAuthMethodLoader,
+  type SignIn,
 } from "@wraith-ai/core";
 import { loadHostConfig, setHostConfigValue } from "../host-config";
 import { type CliIO, writeLine } from "../io";
-import { fileCredentialStore } from "../oauth-store";
 import { providerEnv, type Scope } from "../trust";
 
 /**
  * Signs in with a subscription. The result is a token that rotates, not a key
  * the user already has.
  *
- * The protocol is in the core; this file owns the browser, the port and the
+ * The protocol and the port are the core's; this file owns the browser and the
  * paste.
  */
 
-const WAIT_MS = 10 * 60_000;
-
 /** Short names that stand for a sign-in type, so `login codex` works on a fresh install. */
 export const SIGN_IN_ALIASES: Record<string, string> = { codex: "openai-codex" };
-
-const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>${APP_NAME}</title>
-<body style="font-family:system-ui;margin:4rem auto;max-width:32rem">
-<h1>Signed in</h1><p>You can close this tab and go back to the terminal.</p></body>`;
 
 export interface LoginOptions {
   /** Replaced in tests, which have no browser to open. */
   openBrowser?: (url: string) => void;
   /** Replaced in tests, which must not talk to a real sign-in server. */
   oauthMethods?: Record<string, OAuthMethodLoader>;
+  /** For telling an SSH session or a machine without a display; the process's own by default. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
-
-const never = new Promise<never>(() => undefined);
 
 /** Without a shell, so the `&` in the URL reaches the browser instead of cmd.exe. */
 export function openBrowser(url: string): void {
@@ -57,100 +49,75 @@ export function openBrowser(url: string): void {
   }
 }
 
-interface Callback {
-  url: Promise<string>;
-  close(): void;
+/**
+ * Why a browser started here would not reach the person, if it would not:
+ * over SSH it opens on the remote machine, and Linux without a display has
+ * nowhere to show it.
+ */
+export function noBrowserHere(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): string | undefined {
+  if ((env["SSH_CONNECTION"] ?? "") !== "" || (env["SSH_TTY"] ?? "") !== "") return "this is an SSH session";
+  if (platform === "linux" && (env["DISPLAY"] ?? "") === "" && (env["WAYLAND_DISPLAY"] ?? "") === "") {
+    return "there is no display";
+  }
+  return undefined;
 }
 
-/** Listens where the browser comes back to; undefined when that port is taken. */
-function listen(redirect: LoginAttempt["redirect"]): Promise<Callback | undefined> {
-  let answer: (url: string) => void = () => undefined;
-  const url = new Promise<string>((resolve) => {
-    answer = resolve;
-  });
-
-  const server = createServer((request, response) => {
-    const address = new URL(request.url ?? "/", `http://localhost:${String(redirect.port)}`);
-    if (address.pathname !== redirect.path || !(address.searchParams.has("code") || address.searchParams.has("error"))) {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(DONE_PAGE);
-    answer(address.toString());
-  });
-
-  return new Promise((resolve) => {
-    server.once("error", () => resolve(undefined));
-    // 127.0.0.1, not localhost: localhost may resolve to ::1 here and to
-    // 127.0.0.1 in the browser, and then nothing ever arrives.
-    server.listen(redirect.port, "127.0.0.1", () => resolve({ url, close: () => server.close() }));
-  });
+/** "Port 1455", as the page's own address names where the browser comes back. */
+function callbackPortOf(url: string): string {
+  const redirect = new URL(url).searchParams.get("redirect_uri");
+  const port = redirect !== null && URL.canParse(redirect) ? new URL(redirect).port : "";
+  return port === "" ? "The callback port" : `Port ${port}`;
 }
 
 /**
- * One sign-in under way: the page, and the two ways its answer can arrive.
- *
- * Shared by `wraith login` and the chat's provider screen, which differ only in
- * where the address is shown and where a pasted one is typed.
+ * Prints the page and opens it here unless nobody here could see it. Refuses
+ * when nothing listens for the browser and there is nobody to paste.
  */
-export interface SignIn {
-  url: string;
-  /** Where the browser comes back to, and whether anything could listen there. */
-  port: number;
-  listening: boolean;
-  /** Settles once the sign-in is stored; fails with why it was not. */
-  done: Promise<void>;
-  /**
-   * The address the browser ended up on. Even an error page's address still
-   * carries the code.
-   */
-  paste(address: string): void;
-  cancel(): void;
+export function showSignIn(
+  signIn: SignIn<unknown>,
+  io: CliIO,
+  options: { noBrowser?: string | undefined; openBrowser?: ((url: string) => void) | undefined },
+): void {
+  if (!signIn.listening && !io.interactive) {
+    signIn.cancel();
+    throw new AgentError(
+      "config/not-signed-in",
+      `${callbackPortOf(signIn.url)} is taken and there is no terminal to paste the answer into.`,
+    );
+  }
+  writeLine(io.err, `Open this page to sign in:\n\n  ${signIn.url}\n`);
+  if (options.noBrowser === undefined) (options.openBrowser ?? openBrowser)(signIn.url);
+  else writeLine(io.err, `No browser was opened here: ${options.noBrowser}. Open the address on any machine.`);
+
+  if (!io.interactive) return;
+  const question =
+    !signIn.listening
+      ? `${callbackPortOf(signIn.url)} is taken. Paste the address the browser ended up on: `
+      : options.noBrowser !== undefined
+        ? "Paste the address the browser ended up on: "
+        : "Waiting for the browser… or paste the address it ended up on: ";
+  void pasteUntilDone(io, signIn, question);
 }
 
-export async function startSignIn(provider: string, method: OAuthMethod, oauthDir: string): Promise<SignIn> {
-  const attempt: LoginAttempt = await method.begin();
-  const callback = await listen(attempt.redirect);
-
-  let paste: (address: string) => void = () => undefined;
-  const pasted = new Promise<string>((resolve) => {
-    paste = resolve;
-  });
-
-  let cancel: () => void = () => undefined;
-  const cancelled = new Promise<never>((_, reject) => {
-    cancel = () => reject(new AgentError("config/not-signed-in", "Signing in was cancelled."));
-  });
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new AgentError("config/not-signed-in", "Timed out waiting for the browser.")),
-      WAIT_MS,
-    );
-  });
-
-  const done = Promise.race([callback?.url ?? never, pasted, timeout, cancelled])
-    .then((redirected) => attempt.complete(redirected))
-    .then(async (credential) => {
-      await fileCredentialStore(oauthDir).modify(provider, async () => credential);
-    })
-    .finally(() => {
-      clearTimeout(timer);
-      callback?.close();
-    });
-  // Whoever awaits `done` still sees the failure; this only keeps a cancel
-  // nobody is awaiting yet from counting as unhandled.
-  done.catch(() => undefined);
-
-  return {
-    url: attempt.url,
-    port: attempt.redirect.port,
-    listening: callback !== undefined,
-    done,
-    paste,
-    cancel,
+/** Asks again after a wrong address: the sign-in keeps waiting for the right one. */
+async function pasteUntilDone(io: CliIO, signIn: SignIn<unknown>, question: string): Promise<void> {
+  let over = false;
+  const ended = (): void => {
+    over = true;
   };
+  signIn.done.then(ended, ended);
+  while (!over) {
+    const line = await io.readLine(question).catch(() => undefined);
+    // End of input: only the browser can finish it now.
+    if (over || line === undefined) return;
+    if (line.trim() === "") continue;
+    try {
+      await signIn.complete(line);
+      return;
+    } catch (error) {
+      if (!over) writeLine(io.err, error instanceof Error ? error.message : String(error));
+    }
+  }
 }
 
 /**
@@ -191,6 +158,7 @@ export async function login(
   const { config, paths } = loaded;
   const registry = registryFromConfig(config, {
     env: providerEnv(loaded),
+    credentials: fileCredentialStore(paths.userOAuthDir),
     ...(options.oauthMethods === undefined ? {} : { oauthMethods: options.oauthMethods }),
   });
   const signIns = registry.providerNames().filter((name) => registry.keyOrigin(name).source === "sign-in");
@@ -201,34 +169,15 @@ export async function login(
       : `Usage: ${APP_NAME} login <provider>\nProviders that sign in: ${signIns.join(", ")}`;
   }
 
-  const method = await registry.oauthMethod(provider);
-  if (method === undefined) {
+  if ((await registry.oauthMethod(provider)) === undefined) {
     return `"${provider}" takes an API key, not a sign-in. Run "${APP_NAME} key set ${provider}".`;
   }
 
-  const signIn = await startSignIn(provider, method, paths.userOAuthDir);
-  if (!signIn.listening && !io.interactive) {
-    signIn.cancel();
-    throw new AgentError(
-      "config/not-signed-in",
-      `Port ${String(signIn.port)} is taken and there is no terminal to paste the answer into.`,
-    );
-  }
-
-  writeLine(io.err, `Open this page to sign in:\n\n  ${signIn.url}\n`);
-  (options.openBrowser ?? openBrowser)(signIn.url);
-
-  if (io.interactive) {
-    const question = signIn.listening
-      ? "Waiting for the browser… or paste the address it ended up on: "
-      : `Port ${String(signIn.port)} is taken. Paste the address the browser ended up on: `;
-    void io
-      .readLine(question)
-      .then((line) => {
-        if (line !== undefined && line.trim() !== "") signIn.paste(line);
-      })
-      .catch(() => undefined);
-  }
+  const signIn = await registry.signIn(provider);
+  showSignIn(signIn, io, {
+    noBrowser: noBrowserHere(options.env ?? process.env, process.platform),
+    openBrowser: options.openBrowser,
+  });
   await signIn.done;
 
   notes.push(`Signed in to ${provider}. The sign-in is kept in ${paths.userOAuthDir}.`);

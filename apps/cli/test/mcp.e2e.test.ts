@@ -2,6 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import {
+  actAsBrowser,
+  startFakeOAuthServer,
+  type FakeOAuthServer,
+} from "../../../packages/core/test/tools/mcp/fake-oauth-server";
 import { writeTrust } from "../src/trust";
 
 /**
@@ -16,13 +21,20 @@ interface Place {
   workspace: string;
   home: string;
   run(args: string[]): Promise<{ stdout: string; stderr: string; code: number }>;
+  /** Starts the command and resolves with what stderr says once `until` matches it; `exit` waits for the rest. */
+  start(
+    args: string[],
+    until: RegExp,
+  ): Promise<{ match: RegExpMatchArray; exit: Promise<{ stdout: string; stderr: string; code: number }> }>;
   userFile(): Record<string, unknown>;
   projectFile(name: "config.json" | "config.local.json"): Record<string, unknown>;
 }
 
 const made: string[] = [];
-afterEach(() => {
+const servers: FakeOAuthServer[] = [];
+afterEach(async () => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const server of servers.splice(0)) await server.close();
 });
 
 function place(options: { project?: boolean } = {}): Place {
@@ -38,23 +50,49 @@ function place(options: { project?: boolean } = {}): Place {
   const read = (file: string): Record<string, unknown> =>
     existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
 
+  const spawn = (args: string[]) =>
+    Bun.spawn(["bun", "run", entrypoint, ...args], {
+      cwd: workspace,
+      env: { ...process.env, WRAITH_HOME: home, NO_COLOR: "1" },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
   return {
     workspace,
     home,
     async run(args) {
-      const proc = Bun.spawn(["bun", "run", entrypoint, ...args], {
-        cwd: workspace,
-        env: { ...process.env, WRAITH_HOME: home, NO_COLOR: "1" },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      });
+      const proc = spawn(args);
       const [stdout, stderr, code] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
       return { stdout, stderr, code };
+    },
+    async start(args, until) {
+      const proc = spawn(args);
+      const stdout = new Response(proc.stdout).text();
+      const reader = proc.stderr.getReader();
+      const decoder = new TextDecoder();
+      let stderr = "";
+      for (;;) {
+        const match = until.exec(stderr);
+        if (match !== null) {
+          const rest = (async () => {
+            for (;;) {
+              const chunk = await reader.read();
+              if (chunk.done) return stderr;
+              stderr += decoder.decode(chunk.value);
+            }
+          })();
+          return { match, exit: Promise.all([stdout, rest, proc.exited]).then(([out, err, code]) => ({ stdout: out, stderr: err, code })) };
+        }
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error(`The command ended before saying ${String(until)}:\n${stderr}`);
+        stderr += decoder.decode(chunk.value);
+      }
     },
     userFile: () => read(join(home, "config.json")),
     projectFile: (name) => read(join(workspace, ".wraith", name)),
@@ -136,6 +174,45 @@ describe("wraith mcp", () => {
     expect(at.projectFile("config.local.json")).toEqual({ mcpServers: {} });
     expect(at.projectFile("config.json")).toEqual({ mcpServers: { db: { command: "uvx", args: ["pg-mcp"] } } });
   }, 60_000);
+
+  test("a server that asks for a sign-in gets one through the browser, and logout forgets it", async () => {
+    const fake = await startFakeOAuthServer(() => [{ name: "echo" }]);
+    servers.push(fake);
+    const at = place();
+    await at.run(["mcp", "add", "docs", "--url", fake.url]);
+
+    const before = await at.run(["mcp", "list"]);
+    expect(before.code).toBe(1);
+    expect(before.stdout).toContain("✗ docs (http): needs a sign-in — wraith mcp login docs");
+
+    // --no-browser, or the test would open the page on the machine running it.
+    const login = await at.start(["mcp", "login", "docs", "--no-browser"], /(http:\/\/127\.0\.0\.1:\d+\/authorize\?\S+)/);
+    const browser = await actAsBrowser(login.match[1] ?? "");
+    expect(browser.page).toContain("Signed in");
+    const done = await login.exit;
+    expect(done.code, done.stderr).toBe(0);
+    expect(done.stdout).toContain('Signed in to "docs": 1 tools.');
+    expect(done.stderr).toContain("No browser was opened here: --no-browser was given.");
+
+    const after = await at.run(["mcp", "list"]);
+    expect(after.code, after.stdout).toBe(0);
+    expect(after.stdout).toContain("✓ docs (http): 1 tools");
+
+    const again = await at.run(["mcp", "login", "docs"]);
+    expect(again.stdout).toContain('Already signed in to "docs"');
+
+    const out = await at.run(["mcp", "logout", "docs"]);
+    expect(out.stdout).toContain('Signed out of "docs".');
+    expect((await at.run(["mcp", "list"])).code).toBe(1);
+  }, 60_000);
+
+  test("login refuses a server that runs as a command", async () => {
+    const at = place();
+    await at.run(["mcp", "add", "local", "--", "some-server"]);
+    const { code, stderr } = await at.run(["mcp", "login", "local"]);
+    expect(code).toBe(2);
+    expect(stderr).toContain("only a server at a URL signs in");
+  }, 30_000);
 
   test("the project scope in a plain directory starts the project's file there", async () => {
     const at = place();

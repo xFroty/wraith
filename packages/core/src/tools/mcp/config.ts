@@ -18,6 +18,14 @@ export const mcpServerSchema = z.object({
   cwd: z.string().min(1).optional(),
   url: z.string().min(1).optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  /** For a server that signs in: a client registered by hand, or a fixed callback port. */
+  oauth: z
+    .object({
+      clientId: z.string().min(1).optional(),
+      clientSecret: z.string().min(1).optional(),
+      callbackPort: z.number().int().min(1).max(65_535).optional(),
+    })
+    .optional(),
   enabled: z.boolean().optional(),
   /** One tool call's limit. */
   timeoutMs: z.number().int().positive().optional(),
@@ -44,8 +52,15 @@ export type ResolvedMcpServer =
       transport: "http";
       url: URL;
       headers: Record<string, string>;
+      oauth: McpOAuthSettings;
       timeoutMs: number;
     };
+
+export interface McpOAuthSettings {
+  clientId?: string;
+  clientSecret?: string;
+  callbackPort?: number;
+}
 
 export type McpServerCheck =
   | { kind: "disabled" }
@@ -53,7 +68,7 @@ export type McpServerCheck =
   | { kind: "ok"; server: ResolvedMcpServer };
 
 const STDIO_ONLY = ["args", "env", "cwd"] as const;
-const HTTP_ONLY = ["headers"] as const;
+const HTTP_ONLY = ["headers", "oauth"] as const;
 
 /** Whether an entry makes a server, with `${VAR}` filled in from `env`. */
 export function checkMcpServer(
@@ -112,12 +127,21 @@ export function checkMcpServer(
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return { kind: "invalid", reason: `"${url}" is not an http or https URL.` };
     }
+    const oauth = entry.oauth ?? {};
+    if (oauth.clientSecret !== undefined && oauth.clientId === undefined) {
+      return { kind: "invalid", reason: '"oauth.clientSecret" needs the "oauth.clientId" it belongs to.' };
+    }
     return {
       kind: "ok",
       server: {
         transport: "http",
         url: parsed,
         headers: Object.fromEntries(Object.entries(entry.headers ?? {}).map(([key, value]) => [key, fill(value)])),
+        oauth: {
+          ...(oauth.clientId === undefined ? {} : { clientId: fill(oauth.clientId) }),
+          ...(oauth.clientSecret === undefined ? {} : { clientSecret: fill(oauth.clientSecret) }),
+          ...(oauth.callbackPort === undefined ? {} : { callbackPort: oauth.callbackPort }),
+        },
         timeoutMs,
       },
     };

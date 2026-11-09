@@ -75,6 +75,7 @@ the code needs it.
 - A missing `rg` is an error, never a silent slower replacement. → [tools](./tools.md)
 - Search does not go through the model's provider; fetch has no summarising model. → [tools](./tools.md)
 - MCP tools stay off the model's tool list, behind `search_tools` and `call_tool` (not `tool_search`). → [tools](./tools.md)
+- An MCP server never starts a sign-in or registers a client by itself; the host calls `signIn` and opens the page. → [tools](./tools.md)
 - A command backgrounding itself with `&` is refused; a line typed during a turn steers; Esc recalls before it aborts. → [conversation](./conversation.md)
 - Processes are stopped by the PIDs we started, never by pattern. → [conversation](./conversation.md)
 
