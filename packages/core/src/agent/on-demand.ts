@@ -13,6 +13,8 @@ import { isHostMessage } from "./messages";
 
 const OPEN = "<on_demand_tools>";
 const CLOSE = "</on_demand_tools>";
+// The model sees a user turn without the host stamp; unsaid, it thanks the user for the list.
+const SENDER = "This notice comes from the harness, not from the user.";
 
 export function onDemandNotice(names: readonly string[]): string {
   const body =
@@ -23,7 +25,7 @@ export function onDemandNotice(names: readonly string[]): string {
             `${SEARCH_TOOLS_NAME}, then call it with ${CALL_TOOL_NAME}:`,
           ...names,
         ].join("\n");
-  return `${OPEN}\n${body}\n${CLOSE}`;
+  return `${OPEN}\n${SENDER}\n${body}\n${CLOSE}`;
 }
 
 /** The last notice the model was given, or nothing when this history holds none. */
