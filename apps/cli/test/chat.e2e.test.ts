@@ -203,7 +203,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     const log = active.records()[0] ?? [];
     const title = log.find((record) => record.type === "title");
@@ -237,7 +237,7 @@ describe("wraith chat", () => {
     );
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     const session = /session (\S+)/.exec(active.io.stderr())?.[1] ?? "";
     const titling = active.provider.requests.filter((request) => request.stream !== true);
@@ -263,7 +263,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     const turn = active.provider.requests.find((body) => body.stream === true);
     expect(turn?.reasoning_effort).toBe("low");
@@ -285,7 +285,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
   }, 30_000);
 
   /**
@@ -301,7 +301,7 @@ describe("wraith chat", () => {
     await active.press(ETX);
     await until(() => active?.frame().includes("again") === true, "the way out to be armed");
     await active.press(ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     expect(active.records()).toEqual([]);
     expect(active.io.stderr()).not.toMatch(/session \S+/);
@@ -350,7 +350,7 @@ describe("wraith chat", () => {
     expect(readFileSync(team, "utf8")).toBe(before);
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
   }, 30_000);
 
   /**
@@ -378,7 +378,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     const log = active.records()[0] ?? [];
     // Four messages: both prompts and both answers, in one session.
@@ -423,7 +423,7 @@ describe("wraith chat", () => {
     expect(active.screen()).toContain("says local:test-model");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
   }, 30_000);
 
   /**
@@ -441,7 +441,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     expect(active.provider.requests.map((request) => request.model)).toContain("other-model");
     expect(active.provider.requests.map((request) => request.model)).not.toContain("test-model");
@@ -477,7 +477,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     expect(JSON.parse(readFileSync(join(active.home, "config.json"), "utf8"))).toMatchObject({
       defaultModel: "local:other-model",
@@ -531,7 +531,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     expect(active.provider.authorizations).toContain("Bearer sk-typed-into-the-screen");
     expect(active.screen()).not.toContain("sk-typed-into-the-screen");
@@ -575,7 +575,7 @@ describe("wraith chat", () => {
     await active.press(ESC);
     await until(() => active?.frame().includes("connect a provider") === false, "the list to close");
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
   }, 30_000);
 
   /**
@@ -631,7 +631,7 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("· ready") === true, "the turn to finish");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
 
     const log = active.records()[0] ?? [];
     const approvals = log.filter((record) => record.type === "approval");
@@ -686,6 +686,6 @@ describe("wraith chat", () => {
     await until(() => active?.frame().includes("still here") === true, "the composer again");
 
     await active.press(ETX, ETX);
-    expect(await chat).toBe(130);
+    expect(await chat).toBe(0);
   }, 30_000);
 });

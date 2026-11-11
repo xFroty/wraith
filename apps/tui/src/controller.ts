@@ -247,7 +247,8 @@ export interface Controller {
   overlayKey(letter: string): boolean;
   /** `Esc`: back where the list came from, or closed. */
   closeOverlay(): void;
-  requestExit(code: number): void;
+  /** The second `Ctrl+C`: the usual way out of a chat, so it exits `0`, as `/exit` does. */
+  requestExit(): void;
   close(): Promise<void>;
 }
 
@@ -2978,7 +2979,7 @@ export async function createController(
       store.update({ permission: mode, approvalChoice: Math.max(0, index) });
     },
 
-    requestExit(code) {
+    requestExit() {
       const state = store.get();
       say([
         "",
@@ -2986,7 +2987,7 @@ export async function createController(
           `session ${chat.session.id}${state.costMicros === undefined ? "" : `  ·  ${formatCost(state.costMicros, true)}`}`,
         ),
       ]);
-      store.update({ exitCode: code });
+      store.update({ exitCode: 0 });
     },
 
     close: async () => {

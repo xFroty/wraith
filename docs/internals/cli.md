@@ -43,6 +43,11 @@ text, so Ink can render one `<Text>` per line.
 returns an exit code; `process.exit` is called in one place. Exit codes: `0` ok, `1` agent error,
 `2` usage or configuration error, `130` interrupted.
 
+- **Only a failure the caller should act on fails the exit.** Leaving the chat with Ctrl+C is the
+  usual way out, so it exits `0` like `/exit`; `130` belongs to `run`, where a script needs to
+  tell a stopped run from a finished one. `mcp list` exits `0` with a server down or not signed
+  in: the list is the answer, and a non-zero code read as the CLI itself breaking.
+
 - **stdout is content, stderr is metadata.** `wraith run "…" > report.md` gives a clean file;
   the session id and notes go to stderr. With `--json`, every `AgentEvent` is one NDJSON line.
 - `wraith chat` loads the TUI with a dynamic import; `run` never loads React.
@@ -81,9 +86,9 @@ blocked for projects (see [configuration](./configuration.md)).
 
 ### Interrupting
 
-SIGINT aborts the run, the loop finishes as `aborted`, **the journal is closed**, and the process
-exits with `130`. A second Ctrl+C kills hard. Inside the TUI, Esc (and a first Ctrl+C during a
-turn) cancels the turn, not the application.
+In `run`, SIGINT aborts the run, the loop finishes as `aborted`, **the journal is closed**, and the
+process exits with `130`. A second Ctrl+C kills hard. Inside the TUI, Esc (and a first Ctrl+C
+during a turn) cancels the turn, not the application; a second Ctrl+C leaves with `0`.
 
 ### `wraith doctor`
 

@@ -112,7 +112,7 @@ describe("the transcript reader", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("a search brings back a line the viewport never drew", async () => {
@@ -139,7 +139,7 @@ describe("the transcript reader", () => {
     expect(running.screen()).toContain("line-01");
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   // A paste reaches `usePaste` and never `useInput`, so the box only gets it if
@@ -158,7 +158,7 @@ describe("the transcript reader", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("a query that matches nothing says so instead of jumping somewhere", async () => {
@@ -172,7 +172,7 @@ describe("the transcript reader", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("n walks the matches and wraps", async () => {
@@ -196,7 +196,7 @@ describe("the transcript reader", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -225,7 +225,7 @@ describe("the two escapes from the alternate screen", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("e hands the conversation to the editor, stripped", async () => {
@@ -253,7 +253,7 @@ describe("the two escapes from the alternate screen", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   /**
@@ -279,7 +279,7 @@ describe("the two escapes from the alternate screen", () => {
     await until(() => running.screen().includes("search /"), "the search box", running.screen);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("without a host editor the key says so rather than doing nothing", async () => {
@@ -293,7 +293,7 @@ describe("the two escapes from the alternate screen", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -314,7 +314,7 @@ describe("the classic frame", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -348,6 +348,6 @@ describe("a question outranks the reader", () => {
     expect(running.since(asked)).toContain("all done");
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });

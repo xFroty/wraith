@@ -100,7 +100,7 @@ describe("the classic frame", () => {
     expect(screen).toContain("stub:vendor/model");
     expect(screen).toContain("ask");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -121,7 +121,7 @@ describe("the classic frame", () => {
     const running = await open(await fakeDeps(), terminal);
 
     expect(rawAtFirstWrite).toBe(true);
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
     // Given back on the way out, or the shell is left without echo.
     expect(terminal.stdin.isRaw).toBe(false);
   });
@@ -134,7 +134,7 @@ describe("the classic frame", () => {
     await until(() => running.frame().includes("hi"), "the typed text");
 
     expect(running.screen()).not.toContain("[?0u");
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("types a prompt, sends it, and shows the answer", async () => {
@@ -146,7 +146,7 @@ describe("the classic frame", () => {
     await press(running, RETURN);
     await until(() => running.screen().includes("the answer"), "the model's reply");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("the card is drawn, and a key answers it", async () => {
@@ -166,7 +166,7 @@ describe("the classic frame", () => {
     await until(() => running.screen().includes("all done"), "the turn to finish");
     expect(running.workspace.executed).toEqual(["probe"]);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -196,7 +196,7 @@ describe("the classic frame", () => {
     expect(running.workspace.executed).toEqual([]);
     expect(running.workspace.approvals[0]?.decision).toBe("denied");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -237,7 +237,7 @@ describe("the classic frame", () => {
     expect(running.workspace.executed).toEqual(["probe"]);
     expect(running.workspace.approvals[0]?.decision).toBe("approved");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -271,7 +271,7 @@ describe("the classic frame", () => {
     expect(running.workspace.addedRules).toEqual([rule]);
     expect(running.workspace.executed).toEqual(["probe"]);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /** Nowhere to write it down is not a reason to refuse what it can do. */
@@ -296,7 +296,7 @@ describe("the classic frame", () => {
     expect(running.workspace.builds[0]?.permissions().rules).toHaveLength(1);
     expect(running.screen()).toContain("this session only");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -326,7 +326,7 @@ describe("the classic frame", () => {
     expect(running.screen()).not.toContain("never reached");
     expect(running.workspace.executed).toEqual([]);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /** The mode key outranks the card, and does not answer it. */
@@ -351,7 +351,7 @@ describe("the classic frame", () => {
     expect(running.workspace.approvals).toEqual([]);
 
     await press(running, ETX);
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("Shift+Tab moves the permission mode, and the bar says so", async () => {
@@ -365,7 +365,7 @@ describe("the classic frame", () => {
     // Not a rebuild any more, and the count is the assertion that says so.
     expect(running.workspace.builds.length).toBe(1);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -373,7 +373,7 @@ describe("the classic frame", () => {
    * `Ctrl+C` means "get me out" at the level of reflex, and the moment somebody
    * reaches for it is the moment it must not be a gesture with no exit.
    */
-  test("the first Ctrl+C clears the line, the second leaves with 130", async () => {
+  test("the first Ctrl+C clears the line, the second leaves with 0", async () => {
     const running = await open(await fakeDeps());
 
     await press(running, "half a thought");
@@ -383,7 +383,7 @@ describe("the classic frame", () => {
     await until(() => running.screen().includes("press Ctrl+C again"), "the armed interrupt");
 
     await press(running, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("a trailing backslash continues the prompt on the next line", async () => {
@@ -396,7 +396,7 @@ describe("the classic frame", () => {
     await press(running, RETURN);
     await until(() => running.screen().includes("two lines seen"), "the answer");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   // The prompt as it was sent, not the answer on screen: a key that is dropped
@@ -414,7 +414,7 @@ describe("the classic frame", () => {
 
       await press(running, "first", bytes, "second", RETURN);
       await until(() => running.screen().includes("two lines seen"), "the answer");
-      expect(await leave(running)).toBe(130);
+      expect(await leave(running)).toBe(0);
 
       const session = await workspace.store.get(workspace.deps.session.id);
       expect(session?.messages[0]).toEqual({ role: "user", content: "first\nsecond" });
@@ -433,7 +433,7 @@ describe("the classic frame", () => {
     await until(() => running.frame().includes("ac"), "the edited text");
     expect(running.frame()).not.toContain("abc");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("a paste arrives whole, newlines and all", async () => {
@@ -443,7 +443,7 @@ describe("the classic frame", () => {
     await until(() => running.frame().includes("pasted line two"), "the pasted text");
     expect(running.frame()).toContain("pasted line one");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -459,7 +459,7 @@ describe("the classic frame", () => {
     expect(running.screen()).not.toContain("first row\rsecond row");
     expect(running.frame()).toContain("  second row");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -486,7 +486,7 @@ describe("the classic frame", () => {
     await until(() => !running.frame().includes("ther"), "the second word gone");
     expect(running.frame()).toContain("hello");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -520,7 +520,7 @@ describe("the classic frame", () => {
     await until(() => running.screen().includes("carried on"), "the rest of the turn");
     expect(running.workspace.executed).toEqual([]);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("up recalls the previous prompt into an empty composer", async () => {
@@ -536,7 +536,7 @@ describe("the classic frame", () => {
       "the recalled prompt",
     );
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 });
 
@@ -552,7 +552,7 @@ describe("the menus over the composer", () => {
     // Taking the command opens the search its argument has.
     await until(() => running.frame().includes("profile"), "the model search");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("a command without an argument menu leaves no menu behind", async () => {
@@ -566,7 +566,7 @@ describe("the menus over the composer", () => {
     // the composer and everything else for the rest of the session.
     expect(running.frame()).not.toContain("Tab completes");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("Enter in the model search switches and keeps the model as the user's default", async () => {
@@ -585,7 +585,7 @@ describe("the menus over the composer", () => {
     expect(workspace.saved[0]).toEqual({ path: "defaultModel", value: "openrouter:vendor/pick", layer: "user" });
     await until(() => running.frame().includes("stub:openrouter:vendor/pick"), "the switch");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("Ctrl+S in the model search switches for this session and writes nothing", async () => {
@@ -602,7 +602,7 @@ describe("the menus over the composer", () => {
     await until(() => running.screen().includes("this session only"), "the line saying so");
     expect(workspace.saved).toEqual([]);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("a line-break key under an open menu breaks the line, it does not take a row", async () => {
@@ -614,7 +614,7 @@ describe("the menus over the composer", () => {
 
     await press(running, `${ESCAPE}[13;2u`, "then stop", RETURN);
     await until(() => running.screen().includes("seen"), "the answer");
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
 
     const session = await workspace.store.get(workspace.deps.session.id);
     expect(session?.messages[0]).toEqual({ role: "user", content: "look at @ap\nthen stop" });
@@ -630,7 +630,7 @@ describe("the menus over the composer", () => {
     await until(() => !running.frame().includes("Tab completes"), "the menu to close");
     expect(running.frame()).toContain("/mo");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("the picker takes the keys, so typing does not land in the composer", async () => {
@@ -648,7 +648,7 @@ describe("the menus over the composer", () => {
     await press(running, ESCAPE);
     await until(() => !running.frame().includes("an older thread"), "the picker to close");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("/tasks says Enter stops, and a digit stops nothing", async () => {
@@ -669,7 +669,7 @@ describe("the menus over the composer", () => {
     await press(running, RETURN);
     await until(() => tasks.list()[0]?.status === "stopped", "Enter to stop the task");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /** "1" there was "reconnect": a digit typed by habit restarted a server. */
@@ -700,7 +700,7 @@ describe("the menus over the composer", () => {
     await press(running, RETURN);
     await until(() => calls.includes("reconnect docs"), "Enter to do it");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 });
 
@@ -736,7 +736,7 @@ describe("background tasks, through the frame", () => {
 
     await until(() => running.screen().includes("the server is up"), "the answer nobody typed for");
     expect(running.screen()).toContain(`task ${task.id} finished · npm run dev`);
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("one that ends in the middle of a turn reaches the model before its next call", async () => {
@@ -758,7 +758,7 @@ describe("background tasks, through the frame", () => {
     expect(running.screen()).toContain(`task ${task.id} finished · npm test`);
     expect(workspace.modelCalls).toHaveLength(2);
     expect(JSON.stringify(workspace.modelCalls[1])).toContain(task.id);
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("on --continue, a task the last process left running is told to the model as gone", async () => {
@@ -776,7 +776,7 @@ describe("background tasks, through the frame", () => {
 
     expect(running.screen()).toContain("task k3f9qa is gone · npm run dev");
     expect(JSON.stringify(workspace.modelCalls[0])).toContain("k3f9qa");
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 });
 
@@ -813,7 +813,7 @@ describe("a card and somebody typing", () => {
     // Still there to send: waiting did not eat the line.
     expect(running.frame()).toContain("then fix 2 tests");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   /**
@@ -846,7 +846,7 @@ describe("a card and somebody typing", () => {
     expect(workspace.executed).toEqual([]);
     expect(workspace.approvals.map((approval) => approval.decision)).toEqual(["denied"]);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 });
 
@@ -885,7 +885,7 @@ describe("a paste goes where a typed key would", () => {
     expect(running.screen()).not.toContain(first);
     expect(running.screen()).not.toContain(second);
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("a paste over the picker goes nowhere, like a typed key", async () => {
@@ -902,7 +902,7 @@ describe("a paste goes where a typed key would", () => {
     await until(() => !running.frame().includes("an older thread"), "the picker to close");
     expect(running.screen()).not.toContain("pasted over the picker");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 
   test("a paste at the card neither answers it nor lands in the composer", async () => {
@@ -925,6 +925,6 @@ describe("a paste goes where a typed key would", () => {
     await press(running, RETURN);
     await until(() => running.screen().includes("all done"), "the turn to finish");
 
-    expect(await leave(running)).toBe(130);
+    expect(await leave(running)).toBe(0);
   });
 });

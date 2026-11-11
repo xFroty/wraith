@@ -493,7 +493,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     if (interrupt) {
       const now = Date.now();
       if (now - interruptedAt.current < INTERRUPT_WINDOW_MS) {
-        controller.requestExit(130);
+        controller.requestExit();
         return;
       }
       // A running turn is stopped first, by the press that starts the cancel

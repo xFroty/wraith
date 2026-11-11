@@ -101,7 +101,7 @@ describe("the screen holds one status bar", () => {
         onlyOneBar(probe);
       }
 
-      expect(await probe.done()).toBe(130);
+      expect(await probe.done()).toBe(0);
     }, 20_000);
   }
 
@@ -118,7 +118,7 @@ describe("the screen holds one status bar", () => {
     await probe.press(SHIFT_TAB);
     onlyOneBar(probe);
 
-    expect(await probe.done()).toBe(130);
+    expect(await probe.done()).toBe(0);
   }, 20_000);
 
   /**
@@ -137,7 +137,7 @@ describe("the screen holds one status bar", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     onlyOneBar(probe);
 
-    expect(await probe.done()).toBe(130);
+    expect(await probe.done()).toBe(0);
   }, 20_000);
 
   /**
@@ -170,7 +170,7 @@ describe("the screen holds one status bar", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(probe.screen()).toContain("still here");
 
-    expect(await probe.done()).toBe(130);
+    expect(await probe.done()).toBe(0);
   }, 20_000);
 
   test("across a frame switch in both directions", async () => {
@@ -184,6 +184,6 @@ describe("the screen holds one status bar", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     onlyOneBar(probe);
 
-    expect(await probe.done()).toBe(130);
+    expect(await probe.done()).toBe(0);
   }, 20_000);
 });

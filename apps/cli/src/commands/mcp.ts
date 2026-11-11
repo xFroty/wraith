@@ -38,11 +38,6 @@ export interface McpAddOptions extends Scope {
   scope?: string;
 }
 
-export interface McpResult {
-  output: string;
-  failed: boolean;
-}
-
 /** Every variable answers, so a check of the entry's shape does not fail on one set only later. */
 const ANY_VARIABLE = new Proxy({}, { get: () => "set" }) as Record<string, string>;
 
@@ -97,11 +92,15 @@ export async function mcpAdd(options: McpAddOptions): Promise<string> {
   return lines.join("\n");
 }
 
-export async function mcpList(scope: Scope): Promise<McpResult> {
+/**
+ * Text only, never a failing exit: a server that is down or not signed in is
+ * the answer, and a failing code reads as the CLI itself breaking.
+ */
+export async function mcpList(scope: Scope): Promise<string> {
   const loaded = loadHostConfig(scope);
   const servers = loaded.config.mcpServers;
   if (Object.keys(servers).length === 0) {
-    return { output: `No MCP servers. Add one with "${APP_NAME} mcp add <name> -- <command>".`, failed: false };
+    return `No MCP servers. Add one with "${APP_NAME} mcp add <name> -- <command>".`;
   }
 
   const mcp = createMcpServers(servers, {
@@ -112,11 +111,7 @@ export async function mcpList(scope: Scope): Promise<McpResult> {
   });
   try {
     await mcp.settled();
-    const status = mcp.status();
-    return {
-      output: status.map(describeStatus).join("\n"),
-      failed: status.some((server) => server.state === "failed" || server.state === "needs-sign-in"),
-    };
+    return mcp.status().map(describeStatus).join("\n");
   } finally {
     await mcp.close();
   }
