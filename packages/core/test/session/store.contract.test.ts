@@ -422,5 +422,21 @@ for (const [name, make] of implementations) {
       expect(records.map((record) => record.seq)).toEqual(records.map((_, index) => index));
       expect((await reopened.get(created.id))?.messages).toHaveLength(2);
     });
+
+    // A host that appends a title while a run writes its records does exactly this.
+    test("appends made at once land one after another, each with its own seq", async () => {
+      const store = open();
+      const created = await store.create({ messages: [userMessage("one")] });
+      await Promise.all([
+        store.append(created.id, [{ type: "message", message: userMessage("two") }]),
+        store.append(created.id, [{ type: "message", message: userMessage("three") }]),
+      ]);
+      await store.append(created.id, [{ type: "message", message: userMessage("four") }]);
+
+      const records = (await harness.reopen().records(created.id)) ?? [];
+      expect(records.map((record) => record.seq)).toEqual(records.map((_, index) => index));
+      const last = records[records.length - 1];
+      expect(last?.type === "checkpoint" && last.messages).toBe(4);
+    });
   });
 }

@@ -178,8 +178,8 @@ export type SessionRecordType = SessionRecord["type"];
 type DistributiveOmit<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;
 
 /**
- * What a caller hands to `append`. The store stamps `seq`, and `ts` only where the caller did
- * not say when the record was made: a run is written whole after it ends.
+ * What a caller hands to `append`. `createSessionStore` numbers it, and dates it only where
+ * the caller did not say when the record was made.
  */
 export type SessionRecordInput = DistributiveOmit<SessionRecord, "seq" | "ts"> & { ts?: number };
 
@@ -938,8 +938,8 @@ export interface AppendPlan {
 }
 
 /**
- * Stamping and the closing checkpoint, in one place. Both stores go through
- * this, so a contract test that passes on one applies to the other.
+ * Numbering, dating and the closing checkpoint, in one place: a backend is
+ * handed these records and only keeps them.
  */
 export function planAppend(
   inputs: readonly SessionRecordInput[],

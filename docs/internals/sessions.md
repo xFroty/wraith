@@ -9,8 +9,7 @@ gets; appending costs the same every time. A torn write loses one line, not the 
 
 That is why `SessionStore` has no `save(session)`: two write paths that must agree to the
 last field always drift apart. The port is `create`, `get` (the projection), `records` (the
-raw journal), `append`, `list` and `delete`. Both implementations, file and memory, run the
-same contract suite (`core/test/session/store.contract.test.ts`).
+raw journal), `append`, `list` and `delete`.
 
 Record types: `header`, `message`, `usage`, `compaction`, `approval`, `title`, `meta`,
 `system`, `change`, `finish`, `task`, `checkpoint`. A few that are easy to misread:
@@ -29,6 +28,30 @@ Record types: `header`, `message`, `usage`, `compaction`, `approval`, `title`, `
   and the title. `list()` reads the header (first line) and the last checkpoint (the tail of
   the file) instead of parsing megabytes, and a torn last line is dropped while the state
   before it stays valid.
+
+### The store and what keeps its records
+
+`createSessionStore(backend)` is the one implementation of the port. It owns everything that
+needs to understand a record: the header, `seq`, the time of an undated record, running
+totals, the closing checkpoint, migrations, the projection and the listing row. A
+`SessionBackend` under it keeps records in the order given and hands them back unchanged:
+`create`, `append`, `read`, `ends` (the first and last record), `list` (the ends of every
+session) and `delete`. It never reads what a record says, so a file, memory and a database
+differ only there.
+
+- **`seq` is the store's claim about where a record goes**, taken from the last record the
+  backend holds. Nothing in core reads it back. A backend may refuse a number it already has
+  (a unique index on session and `seq`), which is how a database detects a second writer; the
+  file backend compares sizes instead, see "Who writes".
+- **Appends to one session run one after another** inside the store. Two at once would read
+  the same cursor and take the same `seq`.
+- **A write the backend refuses drops the cursor.** The next append asks for the ends again,
+  and when the last record is not a checkpoint — another writer's, or an append cut off
+  before its own — the totals are replayed from the log instead of read from a stale one.
+- The backend contract is `sessionBackendContract` in `@wraith-ai/testing`: a list of checks
+  with no test runner in them, so an adapter outside this repository runs the same ones
+  (`core/test/session/backend.contract.test.ts` does, for file and memory). The store itself
+  is checked over both in `core/test/session/store.contract.test.ts`.
 
 ### Versions
 
@@ -73,11 +96,11 @@ repeats none of them, since a second copy is one a host can write twice.
 - A test resumes a run from its records and checks that the model is sent what the last request
   sent, then the last answer: the prefix a resumed session's cache depends on.
 
-`createConversation` does this for you and chains its writes; `FileSessionStore` does not
-serialise writes within a process, and two appends at once would take the same `seq`.
+`createConversation` does this for you and chains its writes, so records enter its session
+in the order they were written.
 
 A second process appending to the same journal is detected, not locked, and only partly: the
-store remembers the file size at its cursor and compares it before writing, so a process that
+file backend remembers the file size after its last write and compares it before the next, so a process that
 has already written to the session (an open chat) gets `session/concurrent-write` instead of
 interleaving two conversations. A process that appends once (`wraith run --session`) has
 nothing to compare against; its turn lands after the other one, built on a history that did
@@ -86,20 +109,23 @@ the session is opened is a separate project.
 
 ### The file appears with the first message
 
-`FileSessionStore.create()` returns a session at once but writes nothing until the first
-`message` record; records appended before that (a title, `meta`) wait in memory. Opening the
-chat and leaving without a word would otherwise leave an empty journal, and `--continue`
-would resume it instead of the last real conversation. **This rule belongs to the file
-implementation, not to the port.** A server that creates a session in one request and gets
-its first message in another may persist at `create()`. The contract only says that after
-the first message is written the session is listed and readable from a new store instance.
+`createFileSessionStore` returns a session from `create()` at once but writes nothing until
+the first `message` record; records appended before that (a title, `meta`) wait in memory.
+Opening the chat and leaving without a word would otherwise leave an empty journal, and
+`--continue` would resume it instead of the last real conversation. **This is an option of
+the store, `deferUntilFirstMessage`, not a rule of the port**: knowing what a message is
+takes reading a record, so it cannot live in a backend. The file store turns it on. A server
+that creates a session in one request and gets its first message in another leaves it off
+and the session is kept from `create()`. The contract only says that after the first message
+is written the session is listed and readable from a new store instance.
 
 ### What the journal remembers
 
 - **When each thing happened.** The loop dates every record as it makes it, with the agent's
-  clock, and the store dates only records that arrive undated. A prompt stamped at write time
-  showed, after a resume, the minute its turn ended, when turns were written whole. The `checkpoint` keeps the write time: `updatedAt` and the order of `list()` mean
-  "last written". A run's length is the `finish` record's `durationMs`, not a difference of
+  clock, and the store dates only records that arrive undated; a backend never dates
+  anything. A prompt stamped at write time showed, after a resume, the minute its turn ended,
+  when turns were written whole. The `checkpoint` keeps the write time: `updatedAt` and the
+  order of `list()` mean "last written". A run's length is the `finish` record's `durationMs`, not a difference of
   two `ts`: a journal does not say where a run began.
 - **The model of every turn.** The loop appends a `meta` record with model, provider and
   profile at the start of a run, only when it differs from what the session already has. A
@@ -117,8 +143,8 @@ the first message is written the session is listed and readable from a new store
   rewritten, and a title the user set wins for good. The helper's cost goes through a
   `usage` record like every other call.
 
-`SessionSummary` is built by one function, `summaryFrom`, for both stores. Two paths to the
-same summary agreed while it had four fields and drifted when it grew.
+`SessionSummary` is built by one function, `summaryFrom`, whatever the backend. Two paths to
+the same summary agreed while it had four fields and drifted when it grew.
 
 Sessions live in `~/.wraith/projects/<slug>/sessions/<id>.jsonl`. The slug is the path of
 the repository's main checkout, so running from a subdirectory or a worktree shows the same

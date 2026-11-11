@@ -18,6 +18,8 @@ the code needs it.
   with a wrapped `execute`, changing only `agent/loop.ts`. → [overview](./overview.md)
 - Core never prints, exits or reads `process.env` outside `config/load.ts`. → [overview](./overview.md)
 - The loop produces session records and stores nothing. → [sessions](./sessions.md)
+- A session backend keeps records and never reads one; `seq`, dates, totals and checkpoints
+  belong to `createSessionStore`. → [sessions](./sessions.md)
 - A host that stops reading `run()` ends the run, request and tools included. → [overview](./overview.md)
 - `AgentEvent` only grows; renderers ignore unknown types. → [overview](./overview.md)
 - No description field on `tool-call` until a consumer without tool access exists. → [cli](./cli.md)

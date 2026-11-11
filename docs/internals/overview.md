@@ -74,7 +74,7 @@ The seams a host plugs into:
 | `ProviderFactory` | how a provider entry in config becomes a model |
 | `ToolRunner` | which tools the model sees and how a call is executed (policy, approvals) |
 | `ApprovalHandler` | who answers "may this call run?" — a person, a classifier, nobody |
-| `SessionStore` | where session records are kept (`createFileSessionStore`, `createMemorySessionStore`) |
+| `SessionBackend` | where session records are kept; `createSessionStore(backend)` does the rest (`createFileSessionStore`, `createMemorySessionStore`) |
 | `Compactor` | when and how a long history is folded |
 | `Inbox` | what enters a run from outside between model calls |
 

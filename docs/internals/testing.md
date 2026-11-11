@@ -9,7 +9,7 @@ production code, which keeps the layer guard (it scans `src/`) exact.
 | L1 unit | config, registry, policy, formatters, path checks, `messages.ts` | `<package>/test/**` |
 | L2 loop | event sequences from a scripted model | `core/test/agent/` |
 | L3 tools | real filesystem in a temp directory, `bash` on harmless commands, no SDK | `core/test/tools/` |
-| L4 store contract | one suite run against every `SessionStore`, plus migrations | `core/test/session/store.contract.test.ts` |
+| L4 store contract | one suite run over every `SessionBackend`, alone and under the store, plus migrations | `core/test/session/*.contract.test.ts` |
 | L5 front end | the real Ink tree on fake terminal streams | `apps/tui/test/`, `apps/cli/test/chat.e2e.test.ts` |
 | L5 CLI end to end | the real process, then the compiled binary, against a fake provider | `apps/cli/test/*.e2e.test.ts` |
 | L6 live | real model calls, run by hand, cost money | `bun run eval:classifier` |

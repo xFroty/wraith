@@ -1,28 +1,12 @@
-import {
-  type LogStats,
-  type SessionRecord,
-  type SessionRecordInput,
-  emptyStats,
-  headerOf,
-  initialRecords,
-  planAppend,
-  project,
-  summaryFrom,
-} from "./format";
-import {
-  type CreateSessionInit,
-  type Session,
-  type SessionSummary,
-  createSession,
-} from "./session";
-import type { SessionStore } from "./store";
-import { AgentError } from "../errors";
+import { type SessionBackend, type SessionEnds, sessionExists, sessionNotFound } from "./backend";
+import type { SessionRecord } from "./format";
+import { type SessionStore, createSessionStore } from "./store";
 
 /**
  * Sessions that live as long as the process, with no disk behind them.
  *
- * It keeps the same record log as the file store, so both answer the contract
- * suite for the same reasons.
+ * It goes through `createSessionStore` like the file store, so both answer the
+ * contract suite for the same reasons.
  */
 
 export interface MemorySessionStoreOptions {
@@ -30,88 +14,60 @@ export interface MemorySessionStoreOptions {
   now?: () => number;
 }
 
-interface Entry {
-  records: SessionRecord[];
-  stats: LogStats;
-}
-
 /**
- * Records are cloned on the way in. Without this, a caller that mutates a
- * message it was handed would quietly rewrite history here, and the two stores
- * would stop behaving alike.
+ * Records are cloned on the way in and out. Without this, a caller that
+ * mutates a message it was handed would quietly rewrite history here, and the
+ * backends would stop behaving alike.
  */
-function detach(records: readonly SessionRecord[]): SessionRecord[] {
-  return structuredClone(records) as SessionRecord[];
+function detach<T>(value: T): T {
+  return structuredClone(value);
 }
 
-export function createMemorySessionStore(options: MemorySessionStoreOptions = {}): SessionStore {
-  const now = options.now ?? Date.now;
-  let counter = 0;
-  const newId = options.newId ?? (() => `session-${++counter}`);
-  const sessions = new Map<string, Entry>();
+export function createMemorySessionBackend(): SessionBackend {
+  const sessions = new Map<string, SessionRecord[]>();
 
-  const entry = (id: string): Entry => {
-    const found = sessions.get(id);
-    if (found === undefined) {
-      throw new AgentError("session/not-found", `No session with id "${id}".`, {
-        details: { id },
-      });
-    }
-    return found;
+  const endsOf = (records: SessionRecord[]): SessionEnds | null => {
+    const first = records[0];
+    const last = records[records.length - 1];
+    return first === undefined || last === undefined ? null : detach({ first, last });
   };
 
   return {
-    async create(init: CreateSessionInit = {}): Promise<Session> {
-      const session = createSession(newId(), init, now());
-      if (sessions.has(session.id)) {
-        throw new AgentError("session/exists", `A session with id "${session.id}" already exists.`, {
-          details: { id: session.id },
-        });
-      }
-      const plan = planAppend(initialRecords(session), 0, session.createdAt, emptyStats);
-      sessions.set(session.id, { records: detach(plan.records), stats: plan.stats });
-      return project(plan.records);
+    async create(id: string, records: readonly SessionRecord[]): Promise<void> {
+      if (sessions.has(id)) throw sessionExists(id);
+      sessions.set(id, detach([...records]));
     },
 
-    async get(id: string): Promise<Session | null> {
+    async append(id: string, records: readonly SessionRecord[]): Promise<void> {
       const found = sessions.get(id);
-      return found === undefined ? null : project(detach(found.records));
+      if (found === undefined) throw sessionNotFound(id);
+      found.push(...detach([...records]));
     },
 
-    async records(id: string): Promise<SessionRecord[] | null> {
+    async read(id: string): Promise<SessionRecord[] | null> {
       const found = sessions.get(id);
-      return found === undefined ? null : detach(found.records);
+      return found === undefined ? null : detach(found);
     },
 
-    async append(id: string, records: readonly SessionRecordInput[]): Promise<void> {
-      const found = entry(id);
-      const plan = planAppend(
-        records,
-        (found.records[found.records.length - 1]?.seq ?? 0) + 1,
-        now(),
-        found.stats,
-      );
-      found.records.push(...detach(plan.records));
-      found.stats = plan.stats;
+    async ends(id: string): Promise<SessionEnds | null> {
+      const found = sessions.get(id);
+      return found === undefined ? null : endsOf(found);
     },
 
-    async list(limit?: number): Promise<SessionSummary[]> {
-      // From the running totals, not a projection, as the file store does.
-      // Two derivations agree until one of them gains a field.
-      const all = [...sessions.values()]
-        .map((found) =>
-          summaryFrom(
-            headerOf(found.records),
-            found.records[found.records.length - 1]?.ts ?? 0,
-            found.stats,
-          ),
-        )
-        .sort((left, right) => right.updatedAt - left.updatedAt);
-      return limit === undefined ? all : all.slice(0, limit);
+    async list(): Promise<SessionEnds[]> {
+      return [...sessions.values()].flatMap((records) => endsOf(records) ?? []);
     },
 
     async delete(id: string): Promise<boolean> {
       return sessions.delete(id);
     },
   };
+}
+
+export function createMemorySessionStore(options: MemorySessionStoreOptions = {}): SessionStore {
+  let counter = 0;
+  return createSessionStore(createMemorySessionBackend(), {
+    newId: options.newId ?? (() => `session-${++counter}`),
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
 }

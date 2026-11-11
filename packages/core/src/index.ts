@@ -540,7 +540,13 @@ export {
   type SessionSummary,
 } from "./session/session";
 
-export type { SessionStore } from "./session/store";
+export {
+  createSessionStore,
+  type SessionStore,
+  type SessionStoreOptions,
+} from "./session/store";
+
+export type { SessionBackend, SessionEnds } from "./session/backend";
 
 export {
   SESSION_FORMAT_VERSION,
@@ -571,13 +577,16 @@ export {
 } from "./session/format";
 
 export {
+  createMemorySessionBackend,
   createMemorySessionStore,
   type MemorySessionStoreOptions,
 } from "./session/memory-store";
 
 export {
+  createFileSessionBackend,
   createFileSessionStore,
   sessionSideDir,
+  type FileSessionBackendOptions,
   type FileSessionStoreOptions,
 } from "./session/file-store";
 

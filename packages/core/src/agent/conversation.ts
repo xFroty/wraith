@@ -106,8 +106,8 @@ export function createConversation(options: ConversationOptions): Conversation {
     for (const listener of listeners) listener(event);
   };
 
-  // Every write of this conversation queues behind the one before: the file
-  // store does not order writes within a process, and two at once take one `seq`.
+  // Every write of this conversation queues behind the one before, so records
+  // enter `session` in the order they were written, whatever the store does.
   let lastWrite: Promise<void> = Promise.resolve();
   const write = (records: readonly SessionRecordInput[]): Promise<void> => {
     if (store === undefined) return Promise.resolve();

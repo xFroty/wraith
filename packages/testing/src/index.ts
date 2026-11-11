@@ -36,3 +36,9 @@ export { stubToolRunner, type StubToolOptions, type StubToolRunner } from "./stu
 export { makeTempDir, posixPath, type TempDir } from "./tmp-dir";
 
 export { toolContext, type ToolContextOptions } from "./tool-context";
+
+export {
+  sessionBackendContract,
+  type SessionBackendCheck,
+  type SessionBackendHarness,
+} from "./session-backend-contract";
