@@ -264,12 +264,8 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
       const list = (name: string): string[] => (parsed.values[name] as string[] | undefined) ?? [];
       switch (subcommand) {
         case undefined:
-        case "list": {
-          // A server that did not start is the answer, not an error message, as in `doctor`.
-          const result = await mcpList(scope);
-          writeLine(io.out, result.output);
-          return result.failed ? EXIT.agentError : EXIT.ok;
-        }
+        case "list":
+          return answer(await mcpList(scope));
         case "add":
           return answer(
             await mcpAdd({

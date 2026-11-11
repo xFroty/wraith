@@ -145,7 +145,7 @@ describe("the fullscreen frame", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   /**
@@ -189,7 +189,7 @@ describe("the fullscreen frame", () => {
     await until(() => grid().text.includes("next-12"), "the second answer", () => grid().text);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("the composer and the bar stay on screen while the transcript scrolls", async () => {
@@ -210,7 +210,7 @@ describe("the fullscreen frame", () => {
     expect(running.screen()).toContain("stub:vendor/model");
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -284,7 +284,7 @@ describe("a table wider than the screen", () => {
     for (const row of narrow) expect(separators(row, 60)).toEqual(narrowColumns);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -309,7 +309,7 @@ describe("what a keystroke costs", () => {
     expect(bytesSince(running, idle)).toBe(0);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   /**
@@ -344,7 +344,7 @@ describe("what a keystroke costs", () => {
     expect(frame).toContain("line-40");
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -385,7 +385,7 @@ describe("the wheel", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("a click is swallowed rather than typed into the composer", async () => {
@@ -403,7 +403,7 @@ describe("the wheel", () => {
     expect(running.screen()).not.toContain("0;10;5");
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -445,7 +445,7 @@ describe("clicking the composer", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -485,7 +485,7 @@ describe("clicking a menu while a turn runs", () => {
     release();
     await until(() => now().includes("done"), "the turn to finish", now);
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
     // A whole turn through the frame, like the screen tests: the default 5 s ran out under load.
   }, 20_000);
 });
@@ -516,7 +516,7 @@ describe("selecting in the composer", () => {
     await until(() => running.screen().includes("hello world!"), "the next key typed", running.screen);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -548,7 +548,7 @@ describe("selecting with the mouse", () => {
     // first `Ctrl+C` copies it rather than arming the way out — so leaving
     // takes three, and the first of them is a second copy.
     await press(running, ETX, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
     expect(workspace.copied).toEqual(["beta", "beta"]);
   });
 
@@ -583,7 +583,7 @@ describe("selecting with the mouse", () => {
 
     // Any other key lets go of the selection, and then `Ctrl+C` means leave.
     await press(running, "x", ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("with copying on release off, Ctrl+C copies instead of arming the way out", async () => {
@@ -610,7 +610,7 @@ describe("selecting with the mouse", () => {
     expect(running.screen()).not.toContain("press Ctrl+C again");
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("a plain click selects nothing and copies nothing", async () => {
@@ -628,7 +628,7 @@ describe("selecting with the mouse", () => {
     expect(workspace.copied).toEqual([]);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -655,7 +655,7 @@ describe("/copy", () => {
     expect(workspace.copied).toEqual([answer]);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("says so when there is nothing to copy", async () => {
@@ -667,7 +667,7 @@ describe("/copy", () => {
     expect(workspace.copied).toEqual([]);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });
 
@@ -699,7 +699,7 @@ describe("/tui", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("says why it is classic when the fullscreen frame was refused", async () => {
@@ -716,7 +716,7 @@ describe("/tui", () => {
     );
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 
   test("a frame that drew reports itself, which is what clears the counter", async () => {
@@ -728,6 +728,6 @@ describe("/tui", () => {
     await until(() => ready.includes("fullscreen"), "the frame to report it drew", running.screen);
 
     await press(running, ETX, ETX);
-    expect(await running.exit).toBe(130);
+    expect(await running.exit).toBe(0);
   });
 });

@@ -128,7 +128,7 @@ describe("wraith mcp", () => {
     expect(stderr).toContain(reason);
   }, 30_000);
 
-  test("list connects to each server and fails when one does not start", async () => {
+  test("list connects to each server and says which did not start, without failing", async () => {
     const at = place();
     await at.run(["mcp", "add", "fake", "--", process.execPath, FAKE_SERVER]);
 
@@ -138,7 +138,7 @@ describe("wraith mcp", () => {
 
     await at.run(["mcp", "add", "dead", "--", process.execPath, FAKE_SERVER, "--die", "no config"]);
     const bad = await at.run(["mcp", "list"]);
-    expect(bad.code).toBe(1);
+    expect(bad.code).toBe(0);
     expect(bad.stdout).toContain("✗ dead (stdio)");
     expect(bad.stdout).toContain("no config");
   }, 60_000);
@@ -182,7 +182,7 @@ describe("wraith mcp", () => {
     await at.run(["mcp", "add", "docs", "--url", fake.url]);
 
     const before = await at.run(["mcp", "list"]);
-    expect(before.code).toBe(1);
+    expect(before.code).toBe(0);
     expect(before.stdout).toContain("✗ docs (http): needs a sign-in — wraith mcp login docs");
 
     // --no-browser, or the test would open the page on the machine running it.
@@ -203,7 +203,9 @@ describe("wraith mcp", () => {
 
     const out = await at.run(["mcp", "logout", "docs"]);
     expect(out.stdout).toContain('Signed out of "docs".');
-    expect((await at.run(["mcp", "list"])).code).toBe(1);
+    const signedOut = await at.run(["mcp", "list"]);
+    expect(signedOut.code).toBe(0);
+    expect(signedOut.stdout).toContain("needs a sign-in");
   }, 60_000);
 
   test("login refuses a server that runs as a command", async () => {

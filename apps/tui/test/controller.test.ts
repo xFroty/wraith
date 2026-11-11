@@ -1169,11 +1169,11 @@ describe("the other commands", () => {
     await controller.close();
   });
 
-  test("leaving after an interrupt reports 130 and names the session", async () => {
+  test("leaving by Ctrl+C reports 0 and names the session", async () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);
-    controller.requestExit(130);
-    expect(controller.store.get().exitCode).toBe(130);
+    controller.requestExit();
+    expect(controller.store.get().exitCode).toBe(0);
     expect(transcript(controller)).toContain(workspace.deps.session.id);
     await controller.close();
   });
