@@ -20,7 +20,7 @@ export const DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
  * projection, so an old cache lacks the new field, and an ETag keeps it that
  * way: a 304 keeps the old index. Exported so host fixtures follow the bump.
  */
-export const CAPABILITY_CACHE_VERSION = 3;
+export const CAPABILITY_CACHE_VERSION = 4;
 
 /** Where a host keeps the catalog between runs: a file, a key in Redis, a variable. */
 export interface CapabilityStorage {
@@ -144,6 +144,11 @@ function toModelInfo(raw: unknown): ModelInfo | null {
 
   if (typeof model.temperature === "boolean") info.supportsTemperature = model.temperature;
   if (typeof model.tool_call === "boolean") info.supportsToolCall = model.tool_call;
+
+  const modalities = asRecord(model.modalities);
+  if (Array.isArray(modalities?.input)) {
+    info.input = modalities.input.filter((kind): kind is string => typeof kind === "string");
+  }
 
   const input = asNumber(cost?.input);
   if (input !== undefined) info.inputPricePerMillion = input;

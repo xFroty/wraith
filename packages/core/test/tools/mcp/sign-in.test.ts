@@ -26,6 +26,7 @@ const context: ToolContext = {
   sessionId: "s",
   runId: "r",
   showChange: () => {},
+  attach: () => {},
 };
 
 const cleanups: (() => Promise<void> | void)[] = [];

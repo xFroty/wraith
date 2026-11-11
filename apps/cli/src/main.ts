@@ -96,6 +96,7 @@ Options:
       --json            With "run": one AgentEvent per line (NDJSON)
       --model <ref>     Profile name or "provider:model" for this run or chat
       --max-steps <n>   With "run": stop after this many steps
+  -i, --image <path>    With "run": attach a PNG, JPEG, GIF or WebP image; repeatable
   -c, --continue        Continue this project's most recent run or chat
       --session <id>    Continue a specific session; it has to exist
       --reasoning       With "run": show the model's reasoning, when it emits any
@@ -175,6 +176,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         ...(text("model") === undefined ? {} : { model: text("model") as string }),
         ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
         ...(maxSteps === undefined ? {} : { maxSteps: Number(maxSteps) }),
+        images: (parsed.values.image as string[] | undefined) ?? [],
       };
       return runCommand(io, options);
     }
@@ -183,6 +185,7 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
       // Options are parsed for every command, so these would be taken and do nothing.
       const runOnly = [
         ...(text("max-steps") === undefined ? [] : ["--max-steps"]),
+        ...(parsed.values.image === undefined ? [] : ["--image"]),
         ...["reasoning", "verbose", "json"].filter(flag).map((name) => `--${name}`),
       ];
       if (runOnly.length > 0) {
@@ -354,6 +357,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         json: { type: "boolean" },
         model: { type: "string" },
         "max-steps": { type: "string" },
+        image: { type: "string", short: "i", multiple: true },
         continue: { type: "boolean", short: "c" },
         session: { type: "string" },
         reasoning: { type: "boolean" },
@@ -409,6 +413,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
  * listed here are the second kind, which is the safer default for anything new.
  */
 const USAGE_ERRORS = new Set<AgentErrorCode>([
+  "attachment/invalid",
+  "attachment/too-large",
+  "attachment/unsupported-type",
   "config/invalid",
   "config/unreadable",
   "config/missing-api-key",

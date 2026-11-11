@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { type Attachment, type Prompt, type UserInput, toUserInput } from "./attachments";
 import type { ToolOutcome } from "./tools";
 
 /**
@@ -19,8 +20,49 @@ export type { ModelMessage };
 
 export type UserMessage = Extract<ModelMessage, { role: "user" }>;
 
-export function userMessage(text: string): UserMessage {
-  return { role: "user", content: text };
+/** Throws `attachment/*` for an attachment that is not an image the vendors take. */
+export function userMessage(prompt: Prompt): UserMessage {
+  const { text, attachments } = toUserInput(prompt);
+  // No images: the message as it always was, so old logs and the prompt cache stay as they are.
+  if (attachments.length === 0) return { role: "user", content: text };
+  // Images first, the order Anthropic recommends.
+  const parts = attachments.map(filePart);
+  return { role: "user", content: text === "" ? parts : [...parts, { type: "text", text }] };
+}
+
+/** The prompt a user message was made from: `userMessage` read backwards. */
+export function userInputOf(message: ModelMessage): UserInput {
+  if (typeof message.content === "string") return { text: message.content, attachments: [] };
+  const texts: string[] = [];
+  const attachments: Attachment[] = [];
+  for (const part of message.content as readonly unknown[]) {
+    const record = part as { type?: unknown; text?: unknown };
+    if (record.type === "text" && typeof record.text === "string") texts.push(record.text);
+    const attachment = attachmentOf(part);
+    if (attachment !== undefined) attachments.push(attachment);
+  }
+  return { text: texts.join("\n"), attachments };
+}
+
+/** The part an attachment travels in, in a user message or a tool result alike. */
+export function filePart(attachment: Attachment): {
+  type: "file";
+  mediaType: string;
+  data: { type: "data"; data: string };
+} {
+  return { type: "file", mediaType: attachment.mediaType, data: { type: "data", data: attachment.data } };
+}
+
+/** The image a stored part carries, if it is one of ours. */
+export function attachmentOf(part: unknown): Attachment | undefined {
+  if (part === null || typeof part !== "object") return undefined;
+  const record = part as { type?: unknown; mediaType?: unknown; data?: unknown };
+  if (record.type !== "file" || typeof record.mediaType !== "string") return undefined;
+  if (!record.mediaType.startsWith("image/")) return undefined;
+  const data = record.data as { type?: unknown; data?: unknown } | string | undefined;
+  if (typeof data === "string") return { data, mediaType: record.mediaType };
+  if (data?.type === "data" && typeof data.data === "string") return { data: data.data, mediaType: record.mediaType };
+  return undefined;
 }
 
 /**
@@ -145,11 +187,19 @@ export function toolResultMessage(outcomes: readonly ToolOutcome[]): ModelMessag
       type: "tool-result" as const,
       toolCallId: outcome.toolCallId,
       toolName: outcome.toolName,
-      output:
-        outcome.error === undefined
-          ? { type: "text" as const, value: renderOutput(outcome.output) }
-          : { type: "error-text" as const, value: outcome.error.message },
+      output: resultOutput(outcome),
     })),
+  };
+}
+
+function resultOutput(outcome: ToolOutcome) {
+  if (outcome.error !== undefined) return { type: "error-text" as const, value: outcome.error.message };
+  const text = renderOutput(outcome.output);
+  const attachments = outcome.attachments ?? [];
+  if (attachments.length === 0) return { type: "text" as const, value: text };
+  return {
+    type: "content" as const,
+    value: [{ type: "text" as const, text }, ...attachments.map(filePart)],
   };
 }
 
@@ -168,6 +218,11 @@ export function toolResultValue(output: unknown): unknown {
   // would say the call succeeded.
   if (part.type === "error-text") return undefined;
   if (part.type === "json") return part.value;
+  // A result with images: its value is the text part; the images are beside it.
+  if (part.type === "content" && Array.isArray(part.value)) {
+    const text = (part.value as { type?: unknown; text?: unknown }[]).find((item) => item.type === "text");
+    return toolResultValue({ type: "text", value: text?.text ?? "" });
+  }
   if (part.type !== "text" || typeof part.value !== "string") return output;
 
   try {
@@ -191,7 +246,7 @@ function renderOutput(output: unknown): string {
 
 export function withUserPrompt(
   history: readonly ModelMessage[],
-  prompt: string,
+  prompt: Prompt,
 ): ModelMessage[] {
   return [...history, userMessage(prompt)];
 }

@@ -247,7 +247,17 @@ export interface CopyReceipt {
  */
 export interface ClipboardHandle {
   copy(text: string): Promise<CopyReceipt>;
+  /** A terminal pastes text only, so an image is fetched from the system clipboard. */
+  readImage?(): Promise<ClipboardImage>;
 }
+
+/** What reading an image off the clipboard came to. */
+export type ClipboardImage =
+  | { kind: "image"; bytes: Uint8Array }
+  /** The clipboard holds something else, or nothing. */
+  | { kind: "empty" }
+  /** Nothing here can read it; `reason` says what would. */
+  | { kind: "unavailable"; reason: string };
 
 export interface TitleRequest {
   session: Session;
@@ -383,6 +393,12 @@ export interface TuiDeps {
   signIn?(provider: string): Promise<SignInHandle>;
   /** Where a selection and `/copy` go. Absent means the hint says so instead. */
   clipboard?: ClipboardHandle;
+  /**
+   * The bytes of a file a paste named, relative to `cwd`: a terminal pastes a
+   * dragged file as its path. `undefined` when there is no such file. Absent:
+   * a pasted path stays text.
+   */
+  readFile?(path: string): Promise<Uint8Array | undefined>;
   /** The MCP servers, for `/mcp`. Absent means none can be configured from here. */
   mcp?: McpHandle;
   /** Anything surprising about where the API key came from. */

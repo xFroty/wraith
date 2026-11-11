@@ -4,9 +4,15 @@ import {
   builtinOAuthMethods,
   createConversation,
   formatDuration,
+  imageFromBytes,
+  imagesNote,
   isAgentError,
   isHostMessage,
+  looksLikeImage,
   onDemandNames,
+  userInputOf,
+  type Attachment,
+  type UserInput,
   type Agent,
   type AgentEvent,
   type ApprovalHandler,
@@ -34,6 +40,7 @@ import {
   formatError,
   formatEvent,
   formatFinish,
+  formatImage,
   formatMessage,
   formatOnDemand,
   formatTask,
@@ -49,6 +56,7 @@ import {
 import { approvalRows } from "./approval";
 import { COMMANDS, helpLines, parseCommand } from "./commands";
 import { applyCompletion, completionAt, fuzzyRank, type CompletionSpan } from "./completion";
+import { imageMarker, insert, joinPrompts, pastedPath, takePrompt } from "./composer";
 import type {
   ModelOption,
   ProviderStatus,
@@ -232,6 +240,13 @@ export interface Controller {
   editTranscript(): void;
   /** A composer edit. Goes through here so the menus follow what is typed. */
   edit(next: { draft: string; cursor: number }): void;
+  /** `Ctrl+V` and `Alt+V`: the clipboard's image into the draft, as `[Image #N]`. */
+  pasteImage(): Promise<void>;
+  /**
+   * A paste that names one image file, which is how a terminal pastes a
+   * dragged file: true when it became an image rather than text.
+   */
+  pastePath(text: string): Promise<boolean>;
   /** The field outside the composer: one value, typed, then acted on. */
   typeEntry(value: string): void;
   acceptEntry(): void;
@@ -272,6 +287,7 @@ export async function createController(
     model: { ref: "", id: "", provider: "" },
     draft: "",
     cursor: 0,
+    attachments: [],
     history: [],
     scroll: 0,
     frame: deps.mode,
@@ -504,16 +520,20 @@ export async function createController(
    * A prompt as the frame shows it: a marker, the words in bold, and a blank
    * row either side that the band paints with them.
    */
-  const promptBlock = (text: string, at?: number | undefined): TranscriptLine[] => {
+  const promptBlock = (prompt: UserInput, at?: number | undefined): TranscriptLine[] => {
     const marker = `${glyphsFor(deps.glyphs).prompt} `;
-    const rows = text.split("\n").map((row, index) => {
+    const rows = prompt.text.split("\n").map((row, index) => {
       const lead = index === 0 ? marker : "  ";
       // The marker and the indent are how the block looks, not what was asked,
       // so a selection starts after them.
       return { text: theme.bold(`${lead}${row}`), lead: lead.length };
     });
+    const images = prompt.attachments.map((image, index) => ({
+      text: `  ${formatImage(image, index + 1, theme)}`,
+      lead: 2,
+    }));
 
-    return [{ text: "" }, ...rows, { text: "" }].map((line, index) => ({
+    return [{ text: "" }, ...rows, ...images, { text: "" }].map((line, index) => ({
       ...line,
       role: "user" as const,
       ...(index === 1 && at !== undefined ? { right: theme.dim(clock(at)) } : {}),
@@ -695,7 +715,7 @@ export async function createController(
           flush();
           usage = {};
           push([
-            ...promptBlock(messageBody(record.message.content, tools), record.ts),
+            ...promptBlock(userInputOf(record.message), record.ts),
             ...tag([""], "system"),
           ]);
           break;
@@ -955,17 +975,17 @@ export async function createController(
         if (line !== undefined) say([line], "tool");
         return;
       }
-      const text = messageBody(record.message.content);
       if (isHostMessage(record.message)) {
         say(hostLines(record.message, theme), "tool");
         return;
       }
+      const prompt = userInputOf(record.message);
       // The line leaves the waiting list as it enters the conversation.
       store.update((state) => {
-        const at = state.queue.indexOf(text);
+        const at = state.queue.findIndex((queued) => queued.text === prompt.text);
         return {
           queue: at === -1 ? state.queue : [...state.queue.slice(0, at), ...state.queue.slice(at + 1)],
-          transcript: [...state.transcript, ...promptBlock(text, Date.now()), ...tag([""], "system")],
+          transcript: [...state.transcript, ...promptBlock(prompt, Date.now()), ...tag([""], "system")],
         };
       });
     };
@@ -1070,7 +1090,7 @@ export async function createController(
     if ((store.get().tasksRunning ?? 0) !== running) store.update({ tasksRunning: running });
   };
 
-  const beginTurn = (prompt: string | undefined): void => {
+  const beginTurn = (prompt: UserInput | undefined): void => {
     const active = build;
     if (active === undefined) return;
     firstTurn = chat.session.messages.length === 0;
@@ -2255,14 +2275,8 @@ export async function createController(
   };
 
   /** What `↑` walks after a resume: this session's prompts, not the last one's. */
-  const promptsFrom = (session: Session): string[] =>
-    session.messages.flatMap((message) => {
-      if (message.role !== "user") return [];
-      if (typeof message.content === "string") return [message.content];
-      return message.content
-        .filter((part) => part.type === "text")
-        .map((part) => (part as { text: string }).text);
-    });
+  const promptsFrom = (session: Session): UserInput[] =>
+    session.messages.flatMap((message) => (message.role === "user" ? [userInputOf(message)] : []));
 
   const resumeSession = async (id: string): Promise<void> => {
     if (busy("/resume")) return;
@@ -2475,7 +2489,7 @@ export async function createController(
               // This session only; `Enter` is the one that also saves it as the default.
               s: (row: SelectRow<string>) => {
                 // The line was a command being written, and this answers it.
-                store.update({ overlay: undefined, draft: "", cursor: 0, historyIndex: undefined });
+                store.update({ overlay: undefined, draft: "", cursor: 0, attachments: [], historyIndex: undefined });
                 void forSession(row.value);
               },
             },
@@ -2541,16 +2555,25 @@ export async function createController(
       });
   };
 
+  const edit = (next: { draft: string; cursor: number }): void => {
+    typed();
+    store.update({ draft: next.draft, cursor: next.cursor, historyIndex: undefined });
+    refreshCompletion(next.draft, next.cursor);
+  };
+
   const submitLine = (line: string): void => {
     typed();
     const text = line.trim();
     if (text === "") return;
+    // Only the images whose markers are still in the text go, numbered again.
+    const prompt = takePrompt(text, store.get().attachments);
 
     store.update((state) => ({
-      history: [...state.history, text],
+      history: [...state.history, prompt],
       historyIndex: undefined,
       draft: "",
       cursor: 0,
+      attachments: [],
       hint: undefined,
       overlay: undefined,
     }));
@@ -2569,13 +2592,61 @@ export async function createController(
     // A turn takes minutes, so the composer keeps accepting lines: one sent
     // during a turn steers it, entering before the model's next call.
     if (store.get().status === "running") {
-      store.update((state) => ({ queue: [...state.queue, text] }));
-      say([theme.dim(`queued: ${text}`)]);
-      void chat.steer(text);
+      const images = prompt.attachments.length;
+      store.update((state) => ({ queue: [...state.queue, prompt] }));
+      say([theme.dim(`queued: ${prompt.text}${images === 0 ? "" : ` [${String(images)} ${images === 1 ? "image" : "images"}]`}`)]);
+      chat.steer(prompt).catch((error: unknown) => fail(problem(error)));
       return;
     }
 
-    void chat.send(text);
+    chat.send(prompt).catch((error: unknown) => fail(problem(error)));
+  };
+
+  /** Once per model, so a second screenshot does not say it again. */
+  const warnedAbout = new Set<string>();
+
+  const attachImage = (bytes: Uint8Array): void => {
+    let image: Attachment;
+    try {
+      image = imageFromBytes(bytes);
+    } catch (error) {
+      fail(problem(error));
+      return;
+    }
+    const state = store.get();
+    const marker = imageMarker(state.attachments.length + 1);
+    // A space after, so what is typed next does not run into the marker.
+    const next = insert({ draft: state.draft, cursor: state.cursor }, `${marker} `);
+    store.update({ attachments: [...state.attachments, image] });
+    edit(next);
+
+    const model = chat.agent?.model;
+    const note = model === undefined ? undefined : imagesNote(model);
+    if (model !== undefined && note !== undefined && !warnedAbout.has(model.modelId)) {
+      warnedAbout.add(model.modelId);
+      say([theme.warning(note)]);
+    }
+  };
+
+  const pasteImage = async (): Promise<void> => {
+    const read = deps.clipboard?.readImage;
+    if (read === undefined) {
+      fail("this terminal has no clipboard to read images from");
+      return;
+    }
+    const got = await read();
+    if (got.kind === "unavailable") fail(`cannot paste an image: ${got.reason}`);
+    else if (got.kind === "empty") store.update({ hint: "no image on the clipboard" });
+    else attachImage(got.bytes);
+  };
+
+  const pastePath = async (text: string): Promise<boolean> => {
+    const path = pastedPath(text);
+    if (path === undefined || deps.readFile === undefined) return false;
+    const bytes = await deps.readFile(path);
+    if (bytes === undefined || !looksLikeImage(bytes.subarray(0, 16))) return false;
+    attachImage(bytes);
+    return true;
   };
 
   const command = async (line: string): Promise<void> => {
@@ -2773,11 +2844,9 @@ export async function createController(
 
     submit: submitLine,
 
-    edit(next) {
-      typed();
-      store.update({ draft: next.draft, cursor: next.cursor, historyIndex: undefined });
-      refreshCompletion(next.draft, next.cursor);
-    },
+    edit,
+    pasteImage,
+    pastePath,
 
     moveOverlay(delta) {
       const overlay = store.get().overlay;
@@ -2887,8 +2956,9 @@ export async function createController(
       const back = chat.recall();
       const started = chat.abort();
       if (back.length > 0) {
-        const draft = [...back, store.get().draft].filter((part) => part.trim() !== "").join("\n\n");
-        store.update({ queue: [], draft, cursor: draft.length });
+        const current = store.get();
+        const joined = joinPrompts([...back, { text: current.draft, attachments: current.attachments }]);
+        store.update({ queue: [], draft: joined.draft, cursor: joined.draft.length, attachments: joined.attachments });
       }
       // Refusing an open card here lets the step end: left open, it would hold
       // the tool call while the abort waits on the question. `Esc` cancels the

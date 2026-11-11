@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createFileSessionStore } from "@wraith-ai/core";
+import { pngBytes } from "@wraith-ai/testing";
 import { writeTrust } from "../src/trust";
 import {
   type FakeProvider,
@@ -201,6 +202,51 @@ describe("wraith run --session, after a process that left a task running", () =>
 
     expect(code).toBe(0);
     expect(JSON.stringify(active.provider.requests.at(-1))).toContain("k3f9qa is gone");
+  });
+});
+
+describe("wraith run with images", () => {
+  const png = pngBytes(640, 480);
+  const dataUrl = `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
+
+  test("--image puts the picture in the prompt the vendor receives", async () => {
+    active = await harness([{ text: "a chart" }]);
+    writeFileSync(join(active.workspace, "shot.png"), png);
+
+    const { stderr, code } = await active.run(["run", "--image", "shot.png", "what is this?"]);
+
+    expect(code).toBe(0);
+    const prompt = JSON.stringify(active.provider.requests.at(-1));
+    expect(prompt).toContain(dataUrl);
+    expect(prompt).toContain("what is this?");
+    // The fixture's model is in no catalog, and the user hears that.
+    expect(stderr).toContain("does not say whether");
+  });
+
+  test("a file that is not an image is refused before any call", async () => {
+    active = await harness([{ text: "never" }]);
+    writeFileSync(join(active.workspace, "notes.txt"), "plain text", "utf8");
+
+    const { stderr, code } = await active.run(["run", "--image", "notes.txt", "look"]);
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("attachment/unsupported-type");
+    expect(active.provider.requests).toHaveLength(0);
+  });
+
+  // Chat Completions has no room for an image in a tool message; the SDK would send the base64 as text.
+  test("an image read_file returns reaches an OpenAI-compatible model in a message after the results", async () => {
+    active = await harness([{ toolCall: { name: "read_file", arguments: { path: "shot.png" } } }, { text: "a chart" }]);
+    writeFileSync(join(active.workspace, "shot.png"), png);
+
+    const { code } = await active.run(["run", "look at shot.png"]);
+
+    expect(code).toBe(0);
+    const messages = active.provider.requests.at(-1)?.messages as { role: string; content: unknown }[];
+    const tool = messages.find((message) => message.role === "tool");
+    expect(JSON.stringify(tool)).not.toContain(Buffer.from(png).toString("base64"));
+    expect(JSON.stringify(tool)).toContain("The image follows in the next message.");
+    expect(JSON.stringify(messages.at(-1))).toContain(dataUrl);
   });
 });
 

@@ -37,6 +37,7 @@ function state(patch: Partial<TuiState> = {}): TuiState {
     model: { ref: "default", id: "some/model", provider: "vendor" },
     draft: "",
     cursor: 0,
+    attachments: [],
     history: [],
     scroll: 0,
     frame: "fullscreen",
@@ -131,7 +132,7 @@ describe("the top bar", () => {
 
   test("queued prompts are counted where the money is", () => {
     const bar = plainText(
-      renderToString(<TopBar state={state({ queue: ["next"] })} width={60} />),
+      renderToString(<TopBar state={state({ queue: [{ text: "next", attachments: [] }] })} width={60} />),
     );
 
     expect(bar).toContain("+1 queued");

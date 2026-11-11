@@ -40,6 +40,7 @@ const context: ToolContext = {
   sessionId: "s",
   runId: "r",
   showChange: () => {},
+  attach: () => {},
 };
 
 async function call(mcp: McpServers, name: string, args: Record<string, unknown> = {}): Promise<unknown> {

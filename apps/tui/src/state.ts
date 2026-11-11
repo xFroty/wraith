@@ -1,7 +1,9 @@
 import type {
   ApprovalRequest,
   ApprovalResolution,
+  Attachment,
   CompactionPolicy,
+  UserInput,
 } from "@wraith-ai/core";
 import { stripAnsi, type TableBlock } from "@wraith-ai/ui-kit";
 import type { CompletionSpan } from "./completion";
@@ -234,7 +236,7 @@ export interface TuiState {
    * Lines typed during a turn that have not entered it yet. Each goes in before
    * the next model call, or starts the next turn; `Esc` hands them back.
    */
-  queue: string[];
+  queue: UserInput[];
   /** Background tasks still running, for the footer. */
   tasksRunning?: number | undefined;
   status: TurnStatus;
@@ -311,8 +313,10 @@ export interface TuiState {
    */
   draft: string;
   cursor: number;
+  /** The images pasted into the draft; `[Image #1]` in it is the first. */
+  attachments: readonly Attachment[];
   /** Prompts submitted this session, oldest first; `↑` walks back through them. */
-  history: string[];
+  history: UserInput[];
   /** Where `↑` has walked to. Absent means the draft is the user's own text. */
   historyIndex?: number | undefined;
 

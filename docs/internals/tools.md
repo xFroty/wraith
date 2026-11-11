@@ -125,6 +125,11 @@ links). Its path is the last line of the prompt's environment block.
   with line numbers so a number from `grep` goes straight into `offset`. A notice says where
   to continue; an offset past the end is an error with the line count. A higher limit costs
   context until the next compaction; a lower one costs one more call.
+- **`read_file` on a PNG, JPEG, GIF or WebP returns the image**, through `context.attach`,
+  beside a one-line `output` naming its type and size. The type comes from the first bytes,
+  not the extension, and the size limit is checked before the file is read. A tool's images
+  sit in its result in the journal; how a vendor gets them is the loop's
+  ([providers](./providers.md#images)), never the tool's.
 
 ## Web tools
 
@@ -163,6 +168,8 @@ say what it will touch.
 - **A host that wraps the registry's runner must pass `onDemandTools` through.** Nothing fails
   without it; the model simply never hears of any MCP tool.
 - `parallel` comes from the server's `readOnlyHint`; the policy still has to allow the call.
+- A server's image is saved to a file, as any binary result is, and also attached for the model
+  when it is one the vendors take; one they would refuse stays a file only.
 - The client is the official `@modelcontextprotocol/client`, pinned. Stdio servers start
   through our own transport inside the process-tree helper (see
   [conversation](./conversation.md)), with a trimmed environment; the SDK's transport left

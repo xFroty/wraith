@@ -1,3 +1,4 @@
+import type { Attachment } from "../agent/attachments";
 import type {
   Preflight,
   ToolCall,
@@ -415,7 +416,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     context: ToolRunContext,
   ): Promise<FileChange | undefined> => {
     try {
-      const edit = await tool.preview(input, toolContextFor(context, context.signal, () => {}));
+      const edit = await tool.preview(input, toolContextFor(context, context.signal, () => {}, () => {}));
       return edit === undefined ? undefined : compactChange(edit);
     } catch (error) {
       logger.debug("tool preview failed", { tool: tool.name, error: String(error) });
@@ -427,6 +428,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     context: ToolRunContext,
     signal: AbortSignal,
     showChange: (edit: FileEdit) => void,
+    attach: (image: Attachment) => void,
     task?: ToolTask,
   ): ToolContext => ({
     cwd: options.cwd,
@@ -435,6 +437,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     sessionId: context.sessionId,
     runId: context.runId,
     showChange,
+    attach,
     ...(options.roots === undefined ? {} : { roots: options.roots }),
     ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
     ...(task === undefined ? {} : { task }),
@@ -538,12 +541,16 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         const showChange = (edit: FileEdit): void => {
           change = compactChange(edit);
         };
+        const attachments: Attachment[] = [];
+        const attach = (image: Attachment): void => {
+          attachments.push(image);
+        };
         const output =
           tasks !== undefined && entry.tool.background !== undefined
             ? await runDeferrable(entry, input, wantsBackground, call, context, tasks, (signal, task) =>
-                toolContextFor(context, signal, showChange, task),
+                toolContextFor(context, signal, showChange, attach, task),
               )
-            : await runTool(entry, input, context, toolContextFor(context, context.signal, showChange));
+            : await runTool(entry, input, context, toolContextFor(context, context.signal, showChange, attach));
 
         const outcome: ToolOutcome = {
           toolCallId: call.toolCallId,
@@ -551,6 +558,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
           output,
         };
         if (change !== undefined) outcome.change = change;
+        if (attachments.length > 0) outcome.attachments = attachments;
         if (events.length > 0) outcome.events = events;
         return outcome;
       } catch (error) {

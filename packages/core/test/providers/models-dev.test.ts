@@ -23,6 +23,7 @@ const payload = {
         reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
         tool_call: true,
         temperature: true,
+        modalities: { input: ["text", "image", "pdf"], output: ["text"] },
       },
       "vendor/plain": { id: "vendor/plain", limit: { context: 8_000 } },
     },
@@ -70,9 +71,14 @@ describe("parseCapabilityIndex", () => {
       reasoningEfforts: ["low", "high", "max"],
       supportsTemperature: true,
       supportsToolCall: true,
+      input: ["text", "image", "pdf"],
       inputPricePerMillion: 3,
       outputPricePerMillion: 15,
     });
+  });
+
+  test("a model that names no input kinds is not known, not text only", () => {
+    expect(parseCapabilityIndex(payload).byProvider.openrouter?.["vendor/plain"]?.input).toBeUndefined();
   });
 
   test("keeps the roomiest window in the model-only index", () => {
@@ -126,6 +132,7 @@ describe("parseModelIndex — the other shape, the same projection", () => {
       reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
       tool_call: true,
       temperature: true,
+      modalities: { input: ["text", "image", "pdf"], output: ["text"] },
     },
     "vendor/plain": { id: "vendor/plain", limit: { context: 8_000 } },
   };

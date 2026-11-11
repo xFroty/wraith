@@ -140,7 +140,7 @@ describe("a turn", () => {
 
     // The composer is still live while the turn waits on a person.
     controller.submit("second");
-    expect(controller.store.get().queue).toEqual(["second"]);
+    expect(controller.store.get().queue).toEqual([{ text: "second", attachments: [] }]);
 
     controller.answerApproval({ decision: "approved" });
     await idle(controller);

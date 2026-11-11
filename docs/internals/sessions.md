@@ -142,6 +142,11 @@ is written the session is listed and readable from a new store instance.
   (`session.autoTitle`). Precedence `message` < `model` < `user`: once written a title is not
   rewritten, and a title the user set wins for good. The helper's cost goes through a
   `usage` record like every other call.
+- **Images, in the message they came in.** A pasted image is a `file` part of the prompt, a
+  tool's is one of its result, base64 inside the line, whatever the vendor. No side files, so
+  the journal alone resumes and exports. A vendor's own form is made per request and never
+  written ([providers](./providers.md#images)). A prompt without images is the plain string
+  it always was, so no format version changed.
 
 `SessionSummary` is built by one function, `summaryFrom`, whatever the backend. Two paths to
 the same summary agreed while it had four fields and drifted when it grew.

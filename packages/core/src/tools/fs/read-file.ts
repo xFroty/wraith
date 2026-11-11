@@ -2,6 +2,13 @@ import { Buffer } from "node:buffer";
 import { open, type FileHandle } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
+import {
+  checkImageSize,
+  describeImage,
+  imageFromBytes,
+  imageInfo,
+  looksLikeImage,
+} from "../../agent/attachments";
 import { AgentError } from "../../errors";
 import { defineTool } from "../define";
 import { displayPath, resolveInWorkspace } from "../../paths";
@@ -28,7 +35,8 @@ export const readFileTool = defineTool({
     `or ${String(MAX_BYTES / 1024)} KB, each line prefixed with its number and a tab; ` +
     "the prefix is not part of the file. If you know which part you need (grep gives " +
     "line numbers), read only that part with `offset` (1-based line number) and `limit`. " +
-    "When more of the file is left, `notice` says which `offset` continues it.",
+    "When more of the file is left, `notice` says which `offset` continues it. " +
+    "A PNG, JPEG, GIF or WebP image comes back as the image itself, for you to look at.",
   danger: "read",
   inputSchema: z.object({
     path: z.string().min(1).describe("Path to the file, relative to the workspace root."),
@@ -62,6 +70,13 @@ export const readFileTool = defineTool({
 
       const probe = Buffer.alloc(Math.min(stat.size, BINARY_PROBE_BYTES));
       await handle.read(probe, 0, probe.length, 0);
+      if (looksLikeImage(probe)) {
+        // Before reading it whole, so a huge file costs nothing.
+        checkImageSize(stat.size);
+        const image = imageFromBytes(await handle.readFile());
+        context.attach(image);
+        return { path: displayPath(context.cwd, absolute), image: describeImage(imageInfo(image)) };
+      }
       if (probe.includes(0)) {
         // A NUL byte in the probe (the file's first bytes) marks it as binary.
         throw new AgentError("tool/binary-file", `"${input.path}" is a binary file.`, {
@@ -110,7 +125,9 @@ export const readFileTool = defineTool({
   },
   // Not "truncated": a window the model asked for is not a cut.
   describeResult: (output) =>
-    output.totalLines === null || output.totalLines === output.lineCount
+    "image" in output
+      ? output.image
+      : output.totalLines === null || output.totalLines === output.lineCount
       ? `${String(output.lineCount)} ${output.lineCount === 1 ? "line" : "lines"}`
       : `${String(output.lineCount)} of ${String(output.totalLines)} lines`,
 });

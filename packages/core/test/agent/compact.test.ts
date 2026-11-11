@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { scriptedSummary, testModel } from "@wraith-ai/testing";
+import { pngAttachment, scriptedSummary, testModel } from "@wraith-ai/testing";
 import {
   COMPACTION_TEMPLATE,
+  IMAGE_TOKEN_ESTIMATE,
   applyCompaction,
   contextUsage,
   createCompactor,
@@ -11,7 +12,7 @@ import {
   renderTranscript,
 } from "../../src/agent/compact";
 import type { ModelMessage } from "../../src/agent/messages";
-import { userMessage } from "../../src/agent/messages";
+import { toolResultMessage, userMessage } from "../../src/agent/messages";
 
 /**
  * L1 — compaction decisions, without a model where possible.
@@ -420,4 +421,23 @@ describe("estimateTokens", () => {
     expect(estimateTokens(conversation(1))).toBeLessThan(estimateTokens(conversation(10)));
     expect(estimateTokens([])).toBe(0);
   });
+
+  test("counts an image as one image, not as its base64", () => {
+    // About 4 MB of base64, which read as text would be a million tokens.
+    const big = pngAttachment();
+    const image = { ...big, data: big.data + "A".repeat(4 * 1024 * 1024 - big.data.length) };
+    const prompt = userMessage({ text: "", attachments: [image] });
+    const result = toolResultMessage([{ toolCallId: "c", toolName: "read_file", output: "a.png", attachments: [image] }]);
+
+    expect(estimateTokens([prompt])).toBeLessThan(IMAGE_TOKEN_ESTIMATE + 10);
+    expect(estimateTokens([result])).toBeLessThan(IMAGE_TOKEN_ESTIMATE + 100);
+  });
+});
+
+test("a tool result's images do not reach the summariser as base64", () => {
+  const image = pngAttachment();
+  const result = toolResultMessage([{ toolCallId: "c", toolName: "read_file", output: "a.png", attachments: [image] }]);
+  const transcript = renderTranscript([result]);
+  expect(transcript).toContain("attachment omitted");
+  expect(transcript).not.toContain(image.data);
 });

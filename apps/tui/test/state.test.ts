@@ -25,6 +25,7 @@ function baseState(patch: Partial<TuiState> = {}): TuiState {
     model: { ref: "default", id: "m", provider: "p" },
     draft: "",
     cursor: 0,
+    attachments: [],
     history: [],
     scroll: 0,
     frame: "classic",
@@ -96,18 +97,21 @@ describe("the store", () => {
    * would cost more than the frame it saves.
    */
   test("an equal-looking array is still a change", () => {
-    const store = createTuiStore(baseState({ queue: ["one"] }));
+    const one = { text: "one", attachments: [] };
+    const store = createTuiStore(baseState({ queue: [one] }));
     let notified = 0;
     store.subscribe(() => (notified += 1));
 
-    store.update({ queue: ["one"] });
+    store.update({ queue: [one] });
     expect(notified).toBe(1);
   });
 
   test("an updater sees the current state", () => {
-    const store = createTuiStore(baseState({ queue: ["one"] }));
-    store.update((state) => ({ queue: [...state.queue, "two"] }));
-    expect(store.get().queue).toEqual(["one", "two"]);
+    const one = { text: "one", attachments: [] };
+    const two = { text: "two", attachments: [] };
+    const store = createTuiStore(baseState({ queue: [one] }));
+    store.update((state) => ({ queue: [...state.queue, two] }));
+    expect(store.get().queue).toEqual([one, two]);
   });
 
   /**

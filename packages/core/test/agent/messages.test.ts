@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { pngAttachment } from "@wraith-ai/testing";
 import {
   type ModelMessage,
   hostMessage,
@@ -8,6 +9,7 @@ import {
   toolResultMessage,
   toolResultValue,
   unansweredCalls,
+  userInputOf,
   userMessage,
   withUserPrompt,
   withoutResultsFor,
@@ -22,6 +24,56 @@ import {
 describe("userMessage", () => {
   test("is a plain user turn", () => {
     expect(userMessage("hello")).toEqual({ role: "user", content: "hello" });
+  });
+
+  test("without attachments it is the same plain turn, so old logs and the cache stay as they were", () => {
+    expect(userMessage({ text: "hello", attachments: [] })).toEqual({ role: "user", content: "hello" });
+  });
+
+  test("puts images first and the words after them", () => {
+    const image = pngAttachment();
+    expect(userMessage({ text: "what is this?", attachments: [image] })).toEqual({
+      role: "user",
+      content: [
+        { type: "file", mediaType: "image/png", data: { type: "data", data: image.data } },
+        { type: "text", text: "what is this?" },
+      ],
+    });
+  });
+
+  test("reads back into the prompt it was made from", () => {
+    const prompt = { text: "compare [Image #1] and [Image #2]", attachments: [pngAttachment(1, 1), pngAttachment(2, 2)] };
+    expect(userInputOf(userMessage(prompt))).toEqual(prompt);
+    expect(userInputOf(userMessage("plain"))).toEqual({ text: "plain", attachments: [] });
+  });
+});
+
+describe("a tool result with images", () => {
+  const image = pngAttachment();
+  const message = toolResultMessage([
+    { toolCallId: "c1", toolName: "read_file", output: { path: "a.png" }, attachments: [image] },
+  ]);
+
+  test("carries them beside its text", () => {
+    expect(message.content).toEqual([
+      {
+        type: "tool-result",
+        toolCallId: "c1",
+        toolName: "read_file",
+        output: {
+          type: "content",
+          value: [
+            { type: "text", text: '{"path":"a.png"}' },
+            { type: "file", mediaType: "image/png", data: { type: "data", data: image.data } },
+          ],
+        },
+      },
+    ]);
+  });
+
+  test("still unwraps to the value the tool returned", () => {
+    const part = (message.content as { output: unknown }[])[0];
+    expect(toolResultValue(part?.output)).toEqual({ path: "a.png" });
   });
 });
 

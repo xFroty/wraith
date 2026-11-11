@@ -46,6 +46,12 @@ export interface ProviderInstance {
    * that knows nothing about caching still compiles and works.
    */
   requestFields?(cache: CacheOptions): RequestFields;
+  /**
+   * False when the adapter sends a tool result as text only: Chat Completions
+   * allows nothing else in a `tool` message, and the SDK would put an image's
+   * base64 there as text. Check the adapter before leaving it out.
+   */
+  readonly imagesInToolResults?: boolean;
 }
 
 export type ProviderFactory = (context: ProviderFactoryContext) => ProviderInstance;

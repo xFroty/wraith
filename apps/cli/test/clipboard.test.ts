@@ -27,8 +27,11 @@ interface Recorded extends ClipboardRunner {
   written: string[];
 }
 
-/** Every command succeeds unless it is named in `failing`. */
-function recorder(failing: readonly string[] = []): Recorded {
+/**
+ * Every command succeeds unless it is named in `failing`. A read answers from
+ * `printed`, keyed by the command and its first argument; a missing key exits 1.
+ */
+function recorder(failing: readonly string[] = [], printed: Record<string, string | Buffer | "ENOENT"> = {}): Recorded {
   const runs: Recorded["runs"] = [];
   const written: string[] = [];
   return {
@@ -39,6 +42,13 @@ function recorder(failing: readonly string[] = []): Recorded {
       if (failing.includes(command)) throw new Error(`${command} failed`);
     },
     write: (sequence) => void written.push(sequence),
+    read: async (command, args) => {
+      runs.push({ command, args, input: "" });
+      const answer = printed[`${command} ${args[0] ?? ""}`] ?? printed[command];
+      if (answer === "ENOENT") throw Object.assign(new Error(`${command}: not found`), { code: "ENOENT" });
+      if (answer === undefined) throw new Error(`${command} exited with 1`);
+      return Buffer.from(answer);
+    },
   };
 }
 
@@ -159,6 +169,54 @@ describe("one copy, one write", () => {
   });
 });
 
+describe("reading an image", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  test("on Windows PowerShell prints it as base64, in a single-threaded apartment", async () => {
+    const runner = recorder([], { "powershell.exe": png.toString("base64") });
+    const read = await createClipboard(environment("win32"), runner).readImage();
+
+    expect(read).toEqual({ kind: "image", bytes: png });
+    expect(runner.runs[0]?.args).toContain("-STA");
+  });
+
+  test("on Windows a clipboard without an image prints nothing", async () => {
+    const read = await createClipboard(environment("win32"), recorder([], { "powershell.exe": "\r\n" })).readImage();
+    expect(read).toEqual({ kind: "empty" });
+  });
+
+  test("on macOS osascript's hex is turned back into bytes", async () => {
+    const runner = recorder([], { osascript: `«data PNGf${png.toString("hex").toUpperCase()}»\n` });
+    expect(await createClipboard(environment("darwin"), runner).readImage()).toEqual({ kind: "image", bytes: png });
+  });
+
+  test("on macOS a clipboard of text makes osascript fail, which is no image", async () => {
+    expect(await createClipboard(environment("darwin"), recorder()).readImage()).toEqual({ kind: "empty" });
+  });
+
+  test("under Wayland it asks for the types first and reads only a PNG", async () => {
+    const wayland = environment("linux", { WAYLAND_DISPLAY: "wayland-0" });
+    const withImage = recorder([], { "wl-paste --list-types": "text/plain\nimage/png\n", "wl-paste --type": png });
+    expect(await createClipboard(wayland, withImage).readImage()).toEqual({ kind: "image", bytes: png });
+
+    const withText = recorder([], { "wl-paste --list-types": "text/plain\n" });
+    expect(await createClipboard(wayland, withText).readImage()).toEqual({ kind: "empty" });
+    expect(withText.runs).toHaveLength(1);
+  });
+
+  test("a tool that is not installed is said by name, not taken for an empty clipboard", async () => {
+    const read = await createClipboard(environment("linux", { DISPLAY: ":0" }), recorder([], { xclip: "ENOENT" })).readImage();
+    expect(read).toEqual({ kind: "unavailable", reason: "install xclip to paste images" });
+  });
+
+  test("over ssh it does not pretend to reach the clipboard", async () => {
+    const runner = recorder();
+    const read = await createClipboard(environment("linux", { SSH_TTY: "/dev/pts/1", DISPLAY: ":0" }), runner).readImage();
+    expect(read.kind).toBe("unavailable");
+    expect(runner.runs).toEqual([]);
+  });
+});
+
 /**
  * The real runner, against a real child: the one part a fake cannot stand in
  * for is how a process ends.
@@ -180,5 +238,15 @@ describe("running a native tool", () => {
 
   test("a tool that is not installed is a failure, not a crash", async () => {
     await expect(runner.run("wraith-no-such-clipboard-tool", [], "x")).rejects.toThrow();
+  });
+
+  test("a read hands back everything the tool printed", async () => {
+    const printed = await runner.read(process.execPath, ["-e", "process.stdout.write('x'.repeat(200000))"]);
+    expect(printed.length).toBe(200_000);
+  });
+
+  test("a read of a tool that is not installed says ENOENT", async () => {
+    const error = await runner.read("wraith-no-such-clipboard-tool", []).catch((thrown: unknown) => thrown);
+    expect((error as { code?: unknown }).code).toBe("ENOENT");
   });
 });

@@ -13,6 +13,8 @@ export interface ToolContextOptions {
   runId?: string;
   /** Receives what a write reports for the screen; ignored when absent. */
   showChange?: ToolContext["showChange"];
+  /** Receives the images a tool returns to the model; ignored when absent. */
+  attach?: ToolContext["attach"];
   /** Directories outside `cwd` the tool may use. */
   roots?: NonNullable<ToolContext["roots"]>;
   /** Where an oversized result is saved; without it the tool cuts in place. */
@@ -34,6 +36,7 @@ export function toolContext(options: ToolContextOptions): ToolContext {
     sessionId: options.sessionId ?? "session-test",
     runId: options.runId ?? "run-test",
     showChange: options.showChange ?? (() => {}),
+    attach: options.attach ?? (() => {}),
     ...(options.roots === undefined ? {} : { roots: options.roots }),
     ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
     ...(options.task === undefined ? {} : { task: options.task }),

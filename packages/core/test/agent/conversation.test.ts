@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixedClock, scriptedModel, sequentialIds, stubToolRunner, testModel } from "@wraith-ai/testing";
+import { fixedClock, pngAttachment, scriptedModel, sequentialIds, stubToolRunner, testModel } from "@wraith-ai/testing";
 import { createAgent } from "../../src/agent/agent";
 import { createConversation, type ConversationEvent } from "../../src/agent/conversation";
 import { createInbox } from "../../src/agent/inbox";
@@ -192,7 +192,10 @@ describe("turns, one after another", () => {
     await held.inside;
     void chat.send("second");
     void chat.send("third");
-    expect(chat.queued).toEqual(["second", "third"]);
+    expect(chat.queued).toEqual([
+      { text: "second", attachments: [] },
+      { text: "third", attachments: [] },
+    ]);
     chat.clearQueue();
     held.release();
     await running;
@@ -213,8 +216,8 @@ describe("turns, one after another", () => {
     await running;
 
     expect(events.filter((event) => event.type === "turn-start")).toEqual([
-      { type: "turn-start", prompt: "first" },
-      { type: "turn-start", prompt: "second" },
+      { type: "turn-start", prompt: { text: "first", attachments: [] } },
+      { type: "turn-start", prompt: { text: "second", attachments: [] } },
     ]);
   });
 });
@@ -253,7 +256,7 @@ describe("steering", () => {
 
     expect(scripted.calls).toHaveLength(2);
     expect(events.filter((event) => event.type === "turn-start")).toEqual([
-      { type: "turn-start", prompt: "first" },
+      { type: "turn-start", prompt: { text: "first", attachments: [] } },
       { type: "turn-start" },
     ]);
     expect(JSON.stringify(scripted.calls[1])).toContain("one more thing");
@@ -264,7 +267,7 @@ describe("steering", () => {
     const chat = createConversation({ agent });
     const events = record(chat);
     await chat.steer("hello");
-    expect(events[0]).toEqual({ type: "turn-start", prompt: "hello" });
+    expect(events[0]).toEqual({ type: "turn-start", prompt: { text: "hello", attachments: [] } });
   });
 
   test("recall takes back what was typed and not taken, and nothing starts after the cancel", async () => {
@@ -278,7 +281,10 @@ describe("steering", () => {
     void chat.steer("skip the e2e tests");
     void chat.send("and then lint");
 
-    expect(chat.recall()).toEqual(["skip the e2e tests", "and then lint"]);
+    expect(chat.recall()).toEqual([
+      { text: "skip the e2e tests", attachments: [] },
+      { text: "and then lint", attachments: [] },
+    ]);
     expect(chat.abort()).toBe(true);
     held.release();
     await running;
@@ -638,4 +644,62 @@ test("uses nothing the core does not export", () => {
     );
   }
   expect(names.length).toBeGreaterThan(5);
+});
+
+describe("images", () => {
+  const image = pngAttachment(640, 480);
+
+  test("a prompt's image reaches the model and the log, in the one form both keep", async () => {
+    const { agent, scripted } = agentWith([{ text: "a cat" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const chat = createConversation({ agent, session, store });
+
+    await chat.send({ text: "what is this? [Image #1]", attachments: [image] });
+
+    expect(JSON.stringify(scripted.calls[0])).toContain(image.data);
+    const stored = (await store.get(session.id))?.messages[0];
+    expect(stored).toEqual(userMessage({ text: "what is this? [Image #1]", attachments: [image] }));
+  });
+
+  test("an image the vendors would refuse is refused before anything starts", async () => {
+    const { agent, scripted } = agentWith([{ text: "never" }]);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    const sent = chat.send({ text: "look", attachments: [{ data: "AAAA", mediaType: "image/png" }] });
+
+    expect(await sent.then(() => "sent", (error: unknown) => (error as { code?: string }).code)).toBe(
+      "attachment/unsupported-type",
+    );
+    expect(events).toEqual([]);
+    expect(scripted.calls).toHaveLength(0);
+  });
+
+  test("a tool's image is kept in its result, and moved only in the request of an API that needs it", async () => {
+    const scripted = scriptedModel([callTool, { text: "a chart" }]);
+    const stub = stubToolRunner();
+    const tools: ToolRunner = {
+      modelTools: stub.modelTools,
+      execute: async (call) => ({ toolCallId: call.toolCallId, toolName: call.toolName, output: "a.png", attachments: [image] }),
+    };
+    const agent = createAgent({
+      model: testModel(scripted.model, { imagesInToolResults: false }),
+      now: fixedClock(),
+      newId: sequentialIds(),
+      tools,
+    });
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    await createConversation({ agent, session, store }).send("read a.png");
+
+    const stored = (await store.get(session.id))?.messages ?? [];
+    const result = stored.find((message) => message.role === "tool");
+    expect(JSON.stringify(result)).toContain(image.data);
+    expect(stored.some((message) => JSON.stringify(message).includes("Images from the tool results above"))).toBe(false);
+
+    const second = JSON.stringify(scripted.calls[1]);
+    expect(second).toContain("Images from the tool results above:");
+    expect(second).toContain(image.data);
+  });
 });

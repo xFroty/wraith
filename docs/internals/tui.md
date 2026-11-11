@@ -76,6 +76,12 @@ The classic frame has no transcript reader: there the transcript **is** the scro
 - Many characters in one read is a paste. Pasted text from Windows Terminal carries `\r`, which
   the composer strips (`cleanInput`) or it draws a carriage return over the frame.
 - A paste goes where a typed character would go (`keyboardOwner()`), not always to the composer.
+- **A terminal pastes text only.** An image is read from the system clipboard on `Alt+V` or
+  `Ctrl+V` (Windows Terminal keeps `Ctrl+V` for its own paste, so there only `Alt+V` reaches
+  us); a dragged file arrives as its path and is attached when it names an image. The draft
+  holds `[Image #N]`, never a name or a path. On send, only images whose marker is still there
+  go, numbered again (`takePrompt`); a cancel joins the prompts it hands back with their markers
+  moved past each other's (`joinPrompts`).
 - Everything must be reachable from the keyboard: `PgUp`/`PgDn`/`Ctrl+Home`/`Ctrl+End` scroll,
   `Ctrl+O` opens the transcript reader (search, `[` writes the conversation to the scrollback,
   `e` opens it in `$EDITOR`).
@@ -101,6 +107,10 @@ The classic frame has no transcript reader: there the transcript **is** the scro
 - The clipboard belongs to the host (`apps/cli/src/clipboard.ts`): one write per copy (two writes
   made Windows Terminal ask twice), OSC 52 encodes UTF-8 bytes, tmux goes through
   `tmux load-buffer -w -`. `tui.copyOnSelect` copies on release.
+- Reading an image is the host's too: PowerShell with `-STA` (the clipboard answers only a
+  single-threaded apartment) on Windows and WSL, `osascript` on macOS, `wl-paste` or `xclip`
+  elsewhere. A missing tool is named, never taken for an empty clipboard; over ssh the
+  clipboard is on another machine, and the paste says so.
 
 ## Testing the TUI
 

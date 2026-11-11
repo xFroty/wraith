@@ -1,4 +1,5 @@
 import type { ZodType } from "zod";
+import type { Attachment } from "../agent/attachments";
 import { AgentError } from "../errors";
 import type { Logger } from "../logger";
 import type { ExtraRoot } from "../paths";
@@ -41,6 +42,11 @@ export interface ToolContext {
    * `output` would put the file into the context on every edit.
    */
   showChange(edit: FileEdit): void;
+  /**
+   * An image for the model, beside `output`. The core decides how each vendor
+   * gets it, and tells a model that takes no images that one was left out.
+   */
+  attach(image: Attachment): void;
   /** Directories outside the workspace the file tools may use; absent means none. */
   roots?: readonly ExtraRoot[];
   /** Where a result too big to return is kept; absent means it is cut in place. */

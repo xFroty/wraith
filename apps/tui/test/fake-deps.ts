@@ -31,6 +31,7 @@ import {
 } from "@wraith-ai/testing";
 import type {
   BuildRequest,
+  ClipboardImage,
   CopyReceipt,
   ModelOption,
   ProviderStatus,
@@ -105,6 +106,10 @@ export interface FakeDepsOptions {
    * `false` means a host with no clipboard at all.
    */
   clipboard?: false | CopyReceipt;
+  /** What reading an image off the clipboard finds. Absent: nothing. */
+  clipboardImage?: ClipboardImage;
+  /** Files a pasted path may name, by the path as pasted. */
+  files?: Record<string, Uint8Array>;
   /** What `/model` searches. Absent means a host with no catalog. */
   models?: readonly ModelOption[];
   /** The levels the catalog lists for every model built. */
@@ -388,8 +393,10 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
               copied.push(text);
               return receipt;
             },
+            readImage: async (): Promise<ClipboardImage> => options.clipboardImage ?? { kind: "empty" },
           },
         }),
+    readFile: async (path: string) => options.files?.[path],
     ...(options.titleRecords === undefined ? {} : { titleRecords: options.titleRecords }),
     ...(options.report === undefined ? {} : { report: options.report }),
     ...(options.paths === undefined

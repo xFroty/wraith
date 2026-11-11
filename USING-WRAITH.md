@@ -158,6 +158,8 @@ it as a diff; inside `execute`, `context.showChange({ path, before, after })`
 reports what was actually written, and the diff lands under the call in the
 transcript and in the session log. Neither goes into `output`, which is the
 model's answer — a diff there would put the file into the context on every edit.
+An image the model should see goes the other way, through
+`context.attach(image)` (rule 85).
 
 ---
 
@@ -1141,6 +1143,46 @@ will not tell you.
     tool did before. It never skips a question: a call the policy asks about
     runs alone whatever the flag says. A write marked parallel can race
     another call of itself — that is the promise you make by setting it.
+
+83. **An image goes in as `attachments`, and getting it is the host's only
+    job.** `send`, `steer` and `run` take a string or `{ text, attachments }`;
+    no attachments, or an empty list, is the plain text it always was. An
+    attachment is `{ data, mediaType }` with `data` in base64, the one form the
+    log and every vendor keep. Bytes from a clipboard or a file go through
+    `imageFromBytes(bytes)`, which reads the type from the header and refuses
+    what a vendor would. Everything after that is the library's: checking,
+    storing, each vendor's format, the token estimate.
+
+    ```ts
+    const shot = imageFromBytes(await readFile("screenshot.png"));
+    await chat.send({ text: "what is wrong here? [Image #1]", attachments: [shot] });
+    ```
+
+    A bad attachment rejects `send` with `attachment/unsupported-type`,
+    `attachment/too-large` or `attachment/invalid` before anything starts.
+    `queued`, `recall()` and `turn-start` hand back `{ text, attachments }`, so a
+    cancelled prompt goes back into the composer with its images.
+
+84. **Tell the user what the catalog says before images go out.**
+    `imagesNote(agent.model)` is a sentence when the catalog says the model
+    takes no images, or does not know the model, and `undefined` when it says
+    yes. A model the catalog says takes none is told, in place of each image,
+    that one was left out; one it does not know gets the images, and some
+    servers drop them without a word. That is why the note exists.
+
+85. **A tool returns an image with `context.attach(image)`, beside its
+    `output`.** `read_file` does this for PNG, JPEG, GIF and WebP, and an MCP
+    tool's image goes the same way. A context you build by hand needs `attach`
+    as it needs `showChange`.
+
+86. **A provider whose API has no room for an image in a tool result says so:
+    `imagesInToolResults: false`.** Chat Completions allows only text in a `tool`
+    message, and the SDK would send an image there as base64 text, with no
+    error and at full token price. With the flag, the loop moves those images
+    into a message after the results, in the request only; the log keeps them
+    in the result. `openaiCompatible` sets it; for `fromAiSdk(name, sdk,
+    { imagesInToolResults: false })` it is yours to set, after checking how the
+    adapter sends a tool result with a `file` part.
 
 ---
 

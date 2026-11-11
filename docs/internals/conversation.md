@@ -150,6 +150,9 @@ other rhythms: an eval harness, a sub-agent, a run without a session.
 - **`recall()` before `abort()`.** Esc in the TUI takes back undelivered lines into the composer
   and nothing starts by itself. `abort()` alone leaves the line in the inbox, and it starts a new
   turn at once.
+- **A prompt is a string or `{ text, attachments }`**, and what comes back — `queued`,
+  `recall()`, `turn-start` — is always the object, so a recalled prompt keeps its images. Its
+  attachments are checked when it is sent, so a bad image is a rejected `send`, not a failed turn.
 - **It wakes the model by itself**; `wake: false` turns that off. `wraith run` passes it,
   because a run woken just before `close()` would be paid for and cut off. Waking used to be a
   line the host had to write; a host that forgot got no error and no notifications.
