@@ -204,9 +204,36 @@ for await (const event of run(agent, { session, prompt: "carry on" })) {
 }
 ```
 
-`createMemorySessionStore()` implements the same port for a server that keeps
-history in its own database. Both pass the same contract suite, so swapping one
-for the other changes nothing above.
+`createMemorySessionStore()` is the same store with nothing behind it, for tests
+and for a process that keeps no history. Both pass the same contract suite, so
+swapping one for the other changes nothing above.
+
+**To keep sessions somewhere else** — Postgres, SQLite, an object store — write
+a `SessionBackend` and hand it to `createSessionStore`. A backend keeps records
+in the order given and returns them unchanged; it never reads what a record
+says. The store numbers records (`seq`), dates the undated ones, keeps the
+running totals, closes every append with a checkpoint and builds the `Session`.
+
+```ts
+import { createSessionStore, type SessionBackend } from "@wraith-ai/core";
+
+const backend: SessionBackend = {
+  create: async (id, records) => {}, // `session/exists` when the id is taken
+  append: async (id, records) => {}, // all of them after what is kept, or none
+  read: async (id) => null, // every record in order, or null
+  ends: async (id) => null, // { first, last }, or null
+  list: async (limit) => [], // { first, last } of every session
+  delete: async (id) => false, // true when something was removed
+};
+
+const store = createSessionStore(backend);
+```
+
+Records arrive already numbered, so a database can refuse a second writer with
+a unique index on `(session id, seq)` and report it as
+`session/concurrent-write`. `sessionBackendContract` from `@wraith-ai/testing`
+is the list of checks the file and memory backends pass; run it over yours:
+`for (const check of sessionBackendContract(make)) test(check.name, check.run)`.
 
 **Which project this is** comes from git, read from its files — no process is
 spawned. `loadConfig` answers three different questions and `paths` carries one
@@ -492,17 +519,17 @@ will not tell you.
     tool calls that already changed files. A history that ends on a call
     without its result — the process died between the two — is answered by the
     next run, which tells the model the call may or may not have happened.
-    Each record carries `ts`, the moment the run made it. A store of your own
-    keeps a `ts` it is given and dates only records that arrive without one;
-    otherwise a session written in batches shows every prompt at the minute its
-    batch was written.
+    Each record carries `ts`, the moment the run made it. The store keeps a
+    `ts` it is given and dates only records that arrive without one; otherwise
+    a session written in batches shows every prompt at the minute its batch was
+    written. A backend of your own dates nothing.
     With `createFileSessionStore`, a session's file opens with its first
     message: one nobody wrote in leaves nothing on disk, is missing from
-    `list()`, and exists only in the store instance that created it. A store of
-    your own may write at `create()` instead, and the contract allows both.
-    A server that returns an id before the first message may persist the
-    session at `create()` so it remains available across restarts or different
-    server instances.
+    `list()`, and exists only in the store instance that created it. That is
+    `createSessionStore`'s `deferUntilFirstMessage` option, which the file
+    store turns on. A server that returns an id before the first message leaves
+    it off: the session is kept from `create()`, so it remains available
+    across restarts or different server instances.
 21. **`SessionStore` has no `save`.** Writing is `append(id, records)`. There is
     no method that stores a whole session, on purpose: two write paths that must
     agree eventually stop agreeing.
@@ -955,9 +982,9 @@ will not tell you.
     `send()` settles when the conversation is idle
     again; a failure arrives as a `turn-error` event, because a run the inbox
     started has nobody awaiting it. Every write of one conversation queues behind
-    the one before — the file store does not order writes within a process, and
-    two at once take the same `seq` and fail the next write as
-    `session/concurrent-write`. So **never `store.append` to a session a
+    the one before, and a record enters `chat.session` only after it. A
+    `store.append` of your own would be written in order too, but the
+    conversation would never see it. So **never `store.append` to a session a
     conversation holds**: use `chat.append(records)`. While a run is in flight
     it writes a title, `usage` or `meta` at once and refuses what changes the
     history — a message, a task, a compaction, a system prompt — with

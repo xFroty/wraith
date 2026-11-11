@@ -180,6 +180,8 @@ describe("createFileSessionStore", () => {
       "from elsewhere",
       "mine",
     ]);
+    // The other writer left no checkpoint, so the totals are counted, not read.
+    expect((await sessions.list())[0]?.messageCount).toBe(3);
   });
 
   test("generated ids sort chronologically and carry the date", async () => {
