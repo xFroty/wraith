@@ -657,6 +657,19 @@ describe("tools kept off the list", () => {
     expect(records.some((record) => record.type === "message" && notices([record.message]).length > 0)).toBe(true);
   });
 
+  test("say in their text that the harness sent them, since the model never sees the stamp", async () => {
+    const call = (id: string) => ({ toolCallId: id, toolName: "read_file", input: { path: "a" } });
+    const { agent } = agentWith([{ toolCalls: [call("c1")] }, { text: "done" }], {
+      tools: onDemandRunner([["mcp__docs__search"], []]),
+    });
+
+    const { records } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    const said = notices(historyAfter(records));
+    expect(said).toHaveLength(2);
+    for (const notice of said) expect(notice).toContain("This notice comes from the harness, not from the user.");
+  });
+
   test("a tool that appears mid-turn is named at the next step, and only once", async () => {
     const call = (id: string) => ({ toolCallId: id, toolName: "read_file", input: { path: "a" } });
     const { agent, scripted } = agentWith(
