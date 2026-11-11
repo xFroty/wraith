@@ -32,7 +32,9 @@ CLI prints them, the TUI renders them, a server would push them over SSE.
   `@wraith-ai/core/snapshot` for the bundled model catalog.
 - **`packages/ui-kit`** — turns events, sessions, markdown and diffs into ANSI text. Imports
   only types from core and does not depend on React, so the CLI (stdout) and the TUI
-  (inside `<Text>`) share one formatter.
+  (inside `<Text>`) share one formatter. **Not a public API**: it draws what our CLI and TUI
+  need, the way they need it. A host builds its own presentation on core, and everything a host
+  must understand — errors, image descriptions, notes for the user — comes from core.
 - **`packages/testing`** — scripted models, a fake terminal, temp directories, event
   collection. Depends only on core and `ai/test`.
 - **`apps/cli`** — the `wraith` command. Assembles an agent from config (`assemble.ts`) and

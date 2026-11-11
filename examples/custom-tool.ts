@@ -108,8 +108,6 @@ export async function main(prompt: string): Promise<void> {
  * The describer turns a call into words — `count_words(1204 characters)` rather
  * than the arguments as JSON. It answers `undefined` for a tool it does not
  * know or arguments that do not validate, so the raw input stays the fallback.
- * `formatCall` in `@wraith-ai/ui-kit` is this same joining, with the truncation
- * a terminal needs.
  */
 function render(event: AgentEvent, describer: ToolDescriber): void {
   switch (event.type) {

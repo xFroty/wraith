@@ -31,6 +31,7 @@ that wakes the model when a background task ends. Details: `docs/internals/overv
   `providers/`, `tools/`, `permissions/`, `session/`, `config/`. Public API only through
   `src/index.ts`.
 - `packages/ui-kit` — formats events, sessions, markdown and diffs as ANSI text. No React.
+  Ours, for the CLI and the TUI; not a public API.
 - `packages/testing` — scripted models, fake terminal, temp directories.
 - `apps/cli` — the `wraith` command; `assemble.ts` builds an agent from config.
 - `apps/tui` — the Ink front end behind `wraith chat`, loaded on demand.
