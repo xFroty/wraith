@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { makeTempDir, toolContext } from "@wraith-ai/testing";
+import { makeTempDir, pngBytes, toolContext } from "@wraith-ai/testing";
+import { type Attachment, MAX_IMAGE_BASE64, imageFromBytes } from "../../../src/agent/attachments";
 import { isAgentError } from "../../../src/errors";
 import { readFileTool } from "../../../src/tools/fs/read-file";
 
@@ -142,6 +143,26 @@ describe("read_file", () => {
   test("refuses a binary file instead of feeding it to the model", async () => {
     writeFileSync(dir.file("logo.bin"), Buffer.from([0x89, 0x50, 0x00, 0x01, 0x02]));
     expect(await refusal({ path: "logo.bin" })).toBe("tool/binary-file");
+  });
+
+  test("an image comes back as the image, beside a line that says what it is", async () => {
+    writeFileSync(dir.file("shot.png"), pngBytes(1280, 720));
+    const attached: Attachment[] = [];
+    const output = await readFileTool.execute(
+      { path: "shot.png" },
+      toolContext({ cwd: dir.path, attach: (image) => attached.push(image) }),
+    );
+
+    expect(output).toEqual({ path: "shot.png", image: "image/png, 1280×720, 33 B" });
+    expect(attached).toEqual([imageFromBytes(pngBytes(1280, 720))]);
+    expect(readFileTool.describeResult(output)).toBe("image/png, 1280×720, 33 B");
+  });
+
+  test("an image over the limit is refused before it is read", async () => {
+    const big = Buffer.alloc(MAX_IMAGE_BASE64);
+    Buffer.from(pngBytes()).copy(big);
+    writeFileSync(dir.file("huge.png"), big);
+    expect(await refusal({ path: "huge.png" })).toBe("attachment/too-large");
   });
 
   test("a directory and a missing file both fail readably", async () => {

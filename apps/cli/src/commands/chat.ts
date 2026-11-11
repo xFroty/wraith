@@ -19,6 +19,7 @@ import {
 import { refreshInBackground } from "../capabilities";
 import { createClipboard, processRunner } from "../clipboard";
 import { completePath } from "../complete-path";
+import { readPastedFile } from "../pasted-file";
 import { editorHandle } from "../editor";
 import { decideFrame, readFailures, recordAttempt, recordSuccess } from "../frame";
 import { hintFor } from "../hints";
@@ -218,6 +219,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
     titleRecords: (request) => titleRecords(workspace, request),
     modelProfiles: Object.keys(workspace.config.models),
     completePath: (prefix) => completePath(options.cwd, prefix),
+    readFile: (path) => readPastedFile(options.cwd, path),
 
     report: async (name, context) => {
       const text =

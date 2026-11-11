@@ -11,6 +11,7 @@ import {
   moveLineEnd,
   moveLineStart,
   moveRight,
+  pastedPath,
   recallNext,
   recallPrevious,
 } from "./composer";
@@ -196,7 +197,14 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     if (current.selection !== undefined || current.composerSelection !== undefined) {
       store.update({ selection: undefined, composerSelection: undefined });
     }
-    edit(insert({ draft: current.draft, cursor: current.cursor }, text));
+    if (pastedPath(text) === undefined) return void edit(insert({ draft: current.draft, cursor: current.cursor }, text));
+    // A dragged image arrives as its path. Read from the store when it lands,
+    // since keys may have moved the caret meanwhile.
+    void controller.pastePath(text).then((attached) => {
+      if (attached) return;
+      const now = store.get();
+      edit(insert({ draft: now.draft, cursor: now.cursor }, text));
+    });
   });
 
   /**
@@ -503,6 +511,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       store.update({
         draft: "",
         cursor: 0,
+        attachments: [],
         historyIndex: undefined,
         hint: "press Ctrl+C again within two seconds to leave",
       });
@@ -713,6 +722,10 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     if (wordBack) return void edit(deleteWordBackward(caret));
     if (key.backspace) return void edit(backspace(caret));
     if (key.delete) return void edit(deleteForward(caret));
+
+    // A terminal pastes text only, so an image is fetched from the clipboard.
+    // `Alt+V` too: Windows Terminal keeps `Ctrl+V` for its own paste.
+    if ((key.ctrl || key.meta) && input === "v") return void controller.pasteImage();
 
     // Control sequences we did not name are dropped rather than typed: an
     // unhandled arrow key would otherwise end up inside the prompt.

@@ -44,8 +44,8 @@ on the way. A bare AI SDK model is accepted and brings only its ids.
 
 ## The capability catalog
 
-`ModelCapabilities` answers window size, output limit, prices, effort levels and tool support,
-from [models.dev](https://models.dev). **It improves messages and never gates**: a model
+`ModelCapabilities` answers window size, output limit, prices, effort levels, tool support and
+what the model takes in (`input`: text, image, pdf…), from [models.dev](https://models.dev). **It improves messages and never gates**: a model
 released yesterday must be usable. Unknown means "don't know", not "no".
 
 - Start never touches the network. Where the catalog is kept between runs is the host's (an
@@ -68,6 +68,28 @@ released yesterday must be usable. Unknown means "don't know", not "no".
   accepts far less, so compaction would start several times too late and the session would
   end in a backend error. It is an input limit, not input plus output. Erring low is safe
   (compaction comes earlier), erring high is not.
+
+## Images
+
+The log keeps one form, whatever the vendor: an image is a `file` part with base64 data, in the
+user message or the tool result it arrived in. `imagesForModel` (`agent/request-images.ts`)
+rewrites only what one request sends, so switching model mid-session breaks nothing:
+
+- **A model the catalog says takes no images** gets a line in place of each one, saying it was
+  left out. Only on the catalog's "no": a model it does not know gets the images, because
+  gating on unknown would refuse yesterday's model.
+- **An API with no room for an image in a tool result.** In Chat Completions a `tool` message is
+  text only, and `@ai-sdk/openai-compatible` sends a `content` result through `JSON.stringify`:
+  the model gets the base64 as text, with no error and at full token price. A factory for such
+  an API sets `imagesInToolResults: false`, and the loop moves those images into a user message
+  after the step's results. `openai-compatible` sets it; Responses (`openai-codex`) and
+  OpenRouter take images in place.
+
+**When adding a provider, check how its adapter sends a tool result with a `file` part before
+leaving the flag off.** Nothing fails when it is wrong.
+
+The size limit (`MAX_IMAGE_BASE64`, 5 MB of base64, and 8000 px a side) is Anthropic's, the
+strictest; images are checked against it on entry, not resized.
 
 ## Choosing a model
 

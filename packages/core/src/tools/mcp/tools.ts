@@ -1,5 +1,6 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/client";
 import { z } from "zod";
+import { imageInfo } from "../../agent/attachments";
 import { AgentError } from "../../errors";
 import { formatBytes } from "../../units";
 import type { AgentTool, ToolContext } from "../define";
@@ -72,7 +73,11 @@ export function summarizeArguments(args: Record<string, unknown>): string {
  * The result as the model reads it. An error result is thrown, so the model
  * sees it as a failed call rather than a successful one that says so.
  */
-export function resultText(result: CallToolResult, context: Pick<ToolContext, "resultsDir">, toolName: string): string {
+export function resultText(
+  result: CallToolResult,
+  context: Pick<ToolContext, "resultsDir" | "attach">,
+  toolName: string,
+): string {
   const parts: string[] = [];
   for (const block of result.content ?? []) {
     switch (block.type) {
@@ -80,6 +85,9 @@ export function resultText(result: CallToolResult, context: Pick<ToolContext, "r
         parts.push(block.text);
         break;
       case "image":
+        parts.push(saved(block.data, block.mimeType, context, toolName));
+        attachIfImage(block.data, block.mimeType, context);
+        break;
       case "audio":
         parts.push(saved(block.data, block.mimeType, context, toolName));
         break;
@@ -138,6 +146,20 @@ const EXTENSIONS: Record<string, string> = {
   "audio/mpeg": "mp3",
   "application/pdf": "pdf",
 };
+
+/**
+ * The model sees it too, when it is an image the vendors take. One they would
+ * refuse stays a file: the line above already says where it is.
+ */
+function attachIfImage(data: string, mimeType: string, context: Pick<ToolContext, "attach">): void {
+  const image = { data, mediaType: mimeType.split(";")[0]?.trim() ?? mimeType };
+  try {
+    imageInfo(image);
+  } catch {
+    return;
+  }
+  context.attach(image);
+}
 
 /** Binary data goes to a file; the model gets where, and what it is. */
 function saved(base64: string, mimeType: string, context: Pick<ToolContext, "resultsDir">, toolName: string): string {

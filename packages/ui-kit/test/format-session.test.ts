@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { hostMessage, type SessionRecord } from "@wraith-ai/core";
+import { hostMessage, imageFromBytes, userMessage, type SessionRecord } from "@wraith-ai/core";
 import {
   costLine,
   formatApproval,
   formatCost,
+  formatImage,
   formatMessage,
   formatModelIdentity,
   formatRecord,
@@ -15,6 +16,15 @@ import { stripAnsi } from "../src/plain";
 import { ansiTheme } from "../src/theme";
 
 const ESC = String.fromCharCode(27);
+
+/** A PNG header of the given size: all the formatter reads. */
+function pngAttachment(width: number, height: number) {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return imageFromBytes(bytes);
+}
 
 /**
  * L1 — the session formatters, shared by `wraith sessions` and the TUI picker.
@@ -378,9 +388,27 @@ describe("formatRecord", () => {
     // than vanishing: a blank where content should be is the worse failure.
     const odd = formatMessage({
       role: "assistant",
-      content: [{ type: "file", data: "…", mediaType: "image/png" }],
+      content: [{ type: "file", data: "…", mediaType: "application/pdf" }],
     } as never);
     expect(odd[1]).toBe("(file)");
+  });
+
+  test("a prompt shows its words, then a line for each image", () => {
+    const lines = formatMessage(
+      userMessage({ text: "compare [Image #1] and [Image #2]", attachments: [pngAttachment(1280, 720), pngAttachment(64, 64)] }),
+    );
+    expect(lines).toEqual([
+      "user",
+      "compare [Image #1] and [Image #2]",
+      "image 1: image/png, 1280×720, 33 B",
+      "image 2: image/png, 64×64, 33 B",
+    ]);
+  });
+
+  test("a stored image that no longer reads is named, not dropped", () => {
+    const lines = formatMessage(userMessage("x"));
+    expect(lines).toEqual(["user", "x"]);
+    expect(formatImage({ data: "AAAA", mediaType: "image/png" }, 1)).toBe("image 1: image/png, unreadable");
   });
 
   /**

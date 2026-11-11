@@ -4,6 +4,7 @@ import { applyRecords, messageOf, type SessionRecordInput } from "../session/for
 import { createSession, type Session } from "../session/session";
 import type { SessionStore } from "../session/store";
 import type { Agent } from "./agent";
+import { type Prompt, type UserInput, toUserInput } from "./attachments";
 import { createInbox, type InboxQueue } from "./inbox";
 import { run, type RunResult } from "./loop";
 
@@ -40,7 +41,7 @@ export interface ConversationOptions {
 export type ConversationEvent =
   | AgentEvent
   /** A run is about to start. `prompt` is absent for a run the inbox started. */
-  | { type: "turn-start"; prompt?: string }
+  | { type: "turn-start"; prompt?: UserInput }
   /** A run ended, the session moved on and, with a store, the log grew. */
   | { type: "turn-end"; result: RunResult }
   /** A run or its write failed. The conversation stays usable. */
@@ -54,11 +55,12 @@ export interface Conversation {
   /**
    * A new turn: now when idle, after the current run when busy. Settles when
    * the conversation is idle again. Refused with `conversation/no-agent`
-   * before an agent is given.
+   * before an agent is given, and with `attachment/*` for an image the vendors
+   * would refuse.
    */
-  send(text: string): Promise<void>;
+  send(prompt: Prompt): Promise<void>;
   /** Into the run in flight, before its next model call. The same as `send()` when idle. */
-  steer(text: string): Promise<void>;
+  steer(prompt: Prompt): Promise<void>;
   /**
    * Starts a run for what is waiting in the inbox, if anything asks for one and
    * an agent is there. Called on every push unless `wake: false` was given.
@@ -75,7 +77,7 @@ export interface Conversation {
    */
   append(records: readonly SessionRecordInput[]): Promise<void>;
   /** Prompts sent while busy that have not started yet. */
-  readonly queued: readonly string[];
+  readonly queued: readonly UserInput[];
   clearQueue(): void;
   /** Cancels the run in flight; queued prompts still run. True when there was a run to cancel. */
   abort(): boolean;
@@ -84,7 +86,7 @@ export interface Conversation {
    * lines still waiting and queued prompts. Nothing starts afterwards until
    * the next send or wake.
    */
-  recall(): string[];
+  recall(): UserInput[];
   /** Stops waking, cancels the run in flight, waits for it, and writes what is left in the inbox. */
   close(): Promise<void>;
 }
@@ -99,7 +101,7 @@ export function createConversation(options: ConversationOptions): Conversation {
   let abort: AbortController | undefined;
   // Something asked for a run while one was in flight.
   let rung = false;
-  const queued: string[] = [];
+  const queued: UserInput[] = [];
   const listeners = new Set<(event: ConversationEvent) => void>();
 
   const emit = (event: ConversationEvent): void => {
@@ -124,7 +126,7 @@ export function createConversation(options: ConversationOptions): Conversation {
   const noAgent = (): AgentError =>
     new AgentError("conversation/no-agent", "No agent to run with yet.");
 
-  const turn = async (prompt?: string): Promise<void> => {
+  const turn = async (prompt?: UserInput): Promise<void> => {
     abort = new AbortController();
     emit(prompt === undefined ? { type: "turn-start" } : { type: "turn-start", prompt });
     try {
@@ -159,7 +161,7 @@ export function createConversation(options: ConversationOptions): Conversation {
     }
   };
 
-  const drive = (first?: string): Promise<void> => {
+  const drive = (first?: UserInput): Promise<void> => {
     driving ??= (async () => {
       let prompt = first;
       for (;;) {
@@ -212,16 +214,28 @@ export function createConversation(options: ConversationOptions): Conversation {
       };
     },
 
-    send: (text) => {
+    send: (prompt) => {
       if (agent === undefined) return Promise.reject(noAgent());
-      if (driving === undefined) return drive(text);
-      queued.push(text);
+      let input: UserInput;
+      try {
+        input = toUserInput(prompt);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      if (driving === undefined) return drive(input);
+      queued.push(input);
       return driving;
     },
-    steer: (text) => {
+    steer: (prompt) => {
       if (agent === undefined) return Promise.reject(noAgent());
-      if (driving === undefined) return drive(text);
-      inbox.send(text);
+      let input: UserInput;
+      try {
+        input = toUserInput(prompt);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      if (driving === undefined) return drive(input);
+      inbox.send(input);
       rung = true;
       return driving;
     },

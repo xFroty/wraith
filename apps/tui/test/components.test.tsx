@@ -31,6 +31,7 @@ function state(patch: Partial<TuiState> = {}): TuiState {
     model: { ref: "default", id: "some/model", provider: "vendor" },
     draft: "",
     cursor: 0,
+    attachments: [],
     history: [],
     scroll: 0,
     frame: "classic",
@@ -70,7 +71,7 @@ describe("the status bar", () => {
   });
 
   test("shows what is waiting behind the current turn", () => {
-    const bar = drawn(<StatusBar state={state({ status: "running", queue: ["one", "two"] })} />);
+    const bar = drawn(<StatusBar state={state({ status: "running", queue: [{ text: "one", attachments: [] }, { text: "two", attachments: [] }] })} />);
 
     expect(bar).toContain("running");
     expect(bar).toContain("+2 queued");

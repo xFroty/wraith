@@ -43,6 +43,11 @@ export interface Model {
   readonly contextLimit: number | undefined;
   /** What a request keyed by `key` — a session's id, or a side mechanism's own — sends. */
   requestFields(key: string | undefined): RequestFields;
+  /**
+   * False when the vendor's API takes images in a user message but not in a
+   * tool result; the loop then moves them. Absent: it takes them there.
+   */
+  readonly imagesInToolResults?: boolean;
 }
 
 export interface ModelOverrides {
@@ -108,6 +113,7 @@ export function providerFrom(instance: ProviderInstance, setup: ProviderSetup): 
         pricing: resolvePrices(info, overrides.pricing),
         contextLimit: overrides.contextLimit ?? info?.contextLimit,
         requestFields: (key) => instance.requestFields?.(withCacheKey(setup.cache, key)) ?? {},
+        ...(instance.imagesInToolResults === undefined ? {} : { imagesInToolResults: instance.imagesInToolResults }),
       };
     },
   };
@@ -169,10 +175,18 @@ export function providerFromFactory(
 export function fromAiSdk(
   name: string,
   sdk: { languageModel(modelId: string): AgentLanguageModel },
-  options: { capabilities?: ModelCapabilities; table?: string } = {},
+  options: {
+    capabilities?: ModelCapabilities;
+    table?: string;
+    /** False for an SDK that sends a tool result as text only, such as one built on Chat Completions. */
+    imagesInToolResults?: boolean;
+  } = {},
 ): Provider {
   return providerFrom(
-    { languageModel: (modelId) => sdk.languageModel(modelId) },
+    {
+      languageModel: (modelId) => sdk.languageModel(modelId),
+      ...(options.imagesInToolResults === undefined ? {} : { imagesInToolResults: options.imagesInToolResults }),
+    },
     {
       name,
       view: { table: options.table ?? name },

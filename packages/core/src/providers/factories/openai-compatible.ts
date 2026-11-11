@@ -64,6 +64,8 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
       return providerOptions === undefined ? {} : { providerOptions };
     },
     modelsEndpoint: modelsEndpointFor(baseURL),
+    // The adapter sends a `content` tool result through `JSON.stringify` (3.0.35).
+    imagesInToolResults: false,
   };
 };
 

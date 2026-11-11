@@ -47,7 +47,10 @@ describe("createInbox", () => {
     inbox.push(note("task k3f9qa finished"), { wake: true });
     inbox.send("and lint it");
 
-    expect(inbox.recall()).toEqual(["skip the e2e tests", "and lint it"]);
+    expect(inbox.recall()).toEqual([
+      { text: "skip the e2e tests", attachments: [] },
+      { text: "and lint it", attachments: [] },
+    ]);
     // The notice is still there, and still worth a run.
     expect(inbox.wakes()).toBe(true);
     expect(inbox.take()).toEqual([note("task k3f9qa finished")]);

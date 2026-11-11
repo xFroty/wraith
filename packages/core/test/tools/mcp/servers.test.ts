@@ -86,6 +86,7 @@ const context: ToolContext = {
   sessionId: "s",
   runId: "r",
   showChange: () => {},
+  attach: () => {},
 };
 
 describe("MCP servers", () => {

@@ -1,4 +1,5 @@
 import type { SessionRecordInput } from "../session/format";
+import { type Prompt, type UserInput, toUserInput } from "./attachments";
 import { userMessage, type UserMessage } from "./messages";
 
 /**
@@ -20,14 +21,17 @@ export interface Inbox {
 /** The queue the core ships. */
 export interface InboxQueue extends Inbox {
   take(): InboxRecord[];
-  /** Something the user typed while the agent works. Always worth a run. */
-  send(text: string): void;
+  /**
+   * Something the user typed while the agent works. Always worth a run. Throws
+   * `attachment/*` for an attachment the vendors would refuse.
+   */
+  send(prompt: Prompt): void;
   /** Anything else that may enter: a task record, a host notice. */
   push(record: InboxRecord, options?: { wake?: boolean }): void;
   /** Whether anything waiting is worth starting a run for. */
   wakes(): boolean;
-  /** Takes back the lines given to `send()` that nobody took yet. Everything else stays. */
-  recall(): string[];
+  /** Takes back the prompts given to `send()` that nobody took yet. Everything else stays. */
+  recall(): UserInput[];
   /** Called on every push. */
   subscribe(listener: () => void): () => void;
 }
@@ -35,8 +39,8 @@ export interface InboxQueue extends Inbox {
 interface Waiting {
   record: InboxRecord;
   wake: boolean;
-  /** The line as it was typed, for what came through `send()`. */
-  typed?: string;
+  /** The prompt as it was given, for what came through `send()`. */
+  typed?: UserInput;
 }
 
 export function createInbox(): InboxQueue {
@@ -50,8 +54,10 @@ export function createInbox(): InboxQueue {
 
   return {
     push: (record, options = {}) => add({ record, wake: options.wake === true }),
-    send: (text) =>
-      add({ record: { type: "message", message: userMessage(text) }, wake: true, typed: text }),
+    send: (prompt) => {
+      const typed = toUserInput(prompt);
+      add({ record: { type: "message", message: userMessage(typed) }, wake: true, typed });
+    },
     take: () => {
       const taken = waiting.map((entry) => entry.record);
       waiting = [];

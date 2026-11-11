@@ -73,6 +73,7 @@ export function helpLines(theme: Theme): string[] {
     `  ${"Shift+Tab".padEnd(width)}  ${theme.dim("ask → auto → yolo")}`,
     `  ${"Tab".padEnd(width)}  ${theme.dim("take the highlighted command or path")}`,
     `  ${"Ctrl+S".padEnd(width)}  ${theme.dim("in /model and /effort: switch for this session only; Enter also saves it as your default")}`,
+    `  ${"Alt+V".padEnd(width)}  ${theme.dim("paste an image from the clipboard as [Image #N]; Ctrl+V too, where the terminal lets it through")}`,
     `  ${"↑ ↓".padEnd(width)}  ${theme.dim("walk this session's prompts, or a menu")}`,
     `  ${"PgUp PgDn".padEnd(width)}  ${theme.dim("scroll the fullscreen transcript")}`,
     `  ${"Ctrl+O".padEnd(width)}  ${theme.dim("read the transcript: search, scrollback, $EDITOR")}`,

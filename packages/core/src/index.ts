@@ -250,6 +250,7 @@ export {
 
 export {
   COMPACTION_TEMPLATE,
+  IMAGE_TOKEN_ESTIMATE,
   applyCompaction,
   contextUsage,
   createCompactor,
@@ -292,16 +293,36 @@ export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 export { isOnDemandNotice, lastOnDemandNotice, onDemandNames, onDemandNotice } from "./agent/on-demand";
 
 export {
+  attachmentOf,
   hostMessage,
   isHostMessage,
   isSummaryMessage,
   toolResultMessage,
   toolResultValue,
+  userInputOf,
   userMessage,
   withUserPrompt,
   type ModelMessage,
   type UserMessage,
 } from "./agent/messages";
+
+export {
+  IMAGE_MEDIA_TYPES,
+  MAX_IMAGE_BASE64,
+  MAX_IMAGE_SIDE,
+  checkImageSize,
+  describeImage,
+  imageFromBytes,
+  imageInfo,
+  looksLikeImage,
+  toUserInput,
+  type Attachment,
+  type ImageInfo,
+  type Prompt,
+  type UserInput,
+} from "./agent/attachments";
+
+export { imageLeftOut, imagesForModel, imagesNote, takesImages } from "./agent/request-images";
 
 export {
   anyOf,

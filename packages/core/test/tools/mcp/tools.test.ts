@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { makeTempDir, type TempDir } from "@wraith-ai/testing";
+import { makeTempDir, pngAttachment, type TempDir } from "@wraith-ai/testing";
+import type { Attachment } from "../../../src/agent/attachments";
 import { isAgentError } from "../../../src/errors";
 import { resultText, summarizeArguments } from "../../../src/tools/mcp/tools";
 
@@ -9,11 +10,14 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) dir.cleanup();
 });
 
-function results(): { resultsDir: string } {
+function results(attach: (image: Attachment) => void = () => {}): { resultsDir: string; attach: typeof attach } {
   const dir = makeTempDir();
   dirs.push(dir);
-  return { resultsDir: dir.path };
+  return { resultsDir: dir.path, attach };
 }
+
+/** Nowhere to keep anything, and nobody to hand an image to. */
+const none = { attach: () => {} };
 
 const savedPath = (text: string): string => /saved to (\S+)\]/.exec(text)?.[1] ?? "";
 
@@ -21,7 +25,7 @@ describe("what an MCP result says to the model", () => {
   test("text blocks, one after another", () => {
     const text = resultText(
       { content: [{ type: "text", text: "one" }, { type: "text", text: "two" }] },
-      {},
+      none,
       "mcp__x__t",
     );
     expect(text).toBe("one\ntwo");
@@ -36,8 +40,31 @@ describe("what an MCP result says to the model", () => {
   });
 
   test("an image with nowhere to keep it is named, not dropped silently", () => {
-    const text = resultText({ content: [{ type: "image", data: "AAAA", mimeType: "image/png" }] }, {}, "t");
+    const text = resultText({ content: [{ type: "image", data: "AAAA", mimeType: "image/png" }] }, none, "t");
     expect(text).toBe("[image/png, 3 B, not kept]");
+  });
+
+  test("an image the vendors take goes to the model as well as to a file", () => {
+    const attached: Attachment[] = [];
+    const image = pngAttachment(640, 480);
+    const text = resultText(
+      { content: [{ type: "image", data: image.data, mimeType: "image/png" }] },
+      results((one) => attached.push(one)),
+      "mcp__x__shot",
+    );
+
+    expect(attached).toEqual([image]);
+    expect(text).toContain("saved to");
+  });
+
+  test("one they would refuse stays a file only", () => {
+    const attached: Attachment[] = [];
+    resultText(
+      { content: [{ type: "image", data: "AAAA", mimeType: "image/png" }] },
+      results((one) => attached.push(one)),
+      "t",
+    );
+    expect(attached).toEqual([]);
   });
 
   test("a resource brings its text, and a link its address", () => {
@@ -48,7 +75,7 @@ describe("what an MCP result says to the model", () => {
           { type: "resource_link", uri: "file:///b.md", name: "b" },
         ],
       },
-      {},
+      none,
       "t",
     );
     expect(text).toBe("[resource file:///a.md]\n# A\n[resource file:///b.md (b)]");
@@ -68,7 +95,7 @@ describe("what an MCP result says to the model", () => {
   test("an error result is a failed call, with the server's words", () => {
     const error = (() => {
       try {
-        resultText({ content: [{ type: "text", text: "no such repo" }], isError: true }, {}, "t");
+        resultText({ content: [{ type: "text", text: "no such repo" }], isError: true }, none, "t");
       } catch (thrown) {
         return thrown;
       }

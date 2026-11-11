@@ -5,7 +5,7 @@ import { type Model, toModel } from "../providers/model";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { summaryMessage } from "../session/format";
 import { type ModelPrices, priceCall } from "./cost";
-import type { ModelMessage } from "./messages";
+import { attachmentOf, type ModelMessage } from "./messages";
 
 /**
  * Compaction: history summarized by a model when the context window runs out.
@@ -171,15 +171,41 @@ export function contextUsage(
   return { used, threshold, limit: contextLimit, fraction };
 }
 
+/**
+ * What one image costs, roughly: Anthropic scales a large one to about 1,600
+ * tokens. Its base64 counted as text would be a hundred times that, and would
+ * start a compaction on the first screenshot.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1_600;
+
 /** Cheap and rough; the provider's own count corrects it. */
 export function estimateTokens(messages: readonly ModelMessage[]): number {
   let characters = 0;
+  let images = 0;
   for (const message of messages) {
-    characters += typeof message.content === "string"
-      ? message.content.length
-      : JSON.stringify(message.content).length;
+    if (typeof message.content === "string") {
+      characters += message.content.length;
+      continue;
+    }
+    for (const part of message.content as readonly unknown[]) {
+      const counted = withoutImageData(part);
+      images += counted.images;
+      characters += JSON.stringify(counted.part).length;
+    }
   }
-  return Math.ceil(characters / 4);
+  return Math.ceil(characters / 4) + images * IMAGE_TOKEN_ESTIMATE;
+}
+
+/** A part with its images taken out and counted, in a prompt or in a tool result. */
+function withoutImageData(part: unknown): { part: unknown; images: number } {
+  if (attachmentOf(part) !== undefined) return { part: "", images: 1 };
+  const record = part as { type?: unknown; output?: { type?: unknown; value?: unknown } };
+  if (record.type !== "tool-result" || record.output?.type !== "content" || !Array.isArray(record.output.value)) {
+    return { part, images: 0 };
+  }
+  const items = record.output.value as readonly unknown[];
+  const kept = items.filter((item) => attachmentOf(item) === undefined);
+  return { part: { ...record, output: { ...record.output, value: kept } }, images: items.length - kept.length };
 }
 
 const TOOL_OUTPUT_LIMIT = 2_000;
@@ -195,7 +221,7 @@ function renderPart(part: unknown): string {
     case "tool-call":
       return `[calls ${String(record.toolName)} with ${JSON.stringify(record.input)}]`;
     case "tool-result": {
-      const output = JSON.stringify(record.output ?? "");
+      const output = JSON.stringify(imagesNamed(record.output ?? ""));
       return `[result of ${String(record.toolName)}: ${truncate(output, TOOL_OUTPUT_LIMIT)}]`;
     }
     case "image":
@@ -206,6 +232,18 @@ function renderPart(part: unknown): string {
     default:
       return "";
   }
+}
+
+/** A result's images named, not kept: a cut through base64 is noise the summariser pays for. */
+function imagesNamed(output: unknown): unknown {
+  const result = output as { type?: unknown; value?: unknown };
+  if (result.type !== "content" || !Array.isArray(result.value)) return output;
+  return {
+    ...result,
+    value: (result.value as readonly unknown[]).map((item) =>
+      attachmentOf(item) === undefined ? item : "[attachment omitted]",
+    ),
+  };
 }
 
 function truncate(value: string, limit: number): string {

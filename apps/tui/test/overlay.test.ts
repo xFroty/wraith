@@ -78,7 +78,7 @@ describe("the session picker", () => {
     // The conversation comes back on screen, and `↑` walks its prompts rather
     // than the ones typed before the switch.
     expect(transcript(controller)).toContain("what did I ask last week");
-    expect(controller.store.get().history).toEqual(["what did I ask last week"]);
+    expect(controller.store.get().history).toEqual([{ text: "what did I ask last week", attachments: [] }]);
     // The host has to follow, or the id printed on exit names a session nobody
     // was in.
     expect(seen).toEqual([older.id]);

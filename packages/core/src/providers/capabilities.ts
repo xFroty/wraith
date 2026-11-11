@@ -25,6 +25,11 @@ export interface ModelInfo {
   reasoningEfforts?: string[];
   supportsTemperature?: boolean;
   supportsToolCall?: boolean;
+  /**
+   * What the model takes in, as models.dev names it: "text", "image", "pdf",
+   * "audio", "video". Absent is "not known", never "text only".
+   */
+  input?: string[];
   inputPricePerMillion?: number;
   outputPricePerMillion?: number;
   /**

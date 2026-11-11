@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { pngAttachment } from "@wraith-ai/testing";
 import {
   backspace,
   cleanLine,
@@ -6,12 +10,15 @@ import {
   deleteForward,
   deleteWordBackward,
   insert,
+  joinPrompts,
   moveLeft,
   moveLineEnd,
   moveLineStart,
   moveRight,
+  pastedPath,
   recallNext,
   recallPrevious,
+  takePrompt,
 } from "../src/composer";
 
 describe("editing the draft", () => {
@@ -143,14 +150,21 @@ describe("laying the draft out", () => {
 });
 
 describe("walking the history", () => {
-  const history = ["first", "second", "third"];
+  const history = ["first", "second", "third"].map((text) => ({ text, attachments: [] }));
 
   test("the first press of up recalls the newest prompt", () => {
     expect(recallPrevious({ history, draft: "", index: undefined })).toEqual({
       draft: "third",
       cursor: 5,
+      attachments: [],
       index: 2,
     });
+  });
+
+  test("a prompt comes back with its images", () => {
+    const image = pngAttachment();
+    const withImage = [{ text: "what is [Image #1]?", attachments: [image] }];
+    expect(recallPrevious({ history: withImage, draft: "", index: undefined })?.attachments).toEqual([image]);
   });
 
   test("walking past the oldest prompt leaves the composer alone", () => {
@@ -165,11 +179,52 @@ describe("walking the history", () => {
     expect(recallNext({ history, draft: "third", index: 2 })).toEqual({
       draft: "",
       cursor: 0,
+      attachments: [],
       index: undefined,
     });
   });
 
   test("down does nothing when the draft is the user's own text", () => {
     expect(recallNext({ history, draft: "half written", index: undefined })).toBeUndefined();
+  });
+});
+
+describe("images in the draft", () => {
+  const one = pngAttachment(1, 1);
+  const two = pngAttachment(2, 2);
+  const three = pngAttachment(3, 3);
+
+  test("only the images whose markers remain are sent, numbered again from 1", () => {
+    expect(takePrompt("see [Image #3] and [Image #1]", [one, two, three])).toEqual({
+      text: "see [Image #1] and [Image #2]",
+      attachments: [three, one],
+    });
+  });
+
+  test("a marker typed by hand that names no image stays text", () => {
+    expect(takePrompt("about [Image #4]", [one])).toEqual({ text: "about [Image #4]", attachments: [] });
+  });
+
+  test("prompts handed back by a cancel keep naming their own images", () => {
+    expect(
+      joinPrompts([
+        { text: "first [Image #1]", attachments: [one] },
+        { text: "", attachments: [] },
+        { text: "then [Image #1] and [Image #2]", attachments: [two, three] },
+      ]),
+    ).toEqual({ draft: "first [Image #1]\n\nthen [Image #2] and [Image #3]", attachments: [one, two, three] });
+  });
+
+  test("a paste that names one image file is that file", () => {
+    expect(pastedPath("C:\\Users\\me\\shot.png")).toBe("C:\\Users\\me\\shot.png");
+    expect(pastedPath('"C:\\My Pictures\\shot.PNG"')).toBe("C:\\My Pictures\\shot.PNG");
+    expect(pastedPath("/Users/me/my\\ shot.jpg")).toBe("/Users/me/my shot.jpg");
+    expect(pastedPath(pathToFileURL(join(tmpdir(), "a b.webp")).href)).toBe(join(tmpdir(), "a b.webp"));
+  });
+
+  test("anything else stays text and is never read", () => {
+    expect(pastedPath("notes.txt")).toBeUndefined();
+    expect(pastedPath("look at shot.png please")).toBeUndefined();
+    expect(pastedPath("a.png\nb.png")).toBeUndefined();
   });
 });

@@ -24,6 +24,7 @@ export {
   costLine,
   formatApproval,
   formatCost,
+  formatImage,
   formatMessage,
   formatModelIdentity,
   formatRecord,

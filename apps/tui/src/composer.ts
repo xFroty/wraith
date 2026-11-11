@@ -1,3 +1,6 @@
+import { fileURLToPath } from "node:url";
+import type { Attachment, UserInput } from "@wraith-ai/core";
+
 /**
  * Editing the prompt, as plain functions over `{ draft, cursor }`.
  *
@@ -152,7 +155,7 @@ export function composerRows(
 }
 
 export interface History {
-  history: readonly string[];
+  history: readonly UserInput[];
   /** Where `↑` has walked to; absent means the draft is the user's own text. */
   index?: number | undefined;
   draft: string;
@@ -161,27 +164,100 @@ export interface History {
 export interface Recalled {
   draft: string;
   cursor: number;
+  attachments: readonly Attachment[];
   index?: number | undefined;
 }
 
 /**
- * One step back through this session's prompts. The unsent draft is not saved
- * while walking back. Returns `undefined` when there is nothing further back,
- * so the caller can leave the composer alone rather than clear it.
+ * One step back through this session's prompts, images included. The unsent
+ * draft is not saved while walking back. Returns `undefined` when there is
+ * nothing further back, so the caller can leave the composer alone.
  */
 export function recallPrevious(state: History): Recalled | undefined {
   if (state.history.length === 0) return undefined;
   const index = state.index === undefined ? state.history.length - 1 : state.index - 1;
   if (index < 0) return undefined;
-  const draft = state.history[index] ?? "";
-  return { draft, cursor: draft.length, index };
+  return recalled(state.history[index], index);
 }
 
 /** Forward again, ending on an empty composer rather than on the oldest prompt. */
 export function recallNext(state: History): Recalled | undefined {
   if (state.index === undefined) return undefined;
   const index = state.index + 1;
-  if (index >= state.history.length) return { draft: "", cursor: 0, index: undefined };
-  const draft = state.history[index] ?? "";
-  return { draft, cursor: draft.length, index };
+  if (index >= state.history.length) return { draft: "", cursor: 0, attachments: [], index: undefined };
+  return recalled(state.history[index], index);
+}
+
+function recalled(prompt: UserInput | undefined, index: number): Recalled {
+  const draft = prompt?.text ?? "";
+  return { draft, cursor: draft.length, attachments: prompt?.attachments ?? [], index };
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+/**
+ * The image file a paste names, if it names one and nothing else: a dragged
+ * file arrives as its path, quoted when it has spaces, escaped on macOS, or as
+ * a `file://` address. Only an image's extension counts, so a pasted path to
+ * anything else stays text and is never read.
+ */
+export function pastedPath(text: string): string | undefined {
+  let path = text.trim();
+  if (path === "" || path.includes("\n")) return undefined;
+  const quoted = /^(["'])(.*)\1$/.exec(path);
+  if (quoted !== null) path = quoted[2] ?? "";
+  if (path.startsWith("file://")) {
+    try {
+      path = fileURLToPath(path);
+    } catch {
+      return undefined;
+    }
+  }
+  path = path.replace(/\\ /g, " ");
+  return IMAGE_FILE.test(path) ? path : undefined;
+}
+
+/** What a pasted image leaves in the draft, never its name or path. */
+export function imageMarker(number: number): string {
+  return `[Image #${String(number)}]`;
+}
+
+const MARKER = /\[Image #(\d+)\]/g;
+
+/**
+ * The prompt a draft sends: the images its markers still name, in the order
+ * they appear, numbered from 1 again. Deleting a marker drops its image.
+ */
+export function takePrompt(draft: string, attachments: readonly Attachment[]): UserInput {
+  const order: number[] = [];
+  for (const match of draft.matchAll(MARKER)) {
+    const index = Number(match[1]) - 1;
+    if (attachments[index] !== undefined && !order.includes(index)) order.push(index);
+  }
+  const text = draft.replace(MARKER, (marker, number: string) => {
+    const at = order.indexOf(Number(number) - 1);
+    return at === -1 ? marker : imageMarker(at + 1);
+  });
+  return { text, attachments: order.map((index) => attachments[index] as Attachment) };
+}
+
+/**
+ * Prompts handed back by a cancel, and the draft after them, as one draft.
+ * Each one's markers move past the images before it, so two `[Image #1]`
+ * still name two images.
+ */
+export function joinPrompts(prompts: readonly UserInput[]): { draft: string; attachments: Attachment[] } {
+  const texts: string[] = [];
+  const attachments: Attachment[] = [];
+  for (const prompt of prompts) {
+    if (prompt.text.trim() === "" && prompt.attachments.length === 0) continue;
+    const offset = attachments.length;
+    texts.push(
+      prompt.text.replace(MARKER, (marker, number: string) =>
+        Number(number) <= prompt.attachments.length ? imageMarker(Number(number) + offset) : marker,
+      ),
+    );
+    attachments.push(...prompt.attachments);
+  }
+  return { draft: texts.join("\n\n"), attachments };
 }

@@ -17,8 +17,17 @@ export interface CopyReceipt {
   confirmed: boolean;
 }
 
+/** What reading an image off the clipboard came to. */
+export type ClipboardImage =
+  | { kind: "image"; bytes: Uint8Array }
+  /** The clipboard holds something else, or nothing. */
+  | { kind: "empty" }
+  /** Nothing here can read it; `reason` says what would. */
+  | { kind: "unavailable"; reason: string };
+
 export interface ClipboardHandle {
   copy(text: string): Promise<CopyReceipt>;
+  readImage(): Promise<ClipboardImage>;
 }
 
 export interface ClipboardEnvironment {
@@ -33,6 +42,11 @@ export interface ClipboardRunner {
   run(command: string, args: readonly string[], input: string): Promise<void>;
   /** Writes an escape sequence to the terminal, for OSC 52. */
   write(sequence: string): void;
+  /**
+   * Runs a program and hands back what it printed. Rejects on a non-zero exit
+   * or a hang; a program that is not installed rejects with code `ENOENT`.
+   */
+  read(command: string, args: readonly string[]): Promise<Buffer>;
 }
 
 /** Past this size a terminal may choke on an OSC 52 sequence rather than refuse it. */
@@ -110,11 +124,88 @@ export function nativeTools(environment: ClipboardEnvironment): NativeTool[] {
   return tools;
 }
 
+/**
+ * Prints the clipboard's image as base64 PNG, or nothing. `-STA`, because the
+ * Windows clipboard answers only a single-threaded apartment.
+ */
+const POWERSHELL_IMAGE =
+  "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; " +
+  "$image = [System.Windows.Forms.Clipboard]::GetImage(); " +
+  "if ($image) { $stream = New-Object System.IO.MemoryStream; " +
+  "$image.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png); " +
+  "[Convert]::ToBase64String($stream.ToArray()) }";
+
+/**
+ * A terminal pastes text only, so an image has to be fetched from the system
+ * clipboard. Over ssh that clipboard is on another machine.
+ */
+export async function readClipboardImage(
+  environment: ClipboardEnvironment,
+  runner: ClipboardRunner,
+): Promise<ClipboardImage> {
+  const { platform, env, wsl } = environment;
+  if (copyRoute(environment) === "ssh") {
+    return { kind: "unavailable", reason: "over ssh the clipboard is on your own machine; attach a file path instead" };
+  }
+
+  const attempt = async (command: string, args: readonly string[], install: string) => {
+    try {
+      return await runner.read(command, args);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") throw unavailable(install);
+      return undefined;
+    }
+  };
+
+  try {
+    if (platform === "win32" || wsl) {
+      const printed = await attempt(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-STA", "-Command", POWERSHELL_IMAGE],
+        "PowerShell is needed to read the clipboard",
+      );
+      const base64 = printed?.toString("utf8").trim() ?? "";
+      return base64 === "" ? { kind: "empty" } : { kind: "image", bytes: Buffer.from(base64, "base64") };
+    }
+
+    if (platform === "darwin") {
+      // Prints «data PNGf89504E47…», or fails when the clipboard holds no image.
+      const printed = await attempt("osascript", ["-e", "the clipboard as «class PNGf»"], "osascript is missing");
+      const hex = /«data PNGf([0-9A-Fa-f]+)»/.exec(printed?.toString("utf8") ?? "")?.[1];
+      return hex === undefined ? { kind: "empty" } : { kind: "image", bytes: Buffer.from(hex, "hex") };
+    }
+
+    if (env["WAYLAND_DISPLAY"] !== undefined) {
+      const types = await attempt("wl-paste", ["--list-types"], "install wl-clipboard to paste images");
+      if (!(types?.toString("utf8") ?? "").split("\n").some((type) => type.trim() === "image/png")) return { kind: "empty" };
+      const bytes = await attempt("wl-paste", ["--type", "image/png"], "install wl-clipboard to paste images");
+      return bytes === undefined || bytes.length === 0 ? { kind: "empty" } : { kind: "image", bytes };
+    }
+    if (env["DISPLAY"] !== undefined) {
+      const targets = await attempt("xclip", ["-selection", "clipboard", "-t", "TARGETS", "-o"], "install xclip to paste images");
+      if (!(targets?.toString("utf8") ?? "").split("\n").some((type) => type.trim() === "image/png")) return { kind: "empty" };
+      const bytes = await attempt("xclip", ["-selection", "clipboard", "-t", "image/png", "-o"], "install xclip to paste images");
+      return bytes === undefined || bytes.length === 0 ? { kind: "empty" } : { kind: "image", bytes };
+    }
+    return { kind: "unavailable", reason: "no graphical session, so no clipboard to read" };
+  } catch (error) {
+    if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
+    throw error;
+  }
+}
+
+class Unavailable extends Error {}
+
+function unavailable(reason: string): Unavailable {
+  return new Unavailable(reason);
+}
+
 export function createClipboard(
   environment: ClipboardEnvironment,
   runner: ClipboardRunner,
 ): ClipboardHandle {
   return {
+    readImage: () => readClipboardImage(environment, runner),
     copy: async (text) => {
       const route = copyRoute(environment);
 
@@ -187,5 +278,26 @@ export function processRunner(stdout: NodeJS.WriteStream): ClipboardRunner {
     write: (sequence) => {
       stdout.write(sequence);
     },
+    read: (command, args) =>
+      new Promise<Buffer>((resolve, reject) => {
+        const child = spawn(command, [...args], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+        const chunks: Buffer[] = [];
+        const deadline = setTimeout(() => {
+          child.kill();
+          reject(new Error(`${command} did not finish`));
+        }, NATIVE_DEADLINE_MS);
+
+        child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+        child.on("error", (error) => {
+          clearTimeout(deadline);
+          reject(error);
+        });
+        // `close`, not `exit`: the output has to be read to its end.
+        child.on("close", (code) => {
+          clearTimeout(deadline);
+          if (code === 0) resolve(Buffer.concat(chunks));
+          else reject(new Error(`${command} exited with ${String(code)}`));
+        });
+      }),
   };
 }

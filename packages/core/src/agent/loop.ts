@@ -14,6 +14,8 @@ import { explicitEffort, stampEffort } from "../providers/turn-effort";
 import { messageOf, type SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
+import type { Prompt } from "./attachments";
+import { imagesForModel } from "./request-images";
 import { applyCompaction, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
 import type { Inbox, InboxRecord } from "./inbox";
@@ -41,7 +43,7 @@ import type { ToolCall, ToolOutcome } from "./tools";
 export interface RunInput {
   session: Session;
   /** Absent: the run starts from what is waiting in the inbox. */
-  prompt?: string;
+  prompt?: Prompt;
 }
 
 export interface RunDeps {
@@ -350,7 +352,8 @@ async function* loop(
     const callOptions = {
       model: agent.model.languageModel,
       ...(system === undefined ? {} : { system }),
-      messages,
+      // Only the request: the log keeps one form whatever the vendor, so a switch of model breaks nothing.
+      messages: imagesForModel(messages, agent.model),
       tools: agent.tools.modelTools,
       abortSignal: signal,
       // The error is read off the stream below; the SDK's default prints it.

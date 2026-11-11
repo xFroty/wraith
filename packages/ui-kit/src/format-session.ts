@@ -1,7 +1,12 @@
 import {
+  attachmentOf,
+  describeImage,
   formatDuration,
+  imageInfo,
   isHostMessage,
   toolResultValue,
+  userInputOf,
+  type Attachment,
   type FileChange,
   type ModelMessage,
   type SessionRecord,
@@ -111,6 +116,12 @@ export function formatMessage(
   const prose =
     (options.markdown ?? options.theme !== undefined) && message.role === "assistant";
 
+  // The words as typed, then the images they refer to, the way the prompt was written.
+  if (message.role === "user") {
+    const input = userInputOf(message);
+    return [label, ...input.text.split("\n"), ...input.attachments.map((image, at) => formatImage(image, at + 1, theme))];
+  }
+
   const body = bodyLines(message.content, {
     ...(options.tools === undefined ? {} : { tools: options.tools }),
     ...(options.changes === undefined ? {} : { changes: options.changes }),
@@ -125,11 +136,23 @@ export function formatMessage(
 
   // A body with nothing in it produces nothing at all, not a bare header. Pure
   // reasoning is such a body once it is dropped.
-  if ((options.labels ?? "all") === "user" && message.role !== "user") {
-    return body;
-  }
+  if ((options.labels ?? "all") === "user") return body;
 
   return [label, ...body];
+}
+
+/**
+ * One image as a dim line: `image 1: image/png, 1280×720, 96 KB`. A stored image
+ * that no longer reads is named by its type rather than dropped.
+ */
+export function formatImage(image: Attachment, number: number, theme: Theme = plainTheme): string {
+  let what: string;
+  try {
+    what = describeImage(imageInfo(image));
+  } catch {
+    what = `${image.mediaType}, unreadable`;
+  }
+  return theme.dim(`image ${String(number)}: ${what}`);
 }
 
 /** The parts a transcript can show, flattened. Anything else names its type. */
@@ -194,6 +217,12 @@ function bodyLines(content: ModelMessage["content"], options: BodyOptions): Mark
           underCall(line, first, options.branch),
           ...diff.map((row) => underCall(row, false, options.branch)),
         ];
+      }
+      case "file": {
+        const image = attachmentOf(part);
+        if (image === undefined) return ["(file)"];
+        const number = parts.slice(0, at).filter((earlier) => attachmentOf(earlier) !== undefined).length + 1;
+        return [formatImage(image, number, options.theme)];
       }
       case "reasoning": {
         // The text, or nothing: an empty part produces no lines.

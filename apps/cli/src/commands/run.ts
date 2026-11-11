@@ -1,7 +1,12 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import {
   createConversation,
   describeTools,
+  imageFromBytes,
+  imagesNote,
   stopRunningProcesses,
+  type Attachment,
   type RunResult,
   type SerializedError,
 } from "@wraith-ai/core";
@@ -35,6 +40,8 @@ export interface RunOptions extends Scope {
   continueSession: boolean;
   /** Continue this session; it has to exist. */
   sessionId?: string;
+  /** Image files to attach to the prompt, relative to `cwd`. */
+  images: readonly string[];
 }
 
 export async function runCommand(io: CliIO, options: RunOptions): Promise<number> {
@@ -42,6 +49,19 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   if (prompt === "") {
     writeLine(io.err, "Nothing to do: pass a prompt as an argument or pipe one in.");
     return 2;
+  }
+
+  // Read before anything starts, so a wrong path costs no session and no call.
+  const attachments: Attachment[] = [];
+  for (const path of options.images) {
+    let bytes: Uint8Array;
+    try {
+      bytes = await readFile(resolve(options.cwd, path));
+    } catch (error) {
+      writeLine(io.err, `Cannot read --image ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      return 2;
+    }
+    attachments.push(imageFromBytes(bytes));
   }
 
   const workspace = await openWorkspace({ cwd: options.cwd, project: options.project });
@@ -87,6 +107,8 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     ...(terminal === undefined ? {} : { human: terminal.handler }),
   });
   if (notice !== undefined) writeLine(io.err, notice);
+  const imageNote = attachments.length === 0 ? undefined : imagesNote(built.agent.model);
+  if (imageNote !== undefined) writeLine(io.err, imageNote);
 
   // The session id has to be discoverable from the first invocation or a script
   // cannot come back to it. `--json` carries it on run-start; text mode writes
@@ -138,7 +160,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   void sweepScratch();
 
   try {
-    await chat.send(prompt);
+    await chat.send({ text: prompt, attachments });
     renderer.finish();
 
     // What is still running is stopped, and the log says so for whoever

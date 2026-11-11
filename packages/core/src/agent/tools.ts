@@ -1,6 +1,7 @@
 import type { SerializedError } from "../errors";
 import type { AgentEventPayload } from "../events/types";
 import type { FileChange } from "../tools/change";
+import type { Attachment } from "./attachments";
 import type { ModelMessage } from "./messages";
 
 /**
@@ -53,6 +54,8 @@ export interface ToolOutcome {
   error?: SerializedError;
   /** What a write did, for the screen and the log — not for the model. */
   change?: FileChange;
+  /** Images the call returns to the model beside `output`. */
+  attachments?: readonly Attachment[];
   /**
    * What happened on the way, for runners that do not call `emit`.
    *

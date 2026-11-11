@@ -58,6 +58,9 @@ the code needs it.
   on first use. → [providers](./providers.md)
 - Choosing a model writes the user's default, never the project's. → [providers](./providers.md)
 - The capability catalog never gates; unknown is not "no". → [providers](./providers.md)
+- Images stay base64 in the message they arrived in, one form for every vendor; a vendor's
+  form, and the line for a model the catalog says takes none, are made per request and never
+  written. Checked on entry, not resized. → [providers](./providers.md#images)
 - The system prompt is frozen per session; nothing that changes goes into it. → [providers](./providers.md)
 - The cache routing key travels with each request, never on the model or the provider client. → [providers](./providers.md)
 - The bill prices `noCacheTokens`, never `inputTokens`. → [providers](./providers.md)

@@ -37,6 +37,8 @@ export { makeTempDir, posixPath, type TempDir } from "./tmp-dir";
 
 export { toolContext, type ToolContextOptions } from "./tool-context";
 
+export { jpegBytes, pngAttachment, pngBytes } from "./images";
+
 export {
   sessionBackendContract,
   type SessionBackendCheck,
