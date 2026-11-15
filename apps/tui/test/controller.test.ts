@@ -415,6 +415,63 @@ describe("approvals", () => {
     await idle(controller);
     await controller.close();
   });
+
+  /**
+   * An agent in the background asks from a run of its own, also while no turn
+   * is running. One switch for "the rest of this turn" would have covered every
+   * later call of every agent until the next turn began.
+   */
+  test("the rest of a turn is granted to the run that asked, and to no other", async () => {
+    const inbox = createInbox();
+    const workspace = await fakeDeps({
+      runtime: () => ({
+        inbox,
+        tasks: createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-agents"), inbox }),
+        subagents: {
+          list: () => [
+            { id: "agent-7", agent: "general", description: "fix the tests", model: "m", working: true },
+          ],
+        },
+      }),
+    });
+    const controller = await createController(workspace.deps, OPTIONS);
+    const human = workspace.builds.at(-1)?.human;
+    if (human === undefined) throw new Error("the build was given no human handler");
+    const asked = {
+      approvalId: "a1",
+      toolCallId: "c1",
+      toolName: "bash",
+      input: {},
+      danger: "exec" as const,
+      claim: {},
+      summary: "bash would run",
+    };
+    const from = (runId: string, sessionId = "agent-7") => ({ sessionId, runId, messages: [] });
+
+    const first = human(asked, from("run-1"));
+    await until(() => controller.store.get().approval !== undefined, "the agent's card");
+    // The card says whose question it is: the person may be reading something else.
+    expect(controller.store.get().approval?.agent).toBe("general · fix the tests");
+    controller.approveRest();
+    expect(await first).toMatchObject({ decision: "approved" });
+
+    // The same run is not asked again.
+    expect(await human(asked, from("run-1"))).toMatchObject({ decision: "approved" });
+    expect(controller.store.get().approval).toBeUndefined();
+
+    // Another run of the same agent is, and so is the session's own agent.
+    const later = human(asked, from("run-2"));
+    await until(() => controller.store.get().approval !== undefined, "a card for the next run");
+    controller.answerApproval({ decision: "denied" });
+    expect(await later).toMatchObject({ decision: "denied" });
+
+    const mine = human(asked, from("run-1", workspace.builds.at(-1)?.session.id ?? "the session"));
+    await until(() => controller.store.get().approval !== undefined, "a card for the session's agent");
+    expect(controller.store.get().approval?.agent).toBeUndefined();
+    controller.answerApproval({ decision: "denied" });
+    await mine;
+    await controller.close();
+  });
 });
 
 describe("/model", () => {

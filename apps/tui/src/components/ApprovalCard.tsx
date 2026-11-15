@@ -21,7 +21,7 @@ export function ApprovalCard({ state }: ApprovalCardProps) {
   const approval = state.approval;
   if (approval === undefined) return null;
 
-  const { request, diff } = approval;
+  const { request, diff, agent } = approval;
   const danger = tuiTheme.danger[request.danger];
   // What will change, when the tool can say; otherwise the raw arguments. For a
   // write those are a JSON file body, a worse answer than none.
@@ -30,6 +30,8 @@ export function ApprovalCard({ state }: ApprovalCardProps) {
 
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={danger.color} paddingX={1}>
+      {/* An agent in the background asks while the person reads something else: say whose question this is. */}
+      {agent === undefined ? null : <Text {...tuiTheme.muted}>asked by agent {agent}</Text>}
       <Text>
         <Text bold {...danger}>
           {request.toolName}

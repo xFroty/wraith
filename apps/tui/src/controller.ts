@@ -20,7 +20,6 @@ import {
   type Conversation,
   type ConversationEvent,
   type FileChange,
-  type InboxQueue,
   type InboxRecord,
   type McpServerStatus,
   type ModelMessage,
@@ -28,7 +27,6 @@ import {
   type Session,
   type SessionRecord,
   type SessionRecordInput,
-  type TaskRegistry,
   type Usage,
 } from "@wraith-ai/core";
 import {
@@ -300,10 +298,14 @@ export async function createController(
   /** What `/effort` chose, the same way; absent is the profile's. */
   let effortOverride: ReasoningEffort | undefined;
   /**
-   * "Yes to everything from here on", for this turn only. Reset when the next
-   * turn starts, so a blanket approval cannot become `--yolo` by accident.
+   * Runs told "yes to everything from here on". By run, never one switch: an
+   * agent in the background asks while no turn is running, and a blanket yes
+   * given then would cover every later call of every agent. A run ends with
+   * its turn, so the grant cannot become `--yolo` by accident.
    */
-  let approveEverything = false;
+  const approvedRuns = new Set<string>();
+  const runOf = (context: { sessionId: string; runId: string }): string =>
+    `${context.sessionId}\n${context.runId}`;
 
   const approvalIdleMs = deps.approvalIdleMs ?? APPROVAL_IDLE_MS;
   /** When something was last typed; a card waits for the typing to stop. */
@@ -357,17 +359,23 @@ export async function createController(
    * to resolve. The chain is not decided here: the CLI composes the classifier
    * in front of it.
    */
-  const human: ApprovalHandler = (request) => {
-    if (approveEverything) {
+  const human: ApprovalHandler = (request, context) => {
+    const run = runOf(context);
+    if (approvedRuns.has(run)) {
       return Promise.resolve<ApprovalResolution>({
         decision: "approved",
         reason: "approved for the rest of this turn",
       });
     }
 
+    // An agent's session is named by its id, which is how the card knows who asks.
+    const asking = runtime?.subagents?.list().find((agent) => agent.id === context.sessionId);
+
     return new Promise<ApprovalResolution>((resolve) => {
       const open: OpenApproval = {
         request,
+        run,
+        ...(asking === undefined ? {} : { agent: `${asking.agent} · ${asking.description}` }),
         diff:
           request.change === undefined
             ? undefined
@@ -1079,7 +1087,7 @@ export async function createController(
 
   /** The conversation on the current session; it has no agent until there is a model to run it. */
   let chat: Conversation;
-  let runtime: { inbox: InboxQueue; tasks: TaskRegistry } | undefined;
+  let runtime: ReturnType<NonNullable<TuiDeps["runtime"]>> | undefined;
   let leaveChat: (() => void) | undefined;
   let view: TurnView | undefined;
   /** Asked when a turn starts: after it there is a user message either way. */
@@ -1094,7 +1102,6 @@ export async function createController(
     const active = build;
     if (active === undefined) return;
     firstTurn = chat.session.messages.length === 0;
-    approveEverything = false;
     view = openView(active);
     // A run the inbox started has no prompt; what woke it is drawn as it is delivered.
     store.update((state) => ({
@@ -2976,8 +2983,9 @@ export async function createController(
     },
 
     approveRest() {
-      approveEverything = true;
-      store.get().approval?.resolve({
+      const open = store.get().approval;
+      if (open !== undefined) approvedRuns.add(open.run);
+      open?.resolve({
         decision: "approved",
         reason: "approved for the rest of this turn",
       });

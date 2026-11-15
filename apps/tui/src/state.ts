@@ -172,6 +172,13 @@ export interface OpenApproval {
   request: ApprovalRequest;
   /** The would-be change, painted once when the card opens; absent when the tool could not say. */
   diff?: readonly string[] | undefined;
+  /**
+   * The run that asked. "For the rest of this turn" is granted to it alone: an
+   * agent working in the background asks from a run of its own.
+   */
+  run: string;
+  /** Who asks, when it is an agent the session's agent started rather than that agent. */
+  agent?: string | undefined;
   resolve(resolution: ApprovalResolution): void;
 }
 
