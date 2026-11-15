@@ -1443,6 +1443,12 @@ screen draws from the deltas; a host that wants finished pieces — a bot postin
 to a chat, a server storing messages — can read the ends alone. Key parts by
 both numbers rather than assuming one closes before the next opens.
 
+A host that wants only the answer reads `run-finish.text`: what the run's last
+step said, without the remarks earlier steps made between tool calls. A run cut
+at the step limit ends on a step that called tools, so its text is whatever came
+before those calls and may be empty. A run that was cancelled or failed sends no
+`run-finish` at all.
+
 Switching a live process to another session — a picker, a `/resume` — is more
 than swapping `Session`. The run keys its own requests by the session it is
 given, but the classifier's and the titler's fields were built from the old

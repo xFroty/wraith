@@ -270,6 +270,8 @@ async function* loop(
 
   for (let step = 0; step < agent.maxSteps; step += 1) {
     yield event({ type: "step-start", step });
+    // `run-finish` carries the last answer alone, not every step's text glued together.
+    text = "";
 
     // Before the request, never after a context-length error: recovering from
     // one costs a wasted round trip at the least convenient moment.

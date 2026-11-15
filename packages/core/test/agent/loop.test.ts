@@ -403,7 +403,8 @@ describe("one tool call", () => {
     expect(tools.seen).toEqual([
       { toolCallId: "c1", toolName: "read_file", input: { path: "a.txt" } },
     ]);
-    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("Looking. It says hello.");
+    // The last answer alone: "Looking. " belongs to the step that called the tool.
+    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("It says hello.");
     expect(scripted.calls).toHaveLength(2);
   });
 
@@ -945,6 +946,35 @@ describe("stopping", () => {
     expect(result.reason).toBe("max-steps");
     expect(types.filter((type) => type === "step-start")).toHaveLength(3);
     expect(types.at(-1)).toBe("run-finish");
+  });
+
+  test("a run cut at the step limit ends with what its last step said", async () => {
+    const { agent } = agentWith(
+      [
+        { text: "First. ", toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
+        { text: "Second. ", toolCalls: [{ toolCallId: "c2", toolName: "read_file", input: {} }] },
+      ],
+      { tools: recordingTools(), maxSteps: 2 },
+    );
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(result.reason).toBe("max-steps");
+    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("Second. ");
+  });
+
+  test("a last step that only called a tool leaves the text empty", async () => {
+    const { agent } = agentWith(
+      [
+        { text: "First. ", toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] },
+        { toolCalls: [{ toolCallId: "c2", toolName: "read_file", input: {} }] },
+      ],
+      { tools: recordingTools(), maxSteps: 2 },
+    );
+
+    const { events } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(eventsOfType(events, "run-finish")[0]?.text).toBe("");
   });
 
   test("a custom stop condition is honoured", async () => {
