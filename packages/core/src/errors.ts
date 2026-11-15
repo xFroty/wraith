@@ -39,6 +39,7 @@ export type AgentErrorCode =
   | "tool/binary-file"
   | "tool/missing-binary"
   | "tool/unknown-task"
+  | "tool/task-running"
   | "tool/failed"
   | "mcp/unavailable"
   | "mcp/tool-error"

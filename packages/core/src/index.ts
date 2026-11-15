@@ -359,6 +359,8 @@ export {
   type AgentToolDefinition,
   type BackgroundSpec,
   type DangerLevel,
+  type DelegateOptions,
+  type Delegation,
   type ResourceClaim,
   type ToolContext,
   type ToolTask,
@@ -379,12 +381,17 @@ export {
 
 export {
   TASKS_SOURCE_ID,
+  TASK_STOP_NAME,
   TASK_TAIL_BYTES,
+  TASK_WAIT_NAME,
   createTaskRegistry,
   type OpenTask,
+  type TaskInbox,
   type TaskRegistry,
   type TaskRegistryOptions,
   type TaskSnapshot,
+  type TaskSpec,
+  type TaskWaitOutcome,
 } from "./tools/tasks";
 
 export {

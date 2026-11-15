@@ -1,9 +1,11 @@
 import type { ZodType } from "zod";
 import type { Attachment } from "../agent/attachments";
+import type { ToolRunner } from "../agent/tools";
 import { AgentError } from "../errors";
 import type { Logger } from "../logger";
 import type { ExtraRoot } from "../paths";
 import type { FileEdit } from "./change";
+import type { TaskInbox, TaskRegistry } from "./tasks";
 
 /**
  * What a tool is, and what it has to tell the permission policy about itself.
@@ -53,6 +55,12 @@ export interface ToolContext {
   resultsDir?: string;
   /** Present when this call may outlive its turn; `signal` is then the task's. */
   task?: ToolTask;
+  /**
+   * The runner's own tools for an agent this call starts: the same policy, the
+   * same questions asked one at a time, fewer names. Absent from a runner that
+   * cannot hand its tools on.
+   */
+  delegate?(options: DelegateOptions): Delegation;
 }
 
 /** What a tool sees of the task its call may become. */
@@ -70,6 +78,35 @@ export interface BackgroundSpec<TInput> {
   log?: boolean;
   /** How long a foreground call may run before it is moved to the background. Absent: never moved. */
   moveAfterMs?: (input: TInput) => number;
+  /**
+   * Every call is deferred and the model is offered no flag: work that takes
+   * minutes by nature, such as a sub-agent. Such a tool needs a host with a
+   * task registry, and a registry without one refuses to be built.
+   */
+  always?: true;
+  /**
+   * The id this call's task takes, for a call that continues work an earlier
+   * task began. Absent, or answering `undefined`: a fresh one.
+   */
+  taskId?: (input: TInput) => string | undefined;
+}
+
+/** Which of a runner's tools somebody else may use. Names are globs; deny wins. */
+export interface DelegateOptions {
+  /** Absent: every tool the runner lists. */
+  allow?: readonly string[];
+  deny?: readonly string[];
+  /**
+   * Gives the other side background tasks of its own, kept under this id and
+   * announced to this inbox. Absent: its calls cannot be deferred.
+   */
+  tasks?: { id: string; inbox: TaskInbox };
+}
+
+export interface Delegation {
+  tools: ToolRunner;
+  /** Absent when no tasks were asked for, or none of the tools can be deferred. */
+  tasks?: TaskRegistry;
 }
 
 export interface AgentToolDefinition<TInput, TOutput> {
@@ -146,7 +183,12 @@ export interface AgentTool {
   describeResult(output: unknown): string | undefined;
   preview(input: unknown, context: ToolContext): Promise<FileEdit | undefined>;
   /** Present when the tool allowed deferring its calls. */
-  readonly background?: { log: boolean; moveAfterMs?(input: unknown): number };
+  readonly background?: {
+    log: boolean;
+    always: boolean;
+    moveAfterMs?(input: unknown): number;
+    taskId?(input: unknown): string | undefined;
+  };
   execute(input: unknown, context: ToolContext): Promise<unknown>;
 }
 
@@ -170,14 +212,17 @@ export function defineTool<TInput, TOutput>(
 
   const spec = definition.background === true ? {} : definition.background;
   const moveAfterMs = spec?.moveAfterMs;
+  const taskId = spec?.taskId;
   const background =
     spec === undefined
       ? undefined
       : {
           log: spec.log === true,
+          always: spec.always === true,
           ...(moveAfterMs === undefined
             ? {}
             : { moveAfterMs: (input: unknown) => moveAfterMs(parseInput(input)) }),
+          ...(taskId === undefined ? {} : { taskId: (input: unknown) => taskId(parseInput(input)) }),
         };
 
   return {

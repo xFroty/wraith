@@ -28,8 +28,8 @@ result. Read it back with `toolResultValue`; a describer handed the wrapper writ
 undefined bytes" and looks like it works.
 
 Built in: `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`, `bash`.
-`webToolSource` adds `web_fetch` and `web_search`; a task registry adds `task_stop`; an
-on-demand source adds `search_tools` and `call_tool`.
+`webToolSource` adds `web_fetch` and `web_search`; a task registry adds `task_stop` and
+`task_wait`; an on-demand source adds `search_tools` and `call_tool`.
 
 ## Sources and the registry
 
@@ -42,6 +42,21 @@ names, and duplicate detection protects `write_file` from being shadowed.
 Approval events are emitted while the tool runs, through `emit` on the run context, not
 bundled with the result: a remote approval handler learns there is a question only from the
 stream. A runner that does not call `emit` still works; its events arrive after the fact.
+
+### Scopes
+
+A registry has scopes: the host's agent is one, and `context.delegate(...)` makes a narrower one
+for an agent a tool starts. A scope differs only in which names it has and where its deferred
+calls are kept. The sources, the policy, the roots and the on-demand catalog are the registry's.
+
+- **The queue of approval questions is one per registry, not per scope.** A second registry for
+  the other agent would ask beside the first, and the TUI holds one card.
+- `call_tool` reaches listed names as well as on-demand ones, so in a scope it looks only at
+  that scope's names. Otherwise a narrow agent with `call_tool` would have the whole list.
+- `task_stop` and `task_wait` follow the tasks, not the scope's allow list: a scope that can
+  defer a call can stop and await it. A scope with nothing deferrable gets no tasks at all.
+- `onDemandTools` exists only where `call_tool` does: names an agent cannot call are not
+  announced to it.
 
 ## Parallel calls
 

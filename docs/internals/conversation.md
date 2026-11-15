@@ -86,6 +86,27 @@ task's signal, not the turn's. With a task registry, a foreground command that e
 There is no limit on the number of tasks and no tool to poll a task's output: every check would
 be a model turn, and the log is read with `read_file`.
 
+**`task_wait` waits; it does not read.** It settles when the inbox holds something worth a run,
+when nothing of the registry's own is left running, or when its time is up, and it returns no
+report: the loop drains the inbox before the next model call, so what arrived follows the result.
+The second condition is there because a stop by the user wakes nobody. It never runs beside
+other calls: next to a call still on its way to the background it would find nothing running.
+A chat needs no waiting, because a task's end starts a run; `wraith run` and an agent another
+agent started do, because nothing wakes them.
+
+**A tool may defer every call** (`background: { always: true }`): the model gets no flag, and a
+registry with such a tool and no task registry refuses to be built, since in the foreground the
+call would hold its turn for minutes. `taskId` names the task a call continues, so work done in
+rounds keeps one id, and that id is refused while its last round still runs.
+
+### Tasks of a task
+
+`tasks.child(id, inbox)` is a registry for what one task starts itself, such as the commands of
+an agent a tool started. Its logs go to a folder of the parent's, which the policy already lets
+the model read; its endings go to `inbox`, never the parent's. The parent lists them with
+`owner`, stops them when task `id` is stopped — also between that task's rounds — and closes
+them with itself. `wait` on the parent ignores them: their news is for somebody else.
+
 ## `bash` in the background
 
 - Output from the first byte goes to a log in temp next to the scratchpad; the end record keeps

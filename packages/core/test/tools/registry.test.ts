@@ -905,7 +905,7 @@ describe("a call that may run in the background", () => {
       status: "running",
       taskId: "task-1",
       notice:
-        "Running in the background as task-1. You will be told when it ends, so do not wait, sleep or poll for that. Stop it with task_stop.",
+        "Running in the background as task-1. You will be told when it ends, so do not sleep or poll for that. If nothing else is left to do until then, call task_wait. Stop it with task_stop.",
     });
     expect(inbox.take()).toMatchObject([
       { state: "started", id: "task-1", label: "deploy(staging)", toolName: "deploy", toolCallId: "c1" },
@@ -1060,6 +1060,314 @@ describe("a call that may run in the background", () => {
   });
 });
 
+/** Work that takes minutes by nature: the model is not asked whether to wait for it. */
+describe("a tool that always runs in the background", () => {
+  function longTool(over: Record<string, unknown> = {}) {
+    const seen: { input?: unknown; context?: ToolContext } = {};
+    let finish!: (value: unknown) => void;
+    const work = new Promise<unknown>((resolve) => {
+      finish = resolve;
+    });
+    const tool = defineTool({
+      name: "research",
+      description: "Research a question.",
+      danger: "safe",
+      inputSchema: z.object({ question: z.string(), carry_on: z.string().optional() }),
+      describe: (input) => input.question,
+      background: { always: true, taskId: (input) => input.carry_on, ...over },
+      execute: (input, context) => {
+        seen.input = input;
+        seen.context = context;
+        return work;
+      },
+    });
+    return { tool, seen, finish };
+  }
+
+  function background(graceMs = 20) {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({
+      dir: join(tmpdir(), "wraith-registry-tasks-never-written"),
+      inbox,
+      graceMs,
+      newId: sequentialIds(),
+    });
+    return { inbox, tasks };
+  }
+
+  const ask = (extra: Record<string, unknown> = {}) => call("research", { question: "why", ...extra });
+
+  test("is shown to the model as it was written: there is no flag to set", async () => {
+    const { tool } = longTool();
+    const { tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const shown = registry.modelTools.research as { description: string; inputSchema: z.ZodObject };
+
+    expect(Object.keys(shown.inputSchema.shape)).toEqual(["question", "carry_on"]);
+    expect(shown.description).toBe("Research a question.");
+  });
+
+  test("every call is deferred, and the tool gets its input whole", async () => {
+    const { tool, seen, finish } = longTool();
+    const { inbox, tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const outcome = await registry.execute(ask(), runContext);
+
+    expect(outcome.output).toMatchObject({ status: "running", taskId: "task-1" });
+    expect(seen.input).toEqual({ question: "why" });
+    expect(seen.context?.task?.id).toBe("task-1");
+    expect(inbox.take()).toMatchObject([{ state: "started", id: "task-1" }]);
+
+    finish("because");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(inbox.take()).toMatchObject([{ state: "finished", id: "task-1", output: "because" }]);
+  });
+
+  // In the foreground such a call would hold its turn for minutes, with nothing saying why.
+  test("a registry with no task registry refuses to be built with one", async () => {
+    const { tool } = longTool();
+
+    const failure = await registryWith({ sources: [source("builtin", [tool])] }).catch(
+      (error: unknown) => error,
+    );
+
+    expect(isAgentError(failure) && failure.code).toBe("config/invalid");
+    expect(isAgentError(failure) && failure.message).toContain("research");
+  });
+
+  test("a call that carries on earlier work runs under the id its tool names", async () => {
+    const { tool } = longTool();
+    const { inbox, tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const outcome = await registry.execute(ask({ carry_on: "agent-7" }), runContext);
+
+    expect(outcome.output).toMatchObject({ status: "running", taskId: "agent-7" });
+    expect(inbox.take()).toMatchObject([{ state: "started", id: "agent-7" }]);
+  });
+
+  test("and is refused while that work is still running", async () => {
+    const { tool } = longTool();
+    const { tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    await registry.execute(ask({ carry_on: "agent-7" }), runContext);
+
+    const second = await registry.execute({ ...ask({ carry_on: "agent-7" }), toolCallId: "c2" }, runContext);
+
+    expect(second.error?.code).toBe("tool/task-running");
+  });
+});
+
+describe("waiting for background work", () => {
+  function background() {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({
+      dir: join(tmpdir(), "wraith-registry-tasks-never-written"),
+      inbox,
+      graceMs: 20,
+      newId: sequentialIds(),
+    });
+    return { inbox, tasks };
+  }
+
+  test("a registry with tasks lists a way to wait beside the way to stop", async () => {
+    const { tasks } = background();
+    const registry = await registryWith({ tasks });
+
+    expect(
+      registry.entries.filter((entry) => entry.sourceId === "tasks").map((entry) => entry.name),
+    ).toEqual(["task_stop", "task_wait"]);
+  });
+
+  test("which can be hidden like any other tool", async () => {
+    const { tasks } = background();
+    const registry = await registryWith({ tasks, deny: ["task_wait"] });
+    expect(Object.keys(registry.modelTools)).not.toContain("task_wait");
+  });
+
+  test("without tasks there is nothing to wait for, and no tool for it", async () => {
+    const registry = await registryWith();
+    expect(Object.keys(registry.modelTools)).not.toContain("task_wait");
+  });
+
+  // Beside a call still on its way to the background, it would find nothing running.
+  test("a wait never runs beside other calls", async () => {
+    const { tasks } = background();
+    const registry = await registryWith({ tasks });
+    expect(registry.preflight(call("task_wait", {}))).toBe("serial");
+  });
+
+  test("with nothing in the background it comes back at once and says so", async () => {
+    const { tasks } = background();
+    const registry = await registryWith({ tasks });
+
+    const outcome = await registry.execute(call("task_wait", {}), runContext);
+
+    expect(outcome.output).toMatchObject({ status: "idle" });
+  });
+});
+
+/** An agent a tool starts gets the registry's own tools: fewer names, the same rules. */
+describe("tools handed on to another agent", () => {
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  const deployTool = defineTool({
+    name: "deploy",
+    description: "Deploy to an environment.",
+    danger: "safe",
+    inputSchema: z.object({ environment: z.string() }),
+    background: true,
+    execute: () => new Promise<never>(() => {}),
+  });
+
+  /** The only way to a delegation is a tool's context, so a tool is run to get one. */
+  async function handingOn(over: Partial<ToolRegistryOptions> = {}) {
+    let given: ToolContext | undefined;
+    const grab = defineTool({
+      name: "grab",
+      description: "Keeps the context it was given.",
+      danger: "safe",
+      inputSchema: z.object({}),
+      execute: async (_input, context) => {
+        given = context;
+        return null;
+      },
+    });
+    const registry = await registryWith({
+      ...over,
+      sources: [...(over.sources ?? [source("builtin", [noteTool, lookTool])]), source("host", [grab])],
+    });
+    await registry.execute(call("grab", {}), runContext);
+    const delegate = given?.delegate;
+    if (delegate === undefined) throw new Error("the registry handed out no delegate");
+    return { registry, delegate };
+  }
+
+  function background() {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({
+      dir: join(tmpdir(), "wraith-registry-tasks-never-written"),
+      inbox,
+      graceMs: 20,
+      newId: sequentialIds(),
+    });
+    return { inbox, tasks };
+  }
+
+  test("with no list it is every tool; with one, only those; a denied name is out either way", async () => {
+    const { delegate } = await handingOn();
+
+    expect(Object.keys(delegate({}).tools.modelTools)).toEqual(["grab", "look", "note"]);
+    expect(Object.keys(delegate({ allow: ["look"] }).tools.modelTools)).toEqual(["look"]);
+    expect(Object.keys(delegate({ deny: ["grab", "note"] }).tools.modelTools)).toEqual(["look"]);
+    expect(Object.keys(delegate({ allow: ["lo*", "note"], deny: ["note"] }).tools.modelTools)).toEqual(["look"]);
+  });
+
+  test("a name left out cannot be called, and the refusal names only what is there", async () => {
+    const { delegate } = await handingOn();
+    const { tools } = delegate({ allow: ["look"] });
+
+    const outcome = await tools.execute(call("note"), runContext);
+
+    expect(outcome.error?.code).toBe("tool/not-found");
+    expect(outcome.error?.message).toContain("Available tools: look.");
+  });
+
+  test("what the host's configuration hides stays hidden", async () => {
+    const { delegate } = await handingOn({ deny: ["note"] });
+    expect(Object.keys(delegate({ allow: ["note", "look"] }).tools.modelTools)).toEqual(["look"]);
+  });
+
+  test("the policy is the registry's: a write is asked about there as it is here", async () => {
+    const { seen, handler } = approvalHandler("denied");
+    const { delegate } = await handingOn({ approval: handler });
+
+    const outcome = await delegate({}).tools.execute(call("note"), runContext);
+
+    expect(seen).toEqual(["note(src/a.ts)"]);
+    expect(outcome.error?.code).toBe("tool/denied");
+  });
+
+  // The TUI keeps one card, whoever asks: two registries would have asked at once.
+  test("its questions wait their turn behind the registry's own", async () => {
+    let open = 0;
+    let most = 0;
+    const answers: (() => void)[] = [];
+    const { registry, delegate } = await handingOn({
+      approval: async () => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise<void>((resolve) => answers.push(resolve));
+        open -= 1;
+        return "approved";
+      },
+    });
+
+    const mine = registry.execute({ ...call("note", { path: "a" }), toolCallId: "c1" }, runContext);
+    const theirs = delegate({}).tools.execute({ ...call("note", { path: "b" }), toolCallId: "c2" }, runContext);
+
+    await settle();
+    expect(answers).toHaveLength(1);
+    answers[0]?.();
+    await settle();
+    answers[1]?.();
+    await Promise.all([mine, theirs]);
+
+    expect(most).toBe(1);
+  });
+
+  test("given tasks, its deferred calls are announced to its own inbox, never the registry's", async () => {
+    const { inbox, tasks } = background();
+    const theirs = createInbox();
+    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+
+    const handed = delegate({ tasks: { id: "agent-7", inbox: theirs } });
+    const outcome = await handed.tools.execute(
+      call("deploy", { environment: "staging", run_in_background: true }),
+      runContext,
+    );
+
+    expect(outcome.output).toMatchObject({ status: "running" });
+    expect(theirs.take()).toMatchObject([{ state: "started", toolName: "deploy" }]);
+    expect(inbox.take()).toEqual([]);
+    expect(handed.tasks?.list().map((task) => task.status)).toEqual(["running"]);
+    // On the host's list too, so a person sees what the other agent left running.
+    expect(tasks.list()).toMatchObject([{ status: "running", owner: "agent-7" }]);
+  });
+
+  test("the task tools follow the tasks, not the list of names", async () => {
+    const { tasks } = background();
+    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+
+    const handed = delegate({ allow: ["deploy"], tasks: { id: "agent-7", inbox: createInbox() } });
+
+    expect(Object.keys(handed.tools.modelTools)).toEqual(["deploy", "task_stop", "task_wait"]);
+    expect(Object.keys(delegate({ allow: ["deploy"], deny: ["task_wait"], tasks: { id: "agent-8", inbox: createInbox() } }).tools.modelTools)).toEqual(["deploy", "task_stop"]);
+  });
+
+  test("with nothing that can be deferred it gets no tasks at all", async () => {
+    const { tasks } = background();
+    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+
+    const handed = delegate({ allow: ["look"], tasks: { id: "agent-7", inbox: createInbox() } });
+
+    expect(handed.tasks).toBeUndefined();
+    expect(Object.keys(handed.tools.modelTools)).toEqual(["look"]);
+  });
+
+  test("without tasks its calls cannot be deferred, and it is offered no flag", async () => {
+    const { tasks } = background();
+    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+
+    const { tools } = delegate({ allow: ["deploy"] });
+    const shown = tools.modelTools.deploy as { inputSchema: z.ZodObject };
+
+    expect(Object.keys(shown.inputSchema.shape)).toEqual(["environment"]);
+    expect(Object.keys(tools.modelTools)).toEqual(["deploy"]);
+  });
+});
+
 describe("tools kept off the list", () => {
   const searchTool = defineTool({
     name: "docs__search",
@@ -1102,6 +1410,62 @@ describe("tools kept off the list", () => {
       permissions,
     );
   }
+
+  /** A tool's context is the only way to a delegation, so a tool is run to get one. */
+  async function delegateOf(registry: Awaited<ReturnType<typeof withOnDemand>>, name: string) {
+    await registry.execute(call(name, {}), {
+      ...runContext,
+      signal: new AbortController().signal,
+    });
+  }
+
+  function grabbing() {
+    const held: { context?: ToolContext } = {};
+    const grab = defineTool({
+      name: "grab",
+      description: "Keeps the context it was given.",
+      danger: "safe",
+      inputSchema: z.object({}),
+      execute: async (_input, context) => {
+        held.context = context;
+        return null;
+      },
+    });
+    return { held, grab };
+  }
+
+  // `call_tool` reaches listed names too, so a narrower agent must not find the wider list behind it.
+  test("handed on, `call_tool` reaches only what the other agent was given", async () => {
+    const { held, grab } = grabbing();
+    const registry = await registryWith({
+      sources: [source("builtin", [noteTool, lookTool, grab]), onDemand(() => [searchTool, issueTool])],
+      approval: async () => "approved",
+    });
+    await delegateOf(registry, "grab");
+    const handed = held.context?.delegate?.({ allow: ["look", "call_tool", "mcp__docs__*"] });
+
+    const listed = await handed?.tools.execute(viaCallTool("note", { path: "a" }), runContext);
+    const hidden = await handed?.tools.execute(viaCallTool("mcp__github__create_issue", {}), runContext);
+    const given = await handed?.tools.execute(viaCallTool("mcp__docs__search", { query: "x" }), runContext);
+
+    expect(listed?.error?.code).toBe("tool/not-found");
+    expect(hidden?.error?.code).toBe("tool/not-found");
+    expect(given?.output).toBe("found x");
+    expect(await handed?.tools.onDemandTools?.()).toEqual(["mcp__docs__search"]);
+  });
+
+  test("handed on without `call_tool`, nothing on demand is announced to that agent", async () => {
+    const { held, grab } = grabbing();
+    const registry = await registryWith({
+      sources: [source("builtin", [lookTool, grab]), onDemand(() => [searchTool])],
+    });
+    await delegateOf(registry, "grab");
+
+    const handed = held.context?.delegate?.({ allow: ["look"] });
+
+    expect(Object.keys(handed?.tools.modelTools ?? {})).toEqual(["look"]);
+    expect(handed?.tools.onDemandTools).toBeUndefined();
+  });
 
   test("put two tools on the list, and none of their own", async () => {
     const registry = await withOnDemand();

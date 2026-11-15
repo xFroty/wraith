@@ -1025,7 +1025,27 @@ will not tell you.
     `execute` stays an ordinary function; `context.signal` is then the task's, so
     it fires on `task_stop` or when the host closes the registry — not when the
     user cancels the turn that started it. The model gets a task id at once and
-    the result as a message when the task ends.
+    the result as a message when the task ends. `background: { always: true }`
+    is for work that takes minutes by nature: every call is deferred and the
+    model is offered no flag. A registry given such a tool and no `tasks`
+    refuses to be built, because in the foreground the call would hold its turn
+    with nothing saying why. `taskId` lets a call carry on under the id of an
+    earlier task, so work that goes in rounds keeps one name.
+
+    With `tasks` the registry adds two tools of its own: `task_stop`, and
+    `task_wait`, which returns when something worth a run is in the inbox — a
+    task ended, the user wrote — when nothing is left running, or when its time
+    is up. It carries no report: the loop delivers what arrived right after.
+    A conversation that wakes itself needs no waiting; a host that answers and
+    leaves does, or the model's only way to see a result is to end its turn.
+
+    A tool that starts an agent of its own takes that agent's tools from
+    `context.delegate({ allow, deny, tasks })`: the registry's tools under
+    fewer names, with the same policy and the same single queue of approval
+    questions. `tasks: { id, inbox }` gives the other agent background tasks of
+    its own, logged in a folder of the registry's and announced to that inbox;
+    `tasks.list()` shows them with `owner`, and stopping the task `id` stops
+    them too.
 
 73. **On the way out: `tasks.close()`, then `await chat.close()`.** Closing the
     registry stops what is left and puts its `stopped` records into the inbox;
