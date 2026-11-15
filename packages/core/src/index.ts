@@ -50,6 +50,12 @@ export {
 } from "./config/paths";
 
 export {
+  describeCheckout,
+  environmentBlock,
+  type EnvironmentOptions,
+} from "./config/environment";
+
+export {
   configSchema,
   credentialsSchema,
   defaultApiKeyEnv,

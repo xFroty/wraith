@@ -485,11 +485,15 @@ will not tell you.
     `git --exec-path` before `PATH` — Git for Windows ships bash but leaves it
     off `PATH`, and wherever WSL is enabled `bash` on `PATH` is WSL's launcher,
     which runs the command in Linux — and `tools.bashPath` overrides everything.
-16. **Tell the model where it is.** Nothing in the core builds a system prompt,
+16. **Tell the model where it is.** The core builds no system prompt for you,
     and an agent with no environment spends its first steps discovering the
-    platform, the shell and the directory layout by running commands. Put the
-    working directory, the platform, the shell and a top-level listing in the
-    prompt; `apps/cli/src/prompt.ts` is the worked example.
+    platform, the shell and the directory layout by running commands.
+    `environmentBlock({ cwd, paths })` returns those facts as a fragment for
+    `composeSystemPrompt`: the working directory, the project root, the
+    platform, the shell, today's date, the git branch and a top-level listing.
+    Pass `model` to state it, and `session` for lines that name the session,
+    such as a scratch directory; they go last so the rest stays one cached
+    prefix. It reads the disk, so call it once when you assemble the agent.
 17. **`ToolRunContext.emit` publishes while the call is still running.** Use it
     for anything an observer needs before the outcome — an approval request
     above all, because a remote handler learns there is a question to answer

@@ -11,15 +11,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAppPaths, TOOL_POLICY_GUIDANCE } from "@wraith-ai/core";
-import { environmentBlock, loadSystemPrompt, trustBoundary } from "../src/prompt";
+import { loadSystemPrompt, sessionEnvironment, trustBoundary } from "../src/prompt";
 import type { SessionRoots } from "../src/roots";
 
 /**
- * L1 — what the model is told before it does anything.
- *
- * Every line of the environment block replaces at least one round trip. The
- * session that motivated it had the agent run `find … | wc -l`, then cmd
- * syntax, then PowerShell, purely because nothing said which platform it was on.
+ * L1 — what this application adds to the prompt the core composes: the
+ * directories a session owns, and the product half with its overrides. The
+ * facts of the environment block itself are checked in core.
  */
 
 let dir: string | undefined;
@@ -62,87 +60,6 @@ const pathsFor = (root: string, cwd = root) =>
     hasProjectDir: (directory) => directory.startsWith(root) && existsSync(join(directory, ".wraith")),
   });
 
-describe("the environment block", () => {
-  test("states the things the agent would otherwise go looking for", async () => {
-    const root = workspace();
-    mkdirSync(join(root, "packages"), { recursive: true });
-    writeFileSync(join(root, "package.json"), "{}", "utf8");
-
-    const block = await environmentBlock(pathsFor(root), root);
-
-    expect(block).toContain(root);
-    expect(block).toContain(process.platform);
-    expect(block).toContain("bash");
-    expect(block).toContain("packages/");
-    expect(block).toContain("package.json");
-  });
-
-  test("names the branch when there is a repository, and says no when there is not", async () => {
-    const root = workspace();
-    expect(await environmentBlock(pathsFor(root), root)).toContain("Git repository: no");
-
-    mkdirSync(join(root, ".git"), { recursive: true });
-    writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/feature/x\n", "utf8");
-
-    expect(await environmentBlock(pathsFor(root), root)).toContain("branch feature/x");
-  });
-
-  test("a detached head is reported as such rather than as no repository", async () => {
-    const root = workspace();
-    mkdirSync(join(root, ".git"), { recursive: true });
-    writeFileSync(join(root, ".git", "HEAD"), "9c1f2b3d4e5f\n", "utf8");
-
-    expect(await environmentBlock(pathsFor(root), root)).toContain("(detached)");
-  });
-
-  /**
-   * Found by running the CLI in a worktree: `.git` there is a file, so
-   * reading `<root>/.git/HEAD` said "no repository" — and nested inside the
-   * main checkout it found that checkout's HEAD and named somebody else's branch.
-   */
-  test("in a linked worktree it names that worktree's branch and whose worktree it is", async () => {
-    const root = workspace();
-    const main = join(root, "project");
-    const linked = join(main, ".claude", "worktrees", "fix");
-    const admin = join(main, ".git", "worktrees", "fix");
-    mkdirSync(admin, { recursive: true });
-    mkdirSync(linked, { recursive: true });
-    writeFileSync(join(main, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
-    // As git writes them on every platform: forward slashes, absolute.
-    writeFileSync(join(linked, ".git"), `gitdir: ${admin.replaceAll("\\", "/")}\n`, "utf8");
-    writeFileSync(join(admin, "commondir"), "../..\n", "utf8");
-    writeFileSync(join(admin, "gitdir"), `${join(linked, ".git").replaceAll("\\", "/")}\n`, "utf8");
-    writeFileSync(join(admin, "HEAD"), "ref: refs/heads/fix\n", "utf8");
-
-    const block = await environmentBlock(pathsFor(root, linked), linked);
-
-    expect(block).toContain("on branch fix");
-    expect(block).not.toContain("on branch main");
-    expect(block).toContain(`in a worktree of ${main}`);
-    expect(block).toContain(`Project root: ${linked}`);
-  });
-
-  test("from a subdirectory it still finds the repository", async () => {
-    const root = workspace();
-    const sub = join(root, "packages", "core");
-    mkdirSync(sub, { recursive: true });
-    mkdirSync(join(root, ".git"), { recursive: true });
-    writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
-
-    expect(await environmentBlock(pathsFor(root, sub), sub)).toContain("branch main");
-  });
-
-  test("hides the directories that would crowd out everything else", async () => {
-    const root = workspace();
-    mkdirSync(join(root, "node_modules"), { recursive: true });
-    mkdirSync(join(root, "src"), { recursive: true });
-
-    const block = await environmentBlock(pathsFor(root), root);
-    expect(block).toContain("src/");
-    expect(block).not.toContain("node_modules");
-  });
-});
-
 /** The two directories outside the workspace that are still ours. */
 describe("what the session owns outside the workspace", () => {
   const outside = (session: string, alias?: string): SessionRoots => {
@@ -163,7 +80,7 @@ describe("what the session owns outside the workspace", () => {
     const root = workspace();
     const session = outside("s1");
 
-    const block = await environmentBlock(pathsFor(root), root, undefined, session);
+    const block = await sessionEnvironment(pathsFor(root), root, undefined, session);
 
     expect(block).toContain(`Scratch directory: ${session.scratchpad.replaceAll("\\", "/")}`);
     expect(block).not.toContain("bash prints it as");
@@ -174,7 +91,7 @@ describe("what the session owns outside the workspace", () => {
     const root = workspace();
     const session = outside("s1");
 
-    const block = await environmentBlock(pathsFor(root), root, undefined, session);
+    const block = await sessionEnvironment(pathsFor(root), root, undefined, session);
     const boundary = await trustBoundary(pathsFor(root), root, session);
 
     expect(block).toContain(`Background task logs: ${session.tasksDir.replaceAll("\\", "/")}`);
@@ -191,9 +108,9 @@ describe("what the session owns outside the workspace", () => {
     const root = workspace();
     const paths = pathsFor(root);
 
-    const bare = await environmentBlock(paths, root);
-    const first = await environmentBlock(paths, root, undefined, outside("s1"));
-    const second = await environmentBlock(paths, root, undefined, outside("s2"));
+    const bare = await sessionEnvironment(paths, root);
+    const first = await sessionEnvironment(paths, root, undefined, outside("s1"));
+    const second = await sessionEnvironment(paths, root, undefined, outside("s2"));
 
     expect(first.startsWith(bare)).toBe(true);
     expect(second.startsWith(bare)).toBe(true);
@@ -210,7 +127,7 @@ describe("what the session owns outside the workspace", () => {
     const alias = "/c/Users/me/AppData/Local/Temp/wraith/project/s1/scratchpad";
     const session = outside("s1", alias);
 
-    const block = await environmentBlock(pathsFor(root), root, undefined, session);
+    const block = await sessionEnvironment(pathsFor(root), root, undefined, session);
 
     expect(block).toContain(`Scratch directory: ${session.scratchpad.replaceAll("\\", "/")}`);
     expect(block).not.toContain(alias);
@@ -238,6 +155,19 @@ describe("what the session owns outside the workspace", () => {
 
     expect(boundary).not.toContain("scratch");
     expect(boundary).toContain("Outside it: every other directory");
+  });
+
+  // The boundary and the block describe one checkout, from one function in core.
+  test("the boundary names the branch the block names", async () => {
+    const root = workspace();
+    mkdirSync(join(root, ".git"), { recursive: true });
+    writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/feature/x\n", "utf8");
+
+    const boundary = await trustBoundary(pathsFor(root), root);
+    const block = await sessionEnvironment(pathsFor(root), root);
+
+    expect(boundary).toContain("a git repository on branch feature/x");
+    expect(block).toContain("Git repository: yes, on branch feature/x");
   });
 });
 

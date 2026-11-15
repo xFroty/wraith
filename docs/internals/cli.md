@@ -67,6 +67,11 @@ repository and its branch, a listing of the root, the scratchpad path. An agent 
 facts spends its first turns on reconnaissance, and every turn is a full model call. The block
 is frozen with the session (see the prompt cache in [providers](./providers.md)).
 
+**The block itself is core's** (`environmentBlock` in `config/environment.ts`), because every
+host on core needs the same facts and half of them describe core's own tools. It sits in
+`config/`, not beside the prompt fragments in `agent/`, because it reads the disk. The CLI adds
+only the lines naming the session's directories, whose layout is the host's.
+
 ### Sessions in `run`
 
 A new session by default; continuing is explicit (`--continue`, `--session <id>`). `--continue`
