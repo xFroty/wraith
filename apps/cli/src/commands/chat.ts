@@ -166,6 +166,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
         // The same pair the front end gets from `runtime`, so its tasks report
         // into the inbox its conversation reads.
         tasks: runtimeFor(request.session).tasks,
+        subagents: runtimeFor(request.session).subagents,
         // Passed through, not read: the agent consults it later, and reading
         // it here would put the mode back into the build.
         mode: request.mode,

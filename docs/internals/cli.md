@@ -79,6 +79,23 @@ picks the latest session of the same mode (`meta.source`) in the same checkout; 
 continue it starts a new one and says so. The session id must be discoverable from the first
 run: stderr in text mode, the event stream in `--json`.
 
+### Agents in `run`
+
+`run` answers one prompt and leaves, so its conversation does not wake itself. Agents are the
+exception: while one the model started is at work the command stays, waits on the task registry,
+and starts a run for each report. Without this a model that did not call `task_wait` would lose
+its agents at the end of its turn. A run with no agent at work ends with its turn as before, and
+what is left in the background is stopped.
+
+In `--json` the agents' events are in the same stream, each with the asking run as
+`parentRunId` and the agent's id as `run-start.sessionId`. **Their `record` events are left
+out**: they belong to the agents' own sessions, and a script that stores every `record` would
+store them in the wrong log. In text mode only the start and the report are shown.
+
+The session's agents are made in `sessionRuntime`, beside its inbox and tasks, not in a build:
+an agent at work outlives a change of model, as a task does. A build tells them which model it
+runs on, which is what agents started from then on use by default.
+
 ### Approvals when nobody is at the terminal
 
 With stdin not a TTY no approval handler is installed, so `ask` becomes the existing refusal

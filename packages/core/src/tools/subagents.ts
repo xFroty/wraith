@@ -59,8 +59,12 @@ export interface SubagentType {
 
 export interface SubagentsOptions {
   agents: Readonly<Record<string, SubagentType>>;
-  /** What an agent runs on when neither the call nor its type names a model. */
-  model: Model | AgentLanguageModel;
+  /**
+   * What an agent runs on when neither the call nor its type names a model. A
+   * function for a host whose own model changes: asked when an agent starts,
+   * so agents follow the switch and those already at work are left alone.
+   */
+  model: Model | AgentLanguageModel | (() => Model | AgentLanguageModel);
   /**
    * Resolves a model by name. With it the model may choose a model and an
    * effort per agent, and a type may name its own; without it nobody can.
@@ -202,7 +206,8 @@ interface Ended {
 export function createSubagents(options: SubagentsOptions): Subagents {
   const logger = options.logger ?? noopLogger;
   const now = options.now ?? Date.now;
-  const fallback = toModel(options.model);
+  const fallback = (): Model =>
+    toModel(typeof options.model === "function" ? options.model() : options.model);
   const { models, store } = options;
   const maxWorking = options.maxWorking ?? DEFAULT_MAX_WORKING;
   const names = Object.keys(options.agents).sort();
@@ -251,9 +256,9 @@ export function createSubagents(options: SubagentsOptions): Subagents {
   const modelFor = async (type: SubagentType, asked: Pick<SpawnInput, "model" | "reasoning">): Promise<Model> => {
     const ref = asked.model ?? type.model;
     const reasoning = asked.reasoning ?? type.reasoning;
-    if (models === undefined || (ref === undefined && reasoning === undefined)) return fallback;
+    if (models === undefined || (ref === undefined && reasoning === undefined)) return fallback();
 
-    const named = ref ?? fallback.ref;
+    const named = ref ?? fallback().ref;
     if (named === undefined) {
       throw new AgentError(
         "tool/failed",
@@ -375,7 +380,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     // The model it last ran on, when that can be named again.
     const profile = session.meta.profile;
     const model =
-      models !== undefined && typeof profile === "string" ? await models.resolve(profile) : fallback;
+      models !== undefined && typeof profile === "string" ? await models.resolve(profile) : fallback();
     const description = typeof session.meta.description === "string" ? session.meta.description : type;
     return assemble({ id, type, description, model, session }, context);
   };

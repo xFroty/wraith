@@ -7,6 +7,7 @@ import {
   imagesNote,
   stopRunningProcesses,
   type Attachment,
+  type Conversation,
   type RunResult,
   type SerializedError,
 } from "@wraith-ai/core";
@@ -100,6 +101,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
   const { built, notice } = await buildForSession(workspace, {
     session,
     tasks: runtime.tasks,
+    subagents: runtime.subagents,
     mode: () => modes.initial,
     modes: modes.reachable,
     ...(options.model === undefined ? {} : { model: options.model }),
@@ -144,6 +146,7 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     store: workspace.store,
     inbox: runtime.inbox,
     // One prompt, one answer: a task that ends afterwards waits for the next run.
+    // Agents are the exception, and this command wakes the model for them itself.
     wake: false,
   });
   let ended: RunResult | undefined;
@@ -153,7 +156,20 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     else if (event.type === "turn-error") failed = event.error;
     else if (event.type !== "turn-start") renderer.handle(event);
   });
-  const stopInterrupting = interruptOnce(() => chat.abort(), io);
+  // A script reading `--json` gets what the agents do as well, each event marked
+  // with the run that asked for it. Never their records: those belong to their
+  // own sessions, and a script that stores every `record` would store them here.
+  if (options.json) {
+    runtime.subagents.subscribe(({ event }) => {
+      if (event.type === "turn-start" || event.type === "turn-end" || event.type === "turn-error") return;
+      if (event.type !== "record") renderer.handle(event);
+    });
+  }
+  const interrupted = new AbortController();
+  const stopInterrupting = interruptOnce(() => {
+    interrupted.abort();
+    chat.abort();
+  }, io);
 
   // Started once the run is committed, so a stale catalog costs nobody a wait.
   refreshInBackground(workspace.catalog);
@@ -161,10 +177,27 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
 
   try {
     await chat.send({ text: prompt, attachments });
+
+    // An agent's report is the rest of the answer, so the run is not over while
+    // one works: ended here, the agents would be stopped and their work lost.
+    const over = (): boolean =>
+      interrupted.signal.aborted ||
+      failed !== undefined ||
+      ended?.reason === "aborted" ||
+      ended?.reason === "error";
+    while (!over()) {
+      if (runtime.inbox.wakes()) {
+        await wokenTurn(chat);
+        continue;
+      }
+      if (!runtime.subagents.list().some((agent) => agent.working)) break;
+      await runtime.tasks.wait({ timeoutMs: AGENT_WAIT_MS, signal: interrupted.signal });
+    }
     renderer.finish();
 
     // What is still running is stopped, and the log says so for whoever
     // continues the session.
+    await runtime.subagents.close();
     runtime.tasks.close();
     await chat.close();
 
@@ -182,6 +215,21 @@ export async function runCommand(io: CliIO, options: RunOptions): Promise<number
     await built.close();
     await workspace.mcp.close();
   }
+}
+
+/** How long one look at the agents may take; the loop looks again while any works. */
+const AGENT_WAIT_MS = 60_000;
+
+/** Starts a run for what waits in the inbox, and settles when that run is over. */
+function wokenTurn(chat: Conversation): Promise<void> {
+  return new Promise((resolve) => {
+    const off = chat.subscribe((event) => {
+      if (event.type !== "turn-end" && event.type !== "turn-error") return;
+      off();
+      resolve();
+    });
+    chat.wake();
+  });
 }
 
 /**

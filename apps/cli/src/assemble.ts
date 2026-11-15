@@ -1,5 +1,6 @@
 import {
   AgentError,
+  builtinSubagents,
   chainApproval,
   checkoutMeta,
   createAgent,
@@ -9,6 +10,7 @@ import {
   createLayeredPolicy,
   createMcpServers,
   createPermissionPolicy,
+  createSubagents,
   createTaskRegistry,
   createTitler,
   createToolRegistry,
@@ -18,6 +20,7 @@ import {
   registryFromConfig,
   resolveAuxiliaryModel,
   resumeModel,
+  subagentSessionStore,
   type Agent,
   type AppPaths,
   type ApprovalHandler,
@@ -25,6 +28,7 @@ import {
   type ConfiguredRegistry,
   type InboxQueue,
   type McpServers,
+  type Model,
   type ModelCapabilities,
   type ModelMessage,
   type PermissionPolicy,
@@ -35,6 +39,7 @@ import {
   type SessionRecordInput,
   type SessionPermissions,
   type SessionStore,
+  type Subagents,
   type TaskRegistry,
   type ToolRegistry,
   type ToolRunner,
@@ -45,9 +50,9 @@ import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { loadHostConfig, type HostConfig } from "./host-config";
 import { surprisingKeySources } from "./key-notice";
 import { mcpAuthStore } from "./oauth-store";
-import { loadSystemPrompt, trustBoundary } from "./prompt";
+import { loadSystemPrompt, sessionEnvironment, trustBoundary } from "./prompt";
 import { dropEmptyScratchpad, dropEmptyTasksDir, sessionRoots, touchScratchpad } from "./roots";
-import { openSessionStore } from "./store";
+import { openSessionStore, sessionDirOf } from "./store";
 import { toolSources, webToolOptions } from "./tool-options";
 import { mcpEnv, providerEnv, type Scope } from "./trust";
 
@@ -211,29 +216,81 @@ export interface BuildOptions {
    * build is replaced on every change of model, and tasks have to outlive it.
    */
   tasks?: TaskRegistry;
+  /**
+   * The session's agents, from `sessionRuntime`, for the reason its tasks come
+   * from there: an agent at work has to outlive a change of model. They need
+   * `tasks`, and are left out without them.
+   */
+  subagents?: SessionSubagents;
+}
+
+/** The agents a session's agent starts, told which model each build runs on. */
+export interface SessionSubagents extends Subagents {
+  /** What agents started from now on run on by default. Those at work are left alone. */
+  follow(model: Model): void;
 }
 
 /** What a session keeps beside its agent: where things arrive, and what runs behind it. */
 export interface SessionRuntime {
   inbox: InboxQueue;
   tasks: TaskRegistry;
+  subagents: SessionSubagents;
 }
 
 /**
- * One inbox and one task registry for a session. The same inbox has to reach
- * whatever runs the turns: tasks put their endings into this one.
+ * One inbox, one task registry and one set of agents for a session. The same
+ * inbox has to reach whatever runs the turns: tasks and agents put their
+ * endings into this one.
  */
 export function sessionRuntime(workspace: Workspace, session: Session): SessionRuntime {
-  const { tasksDir } = sessionRoots(workspace.config, workspace.paths, session.id);
+  const outside = sessionRoots(workspace.config, workspace.paths, session.id);
+  const { tasksDir } = outside;
   const inbox = createInbox();
   const tasks = createTaskRegistry({ dir: tasksDir, inbox });
 
+  let model: Model | undefined;
+  const subagents = createSubagents({
+    agents: builtinSubagents,
+    model: () => {
+      // A tool runs only inside a build, and every build says which model it runs on.
+      if (model === undefined) throw new AgentError("config/invalid", "No build has named a model for agents yet.");
+      return model;
+    },
+    // Asked each time: a reload replaces the workspace's registry.
+    models: {
+      providerNames: () => workspace.registry.providerNames(),
+      provider: (name) => workspace.registry.provider(name),
+      resolve: (ref, options) => workspace.registry.resolve(ref, options),
+    },
+    // Beside the session's log, so the list of sessions never shows an agent's.
+    ...(workspace.config.session.store === "memory"
+      ? {}
+      : {
+          store: subagentSessionStore({
+            dir: sessionDirOf(workspace.config, workspace.paths),
+            parentId: session.id,
+          }),
+        }),
+    maxSteps: workspace.config.limits.maxSteps,
+    compaction: workspace.config.compaction.enabled ? { model: workspace.config.compaction.model } : false,
+    environment: (theirs) => sessionEnvironment(workspace.paths, workspace.cwd, theirs.modelId, outside),
+  });
+
   return {
     inbox,
+    subagents: {
+      ...subagents,
+      follow: (next) => {
+        model = next;
+      },
+    },
     tasks: {
       ...tasks,
       close: () => {
+        // Stops the agents too: each round of an agent's work is one of these tasks.
         tasks.close();
+        // Unawaited: what an agent's log gains here is a note that it was stopped.
+        void subagents.close().catch(() => undefined);
         dropEmptyTasksDir(tasksDir);
       },
     },
@@ -372,8 +429,13 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
             ? chained(request, context)
             : (options.human?.(request, context) ?? Promise.resolve(undefined));
 
+  // Agents started from here on run on this build's model unless told otherwise.
+  options.subagents?.follow(resolved);
+  const agentTools =
+    options.subagents === undefined || options.tasks === undefined ? [] : [options.subagents.toolSource()];
+
   const tools = await createToolRegistry({
-    sources: [...(await toolSources(config, paths, workspace.web)), workspace.mcp.toolSource()],
+    sources: [...(await toolSources(config, paths, workspace.web)), ...agentTools, workspace.mcp.toolSource()],
     cwd,
     roots,
     ...(resultsDir === undefined ? {} : { resultsDir }),

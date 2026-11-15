@@ -231,7 +231,7 @@ channel (`tasks.subscribe`), because a task ends outside any run.
 | end of a chat turn | keep running; their end wakes the model |
 | `/new`, `/resume` another session | stopped by the host; `stopped` records go to the old session |
 | normal exit | the same, then `stopRunningProcesses()` |
-| end of a `wraith run` turn | stopped |
+| end of a `wraith run` turn | stopped, once no agent is at work: the command waits for the agents its model started and wakes the model for each report, since ending the run would throw their work away |
 | crash | the journal keeps a start without an end; on resume `tasks.recover(records)` marks it `lost`, never a task the registry itself ran |
 
 One accepted gap: the `started` record reaches the journal at the next inbox drain. If the turn
