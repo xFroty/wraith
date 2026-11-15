@@ -395,6 +395,20 @@ export {
 } from "./tools/tasks";
 
 export {
+  REPORT_LIMIT_BYTES,
+  SEND_MESSAGE_NAME,
+  SUBAGENTS_SOURCE_ID,
+  SUBAGENT_NAME,
+  SUBAGENT_SESSION_SOURCE,
+  builtinSubagents,
+  createSubagents,
+  type SubagentSnapshot,
+  type SubagentType,
+  type Subagents,
+  type SubagentsOptions,
+} from "./tools/subagents";
+
+export {
   builtinToolSource,
   builtinTools,
   type BuiltinToolOptions,
@@ -620,6 +634,7 @@ export {
   createFileSessionBackend,
   createFileSessionStore,
   sessionSideDir,
+  subagentSessionStore,
   type FileSessionBackendOptions,
   type FileSessionStoreOptions,
 } from "./session/file-store";

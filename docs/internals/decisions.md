@@ -82,6 +82,11 @@ the code needs it.
 - MCP tools stay off the model's tool list, behind `search_tools` and `call_tool` (not `tool_search`). → [tools](./tools.md)
 - An MCP server never starts a sign-in or registers a client by itself; the host calls `signIn` and opens the page. → [tools](./tools.md)
 - A command backgrounding itself with `&` is refused; a line typed during a turn steers; Esc recalls before it aborts. → [conversation](./conversation.md)
+- `task_wait` waits and never reads; there is still no tool to poll a task's output. → [conversation](./conversation.md)
+- Starting an agent never blocks: its report is a task's ending, through the inbox. → [conversation](./conversation.md)
+- An agent started by an agent never wakes by itself, starts no agents, and gets its task as a host message. → [conversation](./conversation.md)
+- An agent's tools are a scope of its parent's registry, never a second registry: one policy, one queue of questions. → [tools](./tools.md)
+- An agent's session is kept beside its parent's log and is never listed as a session. → [conversation](./conversation.md)
 - Processes are stopped by the PIDs we started, never by pattern. → [conversation](./conversation.md)
 
 ## Front ends

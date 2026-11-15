@@ -36,6 +36,12 @@ export interface ConversationOptions {
    * cut short.
    */
   wake?: boolean;
+  /**
+   * The run this conversation works for, when another agent's tool started it:
+   * its events then carry that id as `parentRunId`. A function, because each
+   * turn may be asked for by a different run.
+   */
+  parentRunId?: string | (() => string | undefined);
 }
 
 export type ConversationEvent =
@@ -132,7 +138,13 @@ export function createConversation(options: ConversationOptions): Conversation {
     try {
       if (agent === undefined) throw noAgent();
       const input = prompt === undefined ? { session } : { session, prompt };
-      const stream = run(agent, input, { signal: abort.signal, inbox });
+      const parentRunId =
+        typeof options.parentRunId === "function" ? options.parentRunId() : options.parentRunId;
+      const stream = run(agent, input, {
+        signal: abort.signal,
+        inbox,
+        ...(parentRunId === undefined ? {} : { parentRunId }),
+      });
       try {
         let next = await stream.next();
         while (next.done !== true) {

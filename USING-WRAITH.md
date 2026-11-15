@@ -1208,6 +1208,51 @@ will not tell you.
     { imagesInToolResults: false })` it is yours to set, after checking how the
     adapter sends a tool result with a `file` part.
 
+87. **An agent starts agents through `createSubagents({ agents, model })`,
+    whose `toolSource()` goes into the registry beside `tasks`.** It adds
+    `subagent` and `send_message`. Neither blocks: a call returns the agent's
+    id at once, and the agent's report arrives through the inbox as a task's
+    end, so the wiring of rule 71 is all it needs. The model waits with
+    `task_wait` when it has nothing else to do, and stops an agent with
+    `task_stop` and the same id. A registry given these tools and no `tasks`
+    refuses to be built. `examples/subagents.ts` is the whole wiring.
+
+88. **A kind of agent is data: `{ description, system, tools?, model?,
+    reasoning?, maxSteps? }`.** `builtinSubagents` has two, `general` and a
+    read-only `explore`; spread it and add your own. `tools` are names, as
+    globs, out of the registry's own: an agent gets a narrower scope of your
+    registry (rule 72), never a second one, so your policy and your approval
+    handler cover it and its questions wait their turn behind your agent's. An
+    agent never gets the two tools that start agents.
+
+89. **`model` is what agents run on; `models` lets the model choose.** With a
+    provider registry in `models`, `subagent` has `model` and `reasoning`
+    parameters and a kind of agent may name its own; without it the parameters
+    do not exist, and a kind that names a model is refused when you call
+    `createSubagents`. The names of your models are never put into the tool's
+    description, which opens every request: a wrong name comes back as the
+    call's error.
+
+90. **Give agents the rest of what you gave your own agent, or they run
+    without it.** `environment: (model) => environmentBlock({ cwd, paths,
+    model: model.modelId })` puts the workspace into an agent's prompt after
+    its role. `maxSteps` is their step limit. They compact their history with
+    their own model unless `compaction` says `false` or names a cheaper one.
+
+91. **An agent's session goes where `store` says; without one it lives in
+    memory.** For sessions in files, `subagentSessionStore({ dir, parentId })`
+    keeps them in a folder beside the parent's log: they are not listed among
+    sessions, and deleting the parent removes them. A session's header says
+    `source: "subagent"` and names its `parent`; `send_message` to an agent
+    this process did not start reads its session back from the store, and
+    refuses one whose parent is another session. In a store of your own, keep
+    them out of whatever lists sessions to resume.
+
+92. **What an agent does is on `subagents.subscribe`, not in your agent's
+    events.** Each event comes with the agent's id and carries the asking
+    run as `parentRunId`. `subagents.list()` says who is working. On the way
+    out, `await subagents.close()` before `tasks.close()` (rule 73).
+
 ---
 
 ## 5. Driving the CLI instead of linking against it

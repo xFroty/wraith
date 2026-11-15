@@ -13,9 +13,10 @@ mocked disk.
   `glob **/*.ts`. The renderer adds the name and parentheses.
 - `describeResult(output)`, `preview` (a computed file change shown in the approval card),
   `parallel`, `background` are optional.
-- A tool does not print, does not call a model, does not ask for approval (the policy does),
-  and throws only `AgentError` with a code. It returns data, not formatted text; formatting
-  belongs to `ui-kit`.
+- A tool does not print, does not ask for approval (the policy does), and throws only
+  `AgentError` with a code. It returns data, not formatted text; formatting belongs to `ui-kit`.
+- A tool calls no model itself. The two that start agents (`tools/subagents.ts`) hand the work
+  to a conversation, which does; they import nothing from the AI SDK.
 
 `execute` is called by us, never by the SDK. The model receives only `description` and
 `inputSchema` (`tools/to-model.ts`, built by hand so `ai` is not imported in `tools/`). There

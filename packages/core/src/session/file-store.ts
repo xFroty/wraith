@@ -254,6 +254,18 @@ export function createFileSessionBackend(options: FileSessionBackendOptions): Se
 }
 
 /**
+ * Where the agents a session started keep their own logs: a folder beside its
+ * log. Listing a store reads only the top of its directory, so they never
+ * appear among sessions, and deleting the session takes them along.
+ */
+export function subagentSessionStore(
+  options: FileSessionStoreOptions & { parentId: string },
+): SessionStore {
+  const { parentId, ...rest } = options;
+  return createFileSessionStore({ ...rest, dir: join(sessionSideDir(options.dir, parentId), "subagents") });
+}
+
+/**
  * A file is created with a session's first message, not by `create()`, so a
  * chat left without a word leaves no empty log for `--continue` to pick.
  */

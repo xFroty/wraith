@@ -91,6 +91,33 @@ describe("turns, one after another", () => {
     expect(chat.session.messages).toHaveLength(2);
   });
 
+  test("a conversation working for another run marks every event with that run", async () => {
+    const { agent } = agentWith([{ text: "one" }, { text: "two" }]);
+    let asker = "run-a";
+    const chat = createConversation({ agent, parentRunId: () => asker });
+    const events = record(chat);
+
+    await chat.send("first");
+    asker = "run-b";
+    await chat.send("second");
+
+    const parents = events.flatMap((event) => ("parentRunId" in event ? [event.parentRunId] : []));
+    expect(new Set(parents)).toEqual(new Set(["run-a", "run-b"]));
+    // Asked at the start of each turn, so a later round belongs to whoever asked for it.
+    expect(parents.indexOf("run-b")).toBeGreaterThan(parents.lastIndexOf("run-a"));
+  });
+
+  test("and an ordinary one has no parent", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    await chat.send("hello");
+
+    expect(events.flatMap((event) => ("parentRunId" in event ? [event.parentRunId] : []))).toContain(null);
+    expect(events.some((event) => "parentRunId" in event && event.parentRunId !== null)).toBe(false);
+  });
+
   // Found on a resumed chat: a five-minute turn showed its prompt at the minute it ended.
   test("a prompt is dated when it was sent, not when its turn was written", async () => {
     const scripted = scriptedModel([callTool, { text: "done" }]);
