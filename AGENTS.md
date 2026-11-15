@@ -21,9 +21,10 @@ ships as a single executable built with `bun build --compile`.
 `run(agent, { session, prompt })` is an async generator of `AgentEvent`s. Each step calls the
 model with tools that have no `execute`; tool calls go through a `ToolRunner` that asks the
 permission policy, asks an `ApprovalHandler` when the policy says `ask`, and runs the tool. The
-run returns the records it added; the host writes them to a `SessionStore`, an append-only
-journal. `createConversation` wraps this for front ends: one session, turns, steering, an inbox
-that wakes the model when a background task ends. Details: `docs/internals/overview.md`.
+run sends each record it adds as a `record` event and returns only how it ended; the host writes
+each to a `SessionStore`, an append-only journal, before pulling the next. `createConversation`
+wraps this for front ends: one session, turns, steering, an inbox that wakes the model when a
+background task ends. Details: `docs/internals/overview.md`.
 
 ## Where code lives
 
