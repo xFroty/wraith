@@ -1225,6 +1225,16 @@ will not tell you.
     handler cover it and its questions wait their turn behind your agent's. An
     agent never gets the two tools that start agents.
 
+    People can write kinds of their own as files: `loadSubagents(dirs)` reads
+    one `<name>.md` each, with `key: value` lines between two `---`
+    (`description`, and optionally `tools`, `model`, `reasoning`, `maxSteps`)
+    and the role under them, and returns the same data plus the files it could
+    not use, each with a reason to show. Later directories win. Pass
+    `paths.userAgentsDir`, then `paths.projectAgentsDir` from the paths
+    `loadConfig` returned: for a project you loaded untrusted that one is
+    `undefined`, because a file there is a role the repository's author gives
+    an agent with your user's tools.
+
 89. **`model` is what agents run on; `models` lets the model choose.** With a
     provider registry in `models`, `subagent` has `model` and `reasoning`
     parameters and a kind of agent may name its own; without it the parameters

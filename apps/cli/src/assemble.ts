@@ -1,6 +1,5 @@
 import {
   AgentError,
-  builtinSubagents,
   chainApproval,
   checkoutMeta,
   createAgent,
@@ -39,12 +38,14 @@ import {
   type SessionRecordInput,
   type SessionPermissions,
   type SessionStore,
+  type SubagentType,
   type Subagents,
   type TaskRegistry,
   type ToolRegistry,
   type ToolRunner,
   type WebToolOptions,
 } from "@wraith-ai/core";
+import { agentNotices, loadAgents } from "./agents";
 import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { loadHostConfig, type HostConfig } from "./host-config";
@@ -77,8 +78,15 @@ export interface Workspace {
   registry: ConfiguredRegistry;
   store: SessionStore;
   /**
-   * Anything surprising about where the API key came from, returned as lines:
-   * this module has no terminal to print them to.
+   * The kinds of agent the session's agent can start: the two built in, and
+   * what the user's and a trusted project's `agents` directories add. Fixed
+   * for the process, like the tool list they are part of.
+   */
+  agents: Record<string, SubagentType>;
+  /**
+   * Anything surprising about where the API key came from, and agent files
+   * that gave no agent, returned as lines: this module has no terminal to
+   * print them to.
    */
   notices: string[];
   /** What the web tools are built with: whether search is on, and its key. */
@@ -126,6 +134,8 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
   const loaded = loadHostConfig(scope);
   const { config, paths } = loaded;
   const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
+  // Read once: the kinds of agent are in a tool's description, which opens every request.
+  const kinds = await loadAgents(loaded);
 
   const workspace: Workspace = {
     cwd: scope.cwd,
@@ -135,7 +145,8 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     catalog,
     registry: registryFor(loaded, capabilities),
     store: openSessionStore(config, paths),
-    notices: surprisingKeySources(loaded),
+    agents: kinds.agents,
+    notices: [...surprisingKeySources(loaded), ...agentNotices(kinds.skipped)],
     web: webToolOptions(loaded),
     mcp: createMcpServers(config.mcpServers, {
       cwd: scope.cwd,
@@ -250,7 +261,7 @@ export function sessionRuntime(workspace: Workspace, session: Session): SessionR
 
   let model: Model | undefined;
   const subagents = createSubagents({
-    agents: builtinSubagents,
+    agents: workspace.agents,
     model: () => {
       // A tool runs only inside a build, and every build says which model it runs on.
       if (model === undefined) throw new AgentError("config/invalid", "No build has named a model for agents yet.");

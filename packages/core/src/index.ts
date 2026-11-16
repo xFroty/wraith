@@ -56,6 +56,13 @@ export {
 } from "./config/environment";
 
 export {
+  loadSubagents,
+  parseSubagent,
+  type LoadedSubagents,
+  type SkippedSubagentFile,
+} from "./config/subagents";
+
+export {
   configSchema,
   credentialsSchema,
   defaultApiKeyEnv,

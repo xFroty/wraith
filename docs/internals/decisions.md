@@ -50,6 +50,7 @@ the code needs it.
 - The binary reads no `.env` or `bunfig.toml` from the working directory. → [build](./build.md)
 - `key set` stores a key; `login` signs in. → [cli](./cli.md)
 - Settings written from the app go to the personal layer, never the team file by default. → [configuration](./configuration.md)
+- A project's kinds of agent are settings: asked about, and withheld from an untrusted project. Their header is `key: value` lines, not YAML, and an unknown key is refused. → [configuration](./configuration.md)
 
 ## Models, cache and cost
 

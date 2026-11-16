@@ -965,6 +965,57 @@ describe("wraith run — agents", () => {
     expect(theirs).not.toContain("send_message");
   }, 60_000);
 
+  /** A kind of agent somebody wrote as a file, in the directory a person keeps their own in. */
+  const agentFile = (header: string): string => `---\n${header}\n---\nYou review code and report bugs.\n`;
+
+  const subagentTool = (request: Record<string, unknown>) =>
+    ((request.tools ?? []) as { function?: { name?: string; description?: string; parameters?: unknown } }[]).find(
+      (tool) => tool.function?.name === "subagent",
+    )?.function;
+
+  test("a kind of agent written as a file is offered beside the two built in, and runs as written", async () => {
+    active = await harness([
+      {
+        toolCall: {
+          name: "subagent",
+          arguments: { agent: "reviewer", description: "review it", prompt: "Review the change." },
+        },
+      },
+      { text: "No bugs." },
+      { text: "The reviewer found none." },
+    ]);
+    mkdirSync(join(active.home, "agents"), { recursive: true });
+    writeFileSync(
+      join(active.home, "agents", "reviewer.md"),
+      agentFile("description: Reviews a finished change.\ntools: read_file, grep"),
+      "utf8",
+    );
+
+    const { code } = await active.run(["run", "review", "--yolo"]);
+
+    expect(code).toBe(0);
+    const offer = subagentTool(active.provider.requests[0] ?? {});
+    expect(offer?.description).toContain("- reviewer: Reviews a finished change.");
+    expect(JSON.stringify(offer?.parameters)).toContain('"reviewer"');
+    // Its own prompt and only the tools its file names.
+    const theirs = active.provider.requests[1] ?? {};
+    expect(JSON.stringify(theirs.messages)).toContain("You review code and report bugs.");
+    expect(offered(theirs).sort()).toEqual(["grep", "read_file"]);
+  }, 60_000);
+
+  test("a file that gives no agent is said at the start, with the reason, and the run goes on", async () => {
+    active = await harness([{ text: "hello" }]);
+    mkdirSync(join(active.home, "agents"), { recursive: true });
+    writeFileSync(join(active.home, "agents", "broken.md"), agentFile("description: x\ntool: grep"), "utf8");
+
+    const { stderr, code } = await active.run(["run", "hello"]);
+
+    expect(code).toBe(0);
+    expect(stderr).toContain("agent file not used:");
+    expect(stderr).toContain("broken.md — line 3: unknown key `tool`");
+    expect(subagentTool(active.provider.requests[0] ?? {})?.description).not.toContain("broken");
+  });
+
   test("without an agent at work the run ends with its turn, as it always did", async () => {
     active = await harness([{ text: "nothing to start" }]);
 
