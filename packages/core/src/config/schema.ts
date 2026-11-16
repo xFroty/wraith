@@ -98,6 +98,7 @@ export const reasoningEffortSchema = z.enum([
   "medium",
   "high",
   "xhigh",
+  "max",
 ]);
 
 export const cacheTtlSchema = z.enum(["5m", "1h", "24h"]);

@@ -62,7 +62,7 @@ describe("quickestEffort", () => {
 
   test("low when the catalog does not know, nothing when it says the model does not reason", () => {
     expect(quickestEffort(null)).toBe("low");
-    expect(quickestEffort({ reasoningEfforts: ["max"] })).toBe("low");
+    expect(quickestEffort({ reasoningEfforts: ["ultra"] })).toBe("low");
     expect(quickestEffort({ reasoning: false })).toBeUndefined();
   });
 });

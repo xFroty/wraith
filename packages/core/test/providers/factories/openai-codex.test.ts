@@ -6,7 +6,7 @@ import { withRequestFields } from "../../../src/providers/cache";
 import { collectStream } from "../../../src/providers/factories/openai-codex";
 import { type CredentialStore, memoryCredentialStore } from "../../../src/providers/oauth";
 import { registryFromConfig } from "../../../src/providers/registry";
-import { SEARCH_TOOLS_NAME } from "../../../src/tools/on-demand";
+import { CALL_TOOL_NAME, callToolInput, SEARCH_TOOLS_NAME } from "../../../src/tools/on-demand";
 
 /**
  * The real SDK and the real registry against a local server that speaks the
@@ -238,6 +238,23 @@ describe("a turn through the Codex backend", () => {
     expect(claimed.find((item) => item["type"] === "tool_search_call")?.["arguments"]).toBeUndefined();
   });
 
+  // OpenAI takes no `propertyNames`; the SDK drops it and warns, on every
+  // request, straight onto the terminal.
+  test("the call through to an on-demand tool declares nothing OpenAI drops", async () => {
+    const resolved = await registry().resolve();
+    const result = streamText({
+      model: resolved.languageModel,
+      prompt: "hi",
+      tools: { [CALL_TOOL_NAME]: { description: "Call a tool", inputSchema: callToolInput } },
+      ...resolved.settings,
+    } as StreamOptions);
+    await result.text;
+
+    expect(await result.warnings).toEqual([]);
+    expect(callToolInput.safeParse({ name: "x", arguments: { a: 1 } }).success).toBe(true);
+    expect(callToolInput.safeParse({ name: "x", arguments: "a" }).success).toBe(false);
+  });
+
   test("generateText is served from the stream the backend insists on", async () => {
     const resolved = await registry().resolve();
     const result = await generateText({ model: resolved.languageModel, prompt: "hi", ...resolved.settings } as GenerateOptions);
@@ -246,6 +263,60 @@ describe("a turn through the Codex backend", () => {
     expect(result.text).toBe("Hello");
     expect(result.usage.inputTokens).toBe(10);
     expect(result.usage.outputTokens).toBe(2);
+  });
+});
+
+describe("effort on Codex", () => {
+  const stamped = (effort: string): ModelMessage[] => [
+    { role: "user", content: "earlier question" },
+    { role: "assistant", content: "earlier answer", providerOptions: { turn: { effort } } },
+    { role: "user", content: "now this" },
+  ];
+  const send = async (ref: string, reasoning: string, messages: ModelMessage[]) => {
+    seen = [];
+    const resolved = await registry().resolve(ref, { reasoning: reasoning as never });
+    const result = streamText({
+      model: resolved.languageModel,
+      system: "SYSTEM PROMPT",
+      messages,
+      ...resolved.settings,
+    } as StreamOptions);
+    await result.text;
+    const body = seen[0]?.body ?? {};
+    return { body, input: body["input"] as Array<Record<string, unknown>>, warnings: await result.warnings };
+  };
+
+  // The SDK's own model table lists neither for these models and would send
+  // another level in their place, with only a warning to say so.
+  test("the level goes as asked, never one the SDK's table prefers", async () => {
+    const none = await send("codex:gpt-6-astra", "none", [{ role: "user", content: "hi" }]);
+    expect(none.body["reasoning"]).toMatchObject({ effort: "none" });
+    expect(none.warnings).toEqual([]);
+
+    const max = await send("codex:gpt-5.5", "max", [{ role: "user", content: "hi" }]);
+    expect(max.body["reasoning"]).toMatchObject({ effort: "max" });
+    expect(max.warnings).toEqual([]);
+  });
+
+  test("on a listed model a change mid-conversation is an update before the turn", async () => {
+    const { body, input } = await send("codex:gpt-6-luna", "max", stamped("low"));
+
+    expect(body["reasoning"]).toMatchObject({ effort: "low" });
+    expect(body["instructions"]).toBe("SYSTEM PROMPT");
+    expect(input.map((item) => item["type"] ?? item["role"])).toEqual([
+      "user",
+      "assistant",
+      "configuration_update",
+      "user",
+    ]);
+    expect(input[2]).toEqual({ type: "configuration_update", reasoning: { effort: "max" } });
+  });
+
+  test("a model off the list changes by request", async () => {
+    const { body, input } = await send("codex:gpt-5.5", "max", stamped("low"));
+
+    expect(body["reasoning"]).toMatchObject({ effort: "max" });
+    expect(input.some((item) => item["type"] === "configuration_update")).toBe(false);
   });
 });
 

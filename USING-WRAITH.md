@@ -785,10 +785,13 @@ will not tell you.
     factory itself turns the portable level into what the vendor reads — the
     vendor's SDK ignores `reasoning` — so do not also set
     `providerOptions.openrouter.reasoning` unless you mean to replace it whole.
+    On Codex the factory sends it as `providerOptions.openai.reasoningEffort`,
+    which a value of your own there replaces.
 53. **Answers carry the effort they were produced at, under
     `providerOptions.turn` (`TURN_OPTIONS_KEY`).** The loop stamps them; do not
-    strip the key when you store or edit history. On the OpenRouter models that
-    take an effort change mid-conversation (`TURN_EFFORT_MODELS`), the factory
+    strip the key when you store or edit history. On the models that take an
+    effort change mid-conversation (`TURN_EFFORT_MODELS`, on OpenRouter and on
+    Codex), the factory
     reads those stamps to change effort without restarting the prompt cache, and
     history without them costs a cache restart per change.
 54. **A resumed session carries on with what it ran on:
