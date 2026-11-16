@@ -2,6 +2,7 @@ import type { ZodType } from "zod";
 import type { Attachment } from "../agent/attachments";
 import type { ToolRunner } from "../agent/tools";
 import { AgentError } from "../errors";
+import type { Usage } from "../events/types";
 import type { Logger } from "../logger";
 import type { ExtraRoot } from "../paths";
 import type { FileEdit } from "./change";
@@ -70,6 +71,11 @@ export interface ToolTask {
   readonly background: boolean;
   /** Appends to the task's log. A no-op for a task without one. */
   write(chunk: string | Uint8Array): void;
+  /**
+   * Adds to what this call cost in model calls of its own, as a tool that runs
+   * an agent does. It reaches the session's bill whichever way the call ends.
+   */
+  spend(usage: Usage): void;
 }
 
 /** How a tool that may be deferred wants that done. */

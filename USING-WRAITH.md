@@ -1253,6 +1253,14 @@ will not tell you.
     run as `parentRunId`. `subagents.list()` says who is working. On the way
     out, `await subagents.close()` before `tasks.close()` (rule 73).
 
+93. **A session's total already includes its agents; do not add theirs to it.**
+    An agent's tokens are in its own session, and they also reach the session
+    that started it: with the report, as a `usage` record the loop writes where
+    the task's ending is delivered, or with the tool's result when the agent
+    answered at once. `run-finish.usage` of the run that hears a report
+    includes it. A tool of yours that calls a model the same way says so with
+    `context.task.spend(usage)`, and is billed by the same road.
+
 ---
 
 ## 5. Driving the CLI instead of linking against it

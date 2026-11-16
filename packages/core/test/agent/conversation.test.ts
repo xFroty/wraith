@@ -614,6 +614,33 @@ describe("around the runs", () => {
     expect(JSON.stringify(messages.at(-1))).toContain("stopped when the session ended");
   });
 
+  // No run delivers what is left at close, so nothing else would bill an agent stopped on the way out.
+  test("close() bills what a task left in the inbox says it spent", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const inbox = createInbox();
+    const chat = createConversation({ agent, session, store, inbox });
+    await chat.send("hello");
+    const before = (await store.get(session.id))?.usage.inputTokens ?? 0;
+
+    inbox.push({
+      type: "task",
+      id: "agent-7",
+      label: "subagent(general: fix it)",
+      state: "stopped",
+      durationMs: 9_000,
+      by: "host",
+      usage: { inputTokens: 700, costMicros: 2_000 },
+    });
+    await chat.close();
+
+    const after = await store.get(session.id);
+    expect((after?.usage.inputTokens ?? 0) - before).toBe(700);
+    expect(after?.usage.costMicros).toBe(2_000);
+    expect(chat.session.usage.costMicros).toBe(2_000);
+  });
+
   test("a store that fails is a turn-error, and the conversation goes on", async () => {
     const { agent, scripted } = agentWith([{ text: "one" }, { text: "two" }]);
     let fail = true;

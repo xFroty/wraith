@@ -1,5 +1,5 @@
 import type { SerializedError } from "../errors";
-import type { AgentEventPayload } from "../events/types";
+import type { AgentEventPayload, Usage } from "../events/types";
 import type { FileChange } from "../tools/change";
 import type { Attachment } from "./attachments";
 import type { ModelMessage } from "./messages";
@@ -56,6 +56,11 @@ export interface ToolOutcome {
   change?: FileChange;
   /** Images the call returns to the model beside `output`. */
   attachments?: readonly Attachment[];
+  /**
+   * What the call spent on models of its own, as a tool that runs an agent
+   * does. The loop writes it to the session's bill; the model never sees it.
+   */
+  usage?: Usage;
   /**
    * What happened on the way, for runners that do not call `emit`.
    *

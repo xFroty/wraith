@@ -17,6 +17,7 @@ import {
   project,
   statsOf,
   unfinishedTasks,
+  usageOwed,
 } from "../../src/session/format";
 import { createSession } from "../../src/session/session";
 
@@ -612,6 +613,32 @@ describe("task records", () => {
     by,
   });
   const textOf = (record: SessionRecordInput): string => String(messageOf(record)?.content);
+
+  /**
+   * A task that ran an agent spent tokens of its own. The ending says how much,
+   * for whoever reads the log; the total moves only by the `usage` record its
+   * writer owes beside it.
+   */
+  test("what a task spent survives the file, is owed as a usage record, and is not told to the model", () => {
+    const spent = { inputTokens: 500, outputTokens: 80, costMicros: 1_200, costSource: "provider" as const };
+    // Cast, because the spread loses which state of a task each record is.
+    const ended = { ...finished, usage: spent } as SessionRecordInput;
+    const stopped = { ...stoppedBy("user"), usage: spent } as SessionRecordInput;
+    const header = encodeRecord(log()[0] as SessionRecord);
+    const lines = [ended, stopped].map((record, index) =>
+      encodeRecord({ ...record, seq: index + 1, ts: 5 } as SessionRecord),
+    );
+
+    const read = decodeLog(`${header}\n${lines.join("\n")}\n`).records.slice(1);
+
+    expect(read).toMatchObject([{ usage: spent }, { usage: spent }]);
+    expect(usageOwed(read)).toEqual([
+      { type: "usage", usage: spent },
+      { type: "usage", usage: spent },
+    ]);
+    expect(usageOwed([finished, started])).toEqual([]);
+    expect(textOf(ended)).toBe(textOf(finished));
+  });
 
   test("a finished task tells the model what ran, how long, what came back and where the log is", () => {
     expect(textOf(finished)).toBe(

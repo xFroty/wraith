@@ -1,6 +1,6 @@
 import { AgentError, serializeError, type SerializedError } from "../errors";
 import type { AgentEvent } from "../events/types";
-import { applyRecords, messageOf, type SessionRecordInput } from "../session/format";
+import { applyRecords, messageOf, usageOwed, type SessionRecordInput } from "../session/format";
 import { createSession, type Session } from "../session/session";
 import type { SessionStore } from "../session/store";
 import type { Agent } from "./agent";
@@ -285,8 +285,10 @@ export function createConversation(options: ConversationOptions): Conversation {
       queued.length = 0;
       abort?.abort();
       await driving;
-      const left = inbox.take();
-      if (left.length === 0) return;
+      const taken = inbox.take();
+      if (taken.length === 0) return;
+      // No run will deliver these, so what a task spent is written here with its ending.
+      const left = [...taken, ...usageOwed(taken)];
       session = applyRecords(session, left);
       await write(left);
     },

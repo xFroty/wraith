@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { InboxQueue } from "../agent/inbox";
 import { AgentError, serializeError } from "../errors";
+import { addUsage, type Usage } from "../events/types";
 import { toPosix } from "../paths";
 import {
   type SessionRecord,
@@ -109,6 +110,11 @@ export interface OpenTask {
   readonly context: ToolTask;
   /** What it has written so far, capped. */
   output(): string;
+  /**
+   * What the tool said it spent. For a call that ends in the foreground, whose
+   * outcome carries it; one that ends in the background says it in its record.
+   */
+  spent(): Usage | undefined;
   /** From here on the conversation hears about it. */
   background(done: Promise<unknown>): void;
   /** The call ended in the foreground: forget it and delete its log. */
@@ -136,6 +142,8 @@ interface Entry {
   cut: boolean;
   /** `open`: still an ordinary call. `discarded`: it ended as one. */
   status: "open" | "discarded" | TaskSnapshot["status"];
+  /** What the call spent on models of its own, so far. */
+  usage: Usage | undefined;
 }
 
 /** Where the log ended up, as the closing record says it. */
@@ -261,6 +269,8 @@ function makeTaskRegistry(options: TaskRegistryOptions): OwnedRegistry {
       ...(tail === undefined ? {} : { tail }),
       ...(bytes === undefined ? {} : { bytes }),
       ...(outputPath === undefined ? {} : { outputPath }),
+      // On every ending: a round that was stopped cost what it cost.
+      ...(entry.usage === undefined ? {} : { usage: entry.usage }),
     };
 
     entries.delete(entry.id);
@@ -321,6 +331,7 @@ function makeTaskRegistry(options: TaskRegistryOptions): OwnedRegistry {
         tail: Buffer.alloc(0),
         cut: false,
         status: "open",
+        usage: undefined,
       };
       entries.set(id, entry);
       ran.add(id);
@@ -336,8 +347,12 @@ function makeTaskRegistry(options: TaskRegistryOptions): OwnedRegistry {
             return entry.status !== "open" && entry.status !== "discarded";
           },
           write: (chunk) => write(entry, chunk),
+          spend: (usage) => {
+            entry.usage = addUsage(entry.usage ?? {}, usage);
+          },
         },
         output: () => tailText(entry.tail, entry.cut),
+        spent: () => entry.usage,
 
         background(done) {
           if (entry.status !== "open") return;

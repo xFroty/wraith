@@ -415,6 +415,59 @@ describe("task_stop", () => {
   });
 });
 
+/** A tool that runs an agent calls models of its own, and somebody has to be billed. */
+describe("what a task spent on models of its own", () => {
+  const spent = { inputTokens: 120, outputTokens: 30, costMicros: 900 };
+
+  test("is in its ending, however it ended", async () => {
+    const { inbox, tasks } = harness();
+    const finished = deferred<unknown>();
+    const failed = deferred<unknown>();
+    const done = tasks.open(spec);
+    const broken = tasks.open(spec);
+    const halted = tasks.open(spec);
+    for (const task of [done, broken, halted]) task.context.spend(spent);
+    done.background(finished.promise);
+    broken.background(failed.promise);
+    halted.background(deferred().promise);
+    inbox.take();
+
+    finished.resolve("ok");
+    failed.reject(new Error("no"));
+    tasks.stop(halted.id, "user");
+    await settled();
+
+    const ends = inbox.take();
+    expect(ends.map((record) => record.type === "task" && record.state).sort()).toEqual([
+      "failed",
+      "finished",
+      "stopped",
+    ]);
+    for (const record of ends) expect(record).toMatchObject({ usage: spent });
+  });
+
+  test("adds up over a task's life, and a task that spent nothing says nothing", async () => {
+    const { inbox, tasks } = harness();
+    const work = deferred<unknown>();
+    const free = deferred<unknown>();
+    const task = tasks.open(spec);
+    task.context.spend(spent);
+    task.background(work.promise);
+    task.context.spend(spent);
+    tasks.open(spec).background(free.promise);
+    inbox.take();
+
+    expect(task.spent()).toEqual({ inputTokens: 240, outputTokens: 60, costMicros: 1_800 });
+    work.resolve("ok");
+    free.resolve("ok");
+    await settled();
+
+    const [first, second] = inbox.take();
+    expect(first).toMatchObject({ usage: { inputTokens: 240, costMicros: 1_800 } });
+    expect(second).not.toHaveProperty("usage");
+  });
+});
+
 /** Work that goes on in rounds, such as a sub-agent told to carry on, keeps one id. */
 describe("a task that takes the id it is given", () => {
   test("is listed and recorded under that id", () => {

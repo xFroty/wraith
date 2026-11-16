@@ -607,6 +607,70 @@ describe("an agent's session", () => {
   });
 });
 
+/**
+ * An agent's tokens are in its own session. Left there, the parent session's
+ * total would say an afternoon of agents cost what the few words that started
+ * them did.
+ */
+describe("what an agent costs", () => {
+  const usageRecords = (events: ConversationEvent[]) =>
+    events.flatMap((event) =>
+      event.type === "record" && event.record.type === "usage" ? [event.record.usage] : [],
+    );
+
+  test("is on the parent session's bill when the agent reported in the background", async () => {
+    const held = gate();
+    const h = await harness({
+      parent: [spawnCall(), { text: "Started." }, { text: "Back." }],
+      child: [
+        { toolCalls: [{ toolCallId: "h1", toolName: "hold", input: {} }], inputTokens: 1_000, outputTokens: 10 },
+        { text: "report", inputTokens: 2_000, outputTokens: 20 },
+      ],
+      tools: [held.tool],
+    });
+
+    await h.chat.send("go");
+    held.open();
+    await until(() => h.turns() === 2, "the report");
+
+    expect(usageRecords(h.events)).toContainEqual(expect.objectContaining({ inputTokens: 3_000, outputTokens: 30 }));
+    expect(h.chat.session.usage.inputTokens).toBe(3_000);
+    // Attributed on the ending as well, for whoever reads the log.
+    const ending = h.events.find(
+      (event) => event.type === "delivery" && event.record.type === "task" && event.record.state === "finished",
+    );
+    expect(ending).toMatchObject({ record: { usage: { inputTokens: 3_000 } } });
+  });
+
+  test("and when it answered before the registry stopped waiting", async () => {
+    const h = await harness({
+      parent: [spawnCall(), { text: "Done." }],
+      child: [{ text: "quick", inputTokens: 400, outputTokens: 4 }],
+      graceMs: 5_000,
+    });
+
+    await h.chat.send("go");
+
+    expect(h.chat.session.usage.inputTokens).toBe(400);
+    expect(h.chat.session.usage.outputTokens).toBe(4);
+  });
+
+  test("a second round is billed for itself, not for the first again", async () => {
+    const h = await harness({
+      parent: [spawnCall(), sendCall("task-1", "more"), { text: "Done." }],
+      child: [
+        { text: "one", inputTokens: 100 },
+        { text: "two", inputTokens: 250 },
+      ],
+      graceMs: 5_000,
+    });
+
+    await h.chat.send("go");
+
+    expect(h.chat.session.usage.inputTokens).toBe(350);
+  });
+});
+
 describe("what a host sees of an agent", () => {
   test("its events, with whose they are and the run that asked for them", async () => {
     const h = await harness({

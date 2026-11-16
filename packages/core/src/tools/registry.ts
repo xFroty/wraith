@@ -7,7 +7,7 @@ import type {
   ToolRunner,
 } from "../agent/tools";
 import { AgentError, serializeError } from "../errors";
-import type { AgentEventPayload } from "../events/types";
+import type { AgentEventPayload, Usage } from "../events/types";
 import { noopLogger, type Logger } from "../logger";
 import { extraRootOf, isInsideWorkspace, type ExtraRoot } from "../paths";
 import { matchPattern } from "../permissions/match";
@@ -611,6 +611,7 @@ function scopedRunner(shared: Shared, scope: Scope): Omit<ToolRegistry, "close">
       }
 
       const { entry, input, shown, wantsBackground, claim, verdict } = assessment;
+      const bill: Bill = {};
 
       try {
         if (verdict.decision === "deny") {
@@ -657,7 +658,7 @@ function scopedRunner(shared: Shared, scope: Scope): Omit<ToolRegistry, "close">
         };
         const output =
           tasks !== undefined && entry.tool.background !== undefined
-            ? await runDeferrable(entry, input, wantsBackground, call, context, tasks, (signal, task) =>
+            ? await runDeferrable(entry, input, wantsBackground, call, context, tasks, bill, (signal, task) =>
                 toolContextFor(context, signal, showChange, attach, task),
               )
             : await runTool(entry, input, context, toolContextFor(context, context.signal, showChange, attach));
@@ -670,10 +671,11 @@ function scopedRunner(shared: Shared, scope: Scope): Omit<ToolRegistry, "close">
         if (change !== undefined) outcome.change = change;
         if (attachments.length > 0) outcome.attachments = attachments;
         if (events.length > 0) outcome.events = events;
+        if (bill.usage !== undefined) outcome.usage = bill.usage;
         return outcome;
       } catch (error) {
         logger.debug("tool call failed", { tool: entry.name, error: String(error) });
-        return failure(call, error, events);
+        return failure(call, error, events, bill.usage);
       }
     },
   };
@@ -755,6 +757,11 @@ function raceOf<T>(
   });
 }
 
+/** What a deferrable call spent, when it ended before it became a task. */
+interface Bill {
+  usage?: Usage | undefined;
+}
+
 const TOLD_WHEN_DONE =
   `You will be told when it ends, so do not sleep or poll for that. If nothing else is left to do until then, call ${TASK_WAIT_NAME}. Stop it with ${TASK_STOP_NAME}.`;
 
@@ -787,6 +794,7 @@ async function runDeferrable(
   call: ToolCall,
   context: ToolRunContext,
   tasks: TaskRegistry,
+  bill: Bill,
   contextFor: (signal: AbortSignal, task: ToolTask) => ToolContext,
 ): Promise<unknown> {
   const cancelled = (): AgentError =>
@@ -824,16 +832,20 @@ async function runDeferrable(
     outcome = await raceOf(done, wait, context.signal);
   } catch (error) {
     // It failed while we were still waiting: an ordinary error of an ordinary call.
+    bill.usage = task.spent();
     task.discard();
     throw error;
   }
 
+  // Ended in the foreground, there is no task record to say what it spent: the outcome does.
   if (outcome.kind === "done") {
+    bill.usage = task.spent();
     task.discard();
     return outcome.output;
   }
   if (outcome.kind === "aborted") {
     task.stop("host");
+    bill.usage = task.spent();
     task.discard();
     throw cancelled();
   }
@@ -900,13 +912,20 @@ function refusalMessage(toolName: string, outcome: ApprovalOutcome): string {
   return `${who} denied this call${why}. Do not retry it — take a different approach or ask what to do instead.`;
 }
 
-function failure(call: ToolCall, error: unknown, events: AgentEventPayload[]): ToolOutcome {
+function failure(
+  call: ToolCall,
+  error: unknown,
+  events: AgentEventPayload[],
+  usage?: Usage,
+): ToolOutcome {
   const outcome: ToolOutcome = {
     toolCallId: call.toolCallId,
     toolName: call.toolName,
     error: serializeError(error),
   };
   if (events.length > 0) outcome.events = events;
+  // A call that failed still cost what it had spent by then.
+  if (usage !== undefined) outcome.usage = usage;
   return outcome;
 }
 

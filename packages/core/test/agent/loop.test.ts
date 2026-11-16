@@ -1739,6 +1739,54 @@ describe("the inbox", () => {
     ]);
   });
 
+  /**
+   * A task that ran an agent spent tokens no step of this run did. The record
+   * of its ending only attributes them; the total moves by `usage` records, so
+   * the loop writes one where the ending is delivered.
+   */
+  test("a task's ending that says what the task spent is billed to the run that hears it", async () => {
+    const inbox = createInbox();
+    inbox.push({
+      type: "task",
+      id: "agent-7",
+      label: "subagent(explore: find it)",
+      state: "finished",
+      durationMs: 2_000,
+      output: "found it",
+      usage: { inputTokens: 500, outputTokens: 80, costMicros: 1_200 },
+    });
+    const { agent } = agentWith([{ text: "Noted.", inputTokens: 10, outputTokens: 2 }]);
+
+    const { events, records, result } = await collect(run(agent, { session: session() }, { inbox }));
+
+    const spent = records.filter((record) => record.type === "usage").map((record) => record.usage);
+    expect(spent[0]).toEqual({ inputTokens: 500, outputTokens: 80, costMicros: 1_200 });
+    // Right after the ending it belongs to, before anything the step adds.
+    expect(records.map((record) => record.type).slice(-5, -3)).toEqual(["task", "usage"]);
+    expect(result.usage).toMatchObject({ inputTokens: 510, outputTokens: 82, costMicros: 1_200 });
+    expect(eventsOfType(events, "run-finish")[0]?.usage).toMatchObject({ inputTokens: 510 });
+  });
+
+  test("a call that spent on models of its own is billed with its result", async () => {
+    const tools = recordingTools("report");
+    const spending: ToolRunner = {
+      modelTools: tools.modelTools,
+      execute: async (call, context) => ({
+        ...(await tools.execute(call, context)),
+        usage: { inputTokens: 300, costMicros: 700 },
+      }),
+    };
+    const { agent } = agentWith(oneCallThenDone, { tools: spending });
+
+    const { records, result } = await collect(run(agent, { session: session(), prompt: "go" }));
+
+    expect(records.filter((record) => record.type === "usage").map((record) => record.usage)).toContainEqual({
+      inputTokens: 300,
+      costMicros: 700,
+    });
+    expect(result.usage).toMatchObject({ inputTokens: 300, costMicros: 700 });
+  });
+
   test("the event carries the very record that goes into the log", async () => {
     const inbox = createInbox();
     const { agent } = agentWith(oneCallThenDone, { tools: toolsThatDeliver(inbox, "one more thing") });

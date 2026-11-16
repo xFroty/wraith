@@ -348,6 +348,7 @@ describe("a call that may outlive its turn", () => {
       write: (chunk: string | Uint8Array) => {
         written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
       },
+      spend: () => {},
     };
     return { task, written };
   }

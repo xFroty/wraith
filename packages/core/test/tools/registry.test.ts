@@ -1147,6 +1147,70 @@ describe("a tool that always runs in the background", () => {
     expect(inbox.take()).toMatchObject([{ state: "started", id: "agent-7" }]);
   });
 
+  /**
+   * Such a tool calls models of its own. A call that ends before it becomes a
+   * task leaves no task record to say what that cost, so its outcome does.
+   */
+  test("what a call spent comes back with it when it ended in time", async () => {
+    const { tool, seen, finish } = longTool();
+    const { inbox, tasks } = background(5_000);
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(ask(), runContext);
+    seen.context?.task?.spend({ inputTokens: 10, costMicros: 40 });
+    finish("done");
+    const outcome = await running;
+
+    expect(outcome.output).toBe("done");
+    expect(outcome.usage).toEqual({ inputTokens: 10, costMicros: 40 });
+    expect(inbox.take()).toEqual([]);
+  });
+
+  test("and with its ending when it went to the background, never twice", async () => {
+    const { tool, seen, finish } = longTool();
+    const { inbox, tasks } = background();
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(ask(), runContext);
+    seen.context?.task?.spend({ inputTokens: 10 });
+    const outcome = await running;
+    seen.context?.task?.spend({ inputTokens: 5 });
+    finish("late");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(outcome.output).toMatchObject({ status: "running" });
+    expect(outcome.usage).toBeUndefined();
+    expect(inbox.take().at(-1)).toMatchObject({ state: "finished", usage: { inputTokens: 15 } });
+  });
+
+  test("a call that failed in time still cost what it had spent", async () => {
+    let fail!: (error: unknown) => void;
+    const seen: { context?: ToolContext } = {};
+    const tool = defineTool({
+      name: "research",
+      description: "Research a question.",
+      danger: "safe",
+      inputSchema: z.object({ question: z.string() }),
+      background: { always: true },
+      execute: (_input, context) => {
+        seen.context = context;
+        return new Promise<never>((_, reject) => {
+          fail = reject;
+        });
+      },
+    });
+    const { tasks } = background(5_000);
+    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+
+    const running = registry.execute(ask(), runContext);
+    seen.context?.task?.spend({ outputTokens: 3 });
+    fail(new AgentError("tool/failed", "the model refused"));
+    const outcome = await running;
+
+    expect(outcome.error?.code).toBe("tool/failed");
+    expect(outcome.usage).toEqual({ outputTokens: 3 });
+  });
+
   test("and is refused while that work is still running", async () => {
     const { tool } = longTool();
     const { tasks } = background();

@@ -185,6 +185,12 @@ the prefix.
   past when a price or the model changes.
 - One door for spending: `addUsageRecord` in the loop. Compaction, the classifier and the
   title model all go through it; a call that bypasses it is a cost nobody sees.
+- **An agent's tokens reach its parent's bill through that door too.** Its round is a task, and
+  a tool tells its task what it spent (`context.task.spend`). A call that ended in the
+  foreground carries the sum on its outcome; one that went to the background says it in the
+  record of its ending, whichever way it ended, and the loop writes the `usage` record where
+  that ending is delivered. The agent's own session holds the same tokens, so a session's
+  total already includes its agents: never add the two.
 - One function decides who priced a call (`priceCall`), and one list of usage fields exists
   (`normaliseUsage` in `events/types.ts`). Three hand-written copies drifted, and two of them
   silently dropped the cache counters.

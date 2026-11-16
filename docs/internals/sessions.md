@@ -24,6 +24,9 @@ Record types: `header`, `message`, `usage`, `compaction`, `approval`, `title`, `
   changes and reused on resume, so a resumed session keeps its prompt cache.
 - **`task`** is the first record besides `message` that produces a model message (a
   background task's end). Everything that counts messages asks one function, `messageOf`.
+  An ending may carry `usage`, what the task spent on models of its own. Like an approval's it
+  is attribution: whoever writes the record owes a `usage` record beside it (`usageOwed`), which
+  the loop pays on delivery and a conversation pays for what is left at `close()`.
 - **`checkpoint`** closes every append and carries running totals, the model, the provider
   and the title. `list()` reads the header (first line) and the last checkpoint (the tail of
   the file) instead of parsing megabytes, and a torn last line is dropped while the state

@@ -42,6 +42,10 @@ export type TaskStopper = (typeof TASK_STOPPERS)[number];
 /**
  * `label` is on every state: the fold reads one record at a time and cannot
  * look for the start. `tail`, `bytes` and `outputPath` are for tasks with a log.
+ *
+ * `usage` is what the task spent on models of its own, as an agent does. It is
+ * attribution, as on an approval: whoever delivers the record also writes the
+ * tokens as a `usage` record, and only those move the totals.
  */
 type TaskRecord = { type: "task"; id: string; label: string } & (
   | { state: "started"; toolName: string; toolCallId: string; outputPath?: string }
@@ -52,6 +56,7 @@ type TaskRecord = { type: "task"; id: string; label: string } & (
       tail?: string;
       bytes?: number;
       outputPath?: string;
+      usage?: Usage;
     }
   | {
       state: "failed";
@@ -60,6 +65,7 @@ type TaskRecord = { type: "task"; id: string; label: string } & (
       tail?: string;
       bytes?: number;
       outputPath?: string;
+      usage?: Usage;
     }
   | {
       state: "stopped";
@@ -68,6 +74,7 @@ type TaskRecord = { type: "task"; id: string; label: string } & (
       tail?: string;
       bytes?: number;
       outputPath?: string;
+      usage?: Usage;
     }
   | { state: "lost" }
 );
@@ -313,6 +320,7 @@ function readTask(source: Record<string, unknown>, where: string): TaskRecord {
     ...(typeof source.bytes === "number" ? { bytes: source.bytes } : {}),
     ...(typeof source.outputPath === "string" ? { outputPath: source.outputPath } : {}),
   };
+  const spent = source.usage === undefined ? {} : { usage: readUsage(source.usage) };
 
   const state = requireOneOf(source, "state", TASK_STATES, where);
   switch (state) {
@@ -331,6 +339,7 @@ function readTask(source: Record<string, unknown>, where: string): TaskRecord {
         durationMs: requireNumber(source, "durationMs", where),
         output: source.output,
         ...log,
+        ...spent,
       };
     case "failed": {
       const error = asRecord(source.error);
@@ -341,6 +350,7 @@ function readTask(source: Record<string, unknown>, where: string): TaskRecord {
         durationMs: requireNumber(source, "durationMs", where),
         error: readError(error, where),
         ...log,
+        ...spent,
       };
     }
     case "stopped":
@@ -350,6 +360,7 @@ function readTask(source: Record<string, unknown>, where: string): TaskRecord {
         durationMs: requireNumber(source, "durationMs", where),
         by: requireOneOf(source, "by", TASK_STOPPERS, where),
         ...log,
+        ...spent,
       };
     case "lost":
       return { ...base, state };
@@ -683,6 +694,21 @@ function taskMessage(record: TaskRecord): ModelMessage | undefined {
     );
   }
   return hostMessage(lines.join("\n"));
+}
+
+/**
+ * The `usage` records owed for records that only attribute their spending: a
+ * task that ran models of its own. Whoever writes such a record writes these
+ * with it, or the session's total leaves the task's cost out.
+ */
+export function usageOwed(
+  records: readonly (SessionRecord | SessionRecordInput)[],
+): Extract<SessionRecordInput, { type: "usage" }>[] {
+  return records.flatMap((record) =>
+    record.type === "task" && "usage" in record && record.usage !== undefined
+      ? [{ type: "usage" as const, usage: record.usage }]
+      : [],
+  );
 }
 
 /** Tasks the log says were started and never ended: what a resume has to call lost. */

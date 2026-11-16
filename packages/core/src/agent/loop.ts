@@ -11,7 +11,7 @@ import { AgentError, type SerializedError, serializeError } from "../errors";
 import { withRequestFields } from "../providers/cache";
 import { mapProviderError } from "../providers/errors";
 import { explicitEffort, stampEffort } from "../providers/turn-effort";
-import { messageOf, type SessionRecordInput } from "../session/format";
+import { messageOf, usageOwed, type SessionRecordInput } from "../session/format";
 import type { Session } from "../session/session";
 import type { Agent } from "./agent";
 import type { Prompt } from "./attachments";
@@ -155,6 +155,12 @@ async function* loop(
   };
   if (system !== input.session.system) useSystem(system);
 
+  let usage: Usage = {};
+  const addUsageRecord = (delta: Usage): void => {
+    usage = addUsage(usage, delta);
+    keep({ type: "usage", usage: delta });
+  };
+
   // Kept at once, so what was taken survives every way out of the run.
   const takeInbox = async (): Promise<AgentEvent[]> => {
     let taken: InboxRecord[] = [];
@@ -175,6 +181,8 @@ async function* loop(
       const message = messageOf(record);
       if (message !== undefined) messages = [...messages, message];
       delivered.push(event({ type: "delivery", record: keep(record) }));
+      // A task that ran models of its own, as an agent does, is billed where its ending is heard.
+      for (const owed of usageOwed([record])) addUsageRecord(owed.usage);
     }
     return delivered;
   };
@@ -226,17 +234,11 @@ async function* loop(
     );
   }
 
-  let usage: Usage = {};
   let lastInputTokens: number | undefined;
   let lastRoutedProvider = typeof input.session.meta.routedProvider === "string"
     ? input.session.meta.routedProvider
     : undefined;
   let text = "";
-
-  const addUsageRecord = (delta: Usage): void => {
-    usage = addUsage(usage, delta);
-    keep({ type: "usage", usage: delta });
-  };
 
   // Recorded so a resumed conversation can end each turn the way the live one did.
   const finish = (
@@ -583,6 +585,8 @@ async function* loop(
       if (outcome.change !== undefined) {
         keep({ type: "change", toolCallId: outcome.toolCallId, change: outcome.change });
       }
+      // What a call spent on models of its own, when it ended before it became a task.
+      if (outcome.usage !== undefined) addUsageRecord(outcome.usage);
     }
 
     const resultMessage = toolResultMessage(outcomes);

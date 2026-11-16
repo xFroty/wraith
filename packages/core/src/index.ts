@@ -614,6 +614,7 @@ export {
   summaryFrom,
   summaryMessage,
   unfinishedTasks,
+  usageOwed,
   type LogStats,
   type Migration,
   type SessionRecord,

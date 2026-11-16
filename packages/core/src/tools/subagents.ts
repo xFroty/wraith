@@ -15,7 +15,7 @@ import type { ProviderRegistry } from "../providers/registry";
 import type { AgentLanguageModel } from "../providers/types";
 import { createSession, type Session } from "../session/session";
 import type { SessionStore } from "../session/store";
-import { defineTool, type Delegation, type ToolContext } from "./define";
+import { defineTool, type Delegation, type ToolContext, type ToolTask } from "./define";
 import type { ToolSource } from "./source";
 import { formatBytes, headOf, openSpill } from "./spill";
 import { TASK_STOP_NAME, TASK_WAIT_NAME } from "./tasks";
@@ -193,6 +193,8 @@ interface Child {
   delegation: Delegation;
   /** The run that asked for the round in flight. */
   askedBy: string | undefined;
+  /** The task of the round in flight, which is told what the round costs. */
+  task: ToolTask | undefined;
   working: boolean;
 }
 
@@ -339,6 +341,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       inbox,
       delegation,
       askedBy: context.runId,
+      task: undefined,
       working: false,
       conversation: createConversation({
         agent,
@@ -351,6 +354,9 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       }),
     };
     child.conversation.subscribe((event) => {
+      // Every token the agent is billed for goes through a `usage` record: its steps,
+      // its compactions, its classifier. The round's task carries them to the parent's bill.
+      if (event.type === "record" && event.record.type === "usage") child.task?.spend(event.record.usage);
       for (const listener of listeners) listener({ agentId: child.id, event });
     });
     children.set(child.id, child);
@@ -463,6 +469,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     }
     child.working = true;
     child.askedBy = context.runId;
+    child.task = context.task;
     const onAbort = (): void => {
       child.conversation.abort();
     };
@@ -479,6 +486,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     } finally {
       context.signal.removeEventListener("abort", onAbort);
       child.working = false;
+      child.task = undefined;
     }
   };
 
