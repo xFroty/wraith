@@ -73,6 +73,16 @@ describe("effort on OpenRouter", () => {
     expect(params.prompt.map((message) => message.role)).toEqual(["user", "assistant", "system", "user"]);
   });
 
+  test("max goes per turn like any other level", async () => {
+    const params = await transform(true, {
+      reasoning: "max",
+      prompt: [user("a"), answer("b", "low"), user("c")],
+    });
+
+    expect(params.providerOptions?.["openrouter"]?.["reasoning"]).toEqual({ effort: "low" });
+    expect(params.prompt[2]).toEqual({ role: "system", content: "\u0000turn-effort:max" });
+  });
+
   test("a listed model that cannot say it per turn goes by request", async () => {
     const params = await transform(true, {
       reasoning: "none",

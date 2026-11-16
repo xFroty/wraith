@@ -35,8 +35,10 @@ const MAX_DESCRIPTION_CHARS = 8_000;
 
 export const callToolInput = z.object({
   name: z.string().min(1).describe(`The tool's exact name, as ${SEARCH_TOOLS_NAME} gave it.`),
+  // Not `z.record`: its `propertyNames` is dropped by OpenAI's SDK with a warning on every request.
   arguments: z
-    .record(z.string(), z.unknown())
+    .object({})
+    .catchall(z.unknown())
     .optional()
     .describe("The tool's arguments, as its parameters describe them."),
 });

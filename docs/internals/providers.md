@@ -37,7 +37,10 @@ on the way. A bare AI SDK model is accepted and brings only its ids.
   key to discover models would be a circle.
 - `reasoning` is the AI SDK's portable effort setting; `providerOptions` stays as the escape
   hatch for one vendor. `@openrouter/ai-sdk-provider` ignores the portable `reasoning`, so the
-  OpenRouter factory maps it itself in a middleware.
+  OpenRouter factory maps it itself in a middleware. `@ai-sdk/openai` fits the portable level
+  to its own model table and sends another one with only a warning (`none` becomes `low` on
+  GPT-6 Astra), so the Codex middleware sends the level as `reasoningEffort`, which it takes
+  as it is.
 - `providers/errors.ts` turns a provider's 400 into "model X on Y rejected `temperature`". It
   works for every provider, including ones no catalog knows, which is what lets the catalog
   stay optional.
@@ -111,12 +114,15 @@ strictest; images are checked against it on entry, not resized.
   the host's `defaultEffort`, the provider's default.
 - **Effort per turn without breaking the cache.** Changing a request's effort restarts the
   cache at every vendor. The loop stamps each assistant answer with the level it was made at,
-  and for models on OpenRouter's allowlist the factory renders changes as a
-  `configuration_update` message before the turn, purely from history, so the prefix is the
-  same on every request and after resume. The SDK strips everything but text from system
-  messages, so the middleware inserts a sentinel and the factory's own `fetch` replaces it in
-  the request body. This is the most fragile spot in the provider layer; a request-body test
-  guards it. Codex keeps per-request effort.
+  and for models on the allowlist (`TURN_EFFORT_MODELS`, one list in OpenRouter's ids) the
+  factory renders changes as a `configuration_update` before the turn, purely from history,
+  so the prefix is the same on every request and after resume. On OpenRouter the SDK strips
+  everything but text from system messages, so the middleware inserts a sentinel and the
+  factory's own `fetch` replaces it in the request body; this is the most fragile spot in the
+  provider layer, and a request-body test guards it. Codex looks its models up as
+  `openai/<id>` and needs no sentinel: `@ai-sdk/openai` turns an empty system message with
+  `reasoningEffortUpdate` into the item itself. GPT-5.x on Codex is not on the list and
+  changes by request.
 
 ## Prompt cache
 

@@ -64,14 +64,14 @@ describe("the rows", () => {
 
   test("a row says what the model is: name, window, price, levels", () => {
     expect(modelRows(catalog, "opus")[0]?.hint).toBe(
-      "Claude Opus 5 · 1M · $5/$25 · low/medium/high/xhigh",
+      "Claude Opus 5 · 1M · $5/$25 · low/medium/high/xhigh/max",
     );
   });
 
   test("the levels offered are the catalog's that can be sent, or all of them", () => {
-    expect(effortLevels(["low", "high", "max"])).toEqual(["low", "high"]);
-    expect(effortLevels(undefined)).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"]);
-    expect(effortLevels(["max"])).toHaveLength(6);
+    expect(effortLevels(["low", "high", "max", "ultra"])).toEqual(["low", "high", "max"]);
+    expect(effortLevels(undefined)).toEqual(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+    expect(effortLevels(["ultra"])).toHaveLength(7);
     expect(effortRows(["low", "high"], "high", "").map((row) => row.value)).toEqual([
       "default",
       "low",
@@ -294,7 +294,7 @@ describe("/effort", () => {
     const workspace = await fakeDeps();
     const controller = await createController(workspace.deps, OPTIONS);
 
-    controller.submit("/effort max");
+    controller.submit("/effort ultra");
     await until(() => transcript(controller).includes("unknown effort"), "the refusal");
     // A save, if one followed the refusal, would land a tick after it.
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -305,7 +305,7 @@ describe("/effort", () => {
   });
 
   test("its argument offers the levels the catalog lists", async () => {
-    const workspace = await fakeDeps({ efforts: ["low", "high", "max"] });
+    const workspace = await fakeDeps({ efforts: ["low", "high", "max", "ultra"] });
     const controller = await createController(workspace.deps, OPTIONS);
 
     controller.edit({ draft: "/effort ", cursor: 8 });
@@ -315,6 +315,7 @@ describe("/effort", () => {
       "default",
       "low",
       "high",
+      "max",
     ]);
     await controller.close();
   });

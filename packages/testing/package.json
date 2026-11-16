@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@wraith-ai/core": "workspace:*",
-    "ai": "^7.0.77",
+    "ai": "^7.0.173",
     "zod": "^4.4.3"
   }
 }

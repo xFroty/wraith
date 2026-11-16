@@ -7,6 +7,7 @@ import { type Provider, type ProviderOptions, providerFromFactory } from "../mod
 import { type CredentialStore, credentialSource, type OAuthCredential } from "../oauth";
 import { builtinOAuthMethods } from "../oauth/methods";
 import { codexAccountId } from "../oauth/openai-codex";
+import { type ExplicitEffort, explicitEffort, planTurnEfforts, TURN_EFFORT_MODELS } from "../turn-effort";
 import type { ProviderFactory, ProviderInstance } from "../types";
 
 /**
@@ -132,6 +133,7 @@ export async function collectStream(result: StreamResult): Promise<GenerateResul
       case "tool-input-delta":
       case "tool-input-end":
       case "raw":
+      case "ping":
         // The finished tool call arrives as its own part.
         break;
       case "finish":
@@ -160,20 +162,40 @@ export async function collectStream(result: StreamResult): Promise<GenerateResul
   };
 }
 
-export function codexMiddleware(): LanguageModelMiddleware {
+/** An empty system message the SDK sends as a `configuration_update` item. */
+const updateFor = (level: ExplicitEffort): PromptMessage => ({
+  role: "system",
+  content: "",
+  providerOptions: { openai: { reasoningEffortUpdate: level } },
+});
+
+const isUpdate = (message: PromptMessage): boolean =>
+  message.role === "system" && message.providerOptions?.["openai"]?.["reasoningEffortUpdate"] !== undefined;
+
+/**
+ * The level goes as `reasoningEffort`, which the SDK sends as it is; the
+ * portable `reasoning` it would first fit to its own model table. On a model
+ * that takes an update mid-conversation, a change goes as one, as on OpenRouter.
+ */
+export function codexMiddleware(perTurn = false): LanguageModelMiddleware {
   return {
     specificationVersion: "v4",
 
     async transformParams({ params }) {
-      const instructions = params.prompt
-        .flatMap((message) => (message.role === "system" ? [message.content] : []))
-        .join("\n\n");
-      const { maxOutputTokens: _, providerOptions, ...rest } = params;
+      const { maxOutputTokens: _, providerOptions, reasoning, ...rest } = params;
       const openai = providerOptions?.["openai"];
+      const current = explicitEffort(reasoning);
+      const plan = perTurn ? planTurnEfforts(params.prompt, current, updateFor) : undefined;
+      const prompt = plan?.prompt ?? params.prompt;
+      const effort = plan === undefined ? current : plan.base;
+
+      const instructions = prompt
+        .flatMap((message) => (message.role === "system" && !isUpdate(message) ? [message.content] : []))
+        .join("\n\n");
 
       return {
         ...rest,
-        prompt: params.prompt.filter((message) => message.role !== "system").map(withoutItemIds),
+        prompt: prompt.filter((message) => message.role !== "system" || isUpdate(message)).map(withoutItemIds),
         // Schemas from anywhere must register, strict or not.
         ...(params.tools === undefined
           ? {}
@@ -182,6 +204,7 @@ export function codexMiddleware(): LanguageModelMiddleware {
           ...providerOptions,
           openai: {
             reasoningSummary: "auto",
+            ...(effort === undefined ? {} : { reasoningEffort: effort }),
             ...openai,
             // The backend refuses anything else, whatever a profile says.
             instructions: instructions === "" ? FALLBACK_INSTRUCTIONS : instructions,
@@ -284,7 +307,10 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
         headers: context.config.headers,
         fetch: signedInFetch(context.name, credential, app),
       });
-      return wrapLanguageModel({ model: client.responses(modelId), middleware: codexMiddleware() });
+      return wrapLanguageModel({
+        model: client.responses(modelId),
+        middleware: codexMiddleware(TURN_EFFORT_MODELS.has(`openai/${modelId}`)),
+      });
     },
     cacheSupport: "automatic",
     requestFields: codexRequestFields,
