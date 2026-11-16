@@ -1,10 +1,11 @@
-import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import {
   AgentError,
   type AppPaths,
   TOOL_POLICY_GUIDANCE,
   composeSystemPrompt,
+  describeCheckout,
+  environmentBlock,
   toPosix,
 } from "@wraith-ai/core";
 import PRODUCT_PROMPT_FILE from "./prompts/system.md" with { type: "file" };
@@ -21,10 +22,6 @@ import type { SessionRoots } from "./roots";
  * resolve in a compiled binary. An unreadable asset throws (`productPrompt`).
  */
 
-/** Enough to recognise the project, short enough not to crowd the prompt. */
-const MAX_LISTED_ENTRIES = 40;
-const HIDDEN_FROM_LISTING = new Set([".git", "node_modules", ".wraith"]);
-
 async function readIfPresent(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
@@ -33,80 +30,19 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-/**
- * Branch straight from the checkout's own `HEAD`, because spawning git costs a
- * process. Its git directory comes resolved: in a worktree `.git` is a file,
- * and the main checkout's `HEAD` names somebody else's branch.
- */
-async function gitBranch(paths: AppPaths): Promise<string | undefined> {
-  if (paths.gitDir === undefined) return undefined;
-  const head = await readIfPresent(join(paths.gitDir, "HEAD"));
-  if (head === undefined) return undefined;
-  const match = /^ref: refs\/heads\/(.+)$/m.exec(head.trim());
-  return match?.[1] ?? "(detached)";
-}
-
-/** "on branch x", and whose worktree this is when it is one. */
-function describeCheckout(paths: AppPaths, branch: string): string {
-  const linked = paths.repoRoot === paths.checkoutRoot ? "" : `, in a worktree of ${paths.repoRoot}`;
-  return `on branch ${branch}${linked}`;
-}
-
-async function topLevel(root: string): Promise<string[]> {
-  try {
-    const found = await readdir(root, { withFileTypes: true });
-    return found
-      .filter((entry) => !HIDDEN_FROM_LISTING.has(entry.name))
-      .slice(0, MAX_LISTED_ENTRIES)
-      .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
-  } catch {
-    return [];
-  }
-}
-
-/**
- * The facts the agent would otherwise spend its first three steps discovering.
- * Every line here replaces at least one round trip, and round trips are the
- * expensive part.
- */
-export async function environmentBlock(
+/** The core's environment block, with the directories this session owns named at its end. */
+export function sessionEnvironment(
   paths: AppPaths,
   cwd: string,
   model?: string,
   session?: SessionRoots,
 ): Promise<string> {
-  const branch = await gitBranch(paths);
-  const entries = await topLevel(cwd);
-
-  const lines = [
-    "## Environment",
-    "",
-    `Working directory: ${cwd}`,
-    `Project root: ${paths.projectRoot}`,
-    // Stating the model changes how much a model hedges and how long an answer
-    // it writes, so leaving it out is not neutral.
-    ...(model === undefined ? [] : [`Model: ${model}`]),
-    `Platform: ${process.platform}`,
-    "Shell for the bash tool: bash (POSIX syntax on every platform, Windows included)",
-    `Today: ${new Date().toISOString().slice(0, 10)}`,
-    `Git repository: ${branch === undefined ? "no" : `yes, ${describeCheckout(paths, branch)}`}`,
-  ];
-
-  if (entries.length > 0) {
-    lines.push("", `Top level of the working directory: ${entries.join(", ")}`);
-  }
-
-  lines.push(
-    "",
-    "Trust these facts instead of rediscovering them. In particular, do not run",
-    "commands to find out which operating system or shell you are on.",
-  );
-
-  // Last, because the path names the session: everything above it is the same
-  // for every session of this project, and stays one cached prefix.
-  if (session !== undefined) lines.push("", ...scratchLines(session));
-
-  return lines.join("\n");
+  return environmentBlock({
+    cwd,
+    paths,
+    ...(model === undefined ? {} : { model }),
+    ...(session === undefined ? {} : { session: scratchLines(session) }),
+  });
 }
 
 /** The spelling bash uses for a root, or `undefined` when there is none. */
@@ -140,9 +76,8 @@ export async function trustBoundary(
   cwd: string,
   session?: SessionRoots,
 ): Promise<string> {
-  const branch = await gitBranch(paths);
-  const repository =
-    branch === undefined ? "not a git repository" : `a git repository ${describeCheckout(paths, branch)}`;
+  const checkout = await describeCheckout(paths);
+  const repository = checkout === undefined ? "not a git repository" : `a git repository ${checkout}`;
 
   // Ours, and outside the workspace: unnamed, a command writing to the scratch
   // directory would read as one leaving the boundary.
@@ -199,7 +134,7 @@ export async function loadSystemPrompt(
 
   return composeSystemPrompt(
     product,
-    await environmentBlock(paths, cwd, model, session),
+    await sessionEnvironment(paths, cwd, model, session),
     TOOL_POLICY_GUIDANCE,
   );
 }

@@ -7,7 +7,7 @@ import type {
   ToolRunner,
 } from "../agent/tools";
 import { AgentError, serializeError } from "../errors";
-import type { AgentEventPayload } from "../events/types";
+import type { AgentEventPayload, Usage } from "../events/types";
 import { noopLogger, type Logger } from "../logger";
 import { extraRootOf, isInsideWorkspace, type ExtraRoot } from "../paths";
 import { matchPattern } from "../permissions/match";
@@ -20,7 +20,14 @@ import {
 } from "../permissions/types";
 import { z } from "zod";
 import { compactChange, type FileChange, type FileEdit } from "./change";
-import type { AgentTool, ResourceClaim, ToolContext, ToolTask } from "./define";
+import type {
+  AgentTool,
+  DelegateOptions,
+  Delegation,
+  ResourceClaim,
+  ToolContext,
+  ToolTask,
+} from "./define";
 import { BACKGROUND_FLAG, callLine, describeCall } from "./describe";
 import {
   CALL_TOOL_NAME,
@@ -31,7 +38,15 @@ import {
   type OnDemandCatalog,
 } from "./on-demand";
 import { exposedName, type ToolSource } from "./source";
-import { TASKS_SOURCE_ID, taskStopTool, type OpenTask, type TaskRegistry } from "./tasks";
+import {
+  TASKS_SOURCE_ID,
+  TASK_STOP_NAME,
+  TASK_WAIT_NAME,
+  taskStopTool,
+  taskWaitTool,
+  type OpenTask,
+  type TaskRegistry,
+} from "./tasks";
 import { toModelTools } from "./to-model";
 
 /**
@@ -175,35 +190,16 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     );
   }
 
-  const tools = new Map<string, ToolRegistryEntry>();
-  /** Onto the model's list; a second tool under one name is an error, never a silent override. */
-  const addListed = (name: string, sourceId: string, tool: AgentTool): void => {
-    if (!isVisible(name, options)) {
-      logger.debug("tool hidden by configuration", { tool: name });
-      return;
-    }
-    const clash = tools.get(name);
-    if (clash !== undefined) {
-      throw new AgentError(
-        "tool/duplicate-name",
-        `Two tool sources both provide "${name}" ("${clash.sourceId}" and "${sourceId}").`,
-        { details: { tool: name } },
-      );
-    }
-    tools.set(name, { name, sourceId, tool });
-  };
-
+  // What the sources list. The tools the registry adds itself are made for each scope.
+  const fromSources = new Map<string, ToolRegistryEntry>();
   const onDemandSources = options.sources.filter((source) => source.onDemand === true);
   for (const source of options.sources) {
     if (source.onDemand === true) continue;
     for (const tool of await source.list()) {
-      addListed(exposedName(source.namespace, tool.name), source.id, tool);
+      const name = exposedName(source.namespace, tool.name);
+      addTool(fromSources, { name, sourceId: source.id, tool }, options, logger);
     }
   }
-
-  const tasks = options.tasks;
-  // A task nobody can stop is worse than no tasks, so the tool comes with the registry.
-  if (tasks !== undefined) addListed("task_stop", TASKS_SOURCE_ID, taskStopTool(tasks));
 
   /**
    * The on-demand catalog, listed again before every model call. A source that
@@ -226,7 +222,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         const name = exposedName(source.namespace, tool.name);
         if (!isVisible(name, options)) continue;
         // These come and go, so a clash is skipped rather than thrown.
-        if (tools.has(name) || next.has(name)) {
+        if (fromSources.has(name) || OWN_TOOL_NAMES.has(name) || next.has(name)) {
           logger.warn("on-demand tool shadowed by another of the same name", { tool: name });
           continue;
         }
@@ -236,19 +232,117 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     catalog = next;
   };
 
-  if (onDemandSources.length > 0) {
-    await refreshCatalog();
+  if (onDemandSources.length > 0) await refreshCatalog();
+
+  // One question at a time: the policy can change between preflight and
+  // execute, and the TUI's single card would lose the first of two questions.
+  // One queue for every scope, so an agent a tool started waits its turn too.
+  let approvals: Promise<void> = Promise.resolve();
+  const oneAtATime = <T>(question: () => Promise<T>): Promise<T> => {
+    const turn = approvals.then(question);
+    approvals = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    return turn;
+  };
+
+  const root = scopedRunner(
+    {
+      options,
+      logger,
+      newId,
+      listed: fromSources,
+      onDemand: onDemandSources.length > 0,
+      catalog: () => catalog,
+      refreshCatalog,
+      oneAtATime,
+    },
+    { tasks: options.tasks, sees: () => true, seesTaskTool: () => true },
+  );
+
+  return {
+    ...root,
+    async close(): Promise<void> {
+      for (const source of options.sources) await source.close?.();
+    },
+  };
+}
+
+/** What every scope of one registry shares: its sources, its policy, its one queue of questions. */
+interface Shared {
+  options: ToolRegistryOptions;
+  logger: Logger;
+  newId: (prefix: string) => string;
+  listed: ReadonlyMap<string, ToolRegistryEntry>;
+  /** Whether any source is on demand, so `search_tools` and `call_tool` exist at all. */
+  onDemand: boolean;
+  catalog(): ReadonlyMap<string, ToolRegistryEntry>;
+  refreshCatalog(): Promise<void>;
+  oneAtATime<T>(question: () => Promise<T>): Promise<T>;
+}
+
+/** Which of the registry's tools one agent has, and where its deferred calls are kept. */
+interface Scope {
+  tasks: TaskRegistry | undefined;
+  /** Tools from sources, on demand ones included. */
+  sees(name: string): boolean;
+  /** `task_stop` and `task_wait`, which follow the tasks rather than an allow list. */
+  seesTaskTool(name: string): boolean;
+}
+
+/**
+ * The registry for one scope: the host's agent, or an agent one of its tools
+ * started. Only the names and the tasks differ; the policy and the questions
+ * are the registry's.
+ */
+function scopedRunner(shared: Shared, scope: Scope): Omit<ToolRegistry, "close"> {
+  const { options, logger, newId, oneAtATime } = shared;
+  const { tasks } = scope;
+  const catalogEntry = (name: string): ToolRegistryEntry | undefined =>
+    scope.sees(name) ? shared.catalog().get(name) : undefined;
+  const catalogEntries = (): ToolRegistryEntry[] =>
+    [...shared.catalog().values()].filter((entry) => scope.sees(entry.name));
+
+  const tools = new Map<string, ToolRegistryEntry>();
+  for (const [name, entry] of shared.listed) {
+    if (scope.sees(name)) tools.set(name, entry);
+  }
+
+  // A task nobody can stop is worse than no tasks, so the tools come with the registry.
+  if (tasks !== undefined) {
+    for (const tool of [taskStopTool(tasks), taskWaitTool(tasks)]) {
+      addTool(tools, { name: tool.name, sourceId: TASKS_SOURCE_ID, tool }, options, logger, scope.seesTaskTool);
+    }
+  }
+
+  if (shared.onDemand) {
     const view: OnDemandCatalog = {
-      entries: () => [...catalog.values()],
-      get: (name) => catalog.get(name)?.tool,
-      refresh: refreshCatalog,
+      entries: catalogEntries,
+      get: (name) => catalogEntry(name)?.tool,
+      refresh: shared.refreshCatalog,
     };
-    addListed(SEARCH_TOOLS_NAME, ON_DEMAND_SOURCE_ID, searchToolsTool(view));
-    addListed(CALL_TOOL_NAME, ON_DEMAND_SOURCE_ID, callToolTool(view));
+    for (const tool of [searchToolsTool(view), callToolTool(view)]) {
+      addTool(tools, { name: tool.name, sourceId: ON_DEMAND_SOURCE_ID, tool }, options, logger, scope.sees);
+    }
   }
 
   /** Whether calls to this tool may be deferred here: the tool allows it and the host can hold tasks. */
   const deferrable = (tool: AgentTool): boolean => tasks !== undefined && tool.background !== undefined;
+  const always = (tool: AgentTool): boolean => tool.background?.always === true;
+  /** Deferring is the model's choice only where the tool left it one. */
+  const offersFlag = (tool: AgentTool): boolean => deferrable(tool) && !always(tool);
+
+  // Said when the registry is built: run in the foreground, such a call would block for minutes.
+  for (const entry of tools.values()) {
+    if (always(entry.tool) && tasks === undefined) {
+      throw new AgentError(
+        "config/invalid",
+        `${entry.name} always runs in the background, so its registry needs a task registry (\`tasks\`).`,
+        { details: { toolName: entry.name } },
+      );
+    }
+  }
 
   // The model sees the flag; the map keeps the tool as written, so its own
   // schema, claims and description never meet it.
@@ -256,7 +350,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     new Map(
       [...tools].map(
         ([name, entry]) =>
-          [name, deferrable(entry.tool) ? withBackgroundFlag(entry.tool) : entry.tool] as const,
+          [name, offersFlag(entry.tool) ? withBackgroundFlag(entry.tool) : entry.tool] as const,
       ),
     ),
   );
@@ -269,7 +363,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   const targetOf = (call: ToolCall): Target => {
     const wrapper = call.toolName === CALL_TOOL_NAME ? tools.get(CALL_TOOL_NAME) : undefined;
     if (wrapper === undefined || wrapper.sourceId !== ON_DEMAND_SOURCE_ID) {
-      const entry = tools.get(call.toolName) ?? catalog.get(call.toolName);
+      const entry = tools.get(call.toolName) ?? catalogEntry(call.toolName);
       return entry === undefined
         ? { kind: "not-found", name: call.toolName, viaCallTool: false }
         : { kind: "found", entry, input: call.input, viaCallTool: false };
@@ -281,7 +375,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
       return { kind: "invalid", entry: wrapper, error };
     }
     const { name } = parsed;
-    const entry = name === CALL_TOOL_NAME ? undefined : (catalog.get(name) ?? tools.get(name));
+    const entry = name === CALL_TOOL_NAME ? undefined : (catalogEntry(name) ?? tools.get(name));
     return entry === undefined
       ? { kind: "not-found", name, viaCallTool: true }
       : { kind: "found", entry, input: parsed.arguments ?? {}, viaCallTool: true };
@@ -296,9 +390,9 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     try {
       // Only where we added the flag: another tool may have a field of that name.
       const { input, background } =
-        !target.viaCallTool && deferrable(entry.tool)
+        !target.viaCallTool && offersFlag(entry.tool)
           ? splitBackground(target.input)
-          : { input: target.input, background: false };
+          : { input: target.input, background: deferrable(entry.tool) && always(entry.tool) };
       entry.tool.parseInput(input);
       const claim = entry.tool.resources(input);
       const verdict = options.policy.decide({
@@ -311,18 +405,6 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     } catch (error) {
       return { kind: "invalid", entry, error };
     }
-  };
-
-  // One question at a time: the policy can change between preflight and
-  // execute, and the TUI's single card would lose the first of two questions.
-  let approvals: Promise<void> = Promise.resolve();
-  const oneAtATime = <T>(question: () => Promise<T>): Promise<T> => {
-    const turn = approvals.then(question);
-    approvals = turn.then(
-      () => undefined,
-      () => undefined,
-    );
-    return turn;
   };
 
   const askFor = async (
@@ -441,25 +523,53 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
     ...(options.roots === undefined ? {} : { roots: options.roots }),
     ...(options.resultsDir === undefined ? {} : { resultsDir: options.resultsDir }),
     ...(task === undefined ? {} : { task }),
+    delegate,
   });
+
+  /** A narrower scope of this one, for an agent a tool starts. */
+  const delegate = (asked: DelegateOptions): Delegation => {
+    const denied = (name: string): boolean =>
+      asked.deny?.some((pattern) => matchPattern(pattern, name)) === true;
+    const sees = (name: string): boolean =>
+      scope.sees(name) &&
+      !denied(name) &&
+      (asked.allow === undefined || asked.allow.some((pattern) => matchPattern(pattern, name)));
+
+    // Only where a call can be deferred: tasks nobody can start are a folder nobody empties.
+    const canDefer = [...shared.listed].some(
+      ([name, entry]) => sees(name) && entry.tool.background !== undefined,
+    );
+    const own =
+      asked.tasks === undefined || tasks === undefined || !canDefer
+        ? undefined
+        : tasks.child(asked.tasks.id, asked.tasks.inbox);
+
+    const runner = scopedRunner(shared, {
+      tasks: own,
+      sees,
+      seesTaskTool: (name) => scope.seesTaskTool(name) && !denied(name),
+    });
+    return { tools: runner, ...(own === undefined ? {} : { tasks: own }) };
+  };
+
+  // Only what `call_tool` reaches from here is worth announcing to the model.
+  const reachesOnDemand = tools.get(CALL_TOOL_NAME)?.sourceId === ON_DEMAND_SOURCE_ID;
 
   return {
     entries: [...tools.values()],
     modelTools,
-    onDemandEntries: () => [...catalog.values()],
+    onDemandEntries: catalogEntries,
 
-    ...(onDemandSources.length === 0
-      ? {}
-      : {
+    ...(reachesOnDemand
+      ? {
           onDemandTools: async () => {
-            await refreshCatalog();
-            return [...catalog.keys()].sort();
+            await shared.refreshCatalog();
+            return catalogEntries()
+              .map((entry) => entry.name)
+              .sort();
           },
-        }),
-
-    async close(): Promise<void> {
-      for (const source of options.sources) await source.close?.();
-    },
+        }
+      : {}),
 
     preflight(call: ToolCall): Preflight {
       const assessment = assess(call);
@@ -501,6 +611,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
       }
 
       const { entry, input, shown, wantsBackground, claim, verdict } = assessment;
+      const bill: Bill = {};
 
       try {
         if (verdict.decision === "deny") {
@@ -547,7 +658,7 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         };
         const output =
           tasks !== undefined && entry.tool.background !== undefined
-            ? await runDeferrable(entry, input, wantsBackground, call, context, tasks, (signal, task) =>
+            ? await runDeferrable(entry, input, wantsBackground, call, context, tasks, bill, (signal, task) =>
                 toolContextFor(context, signal, showChange, attach, task),
               )
             : await runTool(entry, input, context, toolContextFor(context, context.signal, showChange, attach));
@@ -560,10 +671,11 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
         if (change !== undefined) outcome.change = change;
         if (attachments.length > 0) outcome.attachments = attachments;
         if (events.length > 0) outcome.events = events;
+        if (bill.usage !== undefined) outcome.usage = bill.usage;
         return outcome;
       } catch (error) {
         logger.debug("tool call failed", { tool: entry.name, error: String(error) });
-        return failure(call, error, events);
+        return failure(call, error, events, bill.usage);
       }
     },
   };
@@ -645,8 +757,13 @@ function raceOf<T>(
   });
 }
 
+/** What a deferrable call spent, when it ended before it became a task. */
+interface Bill {
+  usage?: Usage | undefined;
+}
+
 const TOLD_WHEN_DONE =
-  "You will be told when it ends, so do not wait, sleep or poll for that. Stop it with task_stop.";
+  `You will be told when it ends, so do not sleep or poll for that. If nothing else is left to do until then, call ${TASK_WAIT_NAME}. Stop it with ${TASK_STOP_NAME}.`;
 
 /** What the model reads in place of a result, for a call that is still running. */
 function runningNotice(task: OpenTask, movedAfterMs?: number): string {
@@ -677,6 +794,7 @@ async function runDeferrable(
   call: ToolCall,
   context: ToolRunContext,
   tasks: TaskRegistry,
+  bill: Bill,
   contextFor: (signal: AbortSignal, task: ToolTask) => ToolContext,
 ): Promise<unknown> {
   const cancelled = (): AgentError =>
@@ -685,12 +803,14 @@ async function runDeferrable(
     });
   if (context.signal.aborted) throw cancelled();
 
-  const spec = entry.tool.background ?? { log: false };
+  const spec = entry.tool.background ?? { log: false, always: false };
+  const id = spec.taskId?.(input);
   const task = tasks.open({
     toolName: entry.name,
     toolCallId: call.toolCallId,
     label: callLine(entry.name, describeCall(entry.tool, input) ?? ""),
     log: spec.log,
+    ...(id === undefined ? {} : { id }),
   });
   let done: Promise<unknown>;
   try {
@@ -712,16 +832,20 @@ async function runDeferrable(
     outcome = await raceOf(done, wait, context.signal);
   } catch (error) {
     // It failed while we were still waiting: an ordinary error of an ordinary call.
+    bill.usage = task.spent();
     task.discard();
     throw error;
   }
 
+  // Ended in the foreground, there is no task record to say what it spent: the outcome does.
   if (outcome.kind === "done") {
+    bill.usage = task.spent();
     task.discard();
     return outcome.output;
   }
   if (outcome.kind === "aborted") {
     task.stop("host");
+    bill.usage = task.spent();
     task.discard();
     throw cancelled();
   }
@@ -735,6 +859,37 @@ async function runDeferrable(
     ...(output === "" ? {} : { output }),
     notice: runningNotice(task, wantsBackground ? undefined : wait),
   };
+}
+
+/** The names the registry gives its own tools, which no on-demand tool may take. */
+const OWN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  TASK_STOP_NAME,
+  TASK_WAIT_NAME,
+  SEARCH_TOOLS_NAME,
+  CALL_TOOL_NAME,
+]);
+
+/** Onto a list of tools; a second tool under one name is an error, never a silent override. */
+function addTool(
+  into: Map<string, ToolRegistryEntry>,
+  entry: ToolRegistryEntry,
+  options: ToolRegistryOptions,
+  logger: Logger,
+  seen: (name: string) => boolean = () => true,
+): void {
+  if (!isVisible(entry.name, options) || !seen(entry.name)) {
+    logger.debug("tool hidden by configuration", { tool: entry.name });
+    return;
+  }
+  const clash = into.get(entry.name);
+  if (clash !== undefined) {
+    throw new AgentError(
+      "tool/duplicate-name",
+      `Two tool sources both provide "${entry.name}" ("${clash.sourceId}" and "${entry.sourceId}").`,
+      { details: { tool: entry.name } },
+    );
+  }
+  into.set(entry.name, entry);
 }
 
 function isVisible(name: string, options: ToolRegistryOptions): boolean {
@@ -757,13 +912,20 @@ function refusalMessage(toolName: string, outcome: ApprovalOutcome): string {
   return `${who} denied this call${why}. Do not retry it — take a different approach or ask what to do instead.`;
 }
 
-function failure(call: ToolCall, error: unknown, events: AgentEventPayload[]): ToolOutcome {
+function failure(
+  call: ToolCall,
+  error: unknown,
+  events: AgentEventPayload[],
+  usage?: Usage,
+): ToolOutcome {
   const outcome: ToolOutcome = {
     toolCallId: call.toolCallId,
     toolName: call.toolName,
     error: serializeError(error),
   };
   if (events.length > 0) outcome.events = events;
+  // A call that failed still cost what it had spent by then.
+  if (usage !== undefined) outcome.usage = usage;
   return outcome;
 }
 

@@ -12,6 +12,7 @@ import {
   isDevBuild,
   jobRunner,
 } from "@wraith-ai/core";
+import { loadAgents } from "../agents";
 import { catalogStatus } from "../capabilities";
 import { readFailures } from "../frame";
 import { loadHostConfig } from "../host-config";
@@ -64,6 +65,7 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   const registry = registryFromConfig(config, { env: providerEnv(loaded) });
 
   const frameFailures = await readFailures(paths, CORE_VERSION);
+  const kinds = await loadAgents(loaded);
 
   const bundled = await bundledRipgrep();
   const [bash, ripgrep, catalog, job] = await Promise.all([
@@ -174,6 +176,15 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
       ok: true,
     },
     {
+      label: "agents",
+      value:
+        kinds.skipped.length === 0
+          ? Object.keys(kinds.agents).sort().join(", ")
+          : `${Object.keys(kinds.agents).sort().join(", ")} · ${String(kinds.skipped.length)} file(s) not used`,
+      // Never a failure: a bad file costs one kind of agent, and the two built in are always there.
+      ok: true,
+    },
+    {
       label: "chat frame",
       value:
         frameFailures === 0
@@ -190,6 +201,11 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
   // Said, not counted: an ignored project setting is the protection working.
   const ignored = trustReport(loaded).slice(1);
   if (ignored.length > 0) lines.push("", "project settings not applied:", ...ignored);
+
+  // With the reason, so the file can be fixed without reading how they are parsed.
+  if (kinds.skipped.length > 0) {
+    lines.push("", "agent files not used:", ...kinds.skipped.map((file) => `  ${file.path} — ${file.reason}`));
+  }
 
   if (workspaceEnvKeys.length > 0) {
     // A warning, not a failure: read or not, the file sits in the workspace

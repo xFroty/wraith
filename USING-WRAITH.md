@@ -485,11 +485,15 @@ will not tell you.
     `git --exec-path` before `PATH` — Git for Windows ships bash but leaves it
     off `PATH`, and wherever WSL is enabled `bash` on `PATH` is WSL's launcher,
     which runs the command in Linux — and `tools.bashPath` overrides everything.
-16. **Tell the model where it is.** Nothing in the core builds a system prompt,
+16. **Tell the model where it is.** The core builds no system prompt for you,
     and an agent with no environment spends its first steps discovering the
-    platform, the shell and the directory layout by running commands. Put the
-    working directory, the platform, the shell and a top-level listing in the
-    prompt; `apps/cli/src/prompt.ts` is the worked example.
+    platform, the shell and the directory layout by running commands.
+    `environmentBlock({ cwd, paths })` returns those facts as a fragment for
+    `composeSystemPrompt`: the working directory, the project root, the
+    platform, the shell, today's date, the git branch and a top-level listing.
+    Pass `model` to state it, and `session` for lines that name the session,
+    such as a scratch directory; they go last so the rest stays one cached
+    prefix. It reads the disk, so call it once when you assemble the agent.
 17. **`ToolRunContext.emit` publishes while the call is still running.** Use it
     for anything an observer needs before the outcome — an approval request
     above all, because a remote handler learns there is a question to answer
@@ -1021,7 +1025,27 @@ will not tell you.
     `execute` stays an ordinary function; `context.signal` is then the task's, so
     it fires on `task_stop` or when the host closes the registry — not when the
     user cancels the turn that started it. The model gets a task id at once and
-    the result as a message when the task ends.
+    the result as a message when the task ends. `background: { always: true }`
+    is for work that takes minutes by nature: every call is deferred and the
+    model is offered no flag. A registry given such a tool and no `tasks`
+    refuses to be built, because in the foreground the call would hold its turn
+    with nothing saying why. `taskId` lets a call carry on under the id of an
+    earlier task, so work that goes in rounds keeps one name.
+
+    With `tasks` the registry adds two tools of its own: `task_stop`, and
+    `task_wait`, which returns when something worth a run is in the inbox — a
+    task ended, the user wrote — when nothing is left running, or when its time
+    is up. It carries no report: the loop delivers what arrived right after.
+    A conversation that wakes itself needs no waiting; a host that answers and
+    leaves does, or the model's only way to see a result is to end its turn.
+
+    A tool that starts an agent of its own takes that agent's tools from
+    `context.delegate({ allow, deny, tasks })`: the registry's tools under
+    fewer names, with the same policy and the same single queue of approval
+    questions. `tasks: { id, inbox }` gives the other agent background tasks of
+    its own, logged in a folder of the registry's and announced to that inbox;
+    `tasks.list()` shows them with `owner`, and stopping the task `id` stops
+    them too.
 
 73. **On the way out: `tasks.close()`, then `await chat.close()`.** Closing the
     registry stops what is left and puts its `stopped` records into the inbox;
@@ -1183,6 +1207,69 @@ will not tell you.
     in the result. `openaiCompatible` sets it; for `fromAiSdk(name, sdk,
     { imagesInToolResults: false })` it is yours to set, after checking how the
     adapter sends a tool result with a `file` part.
+
+87. **An agent starts agents through `createSubagents({ agents, model })`,
+    whose `toolSource()` goes into the registry beside `tasks`.** It adds
+    `subagent` and `send_message`. Neither blocks: a call returns the agent's
+    id at once, and the agent's report arrives through the inbox as a task's
+    end, so the wiring of rule 71 is all it needs. The model waits with
+    `task_wait` when it has nothing else to do, and stops an agent with
+    `task_stop` and the same id. A registry given these tools and no `tasks`
+    refuses to be built. `examples/subagents.ts` is the whole wiring.
+
+88. **A kind of agent is data: `{ description, system, tools?, model?,
+    reasoning?, maxSteps? }`.** `builtinSubagents` has two, `general` and a
+    read-only `explore`; spread it and add your own. `tools` are names, as
+    globs, out of the registry's own: an agent gets a narrower scope of your
+    registry (rule 72), never a second one, so your policy and your approval
+    handler cover it and its questions wait their turn behind your agent's. An
+    agent never gets the two tools that start agents.
+
+    People can write kinds of their own as files: `loadSubagents(dirs)` reads
+    one `<name>.md` each, with `key: value` lines between two `---`
+    (`description`, and optionally `tools`, `model`, `reasoning`, `maxSteps`)
+    and the role under them, and returns the same data plus the files it could
+    not use, each with a reason to show. Later directories win. Pass
+    `paths.userAgentsDir`, then `paths.projectAgentsDir` from the paths
+    `loadConfig` returned: for a project you loaded untrusted that one is
+    `undefined`, because a file there is a role the repository's author gives
+    an agent with your user's tools.
+
+89. **`model` is what agents run on; `models` lets the model choose.** With a
+    provider registry in `models`, `subagent` has `model` and `reasoning`
+    parameters and a kind of agent may name its own; without it the parameters
+    do not exist, and a kind that names a model is refused when you call
+    `createSubagents`. The names of your models are never put into the tool's
+    description, which opens every request: a wrong name comes back as the
+    call's error.
+
+90. **Give agents the rest of what you gave your own agent, or they run
+    without it.** `environment: (model) => environmentBlock({ cwd, paths,
+    model: model.modelId })` puts the workspace into an agent's prompt after
+    its role. `maxSteps` is their step limit. They compact their history with
+    their own model unless `compaction` says `false` or names a cheaper one.
+
+91. **An agent's session goes where `store` says; without one it lives in
+    memory.** For sessions in files, `subagentSessionStore({ dir, parentId })`
+    keeps them in a folder beside the parent's log: they are not listed among
+    sessions, and deleting the parent removes them. A session's header says
+    `source: "subagent"` and names its `parent`; `send_message` to an agent
+    this process did not start reads its session back from the store, and
+    refuses one whose parent is another session. In a store of your own, keep
+    them out of whatever lists sessions to resume.
+
+92. **What an agent does is on `subagents.subscribe`, not in your agent's
+    events.** Each event comes with the agent's id and carries the asking
+    run as `parentRunId`. `subagents.list()` says who is working. On the way
+    out, `await subagents.close()` before `tasks.close()` (rule 73).
+
+93. **A session's total already includes its agents; do not add theirs to it.**
+    An agent's tokens are in its own session, and they also reach the session
+    that started it: with the report, as a `usage` record the loop writes where
+    the task's ending is delivered, or with the tool's result when the agent
+    answered at once. `run-finish.usage` of the run that hears a report
+    includes it. A tool of yours that calls a model the same way says so with
+    `context.task.spend(usage)`, and is billed by the same road.
 
 ---
 
@@ -1442,6 +1529,12 @@ stream breaks off inside a part, so a bubble opened on a start always closes. A
 screen draws from the deltas; a host that wants finished pieces — a bot posting
 to a chat, a server storing messages — can read the ends alone. Key parts by
 both numbers rather than assuming one closes before the next opens.
+
+A host that wants only the answer reads `run-finish.text`: what the run's last
+step said, without the remarks earlier steps made between tool calls. A run cut
+at the step limit ends on a step that called tools, so its text is whatever came
+before those calls and may be empty. A run that was cancelled or failed sends no
+`run-finish` at all.
 
 Switching a live process to another session — a picker, a `/resume` — is more
 than swapping `Session`. The run keys its own requests by the session it is

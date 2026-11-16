@@ -1,10 +1,10 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import type { z } from "zod";
 import { LOCAL_CONFIG_FILE_NAME, WRAITH, type AppIdentity, envVar } from "../app";
 import { AgentError } from "../errors";
-import { type AppPaths, type EntryKind, resolveAppPaths } from "./paths";
+import { AGENT_FILE_EXTENSION, type AppPaths, type EntryKind, resolveAppPaths } from "./paths";
 import {
   type Config,
   type ConfigInput,
@@ -118,6 +118,8 @@ export interface LoadConfigOptions {
   hasProjectDir?: (directory: string) => boolean;
   /** Same, for finding the git checkout and its repository (`paths.ts`). */
   entryKind?: (path: string) => EntryKind | undefined;
+  /** Same, for the names in a directory; none when it is not there. */
+  listDir?: (directory: string) => string[];
 }
 
 function defaultReadFile(path: string): string | null {
@@ -135,6 +137,32 @@ function defaultEntryKind(path: string): EntryKind | undefined {
   } catch {
     return undefined;
   }
+}
+
+function defaultListDir(directory: string): string[] {
+  try {
+    return readdirSync(directory);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The project's own kinds of agent, as files. A role for an agent that runs
+ * with the user's tools is settings like the rest, so it is asked about.
+ */
+function projectAgentFiles(
+  paths: AppPaths,
+  listDir: (directory: string) => string[],
+  platform: string,
+): string[] {
+  const directory = paths.projectAgentsDir;
+  if (directory === undefined) return [];
+  const path = platform === "win32" ? win32 : posix;
+  return listDir(directory)
+    .filter((name) => name.endsWith(AGENT_FILE_EXTENSION))
+    .sort()
+    .map((name) => path.join(directory, name));
 }
 
 function defaultHasProjectDir(app: AppIdentity): (directory: string) => boolean {
@@ -234,6 +262,7 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
   const files = [paths.projectConfig, paths.projectLocalConfig, paths.projectPrompt].filter(
     (file): file is string => file !== undefined && readFile(file) !== null,
   );
+  files.push(...projectAgentFiles(paths, options.listDir ?? defaultListDir, platform));
   return { paths, files, variables };
 }
 
@@ -450,6 +479,18 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     ignored.push({ source: refusedPrompt, setting: "*", reason: "the project is not trusted" });
   }
 
+  // So are its kinds of agent. The directory is withheld, not only reported: a
+  // host that forgot to look at the trust decision then has nothing to read.
+  const refusedAgents =
+    !trusted &&
+    paths.projectAgentsDir !== undefined &&
+    projectAgentFiles(paths, options.listDir ?? defaultListDir, options.platform ?? process.platform).length > 0
+      ? paths.projectAgentsDir
+      : undefined;
+  if (refusedAgents !== undefined) {
+    ignored.push({ source: refusedAgents, setting: "*", reason: "the project is not trusted" });
+  }
+
   // Variables a workspace `.env` declared arrive through `process.env` looking
   // exactly like the shell's, so they are sorted out by name.
   const settingsEnv: Record<string, string | undefined> = { ...env };
@@ -530,7 +571,12 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
 
   return {
     config: { ...data, providers },
-    paths: refusedPrompt === undefined ? paths : { ...paths, projectPrompt: undefined },
+    paths: {
+      ...paths,
+      ...(refusedPrompt === undefined ? {} : { projectPrompt: undefined }),
+      // Withheld from every untrusted project, also one that has no such file yet.
+      ...(trusted ? {} : { projectAgentsDir: undefined }),
+    },
     project: options.project,
     ignored,
     origins,

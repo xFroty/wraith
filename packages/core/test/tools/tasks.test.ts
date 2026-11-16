@@ -414,3 +414,285 @@ describe("task_stop", () => {
     expect(taskStopTool(tasks).danger).toBe("safe");
   });
 });
+
+/** A tool that runs an agent calls models of its own, and somebody has to be billed. */
+describe("what a task spent on models of its own", () => {
+  const spent = { inputTokens: 120, outputTokens: 30, costMicros: 900 };
+
+  test("is in its ending, however it ended", async () => {
+    const { inbox, tasks } = harness();
+    const finished = deferred<unknown>();
+    const failed = deferred<unknown>();
+    const done = tasks.open(spec);
+    const broken = tasks.open(spec);
+    const halted = tasks.open(spec);
+    for (const task of [done, broken, halted]) task.context.spend(spent);
+    done.background(finished.promise);
+    broken.background(failed.promise);
+    halted.background(deferred().promise);
+    inbox.take();
+
+    finished.resolve("ok");
+    failed.reject(new Error("no"));
+    tasks.stop(halted.id, "user");
+    await settled();
+
+    const ends = inbox.take();
+    expect(ends.map((record) => record.type === "task" && record.state).sort()).toEqual([
+      "failed",
+      "finished",
+      "stopped",
+    ]);
+    for (const record of ends) expect(record).toMatchObject({ usage: spent });
+  });
+
+  test("adds up over a task's life, and a task that spent nothing says nothing", async () => {
+    const { inbox, tasks } = harness();
+    const work = deferred<unknown>();
+    const free = deferred<unknown>();
+    const task = tasks.open(spec);
+    task.context.spend(spent);
+    task.background(work.promise);
+    task.context.spend(spent);
+    tasks.open(spec).background(free.promise);
+    inbox.take();
+
+    expect(task.spent()).toEqual({ inputTokens: 240, outputTokens: 60, costMicros: 1_800 });
+    work.resolve("ok");
+    free.resolve("ok");
+    await settled();
+
+    const [first, second] = inbox.take();
+    expect(first).toMatchObject({ usage: { inputTokens: 240, costMicros: 1_800 } });
+    expect(second).not.toHaveProperty("usage");
+  });
+});
+
+/** Work that goes on in rounds, such as a sub-agent told to carry on, keeps one id. */
+describe("a task that takes the id it is given", () => {
+  test("is listed and recorded under that id", () => {
+    const { inbox, tasks } = harness();
+    tasks.open({ ...spec, id: "agent-7" }).background(deferred().promise);
+
+    expect(inbox.take()).toMatchObject([{ id: "agent-7", state: "started" }]);
+    expect(tasks.list().map((entry) => entry.id)).toEqual(["agent-7"]);
+  });
+
+  test("a later round under the same id replaces the ended one in the list", async () => {
+    const { tasks } = harness();
+    const first = deferred<unknown>();
+    tasks.open({ ...spec, id: "agent-7" }).background(first.promise);
+    first.resolve("round one");
+    await settled();
+
+    tasks.open({ ...spec, id: "agent-7" }).background(deferred().promise);
+
+    expect(tasks.list().map((entry) => [entry.id, entry.status])).toEqual([["agent-7", "running"]]);
+  });
+
+  test("an id that is still running cannot be opened twice", () => {
+    const { tasks } = harness();
+    tasks.open({ ...spec, id: "agent-7" }).background(deferred().promise);
+
+    let failure: unknown;
+    try {
+      tasks.open({ ...spec, id: "agent-7" });
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(isAgentError(failure) && failure.code).toBe("tool/task-running");
+  });
+});
+
+/** What a sub-agent starts is its own: logged in a folder of ours, announced to its inbox. */
+describe("a registry for the tasks of one task", () => {
+  test("announces to the inbox it was given, never to its parent's", async () => {
+    const { inbox, tasks } = harness();
+    const theirs = createInbox();
+    const child = tasks.child("agent-7", theirs);
+    const work = deferred<unknown>();
+    child.open(spec).background(work.promise);
+    work.resolve("done");
+    await settled();
+
+    expect(theirs.take().map((record) => record.type === "task" && record.state)).toEqual([
+      "started",
+      "finished",
+    ]);
+    expect(inbox.take()).toEqual([]);
+  });
+
+  test("keeps its logs in a folder of its parent's, where the model may already read", () => {
+    const { tasks, dir } = harness();
+    const child = tasks.child("agent-7", createInbox());
+    const task = child.open({ ...spec, log: true });
+    task.background(deferred().promise);
+
+    expect(task.outputPath?.startsWith(`${toPosix(dir)}/agent-7/`)).toBe(true);
+  });
+
+  test("its tasks are on the parent's list, marked with whose they are", () => {
+    const { tasks } = harness();
+    tasks.child("agent-7", createInbox()).open(spec).background(deferred().promise);
+
+    expect(tasks.list()).toMatchObject([{ status: "running", owner: "agent-7" }]);
+  });
+
+  test("the parent's watchers hear of a change in it", () => {
+    const { tasks } = harness();
+    let changes = 0;
+    tasks.subscribe(() => {
+      changes += 1;
+    });
+
+    tasks.child("agent-7", createInbox()).open(spec).background(deferred().promise);
+
+    expect(changes).toBe(1);
+  });
+
+  test("one of its tasks can be stopped through the parent, by its own id", () => {
+    const { tasks } = harness();
+    const theirs = createInbox();
+    const child = tasks.child("agent-7", theirs);
+    const task = child.open(spec);
+    task.background(deferred().promise);
+    theirs.take();
+
+    expect(tasks.stop(task.id, "user")).toBe(true);
+    expect(theirs.take()).toMatchObject([{ id: task.id, state: "stopped", by: "user" }]);
+  });
+
+  test("stopping the task it belongs to stops everything in it, on the same account", () => {
+    const { inbox, tasks } = harness();
+    const theirs = createInbox();
+    tasks.open({ ...spec, id: "agent-7" }).background(deferred().promise);
+    tasks.child("agent-7", theirs).open(spec).background(deferred().promise);
+    inbox.take();
+    theirs.take();
+
+    expect(tasks.stop("agent-7", "model")).toBe(true);
+
+    expect(inbox.take()).toMatchObject([{ id: "agent-7", state: "stopped", by: "model" }]);
+    expect(theirs.take()).toMatchObject([{ state: "stopped", by: "model" }]);
+  });
+
+  test("and so does stopping it while it is between rounds", () => {
+    const { tasks } = harness();
+    const theirs = createInbox();
+    tasks.child("agent-7", theirs).open(spec).background(deferred().promise);
+    theirs.take();
+
+    expect(tasks.stop("agent-7", "user")).toBe(true);
+    expect(theirs.take()).toMatchObject([{ state: "stopped", by: "user" }]);
+  });
+
+  test("closing the parent stops it too", () => {
+    const { tasks } = harness();
+    const theirs = createInbox();
+    tasks.child("agent-7", theirs).open(spec).background(deferred().promise);
+    theirs.take();
+
+    tasks.close();
+
+    expect(theirs.take()).toMatchObject([{ state: "stopped", by: "host" }]);
+  });
+
+  test("asked for twice, it is the same registry, so two inboxes cannot split its tasks", () => {
+    const { tasks } = harness();
+    const theirs = createInbox();
+    const child = tasks.child("agent-7", theirs);
+
+    expect(tasks.child("agent-7", theirs)).toBe(child);
+
+    let failure: unknown;
+    try {
+      tasks.child("agent-7", createInbox());
+    } catch (error) {
+      failure = error;
+    }
+    expect(isAgentError(failure) && failure.code).toBe("config/invalid");
+  });
+});
+
+describe("waiting for news", () => {
+  const forever = 60_000;
+  const never = new AbortController().signal;
+
+  test("ends when a task ends", async () => {
+    const { tasks } = harness();
+    const work = deferred<unknown>();
+    tasks.open(spec).background(work.promise);
+
+    const waiting = tasks.wait({ timeoutMs: forever, signal: never });
+    work.resolve("done");
+
+    expect(await waiting).toBe("news");
+  });
+
+  test("ends at once when the news is already waiting", async () => {
+    const { tasks } = harness();
+    const work = deferred<unknown>();
+    tasks.open(spec).background(work.promise);
+    work.resolve("done");
+    await settled();
+
+    expect(await tasks.wait({ timeoutMs: forever, signal: never })).toBe("news");
+  });
+
+  // Whoever typed is owed an answer before any task is.
+  test("ends when the user writes", async () => {
+    const { inbox, tasks } = harness();
+    tasks.open(spec).background(deferred().promise);
+
+    const waiting = tasks.wait({ timeoutMs: forever, signal: never });
+    inbox.send("stop waiting");
+
+    expect(await waiting).toBe("news");
+  });
+
+  test("with nothing running there is nothing to wait for", async () => {
+    const { tasks } = harness();
+    expect(await tasks.wait({ timeoutMs: forever, signal: never })).toBe("idle");
+  });
+
+  // A stop by the user wakes nobody, so without this the wait would sit out its whole time.
+  test("ends when the last running task is stopped", async () => {
+    const { tasks } = harness();
+    const task = tasks.open(spec);
+    task.background(deferred().promise);
+
+    const waiting = tasks.wait({ timeoutMs: forever, signal: never });
+    tasks.stop(task.id, "user");
+
+    expect(await waiting).toBe("idle");
+  });
+
+  test("a task that has only started is not news", async () => {
+    const { tasks } = harness();
+    tasks.open(spec).background(deferred().promise);
+
+    expect(await tasks.wait({ timeoutMs: 5, signal: never })).toBe("timeout");
+  });
+
+  test("ends when the turn is cancelled, and leaves no listener behind", async () => {
+    const { inbox, tasks } = harness();
+    tasks.open(spec).background(deferred().promise);
+    const cancel = new AbortController();
+
+    const waiting = tasks.wait({ timeoutMs: forever, signal: cancel.signal });
+    cancel.abort();
+
+    expect(await waiting).toBe("cancelled");
+    // A second answer would mean the wait was still listening.
+    inbox.send("later");
+    expect(await waiting).toBe("cancelled");
+  });
+
+  test("the tasks of a task do not count: their news goes elsewhere", async () => {
+    const { tasks } = harness();
+    tasks.child("agent-7", createInbox()).open(spec).background(deferred().promise);
+
+    expect(await tasks.wait({ timeoutMs: forever, signal: never })).toBe("idle");
+  });
+});

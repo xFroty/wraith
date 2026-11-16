@@ -4,7 +4,7 @@ import { APP_NAME } from "../../app";
 import { AgentError } from "../../errors";
 import { CORE_VERSION } from "../../version";
 import { defineTool } from "../define";
-import { formatBytes, openSpill } from "../spill";
+import { formatBytes, headOf, openSpill } from "../spill";
 import { assertPublicHost, systemLookup, type HostLookup } from "./address";
 import { htmlToMarkdown } from "./html";
 
@@ -151,16 +151,6 @@ function formatJson(text: string): string {
   } catch {
     return text;
   }
-}
-
-/** The start of a text, cut on a line so the file's line numbers carry on from it. */
-function headOf(text: string): { head: string; lines: number | undefined } {
-  const cut = new TextDecoder().decode(Buffer.from(text, "utf8").subarray(0, RETURN_LIMIT_BYTES));
-  const newline = cut.lastIndexOf("\n");
-  // One endless line: there is no line to cut on, only a character.
-  if (newline <= 0) return { head: cut.replace(/�+$/, ""), lines: undefined };
-  const head = cut.slice(0, newline);
-  return { head, lines: head.split("\n").length };
 }
 
 function cutNotice(lines: number | undefined, bytes: number, path: string | undefined): string {
@@ -362,7 +352,7 @@ export function createWebFetchTool(options: WebFetchOptions = {}) {
       const spill = openSpill(context, "web_fetch");
       spill?.write(content);
       const saved = spill?.close();
-      const { head, lines } = headOf(content);
+      const { head, lines } = headOf(content, RETURN_LIMIT_BYTES);
 
       output.content = head;
       output.truncated = true;

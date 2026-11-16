@@ -11,6 +11,7 @@ import type {
   SessionPermissions,
   SessionRecordInput,
   SessionStore,
+  SubagentSnapshot,
   TaskRegistry,
   ToolDescriber,
 } from "@wraith-ai/core";
@@ -340,8 +341,15 @@ export interface TuiDeps {
    * registry writes logs to disk, and the same pair its builds give the tool
    * registry. Asked at the start, after `/new` and after `/resume`. Absent: no
    * background tasks, and lines typed mid-turn still steer.
+   *
+   * `subagents` is the agents the session's agent started, when it can start
+   * any: asked for who is behind a permission question.
    */
-  runtime?(session: Session): { inbox: InboxQueue; tasks: TaskRegistry };
+  runtime?(session: Session): {
+    inbox: InboxQueue;
+    tasks: TaskRegistry;
+    subagents?: { list(): SubagentSnapshot[] };
+  };
   /**
    * A name for the session, written by a model after the first turn. Absent
    * means we do not title at all, which is what `session.autoTitle: false`

@@ -747,6 +747,37 @@ describe("inspectProject", () => {
     expect(trusted.paths.projectPrompt).toBe(PROMPT);
     expect(trusted.ignored).toEqual([]);
   });
+
+  /**
+   * A kind of agent written as a file is a role its author gives an agent that
+   * runs with the user's tools. A repository holding nothing else used to give
+   * nothing to ask about, and a host that asks nothing trusts.
+   */
+  const AGENTS = "/work/project/.wraith/agents";
+  const onlyAgents = (directory: string): string[] =>
+    directory === AGENTS ? ["reviewer.md", "notes.txt", "deployer.md"] : [];
+
+  test("a project's own kinds of agent are something to ask about, each named", () => {
+    const found = inspectProject({ ...base, readFile: () => null, listDir: onlyAgents });
+    expect(found.files).toEqual([`${AGENTS}/deployer.md`, `${AGENTS}/reviewer.md`]);
+  });
+
+  test("a distrusted project's are not handed on, and that is said", () => {
+    const refused = loadConfig({ ...base, project: "untrusted", readFile: () => null, listDir: onlyAgents });
+    expect(refused.paths.projectAgentsDir).toBeUndefined();
+    expect(refused.ignored).toEqual([
+      { source: AGENTS, setting: "*", reason: "the project is not trusted" },
+    ]);
+
+    const trusted = loadConfig({ ...base, project: "trusted", readFile: () => null, listDir: onlyAgents });
+    expect(trusted.paths.projectAgentsDir).toBe(AGENTS);
+    expect(trusted.ignored).toEqual([]);
+  });
+
+  test("the user's own directory of them is always where it is, trusted project or not", () => {
+    const loaded = loadConfig({ ...base, project: "untrusted", readFile: () => null, listDir: () => [] });
+    expect(loaded.paths.userAgentsDir).toBe("/home/dev/.wraith/agents");
+  });
 });
 
 describe("loadConfig failures", () => {

@@ -156,7 +156,11 @@ export type AgentEvent = EventBase &
     | { type: "tool-error"; toolCallId: string; toolName: string; error: SerializedError }
     /** `usage` is the run's running total; `stepUsage` is this request alone. */
     | { type: "step-finish"; step: number; usage: Usage; stepUsage: Usage }
-    /** `durationMs` is the same reading the run's `finish` record keeps, so a replay agrees. */
+    /**
+     * `text` is what the run's last step said: the answer, or for a run cut at the step limit
+     * whatever came before its tool calls, which may be nothing. `durationMs` is the same
+     * reading the run's `finish` record keeps, so a replay agrees.
+     */
     | { type: "run-finish"; reason: FinishReason; usage: Usage; text: string; durationMs: number }
     | { type: "error"; error: SerializedError }
     /** Something from outside entered the conversation: the record that went into the log. */

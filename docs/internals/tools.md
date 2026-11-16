@@ -13,9 +13,10 @@ mocked disk.
   `glob **/*.ts`. The renderer adds the name and parentheses.
 - `describeResult(output)`, `preview` (a computed file change shown in the approval card),
   `parallel`, `background` are optional.
-- A tool does not print, does not call a model, does not ask for approval (the policy does),
-  and throws only `AgentError` with a code. It returns data, not formatted text; formatting
-  belongs to `ui-kit`.
+- A tool does not print, does not ask for approval (the policy does), and throws only
+  `AgentError` with a code. It returns data, not formatted text; formatting belongs to `ui-kit`.
+- A tool calls no model itself. The two that start agents (`tools/subagents.ts`) hand the work
+  to a conversation, which does; they import nothing from the AI SDK.
 
 `execute` is called by us, never by the SDK. The model receives only `description` and
 `inputSchema` (`tools/to-model.ts`, built by hand so `ai` is not imported in `tools/`). There
@@ -28,8 +29,8 @@ result. Read it back with `toolResultValue`; a describer handed the wrapper writ
 undefined bytes" and looks like it works.
 
 Built in: `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`, `bash`.
-`webToolSource` adds `web_fetch` and `web_search`; a task registry adds `task_stop`; an
-on-demand source adds `search_tools` and `call_tool`.
+`webToolSource` adds `web_fetch` and `web_search`; a task registry adds `task_stop` and
+`task_wait`; an on-demand source adds `search_tools` and `call_tool`.
 
 ## Sources and the registry
 
@@ -42,6 +43,21 @@ names, and duplicate detection protects `write_file` from being shadowed.
 Approval events are emitted while the tool runs, through `emit` on the run context, not
 bundled with the result: a remote approval handler learns there is a question only from the
 stream. A runner that does not call `emit` still works; its events arrive after the fact.
+
+### Scopes
+
+A registry has scopes: the host's agent is one, and `context.delegate(...)` makes a narrower one
+for an agent a tool starts. A scope differs only in which names it has and where its deferred
+calls are kept. The sources, the policy, the roots and the on-demand catalog are the registry's.
+
+- **The queue of approval questions is one per registry, not per scope.** A second registry for
+  the other agent would ask beside the first, and the TUI holds one card.
+- `call_tool` reaches listed names as well as on-demand ones, so in a scope it looks only at
+  that scope's names. Otherwise a narrow agent with `call_tool` would have the whole list.
+- `task_stop` and `task_wait` follow the tasks, not the scope's allow list: a scope that can
+  defer a call can stop and await it. A scope with nothing deferrable gets no tasks at all.
+- `onDemandTools` exists only where `call_tool` does: names an agent cannot call are not
+  announced to it.
 
 ## Parallel calls
 

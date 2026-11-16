@@ -862,6 +862,170 @@ describe("wraith run — background tasks", () => {
   });
 });
 
+/**
+ * One endpoint answers the agent and the agents it starts, in the order the
+ * requests arrive. The agent below sleeps for longer than the registry waits,
+ * so the order is fixed: the parent is told "running" before the agent's
+ * command ends.
+ */
+describe("wraith run — agents", () => {
+  interface Event {
+    type: string;
+    runId?: string;
+    parentRunId?: string | null;
+    sessionId?: string;
+    text?: string;
+    toolName?: string;
+    output?: unknown;
+  }
+
+  const eventsOf = (stdout: string): Event[] =>
+    stdout
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as Event);
+
+  const offered = (request: Record<string, unknown>): string[] =>
+    ((request.tools ?? []) as { function?: { name?: string } }[]).map((tool) => tool.function?.name ?? "");
+
+  const startsAnAgent: readonly ScriptedTurn[] = [
+    {
+      toolCall: {
+        name: "subagent",
+        arguments: { agent: "general", description: "wait a little", prompt: "Sleep, then say done." },
+      },
+    },
+    { toolCall: { name: "bash", arguments: { command: "sleep 2" } } },
+    { text: "I started an agent." },
+    { text: "The sleep is over." },
+    { text: "The agent reports: the sleep is over." },
+  ];
+
+  test("the run goes on until the agent it started has reported, and ends with the answer to that", async () => {
+    active = await harness(startsAnAgent);
+
+    const { stdout, code } = await active.run(["run", "start an agent", "--yolo", "--json"]);
+    const events = eventsOf(stdout);
+
+    expect(code).toBe(0);
+    // The parent's own turn ended while the agent slept; the report started another.
+    const mine = events.filter((event) => event.parentRunId === null);
+    expect(mine.filter((event) => event.type === "run-finish").map((event) => event.text)).toEqual([
+      "I started an agent.",
+      "The agent reports: the sleep is over.",
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: "run-finish", parentRunId: null });
+    // The report reached the model as a task's end, with the agent's last answer in it.
+    expect(JSON.stringify(active.provider.requests[4]?.messages)).toContain("The sleep is over.");
+  }, 60_000);
+
+  test("what the agent does is in the stream, marked with the run that asked, and never as records", async () => {
+    active = await harness(startsAnAgent);
+
+    const { stdout } = await active.run(["run", "start an agent", "--yolo", "--json"]);
+    const events = eventsOf(stdout);
+    const asking = events.find((event) => event.type === "run-start" && event.parentRunId === null);
+    const theirs = events.filter((event) => event.parentRunId !== null);
+
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(new Set(theirs.map((event) => event.parentRunId))).toEqual(new Set([asking?.runId]));
+    expect(theirs.some((event) => event.type === "tool-call" && event.toolName === "bash")).toBe(true);
+    // A script that stores every `record` would otherwise store the agent's in its own log.
+    expect(theirs.some((event) => event.type === "record")).toBe(false);
+  }, 60_000);
+
+  test("the agent's session is kept beside the run's, and is not a session of the project", async () => {
+    active = await harness(startsAnAgent);
+
+    const { stdout } = await active.run(["run", "start an agent", "--yolo", "--json"]);
+    const events = eventsOf(stdout);
+    const parent = events.find((event) => event.type === "run-start" && event.parentRunId === null)?.sessionId ?? "";
+    const agent = events.find((event) => event.type === "run-start" && event.parentRunId !== null)?.sessionId ?? "";
+
+    const sessions = join(active.home, "projects", readdirSync(join(active.home, "projects"))[0] ?? "", "sessions");
+    expect(readdirSync(sessions).filter((name) => name.endsWith(".jsonl"))).toEqual([`${parent}.jsonl`]);
+    const log = readFileSync(join(sessions, parent, "subagents", `${agent}.jsonl`), "utf8");
+    expect(JSON.parse(log.split("\n")[0] ?? "")).toMatchObject({
+      type: "header",
+      meta: { source: "subagent", parent, agent: "general" },
+    });
+    expect(log).toContain("The sleep is over.");
+  }, 60_000);
+
+  test("an agent is offered its parent's tools, and neither of the two that start agents", async () => {
+    active = await harness(startsAnAgent);
+
+    await active.run(["run", "start an agent", "--yolo"]);
+
+    const mine = offered(active.provider.requests[0] ?? {});
+    const theirs = offered(active.provider.requests[1] ?? {});
+    expect(mine).toEqual(expect.arrayContaining(["subagent", "send_message", "task_wait", "task_stop"]));
+    expect(theirs).toEqual(expect.arrayContaining(["bash", "read_file", "task_wait", "task_stop"]));
+    expect(theirs).not.toContain("subagent");
+    expect(theirs).not.toContain("send_message");
+  }, 60_000);
+
+  /** A kind of agent somebody wrote as a file, in the directory a person keeps their own in. */
+  const agentFile = (header: string): string => `---\n${header}\n---\nYou review code and report bugs.\n`;
+
+  const subagentTool = (request: Record<string, unknown>) =>
+    ((request.tools ?? []) as { function?: { name?: string; description?: string; parameters?: unknown } }[]).find(
+      (tool) => tool.function?.name === "subagent",
+    )?.function;
+
+  test("a kind of agent written as a file is offered beside the two built in, and runs as written", async () => {
+    active = await harness([
+      {
+        toolCall: {
+          name: "subagent",
+          arguments: { agent: "reviewer", description: "review it", prompt: "Review the change." },
+        },
+      },
+      { text: "No bugs." },
+      { text: "The reviewer found none." },
+    ]);
+    mkdirSync(join(active.home, "agents"), { recursive: true });
+    writeFileSync(
+      join(active.home, "agents", "reviewer.md"),
+      agentFile("description: Reviews a finished change.\ntools: read_file, grep"),
+      "utf8",
+    );
+
+    const { code } = await active.run(["run", "review", "--yolo"]);
+
+    expect(code).toBe(0);
+    const offer = subagentTool(active.provider.requests[0] ?? {});
+    expect(offer?.description).toContain("- reviewer: Reviews a finished change.");
+    expect(JSON.stringify(offer?.parameters)).toContain('"reviewer"');
+    // Its own prompt and only the tools its file names.
+    const theirs = active.provider.requests[1] ?? {};
+    expect(JSON.stringify(theirs.messages)).toContain("You review code and report bugs.");
+    expect(offered(theirs).sort()).toEqual(["grep", "read_file"]);
+  }, 60_000);
+
+  test("a file that gives no agent is said at the start, with the reason, and the run goes on", async () => {
+    active = await harness([{ text: "hello" }]);
+    mkdirSync(join(active.home, "agents"), { recursive: true });
+    writeFileSync(join(active.home, "agents", "broken.md"), agentFile("description: x\ntool: grep"), "utf8");
+
+    const { stderr, code } = await active.run(["run", "hello"]);
+
+    expect(code).toBe(0);
+    expect(stderr).toContain("agent file not used:");
+    expect(stderr).toContain("broken.md — line 3: unknown key `tool`");
+    expect(subagentTool(active.provider.requests[0] ?? {})?.description).not.toContain("broken");
+  });
+
+  test("without an agent at work the run ends with its turn, as it always did", async () => {
+    active = await harness([{ text: "nothing to start" }]);
+
+    const { stdout, code } = await active.run(["run", "hello", "--json"]);
+
+    expect(code).toBe(0);
+    expect(eventsOf(stdout).filter((event) => event.type === "run-finish")).toHaveLength(1);
+  });
+});
+
 describe("wraith run — the network tools", () => {
   const offered = (provider: FakeProvider): string[] =>
     ((provider.requests.at(0)?.tools ?? []) as { function?: { name?: string } }[]).map(

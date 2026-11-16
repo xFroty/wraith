@@ -58,6 +58,11 @@ export interface AppPaths {
   projectLocalConfig: string | undefined;
   projectPrompt: string | undefined;
   /**
+   * Where a project keeps kinds of agent of its own, one file each. Absent as
+   * the rest are, and also from a project that was loaded untrusted.
+   */
+  projectAgentsDir: string | undefined;
+  /**
    * Directory holding `.wraith`: the nearest at or above cwd, never above the
    * git checkout. Without one, the checkout's root; outside git, cwd.
    */
@@ -84,6 +89,8 @@ export interface AppPaths {
   userDir: string;
   userConfig: string;
   userPrompt: string;
+  /** The user's own kinds of agent, one file each. */
+  userAgentsDir: string;
   /** Provider API keys. Never inside the project — the agent reads that. */
   userCredentials: string;
   /** One file per signed-in provider; apart from keys because tokens rotate. */
@@ -101,6 +108,12 @@ const MAX_SLUG_LENGTH = 120;
 
 /** Not ours and not branded: the runtime's convention, the same for every app. */
 const ENV_FILE_NAME = ".env";
+
+/** Kinds of agent written as files, in the project's directory and in the user's. */
+const AGENTS_DIR_NAME = "agents";
+
+/** What such a file is called: `<name>.md`. */
+export const AGENT_FILE_EXTENSION = ".md";
 
 /** FNV-1a. Eight hex characters is plenty to separate two truncated paths. */
 function shortHash(value: string): string {
@@ -337,11 +350,13 @@ export function resolveAppPaths(environment: PathEnvironment): AppPaths {
     projectLocalConfig:
       localDir === undefined ? undefined : path.join(localDir, LOCAL_CONFIG_FILE_NAME),
     projectPrompt: inProject(PROMPT_FILE_NAME),
+    projectAgentsDir: inProject(AGENTS_DIR_NAME),
     projectEnvFile: path.join(projectRoot, ENV_FILE_NAME),
 
     userDir,
     userConfig: path.join(userDir, CONFIG_FILE_NAME),
     userPrompt: path.join(userDir, PROMPT_FILE_NAME),
+    userAgentsDir: path.join(userDir, AGENTS_DIR_NAME),
     userCredentials: path.join(userDir, CREDENTIALS_FILE_NAME),
     userOAuthDir: path.join(userDir, "oauth"),
 

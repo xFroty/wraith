@@ -31,6 +31,11 @@ Ink down and up would be a second place to break.
   for the composer does not answer it. `Shift+Tab` does not move the meaning of its cursor.
 - Esc cancels the turn **and** refuses the open card. Refusing the card alone hangs the turn:
   the model asks for the same tool again, a new card opens, forever.
+- **"For the rest of this turn" is granted to the run that asked**, kept by session and run id,
+  not as one switch reset when a turn starts. An agent in the background asks from a run of its
+  own, also while no turn is running, and one switch set then covered every later call of every
+  agent until the next turn. The card names the agent when the question is not the session's
+  own agent's: it can open while the person reads something unrelated.
 
 ## Two frames
 

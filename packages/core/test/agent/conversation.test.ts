@@ -91,6 +91,33 @@ describe("turns, one after another", () => {
     expect(chat.session.messages).toHaveLength(2);
   });
 
+  test("a conversation working for another run marks every event with that run", async () => {
+    const { agent } = agentWith([{ text: "one" }, { text: "two" }]);
+    let asker = "run-a";
+    const chat = createConversation({ agent, parentRunId: () => asker });
+    const events = record(chat);
+
+    await chat.send("first");
+    asker = "run-b";
+    await chat.send("second");
+
+    const parents = events.flatMap((event) => ("parentRunId" in event ? [event.parentRunId] : []));
+    expect(new Set(parents)).toEqual(new Set(["run-a", "run-b"]));
+    // Asked at the start of each turn, so a later round belongs to whoever asked for it.
+    expect(parents.indexOf("run-b")).toBeGreaterThan(parents.lastIndexOf("run-a"));
+  });
+
+  test("and an ordinary one has no parent", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const chat = createConversation({ agent });
+    const events = record(chat);
+
+    await chat.send("hello");
+
+    expect(events.flatMap((event) => ("parentRunId" in event ? [event.parentRunId] : []))).toContain(null);
+    expect(events.some((event) => "parentRunId" in event && event.parentRunId !== null)).toBe(false);
+  });
+
   // Found on a resumed chat: a five-minute turn showed its prompt at the minute it ended.
   test("a prompt is dated when it was sent, not when its turn was written", async () => {
     const scripted = scriptedModel([callTool, { text: "done" }]);
@@ -585,6 +612,33 @@ describe("around the runs", () => {
 
     const messages = (await store.get(session.id))?.messages ?? [];
     expect(JSON.stringify(messages.at(-1))).toContain("stopped when the session ended");
+  });
+
+  // No run delivers what is left at close, so nothing else would bill an agent stopped on the way out.
+  test("close() bills what a task left in the inbox says it spent", async () => {
+    const { agent } = agentWith([{ text: "hi" }]);
+    const store = createMemorySessionStore();
+    const session = await store.create();
+    const inbox = createInbox();
+    const chat = createConversation({ agent, session, store, inbox });
+    await chat.send("hello");
+    const before = (await store.get(session.id))?.usage.inputTokens ?? 0;
+
+    inbox.push({
+      type: "task",
+      id: "agent-7",
+      label: "subagent(general: fix it)",
+      state: "stopped",
+      durationMs: 9_000,
+      by: "host",
+      usage: { inputTokens: 700, costMicros: 2_000 },
+    });
+    await chat.close();
+
+    const after = await store.get(session.id);
+    expect((after?.usage.inputTokens ?? 0) - before).toBe(700);
+    expect(after?.usage.costMicros).toBe(2_000);
+    expect(chat.session.usage.costMicros).toBe(2_000);
   });
 
   test("a store that fails is a turn-error, and the conversation goes on", async () => {

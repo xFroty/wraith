@@ -86,6 +86,64 @@ task's signal, not the turn's. With a task registry, a foreground command that e
 There is no limit on the number of tasks and no tool to poll a task's output: every check would
 be a model turn, and the log is read with `read_file`.
 
+**`task_wait` waits; it does not read.** It settles when the inbox holds something worth a run,
+when nothing of the registry's own is left running, or when its time is up, and it returns no
+report: the loop drains the inbox before the next model call, so what arrived follows the result.
+The second condition is there because a stop by the user wakes nobody. It never runs beside
+other calls: next to a call still on its way to the background it would find nothing running.
+A chat needs no waiting, because a task's end starts a run; `wraith run` and an agent another
+agent started do, because nothing wakes them.
+
+**A tool may defer every call** (`background: { always: true }`): the model gets no flag, and a
+registry with such a tool and no task registry refuses to be built, since in the foreground the
+call would hold its turn for minutes. `taskId` names the task a call continues, so work done in
+rounds keeps one id, and that id is refused while its last round still runs.
+
+### Tasks of a task
+
+`tasks.child(id, inbox)` is a registry for what one task starts itself, such as the commands of
+an agent a tool started. Its logs go to a folder of the parent's, which the policy already lets
+the model read; its endings go to `inbox`, never the parent's. The parent lists them with
+`owner`, stops them when task `id` is stopped — also between that task's rounds — and closes
+them with itself. `wait` on the parent ignores them: their news is for somebody else.
+
+## Agents an agent starts
+
+`createSubagents` (`tools/subagents.ts`) gives a registry two tools, `subagent` and
+`send_message`. Both defer every call, so nothing about them is special to the loop: an agent's
+round of work is a task, its report is that task's ending, and it reaches the parent through
+the parent's inbox like the end of a command.
+
+- **Nothing blocks.** With several agents a parent that waited on each would run them one
+  after another. It waits with `task_wait` when it chooses to, as Codex's does.
+- **An agent is a conversation** with a session, an inbox and a task registry of its own. Its
+  id is its first task's id and its session's; later rounds run under the same id, so the model
+  has one handle for `send_message` and `task_stop`.
+- **It never wakes by itself.** Its rounds start when its parent says so. What it left running
+  lives as long as it does, and the endings wait in its inbox for its next round; the report
+  names what still runs. opencode wakes the child instead, and one child then reports many
+  times and starts turns nobody asked for.
+- **Talking back needs no tool.** An agent with a question ends its turn with it, and the
+  parent answers with `send_message`, which a working agent reads before its next step and a
+  finished one starts again from.
+- **One level.** An agent's scope leaves out the two tools.
+- **The task is a host message, not a user's.** The parent's model wrote it. Sent as an
+  ordinary prompt it would be the user's words to the approval classifier, and a parent talked
+  into something by a file it read could grant its agent permission.
+- **The report is the agent's last answer** (`run-finish.text`), cut to its first 50 KB with the
+  whole in a file: a report opens with its conclusion, where a log ends with its error.
+- **The names of the host's models are not in the tool's description**, which opens every
+  request. The parameters exist only when a provider registry can apply them, and a wrong name
+  is the call's error.
+- **The module is in `tools/`, not `agent/`**: it writes that file, and it cannot exist without
+  a registry to take a scope from. It still imports nothing from the AI SDK.
+
+An agent's session is the host's to place. In files it sits in a folder beside the parent's log
+(`subagentSessionStore`), which keeps it out of every listing and deletes it with its parent: it
+is not a session to resume, since its first message is another model's task and it has nobody to
+report to. `send_message` reads an agent of an earlier process back from the store, and refuses
+a session whose header names another parent.
+
 ## `bash` in the background
 
 - Output from the first byte goes to a log in temp next to the scratchpad; the end record keeps
@@ -173,7 +231,7 @@ channel (`tasks.subscribe`), because a task ends outside any run.
 | end of a chat turn | keep running; their end wakes the model |
 | `/new`, `/resume` another session | stopped by the host; `stopped` records go to the old session |
 | normal exit | the same, then `stopRunningProcesses()` |
-| end of a `wraith run` turn | stopped |
+| end of a `wraith run` turn | stopped, once no agent is at work: the command waits for the agents its model started and wakes the model for each report, since ending the run would throw their work away |
 | crash | the journal keeps a start without an end; on resume `tasks.recover(records)` marks it `lost`, never a task the registry itself ran |
 
 One accepted gap: the `started` record reaches the journal at the next inbox drain. If the turn

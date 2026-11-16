@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { InboxQueue } from "../agent/inbox";
 import { AgentError, serializeError } from "../errors";
+import { addUsage, type Usage } from "../events/types";
 import { toPosix } from "../paths";
 import {
   type SessionRecord,
@@ -26,11 +27,17 @@ export const TASK_TAIL_BYTES = 4 * 1024;
 /** How many ended tasks a listing still shows. */
 const ENDED_SHOWN = 25;
 
+/** What a task registry needs of an inbox: to announce, and to tell a waiter there is news. */
+export type TaskInbox = Pick<InboxQueue, "push" | "wakes" | "subscribe">;
+
+/** How a wait ended: something is waiting to be read, nothing is left to wait for, or neither. */
+export type TaskWaitOutcome = "news" | "idle" | "timeout" | "cancelled";
+
 export interface TaskRegistryOptions {
   /** Live logs, one file per task. */
   dir: string;
   /** Where tasks announce themselves. */
-  inbox: Pick<InboxQueue, "push">;
+  inbox: TaskInbox;
   /** How long a call asked into the background is given to end by itself. */
   graceMs?: number;
   newId?: (prefix: string) => string;
@@ -46,15 +53,42 @@ export interface TaskSnapshot {
   endedAt?: number;
   status: "running" | "finished" | "failed" | "stopped";
   outputPath?: string;
+  /** The task this one was started for, when it belongs to a registry made by `child`. */
+  owner?: string;
+}
+
+export interface TaskSpec {
+  toolName: string;
+  toolCallId: string;
+  label: string;
+  log: boolean;
+  /**
+   * The id to run under, for work that goes on in rounds and keeps one name.
+   * Absent: a fresh one. Refused with `tool/task-running` while that id runs.
+   */
+  id?: string;
 }
 
 export interface TaskRegistry {
   readonly graceMs: number;
   /** For the tool registry: a call that may outlive its turn. */
-  open(spec: { toolName: string; toolCallId: string; label: string; log: boolean }): OpenTask;
+  open(spec: TaskSpec): OpenTask;
   /** What a person should see: tasks in the background, and the last few that ended. */
   list(): TaskSnapshot[];
+  /** Stops a task, and with it every task of the registry `child` made under its id. */
   stop(id: string, by: "user" | "model"): boolean;
+  /**
+   * A registry for what one task starts itself, such as a sub-agent's own
+   * commands: logs in a folder of this one's, endings to `inbox`. This one
+   * lists them, stops them and closes them. One per id.
+   */
+  child(id: string, inbox: TaskInbox): TaskRegistry;
+  /**
+   * Settles when this registry's inbox holds something worth a run, when
+   * nothing of its own is left running, or when the time is up. Tasks of a
+   * `child` do not count: their endings go to another inbox.
+   */
+  wait(options: { timeoutMs: number; signal: AbortSignal }): Promise<TaskWaitOutcome>;
   /** Called when the list changes. */
   subscribe(listener: () => void): () => void;
   /**
@@ -76,6 +110,11 @@ export interface OpenTask {
   readonly context: ToolTask;
   /** What it has written so far, capped. */
   output(): string;
+  /**
+   * What the tool said it spent. For a call that ends in the foreground, whose
+   * outcome carries it; one that ends in the background says it in its record.
+   */
+  spent(): Usage | undefined;
   /** From here on the conversation hears about it. */
   background(done: Promise<unknown>): void;
   /** The call ended in the foreground: forget it and delete its log. */
@@ -103,6 +142,8 @@ interface Entry {
   cut: boolean;
   /** `open`: still an ordinary call. `discarded`: it ended as one. */
   status: "open" | "discarded" | TaskSnapshot["status"];
+  /** What the call spent on models of its own, so far. */
+  usage: Usage | undefined;
 }
 
 /** Where the log ended up, as the closing record says it. */
@@ -113,10 +154,21 @@ interface LogEnd {
 }
 
 export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
+  return makeTaskRegistry(options);
+}
+
+/** A registry as its parent holds it: stoppable on anybody's account, not only the host's. */
+interface OwnedRegistry extends TaskRegistry {
+  /** Stops everything, here and below. True when anything was running. */
+  stopAll(by: TaskStopper): boolean;
+}
+
+function makeTaskRegistry(options: TaskRegistryOptions): OwnedRegistry {
   const now = options.now ?? Date.now;
   const entries = new Map<string, Entry>();
   const ended: TaskSnapshot[] = [];
   const listeners = new Set<() => void>();
+  const children = new Map<string, { registry: OwnedRegistry; inbox: TaskInbox }>();
   // Every task this registry opened, ended ones too: one whose end is still on its
   // way to the log is not lost. And every loss already said, so it is said once.
   const ran = new Set<string>();
@@ -217,6 +269,8 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
       ...(tail === undefined ? {} : { tail }),
       ...(bytes === undefined ? {} : { bytes }),
       ...(outputPath === undefined ? {} : { outputPath }),
+      // On every ending: a round that was stopped cost what it cost.
+      ...(entry.usage === undefined ? {} : { usage: entry.usage }),
     };
 
     entries.delete(entry.id);
@@ -236,11 +290,34 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
     changed();
   };
 
+  const stopAll = (by: TaskStopper): boolean => {
+    let stopped = false;
+    for (const entry of [...entries.values()]) {
+      if (entry.status !== "running") continue;
+      entry.controller.abort();
+      end(entry, { state: "stopped", by });
+      stopped = true;
+    }
+    for (const child of children.values()) {
+      if (child.registry.stopAll(by)) stopped = true;
+    }
+    return stopped;
+  };
+
+  const anythingRunning = (): boolean =>
+    [...entries.values()].some((entry) => entry.status === "running");
+
   return {
     graceMs: options.graceMs ?? 1_000,
 
     open(spec) {
-      const id = freshId();
+      const id = spec.id ?? freshId();
+      // Two rounds of one task at once would end under one name, and nobody could tell which.
+      if (entries.has(id)) {
+        throw new AgentError("tool/task-running", `Task ${id} is still running.`, {
+          details: { taskId: id },
+        });
+      }
       const entry: Entry = {
         id,
         label: spec.label,
@@ -254,6 +331,7 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
         tail: Buffer.alloc(0),
         cut: false,
         status: "open",
+        usage: undefined,
       };
       entries.set(id, entry);
       ran.add(id);
@@ -269,12 +347,19 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
             return entry.status !== "open" && entry.status !== "discarded";
           },
           write: (chunk) => write(entry, chunk),
+          spend: (usage) => {
+            entry.usage = addUsage(entry.usage ?? {}, usage);
+          },
         },
         output: () => tailText(entry.tail, entry.cut),
+        spent: () => entry.usage,
 
         background(done) {
           if (entry.status !== "open") return;
           entry.status = "running";
+          // An earlier round under this id is the same task to whoever reads the list.
+          const earlier = ended.findIndex((snapshot) => snapshot.id === id);
+          if (earlier !== -1) ended.splice(earlier, 1);
           // The path is in the tool's result, so it has to exist before anything is written.
           if (entry.log !== undefined) openLog(entry.log);
           options.inbox.push({
@@ -317,15 +402,81 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
         .map((entry) =>
           snapshot(entry, "running", entry.log === undefined ? undefined : toPosix(entry.log.path)),
         ),
+      ...[...children].flatMap(([owner, child]) =>
+        // The nearest owner: a list is read by a person, who started the outer task.
+        child.registry.list().map((task) => ({ ...task, owner: task.owner ?? owner })),
+      ),
       ...ended,
     ],
 
     stop(id, by) {
+      let stopped = false;
       const entry = entries.get(id);
-      if (entry === undefined || entry.status !== "running") return false;
-      entry.controller.abort();
-      end(entry, { state: "stopped", by });
-      return true;
+      if (entry !== undefined && entry.status === "running") {
+        entry.controller.abort();
+        end(entry, { state: "stopped", by });
+        stopped = true;
+      }
+      // What a task started goes with it, also between its rounds, when it is not running itself.
+      if (children.get(id)?.registry.stopAll(by) === true) stopped = true;
+      if (stopped) return true;
+      for (const child of children.values()) {
+        if (child.registry.stop(id, by)) return true;
+      }
+      return false;
+    },
+
+    stopAll,
+
+    child(id, inbox) {
+      const made = children.get(id);
+      if (made !== undefined) {
+        if (made.inbox === inbox) return made.registry;
+        throw new AgentError(
+          "config/invalid",
+          `Task ${id} already has a registry for its own tasks, announcing to another inbox.`,
+          { details: { taskId: id } },
+        );
+      }
+      const registry = makeTaskRegistry({
+        dir: join(options.dir, id),
+        inbox,
+        graceMs: options.graceMs ?? 1_000,
+        ...(options.newId === undefined ? {} : { newId: options.newId }),
+        now,
+      });
+      children.set(id, { registry, inbox });
+      registry.subscribe(changed);
+      return registry;
+    },
+
+    wait({ timeoutMs, signal }) {
+      const verdict = (): TaskWaitOutcome | undefined =>
+        options.inbox.wakes() ? "news" : anythingRunning() ? undefined : "idle";
+
+      return new Promise((resolve) => {
+        if (signal.aborted) return resolve("cancelled");
+        const first = verdict();
+        if (first !== undefined) return resolve(first);
+
+        const finish = (outcome: TaskWaitOutcome): void => {
+          clearTimeout(timer);
+          offInbox();
+          listeners.delete(look);
+          signal.removeEventListener("abort", onAbort);
+          resolve(outcome);
+        };
+        const look = (): void => {
+          const outcome = verdict();
+          if (outcome !== undefined) finish(outcome);
+        };
+        const onAbort = (): void => finish("cancelled");
+        const timer = setTimeout(() => finish("timeout"), timeoutMs);
+        const offInbox = options.inbox.subscribe(look);
+        // A stop pushes without waking, so the list is watched as well as the inbox.
+        listeners.add(look);
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
     },
 
     subscribe(listener) {
@@ -345,10 +496,9 @@ export function createTaskRegistry(options: TaskRegistryOptions): TaskRegistry {
     },
 
     close() {
-      for (const entry of [...entries.values()]) {
-        entry.controller.abort();
-        end(entry, { state: "stopped", by: "host" });
-      }
+      // Tasks still in the foreground are told to stop too; `end` records only what runs.
+      for (const entry of [...entries.values()]) entry.controller.abort();
+      stopAll("host");
     },
   };
 }
@@ -366,10 +516,76 @@ function tailText(tail: Buffer, cut: boolean): string {
 /** The id the tool registry lists this tool under. */
 export const TASKS_SOURCE_ID = "tasks";
 
+export const TASK_STOP_NAME = "task_stop";
+export const TASK_WAIT_NAME = "task_wait";
+
+/** A wait that times out costs a step, so the default is long and the floor is not a poll. */
+export const TASK_WAIT_DEFAULT_MS = 5 * 60_000;
+export const TASK_WAIT_MIN_MS = 10_000;
+export const TASK_WAIT_MAX_MS = 60 * 60_000;
+
+/**
+ * `safe`: it reads nothing and changes nothing. Never beside other calls: next
+ * to a call still on its way to the background it would see nothing running.
+ */
+export function taskWaitTool(tasks: Pick<TaskRegistry, "wait" | "list">): AgentTool {
+  return defineTool({
+    name: TASK_WAIT_NAME,
+    description:
+      "Wait until a background task or agent has something to report, the user writes, or the " +
+      "time runs out. Use it only when nothing else is left to do until then. It returns no " +
+      "report: what arrived is given to you right after it. Never wait for something that does " +
+      "not end by itself, such as a server.",
+    danger: "safe",
+    parallel: false,
+    inputSchema: z.object({
+      timeout_ms: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe(
+          `The longest to wait, in milliseconds. Default ${String(TASK_WAIT_DEFAULT_MS)}, ` +
+            `at least ${String(TASK_WAIT_MIN_MS)}, at most ${String(TASK_WAIT_MAX_MS)}.`,
+        ),
+    }),
+    describe: (input) => (input.timeout_ms === undefined ? "" : `${String(input.timeout_ms)} ms`),
+    execute: async (input, context) => {
+      const asked = input.timeout_ms ?? TASK_WAIT_DEFAULT_MS;
+      const timeoutMs = Math.min(TASK_WAIT_MAX_MS, Math.max(TASK_WAIT_MIN_MS, asked));
+      const outcome = await tasks.wait({ timeoutMs, signal: context.signal });
+
+      if (outcome === "cancelled") {
+        throw new AgentError("run/aborted", `${TASK_WAIT_NAME} was cancelled.`, {
+          details: { toolName: TASK_WAIT_NAME },
+        });
+      }
+      if (outcome === "news") {
+        return { status: "news", notice: "Something arrived. It follows this result." };
+      }
+      if (outcome === "idle") {
+        return {
+          status: "idle",
+          notice: "Nothing of yours is running in the background, so there is nothing to wait for.",
+        };
+      }
+      const running = tasks.list().filter((task) => task.status === "running" && task.owner === undefined);
+      const clamped = timeoutMs === asked ? "" : ` (the time asked for was outside the limits)`;
+      return {
+        status: "timeout",
+        notice:
+          `Nothing arrived in ${String(Math.round(timeoutMs / 1_000))} s${clamped}. Still running: ` +
+          `${running.map((task) => `${task.id} ${task.label}`).join("; ")}. ` +
+          "Wait again, do something else, or stop what is no longer needed.",
+      };
+    },
+  });
+}
+
 /** `safe`: it stops only what the agent started itself. */
 export function taskStopTool(tasks: Pick<TaskRegistry, "stop">): AgentTool {
   return defineTool({
-    name: "task_stop",
+    name: TASK_STOP_NAME,
     description:
       "Stop a background task. Takes the taskId a tool returned when it went to the background.",
     danger: "safe",

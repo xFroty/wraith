@@ -125,6 +125,32 @@ and without a stored answer the project is untrusted. A server asks nobody: it p
 decision from its own logic. Not done on purpose: asking again when a trusted project's config
 changes.
 
+### Kinds of agent written as files
+
+`loadSubagents(dirs)` reads one `<name>.md` per kind of agent: a few `key: value` lines between
+two `---`, then the role. It is a function the host calls with the directories it chose; nothing
+in core reads them on its own, and `createSubagents` takes the result as data.
+
+- **A project's file is a role its author gives an agent that runs with the user's tools**, so
+  it is settings like the project's prompt. `inspectProject()` lists these files among what
+  there is to ask about: a host that finds nothing to ask trusts, and a repository holding
+  nothing but an `agents` directory would otherwise have handed over a role by being opened.
+- **An untrusted project's directory is withheld, not only reported.** `loadConfig` returns
+  `paths.projectAgentsDir` as `undefined` for it and names it in `ignored`. The CLI reads
+  whatever the loaded paths carry (`apps/cli/src/agents.ts`) and decides nothing itself, so
+  the rule has one owner. It must use the paths a config was loaded with, never
+  `resolveAppPaths` afresh.
+- `~/.wraith/agents` is read first and the project's after it, so a trusted project's kind
+  stands in for the user's of that name, and either may replace a built-in one.
+- **The header is not YAML, and there is no YAML parser.** Each line is `key: value`; a list
+  or a value over several lines is refused with its line number. Read loosely, a mistyped
+  `tool:` would be nothing, and the agent would have every tool. An unknown key is refused for
+  the same reason.
+- Files are not portable from other agents anyway: their tools have other names.
+- A file that gives no agent is said at the start of a run and in `doctor`, with the reason.
+- Read once per process: the kinds are listed in the `subagent` tool's description, which
+  opens every request.
+
 ## API keys
 
 **Core does not discover secrets; the host passes them resolved.** `registryFromConfig`

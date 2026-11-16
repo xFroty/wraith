@@ -221,6 +221,7 @@ describe("the keys along the bottom", () => {
                 claim: { command: "ls" },
                 summary: "bash would run",
               },
+              run: "session-1\nrun-1",
               resolve: () => {},
             },
           })}

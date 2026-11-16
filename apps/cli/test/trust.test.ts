@@ -50,6 +50,21 @@ describe("deciding whether to trust a project", () => {
     expect(existsSync(trustFilePath(home))).toBe(false);
   });
 
+  // A kind of agent is a role the repository's author gives an agent with the user's tools.
+  test("a project that brings nothing but a kind of agent is asked about, and the file is named", async () => {
+    mkdirSync(join(workspace, ".wraith", "agents"), { recursive: true });
+    writeFileSync(join(workspace, ".wraith", "agents", "reviewer.md"), "---\ndescription: x\n---\nA role.\n");
+    const { io, asked } = terminal("n");
+
+    expect(await decideTrust(io, { cwd: workspace, once: false })).toBe("untrusted");
+    expect(asked).toHaveLength(1);
+    expect(io.stderr()).toContain(join(".wraith", "agents", "reviewer.md"));
+
+    const unattended = captureIO({ interactive: false });
+    rmSync(trustFilePath(home), { force: true });
+    expect(await decideTrust(unattended, { cwd: workspace, once: false })).toBe("untrusted");
+  });
+
   test("with nobody at the terminal it is untrusted, said on stderr, and nothing is remembered", async () => {
     withProjectConfig();
     const io = captureIO({ interactive: false });

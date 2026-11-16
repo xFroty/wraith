@@ -50,6 +50,19 @@ export {
 } from "./config/paths";
 
 export {
+  describeCheckout,
+  environmentBlock,
+  type EnvironmentOptions,
+} from "./config/environment";
+
+export {
+  loadSubagents,
+  parseSubagent,
+  type LoadedSubagents,
+  type SkippedSubagentFile,
+} from "./config/subagents";
+
+export {
   configSchema,
   credentialsSchema,
   defaultApiKeyEnv,
@@ -353,6 +366,8 @@ export {
   type AgentToolDefinition,
   type BackgroundSpec,
   type DangerLevel,
+  type DelegateOptions,
+  type Delegation,
   type ResourceClaim,
   type ToolContext,
   type ToolTask,
@@ -373,13 +388,32 @@ export {
 
 export {
   TASKS_SOURCE_ID,
+  TASK_STOP_NAME,
   TASK_TAIL_BYTES,
+  TASK_WAIT_NAME,
   createTaskRegistry,
   type OpenTask,
+  type TaskInbox,
   type TaskRegistry,
   type TaskRegistryOptions,
   type TaskSnapshot,
+  type TaskSpec,
+  type TaskWaitOutcome,
 } from "./tools/tasks";
+
+export {
+  REPORT_LIMIT_BYTES,
+  SEND_MESSAGE_NAME,
+  SUBAGENTS_SOURCE_ID,
+  SUBAGENT_NAME,
+  SUBAGENT_SESSION_SOURCE,
+  builtinSubagents,
+  createSubagents,
+  type SubagentSnapshot,
+  type SubagentType,
+  type Subagents,
+  type SubagentsOptions,
+} from "./tools/subagents";
 
 export {
   builtinToolSource,
@@ -587,6 +621,7 @@ export {
   summaryFrom,
   summaryMessage,
   unfinishedTasks,
+  usageOwed,
   type LogStats,
   type Migration,
   type SessionRecord,
@@ -607,6 +642,7 @@ export {
   createFileSessionBackend,
   createFileSessionStore,
   sessionSideDir,
+  subagentSessionStore,
   type FileSessionBackendOptions,
   type FileSessionStoreOptions,
 } from "./session/file-store";

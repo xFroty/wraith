@@ -67,12 +67,34 @@ repository and its branch, a listing of the root, the scratchpad path. An agent 
 facts spends its first turns on reconnaissance, and every turn is a full model call. The block
 is frozen with the session (see the prompt cache in [providers](./providers.md)).
 
+**The block itself is core's** (`environmentBlock` in `config/environment.ts`), because every
+host on core needs the same facts and half of them describe core's own tools. It sits in
+`config/`, not beside the prompt fragments in `agent/`, because it reads the disk. The CLI adds
+only the lines naming the session's directories, whose layout is the host's.
+
 ### Sessions in `run`
 
 A new session by default; continuing is explicit (`--continue`, `--session <id>`). `--continue`
 picks the latest session of the same mode (`meta.source`) in the same checkout; with nothing to
 continue it starts a new one and says so. The session id must be discoverable from the first
 run: stderr in text mode, the event stream in `--json`.
+
+### Agents in `run`
+
+`run` answers one prompt and leaves, so its conversation does not wake itself. Agents are the
+exception: while one the model started is at work the command stays, waits on the task registry,
+and starts a run for each report. Without this a model that did not call `task_wait` would lose
+its agents at the end of its turn. A run with no agent at work ends with its turn as before, and
+what is left in the background is stopped.
+
+In `--json` the agents' events are in the same stream, each with the asking run as
+`parentRunId` and the agent's id as `run-start.sessionId`. **Their `record` events are left
+out**: they belong to the agents' own sessions, and a script that stores every `record` would
+store them in the wrong log. In text mode only the start and the report are shown.
+
+The session's agents are made in `sessionRuntime`, beside its inbox and tasks, not in a build:
+an agent at work outlives a change of model, as a task does. A build tells them which model it
+runs on, which is what agents started from then on use by default.
 
 ### Approvals when nobody is at the terminal
 

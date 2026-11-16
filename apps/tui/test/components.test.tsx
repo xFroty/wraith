@@ -147,6 +147,7 @@ function asking(patch: Partial<TuiState> = {}): TuiState {
         claim: {},
         summary: "run: rm -rf build",
       },
+      run: "session-1\nrun-1",
       resolve: () => {},
     },
     ...patch,
@@ -162,6 +163,21 @@ describe("the approval card", () => {
     expect(card).toContain("rm -rf build");
     expect(card).toContain("allow once");
     expect(card).toContain("refuse");
+    expect(card).not.toContain("asked by agent");
+  });
+
+  // An agent in the background asks while the person is reading something else.
+  test("says whose question it is when an agent the session started asks", () => {
+    const open = asking().approval;
+    const card = drawn(
+      <ApprovalCard
+        state={asking({
+          approval: open === undefined ? undefined : { ...open, agent: "general · fix the tests" },
+        })}
+      />,
+    );
+
+    expect(card).toContain("asked by agent general · fix the tests");
   });
 
   test("a call with no arguments does not draw an empty line for them", () => {
@@ -178,6 +194,7 @@ describe("the approval card", () => {
               claim: {},
               summary: "list the workspace",
             },
+            run: "session-1\nrun-1",
             resolve: () => {},
           },
         })}
@@ -202,6 +219,7 @@ describe("the approval card", () => {
               claim: {},
               summary: "edit_file(a.ts)",
             },
+            run: "session-1\nrun-1",
             diff: ["+1 −1", "@@ -3 +3 @@", "- old line", "+ new line"],
             resolve: () => {},
           },

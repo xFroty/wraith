@@ -27,6 +27,7 @@ import {
   createFileSessionStore,
   createPermissionPolicy,
   createToolRegistry,
+  environmentBlock,
   hostOf,
   loadConfig,
   registryFromConfig,
@@ -167,13 +168,19 @@ export async function main(prompt: string): Promise<void> {
     maxSteps: config.limits.maxSteps,
     // The only way the model learns the directory exists. A relative path
     // always means the workspace, so a root is reached by its absolute path —
-    // from here, or from a tool result that names a saved file.
+    // from here, or from a tool result that names a saved file. The lines that
+    // name the session go last, after the facts every session shares.
     system: composeSystemPrompt(
+      await environmentBlock({
+        cwd,
+        paths,
+        model: model.modelId,
+        session: [
+          `Scratch directory: ${toPosix(outside.scratch)}`,
+          "Put temporary files there, not in the project. The file tools read and write in it without asking.",
+        ],
+      }),
       TOOL_POLICY_GUIDANCE,
-      [
-        `Scratch directory: ${toPosix(outside.scratch)}`,
-        "Put temporary files there, not in the project. The file tools read and write in it without asking.",
-      ].join("\n"),
     ),
   });
 

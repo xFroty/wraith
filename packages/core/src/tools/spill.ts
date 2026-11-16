@@ -107,6 +107,19 @@ export function openSpill(
   };
 }
 
+/**
+ * The start of a text, for a result whose beginning matters more than its end:
+ * a page, a report. Cut on a line, so the saved file's line numbers carry on.
+ */
+export function headOf(text: string, limitBytes: number): { head: string; lines: number | undefined } {
+  const cut = new TextDecoder().decode(Buffer.from(text, "utf8").subarray(0, limitBytes));
+  const newline = cut.lastIndexOf("\n");
+  // One endless line: there is no line to cut on, only a character.
+  if (newline <= 0) return { head: cut.replace(/�+$/, ""), lines: undefined };
+  const head = cut.slice(0, newline);
+  return { head, lines: head.split("\n").length };
+}
+
 function uniqueName(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
