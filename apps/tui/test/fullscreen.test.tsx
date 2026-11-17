@@ -483,7 +483,13 @@ describe("clicking a menu while a turn runs", () => {
     expect(now()).toContain("/context");
 
     release();
-    await until(() => now().includes("done"), "the turn to finish", now);
+    // The footer offers quitting only between turns. The answer is drawn before the
+    // turn ends, and a `Ctrl+C` that lands in that gap cancels instead of quitting.
+    await until(
+      () => now().includes("done") && now().includes("Ctrl+C:quit"),
+      "the turn to finish",
+      now,
+    );
     await press(running, ETX, ETX);
     expect(await running.exit).toBe(0);
     // A whole turn through the frame, like the screen tests: the default 5 s ran out under load.
