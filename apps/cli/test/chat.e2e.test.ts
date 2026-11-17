@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fakeTerminal, plainText, type FakeTerminal } from "@wraith-ai/testing";
+import { fakeTerminal, plainText, screenOf, type FakeTerminal } from "@wraith-ai/testing";
 import { chatCommand } from "../src/commands/chat";
 import { captureIO, type CapturedIO } from "../src/io";
 import { startFakeProvider, type FakeProvider, type ScriptedTurn } from "./fake-provider";
@@ -661,16 +661,24 @@ describe("wraith chat", () => {
 
     await until(() => active?.screen().includes("/help") === true, "the first frame");
     await active.press("say hi", RETURN);
+    // The footer offers quitting only between turns. The answer is drawn before the
+    // turn ends, and the `Ctrl+C` below would cancel the turn instead of quitting.
+    const now = (): string =>
+      screenOf(active?.terminal.output() ?? "", { columns: 100, rows: 30 }).rows.join("\n");
     await until(
-      () => active?.screen().includes("hello from the fake") === true,
-      "the model's answer",
+      () => now().includes("hello from the fake") && now().includes("Ctrl+C:quit"),
+      "the turn to finish",
     );
 
     const file = join(tmpdir(), `wraith-transcript-${String(process.pid)}.txt`);
     rmSync(file, { force: true });
 
     await active.press(String.fromCharCode(15), "e");
-    await until(() => existsSync(file), "the transcript file");
+    // The file exists, empty, before the text is written into it.
+    await until(
+      () => existsSync(file) && readFileSync(file, "utf8").includes("hello from the fake"),
+      "the transcript file",
+    );
 
     const text = readFileSync(file, "utf8");
     expect(text).toContain("hello from the fake");
