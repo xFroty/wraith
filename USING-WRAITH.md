@@ -1033,7 +1033,8 @@ will not tell you.
     model is offered no flag. A registry given such a tool and no `tasks`
     refuses to be built, because in the foreground the call would hold its turn
     with nothing saying why. `taskId` lets a call carry on under the id of an
-    earlier task, so work that goes in rounds keeps one name.
+    earlier task, so work that goes in rounds keeps one id; `label` keeps the
+    name a person sees on it, which is otherwise the continuing call's own line.
 
     With `tasks` the registry adds two tools of its own: `task_stop`, and
     `task_wait`, which returns when something worth a run is in the inbox — a

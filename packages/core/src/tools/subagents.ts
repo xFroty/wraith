@@ -16,6 +16,7 @@ import type { AgentLanguageModel } from "../providers/types";
 import { createSession, type Session } from "../session/session";
 import type { SessionStore } from "../session/store";
 import { defineTool, type Delegation, type ToolContext, type ToolTask } from "./define";
+import { callLine } from "./describe";
 import type { ToolSource } from "./source";
 import { formatBytes, headOf, openSpill } from "./spill";
 import { TASK_STOP_NAME, TASK_WAIT_NAME } from "./tasks";
@@ -512,7 +513,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
           model: z.string().min(1).optional().describe(MODEL_PARAM),
           reasoning: reasoningEffortSchema.optional().describe(REASONING_PARAM),
         })) as z.ZodType<SpawnInput>,
-    describe: (input) => `${input.agent}: ${input.description}`,
+    describe: (input) => agentLine(input.agent, input.description),
     background: { always: true },
     execute: async (input, context) => {
       if (context.task === undefined) {
@@ -547,6 +548,13 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       always: true,
       // A new round runs under the agent's id; a word to a working agent is no task of its own.
       taskId: (input) => (children.get(input.agent_id)?.working === true ? undefined : input.agent_id),
+      // The round is the agent's task again, so it keeps the name the agent started under.
+      label: (input) => {
+        const child = children.get(input.agent_id);
+        return child === undefined || child.working
+          ? undefined
+          : callLine(SUBAGENT_NAME, agentLine(child.type, child.description));
+      },
     },
     execute: async (input, context) => {
       const text = `[Message from the agent that started you, not from the user.]\n${input.message}`;
@@ -585,6 +593,11 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       await Promise.all([...children.values()].map((child) => child.conversation.close()));
     },
   };
+}
+
+/** An agent as its `subagent` call describes it. */
+function agentLine(type: string, description: string): string {
+  return `${type}: ${description}`;
 }
 
 /** A report in one line, for a screen. */

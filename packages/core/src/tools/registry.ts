@@ -808,7 +808,7 @@ async function runDeferrable(
   const task = tasks.open({
     toolName: entry.name,
     toolCallId: call.toolCallId,
-    label: callLine(entry.name, describeCall(entry.tool, input) ?? ""),
+    label: spec.label?.(input) ?? callLine(entry.name, describeCall(entry.tool, input) ?? ""),
     log: spec.log,
     ...(id === undefined ? {} : { id }),
   });

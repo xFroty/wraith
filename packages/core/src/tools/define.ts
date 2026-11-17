@@ -95,6 +95,12 @@ export interface BackgroundSpec<TInput> {
    * task began. Absent, or answering `undefined`: a fresh one.
    */
   taskId?: (input: TInput) => string | undefined;
+  /**
+   * How a person sees this call's task named, for a call that continues one:
+   * the earlier task's name, not this call's. Absent, or answering
+   * `undefined`: the call's own line.
+   */
+  label?: (input: TInput) => string | undefined;
 }
 
 /** Which of a runner's tools somebody else may use. Names are globs; deny wins. */
@@ -194,6 +200,7 @@ export interface AgentTool {
     always: boolean;
     moveAfterMs?(input: unknown): number;
     taskId?(input: unknown): string | undefined;
+    label?(input: unknown): string | undefined;
   };
   execute(input: unknown, context: ToolContext): Promise<unknown>;
 }
@@ -219,6 +226,7 @@ export function defineTool<TInput, TOutput>(
   const spec = definition.background === true ? {} : definition.background;
   const moveAfterMs = spec?.moveAfterMs;
   const taskId = spec?.taskId;
+  const label = spec?.label;
   const background =
     spec === undefined
       ? undefined
@@ -229,6 +237,7 @@ export function defineTool<TInput, TOutput>(
             ? {}
             : { moveAfterMs: (input: unknown) => moveAfterMs(parseInput(input)) }),
           ...(taskId === undefined ? {} : { taskId: (input: unknown) => taskId(parseInput(input)) }),
+          ...(label === undefined ? {} : { label: (input: unknown) => label(parseInput(input)) }),
         };
 
   return {

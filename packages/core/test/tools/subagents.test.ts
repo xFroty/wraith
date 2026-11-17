@@ -359,6 +359,47 @@ describe("talking to an agent", () => {
     expect(reports).toHaveLength(1);
   });
 
+  test("a round started by a message keeps the name the agent started under", async () => {
+    const releases: (() => void)[] = [];
+    const hold = defineTool({
+      name: "hold",
+      description: "Waits until told.",
+      danger: "read",
+      inputSchema: z.object({}),
+      execute: () =>
+        new Promise<string>((resolve) => {
+          releases.push(() => resolve("held"));
+        }),
+    });
+    const holdCall = (toolCallId: string) => ({
+      toolCalls: [{ toolCallId, toolName: "hold", input: {} }],
+    });
+    const h = await harness({
+      parent: [
+        spawnCall(),
+        { text: "Started." },
+        sendCall("task-1", "And the fix?"),
+        { text: "Asked." },
+        { text: "Done." },
+      ],
+      child: [holdCall("h1"), { text: "The bug is in auth." }, holdCall("h2"), { text: "Change line 42." }],
+      tools: [hold],
+    });
+    const labels = () => h.tasks.list().map((task) => `${task.id} ${task.status} ${task.label}`);
+
+    await h.chat.send("go");
+    await until(() => releases.length === 1, "the first round to hold");
+    expect(labels()).toEqual(["task-1 running subagent(general: find the bug)"]);
+
+    releases[0]?.();
+    await until(() => releases.length === 2 && h.turns() === 2, "the second round to hold");
+    expect(labels()).toEqual(["task-1 running subagent(general: find the bug)"]);
+
+    releases[1]?.();
+    await until(() => h.turns() === 3, "the second report");
+    expect(labels()).toEqual(["task-1 finished subagent(general: find the bug)"]);
+  });
+
   test("an id that is no agent of this session is refused", async () => {
     const h = await harness({
       parent: [sendCall("nobody", "hello"), { text: "Oh." }],
