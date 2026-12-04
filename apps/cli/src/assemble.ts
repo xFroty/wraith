@@ -44,9 +44,9 @@ import {
   type ToolRegistry,
   type ToolRunner,
   type WebToolOptions,
+  type ApprovalMode,
 } from "@wraith-ai/core";
 import { agentNotices, loadAgents } from "./agents";
-import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { loadHostConfig, type HostConfig } from "./host-config";
 import { surprisingKeySources } from "./key-notice";

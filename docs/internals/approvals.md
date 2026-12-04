@@ -112,12 +112,14 @@ core because every host would write the same loop, and its rule is easy to get b
 records a denial with no reason and a human as its author. It must return
 `{ decision, decidedBy: "classifier", reason }`.
 
-The host's approval mode (`ask` | `auto` | `yolo` in `apps/cli/src/approval.ts`) stays in the
-host. "Auto" means something different in every product; the building blocks
-(`chainApproval`, `createLayeredPolicy`, `createClassifierApproval`) are in core, and the few
-lines that compose them carry this application's decisions. `examples/approval-modes.ts`
-shows the composition. The mode is the single truth about who answers:
-`permissions.classifier.enabled` only picks the starting mode.
+Which modes (`ask` | `auto` | `yolo`) a process starts in and can reach is
+`approvalModes` (`permissions/modes.ts`): the CLI, the TUI and `createCodingAgent` read the
+same rules from it, so a config's `yolo` or `classifier.enabled` means one thing everywhere.
+Composing the mode stays in each host. "Auto" means something different in every product; the
+building blocks (`chainApproval`, `createLayeredPolicy`, `createClassifierApproval`) are in
+core, and the few lines that compose them carry the host's decisions.
+`examples/approval-modes.ts` shows the composition. The mode is the single truth about who
+answers: `permissions.classifier.enabled` only picks the starting mode.
 
 ## The classifier (auto mode)
 

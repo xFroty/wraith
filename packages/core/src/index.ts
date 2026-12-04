@@ -565,6 +565,12 @@ export {
 export { analyzeCommand, type CommandAnalysis } from "./permissions/command";
 
 export { chainApproval } from "./permissions/chain";
+export {
+  approvalModes,
+  type ApprovalMode,
+  type ApprovalModeOptions,
+  type ApprovalModes,
+} from "./permissions/modes";
 
 export { resolveApproval } from "./permissions/types";
 

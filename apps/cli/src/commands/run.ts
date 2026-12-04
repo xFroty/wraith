@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  approvalModes,
   createConversation,
   describeTools,
   imageFromBytes,
@@ -12,7 +13,7 @@ import {
   type SerializedError,
 } from "@wraith-ai/core";
 import { buildForSession, openSession, openWorkspace, sessionRuntime } from "../assemble";
-import { approvalModes, terminalApproval } from "../approval";
+import { terminalApproval } from "../approval";
 import { refreshInBackground } from "../capabilities";
 import { hintFor } from "../hints";
 import { type CliIO, writeLine } from "../io";

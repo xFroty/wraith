@@ -4,7 +4,8 @@
  * The core has no mode to switch, on purpose: "auto" approves edits in one
  * agent, approves everything in another, and hands the question to a model in a
  * third. What it owns are the parts whose rules break in silence —
- * `createLayeredPolicy`, `chainApproval`, `createClassifierApproval` — and what
+ * `approvalModes`, `createLayeredPolicy`, `chainApproval`,
+ * `createClassifierApproval` — and what
  * is left is a dozen lines that are your application's decisions. This is how
  * ours makes them. Three are marked, because each one compiles and passes when
  * it is done the other way:
@@ -19,6 +20,7 @@
 import { createInterface, type Interface } from "node:readline/promises";
 import {
   builtinToolSource,
+  approvalModes,
   chainApproval,
   createAgent,
   createClassifierApproval,
@@ -32,6 +34,7 @@ import {
   run,
   type AgentEvent,
   type ApprovalHandler,
+  type ApprovalMode,
   type Config,
   type PermissionPolicy,
   type PermissionPolicyInput,
@@ -42,34 +45,19 @@ import {
  * Who answers a permission question. Not the core's `PermissionMode`: that is a
  * policy setting with a `deny` value, this says which handler is in the chain.
  */
-export type Mode = "ask" | "auto" | "yolo";
+type Mode = ApprovalMode;
 
 const MODES: readonly Mode[] = ["ask", "auto", "yolo"];
 
-export interface LaunchModes {
-  initial: Mode;
-  /** Everything a keystroke may switch to. Never widened after launch. */
-  reachable: readonly Mode[];
-}
-
 /**
- * (3) Where this process starts and what it can reach, decided once.
- *
- * `yolo` is in the set only when a flag or the config file put it there, so no
- * keystroke and no answer at a prompt arrives at it: a blanket approval one key
- * away is `--yolo` reached by accident, with no trace of where it was decided.
- *
- * `classifier.enabled` becomes the *starting mode* instead of being read again
- * when the chain is composed. With two roads to "a model answers", a status
- * line says `ask` while one does, and switching to `ask` turns nothing off.
+ * (3) Where this process starts and what it can reach, decided once, by the
+ * core's `approvalModes`: `yolo` is reachable only when a flag or the config
+ * file put it there, so no keystroke arrives at it by accident, and
+ * `classifier.enabled` becomes the starting mode instead of a second road to
+ * "a model answers".
  */
-export function launchModes(permissions: Config["permissions"], flag?: Mode): LaunchModes {
-  // A file that says yolo leaves nothing to switch to: every mode would run
-  // the policy that passes everything, and only the label would change.
-  if (permissions.mode === "yolo") return { initial: "yolo", reachable: ["yolo"] };
-
-  const initial = flag ?? (permissions.classifier.enabled ? "auto" : "ask");
-  return { initial, reachable: initial === "yolo" ? MODES : ["ask", "auto"] };
+function launchModes(config: Config, flag?: Mode) {
+  return approvalModes(config, { yolo: flag === "yolo", auto: flag === "auto", switchable: true });
 }
 
 export interface ComposeOptions {
@@ -150,7 +138,7 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
   const session = createSession(`session-${String(Date.now())}`);
   const model = await providers.resolve(config.defaultModel);
 
-  const modes = launchModes(config.permissions, flag);
+  const modes = launchModes(config, flag);
   // In a real front end this is state a key moves. Here it is one variable.
   let mode = modes.initial;
 
