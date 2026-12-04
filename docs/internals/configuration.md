@@ -120,7 +120,9 @@ or point a provider's `baseURL` elsewhere so the user's key and code go there.
 The CLI host (`apps/cli/src/trust.ts`) asks only when `inspectProject` found something, on
 stderr, before anything from the project is loaded. The answer, "no" included, is stored in
 `~/.wraith/trusted.json`, keyed by the exact repository path with no inheritance from parent
-directories. `--trust` is for one run, `wraith trust [--revoke]` for good; without a terminal
+directories. Reading and writing that file is core's (`config/trust.ts`, `readTrust` and
+`writeTrust`), so `createCodingAgent({ config: "remembered" })` sees what `wraith trust`
+stored; asking stays the host's. `--trust` is for one run, `wraith trust [--revoke]` for good; without a terminal
 and without a stored answer the project is untrusted. A server asks nobody: it passes the
 decision from its own logic. Not done on purpose: asking again when a trusted project's config
 changes.

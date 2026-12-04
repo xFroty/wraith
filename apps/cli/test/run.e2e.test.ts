@@ -11,9 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createFileSessionStore } from "@wraith-ai/core";
+import { createFileSessionStore, writeTrust } from "@wraith-ai/core";
 import { pngBytes } from "@wraith-ai/testing";
-import { writeTrust } from "../src/trust";
 import {
   type FakeProvider,
   startFakeProvider,

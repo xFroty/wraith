@@ -102,6 +102,8 @@ export {
   type ProjectTrust,
 } from "./config/load";
 
+export { readTrust, trustFilePath, writeTrust } from "./config/trust";
+
 export {
   readConfigLayer,
   setConfigValue,

@@ -7,9 +7,10 @@ import {
   defaultApiKeyEnv,
   redactConfig,
   withHostSettings,
+  writeTrust,
 } from "@wraith-ai/core";
 import { hostSettings, loadHostConfig, setHostConfigValue } from "../host-config";
-import { providerEnv, type Scope, trustReport, writeTrust } from "../trust";
+import { providerEnv, type Scope, trustReport } from "../trust";
 
 /**
  * `wraith config show` answers "which settings the agent runs with" — merged

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "@wraith-ai/core";
+import { loadConfig, readTrust, trustFilePath } from "@wraith-ai/core";
 import { captureIO } from "../src/io";
-import { decideTrust, providerEnv, readTrust, trustCommand, trustFilePath } from "../src/trust";
+import { decideTrust, providerEnv, trustCommand } from "../src/trust";
 
 // The question lives here, in the host. Each test gets its own home and workspace.
 
