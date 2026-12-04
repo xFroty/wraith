@@ -116,12 +116,18 @@ from plain Node.
 
 A tag `v<version>` equal to the root manifest's version runs `.github/workflows/release.yml`:
 tests, the eight binaries, the packages and their Node check; a macOS job signs the two macOS
-binaries ad hoc; then `npm publish` of each tarball and a GitHub release carrying the binaries.
+binaries ad hoc; then `npm stage publish` of each tarball and a GitHub release carrying the
+binaries.
 
 - **npm is reached by trusted publishing (OIDC)**: no npm token is stored anywhere, and each
   version carries provenance. npm lets a package trust a workflow only once the package exists,
   so a package's first version is published by hand from `.packages/`; the workflow skips a
-  version already on npm, which also makes a re-run safe.
+  version already published.
+- **The workflow stages; a maintainer releases.** Each package's trusted publisher allows only
+  `npm stage publish`, so a version is installable only once someone approves it with 2FA, on
+  npmjs.com (Staged Packages) or with `npm stage approve <id>`: core first, then testing and
+  agents, which depend on that exact version. A stolen workflow run can stage, never release. A
+  re-run fails on a version that is staged and not yet approved; approve or reject it first.
 - **Provenance checks `repository.url`** against the repository the workflow ran in: moving the
   repository to another owner changes the root manifest too.
 - **An ad-hoc signature only lets the macOS binaries start.** Without a Developer ID and
