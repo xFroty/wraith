@@ -292,6 +292,26 @@ export function withHostSettings(extend: z.ZodObject | undefined): z.ZodObject {
   return configSchema.extend(extend.shape);
 }
 
+/**
+ * A config from an object, with every default filled in: what `loadConfig`
+ * does once its layers are merged, for a host that reads no files.
+ */
+export function parseConfig(input: unknown, extend?: z.ZodObject): Config {
+  const parsed = withHostSettings(extend).safeParse(input);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message,
+    }));
+    const summary = issues.map((issue) => `${issue.path || "(root)"}: ${issue.message}`).join("; ");
+    throw new AgentError("config/invalid", `Invalid configuration — ${summary}`, {
+      details: { issues },
+    });
+  }
+  // The schema is assembled at run time, so its output type is stated here once.
+  return parsed.data as Config;
+}
+
 export type Config = z.infer<typeof configSchema>;
 export type ConfigInput = z.input<typeof configSchema>;
 export type LogLevelName = z.infer<typeof logLevelSchema>;

@@ -68,6 +68,7 @@ export {
   defaultApiKeyEnv,
   maskSecret,
   modelPricingSchema,
+  parseConfig,
   reasoningEffortSchema,
   withHostSettings,
   DEFAULT_CLASSIFIER_DECIDES,
