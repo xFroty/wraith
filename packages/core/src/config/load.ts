@@ -12,7 +12,7 @@ import {
   type ServiceName,
   credentialsSchema,
   defaultApiKeyEnv,
-  withHostSettings,
+  parseConfig,
 } from "./schema";
 
 /**
@@ -521,17 +521,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     origins.push("overrides");
   }
 
-  const parsed = withHostSettings(options.extend).safeParse(merged);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => ({
-      path: issue.path.join("."),
-      message: issue.message,
-    }));
-    const summary = issues.map((issue) => `${issue.path || "(root)"}: ${issue.message}`).join("; ");
-    throw new AgentError("config/invalid", `Invalid configuration — ${summary}`, {
-      details: { issues },
-    });
-  }
+  const data = parseConfig(merged, options.extend);
 
   // Applied after the schema, not merged before it: a stored key must not
   // conjure a provider entry without a `type`, and the schema's default
@@ -540,8 +530,6 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const credentialProviders: string[] = [];
   const strandedCredentials: string[] = [];
   const serviceKeys: Partial<Record<ServiceName, string>> = {};
-  // The schema is assembled at run time, so its output type is stated here once.
-  const data = parsed.data as Config;
   const providers: Config["providers"] = { ...data.providers };
 
   for (const [name, entry] of Object.entries(credentials)) {
