@@ -30,6 +30,10 @@ CLI prints them, the TUI renders them, a server would push them over SSE.
 
 - **`packages/core`** — the agent. Public API leaves through `src/index.ts`, plus
   `@wraith-ai/core/snapshot` for the bundled model catalog.
+- **`packages/agents`** — ready-made agents built only from core's public API.
+  `createCodingAgent` is the agent `wraith` runs without the terminal: what it needs and core
+  lacked (`parseConfig`, `readTrust`, `approvalModes`) was moved into core rather than written
+  here, so the preset and the CLI cannot disagree. No AI SDK, no `Bun.*`, no terminal.
 - **`packages/ui-kit`** — turns events, sessions, markdown and diffs into ANSI text. Imports
   only types from core and does not depend on React, so the CLI (stdout) and the TUI
   (inside `<Text>`) share one formatter. **Not a public API**: it draws what our CLI and TUI

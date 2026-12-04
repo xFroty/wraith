@@ -10,6 +10,7 @@
       "@wraith-ai/core/providers/openai-codex": ["./packages/core/src/providers/openai-codex.ts"],
       "@wraith-ai/ui-kit": ["./packages/ui-kit/src/index.ts"],
       "@wraith-ai/testing": ["./packages/testing/src/index.ts"],
+      "@wraith-ai/agents": ["./packages/agents/src/index.ts"],
       "@wraith-ai/tui": ["./apps/tui/src/main.tsx"]
     }
   },

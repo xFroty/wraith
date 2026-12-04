@@ -45,6 +45,16 @@
         "react-devtools-core": "file:./vendor/react-devtools-core",
       },
     },
+    "packages/agents": {
+      "name": "@wraith-ai/agents",
+      "version": "0.0.0",
+      "dependencies": {
+        "@wraith-ai/core": "workspace:*",
+      },
+      "devDependencies": {
+        "@wraith-ai/testing": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@wraith-ai/core",
       "version": "0.0.0",
@@ -117,6 +127,8 @@
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
     "@workflow/serde": ["@workflow/serde@4.1.0", "", {}, "sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ=="],
+
+    "@wraith-ai/agents": ["@wraith-ai/agents@workspace:packages/agents"],
 
     "@wraith-ai/cli": ["@wraith-ai/cli@workspace:apps/cli"],
 

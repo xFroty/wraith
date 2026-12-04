@@ -31,15 +31,80 @@ a library. It has no opinion about your terminal, your server or your UI.
 - memory, RAG or embeddings
 - workflows, graphs or state machines
 - evaluations, tracing or observability
-- an MCP client (planned), sub-agents (planned)
 
 If you need one of those, build it above the core. The core will not grow it for
-you.
+you. An MCP client (rules 76–80) and agents that start agents (rules 87–93) are
+in it.
 
 **Where it runs:** any Node host — a CLI, a Next.js Route Handler on the Node
 runtime, Express, a worker, a VS Code extension. Not an Edge runtime: an agent
 run lasts minutes and the file tools need `node:fs`. Put the agent on Node and
 only the HTTP layer on the edge.
+
+### A coding agent in one call
+
+`@wraith-ai/agents` puts the core's blocks together for one kind of work.
+`createCodingAgent` is the agent `wraith` runs, minus the terminal: the file,
+shell and web tools, background tasks, agents it can start, MCP servers the
+config names, compaction when the model's window is known, and a mode.
+
+```ts
+import { createCodingAgent } from "@wraith-ai/agents";
+
+const agent = await createCodingAgent({
+  cwd: "/work/repo",
+  model: "openrouter:vendor/model", // or a Model value, or absent: the config's default
+  mode: "ask",                      // "ask" | "auto" | "yolo"; absent: what the config says
+  approve: async (request) => "denied", // absent: nobody is asked, the call is refused
+  config: "remembered",             // absent: no file is read; see below
+  sessions: "/var/agent/sessions",  // absent: in memory
+});
+
+agent.conversation.subscribe((event) => {
+  if (event.type === "text-delta") process.stdout.write(event.text);
+});
+await agent.conversation.send("make the failing test pass");
+await agent.close();
+```
+
+What it returns: `conversation` (section 6), the `model`, the `mode` it runs
+in, the `tools` registry, `subagents`, `mcp` when the config names servers,
+`providers` (the registry a name in `model` was looked up in), `skipped`, and
+`close()`. `examples/coding-agent.ts` is a whole program.
+
+The rules that are not obvious from the types:
+
+- **`config` decides what is read, and nothing is read without it.** Absent:
+  the config is the schema's defaults with `overrides` on top; no file, no
+  `credentials.json`, no `WRAITH_*` variable. Provider keys still come from
+  `env` (default `process.env`), and a ChatGPT sign-in from where `wraith
+  login` keeps it. Given, the user's files and variables are read, and the
+  project's as it says: `"trusted"`, `"untrusted"`, `"remembered"` (what
+  `wraith trust` stored for the repository — `readTrust`; nothing stored is
+  untrusted), or a function asked with the `ProjectInspection` when the
+  project brings anything. A project still never turns on `yolo` or `auto`.
+- **Precedence: an option > `overrides` > files and variables > the preset's
+  defaults.** The step limit is `limits.maxSteps` when written, else
+  `CODING_AGENT_MAX_STEPS` (200); agents it starts get the same.
+- **No model anywhere fails at creation**, with `model/not-configured`,
+  before anything is started.
+- **`yolo` asks nobody, but a `deny` rule written in the config still holds**,
+  and so does `permissions.mode: "deny"` unless the code says `yolo`.
+  `auto` puts the classifier before `approve`, keyed by the session.
+- **`skipped` is where silence would be.** Project settings that were not
+  loaded, agent files that gave no agent, and settings of `wraith` the preset
+  has nothing for (`session.*`, `logLevel`) when someone wrote them.
+- **`session` carries one on, and an id the store does not have is an error**
+  (`session/not-found`), not a new session. A resumed session runs on the
+  `model` you give now.
+- **Scratch files and task logs live in the temp directory, per session, and
+  `close()` removes them.** Nothing is written into the project but what the
+  agent writes there.
+- **`grep` needs ripgrep on `PATH`** (or `tools.ripgrepPath`): unlike the
+  `wraith` binary, the package carries no copy, and without one the tool's
+  result says so. In a fresh container, install it first.
+- **`system` is the role, not the whole prompt.** The environment block and
+  `TOOL_POLICY_GUIDANCE` are always added after it.
 
 ---
 
