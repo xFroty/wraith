@@ -120,10 +120,18 @@ jobs:
           name: binaries-darwin
           path: bin
 
-      # Core first, then what depends on it. A version already on npm is
-      # skipped: a package's first version is published by hand, and a re-run
-      # must not fail on what the last one did.
-      - name: Publish to npm
+      # Staged publishing arrived in npm 11.15.0; Node 24 may ship an older 11.
+      - name: npm with staged publishing
+        run: npm install --global npm@^11.15.0
+
+      # Staged, not published: a version waits on npmjs.com until a maintainer
+      # approves it with 2FA, so this workflow alone can release nothing. The
+      # trusted publisher allows only `npm stage publish`.
+      #
+      # Core first, then what depends on it. A version already published is
+      # skipped: a package's first version is published by hand. One already
+      # staged by an earlier run fails the step; approve or reject it first.
+      - name: Stage on npm
         run: |
           for name in core testing agents; do
             tarball="$(ls packages/wraith-ai-$name-*.tgz)"
@@ -131,7 +139,8 @@ jobs:
             if npm view "$spec" version > /dev/null 2>&1; then
               echo "$spec is already published"
             else
-              npm publish "$tarball" --access public
+              npm stage publish "$tarball" --access public --provenance
+              echo "::notice::$spec is staged; approve it on npmjs.com (Staged Packages) or with npm stage approve"
             fi
           done
 
