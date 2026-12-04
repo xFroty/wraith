@@ -19,7 +19,8 @@ import type { ToolRunner } from "../../src/agent/tools";
 import { isAgentError } from "../../src/errors";
 import type { AgentEvent } from "../../src/events/types";
 import type { Model } from "../../src/providers/model";
-import { applyRecords, type SessionRecordInput } from "../../src/session/format";
+import { lastInstructions } from "../../src/agent/instructions";
+import { advanceStats, applyRecords, emptyStats, type SessionRecordInput } from "../../src/session/format";
 import { createSession, type Session } from "../../src/session/session";
 
 /**
@@ -727,6 +728,100 @@ describe("tools kept off the list", () => {
     const said = notices(historyAfter(records));
     expect(said).toHaveLength(2);
     expect(said[1]).toContain("No tools are reachable");
+  });
+});
+
+describe("instruction files", () => {
+  const TAG = "<instruction_files>";
+  /** A message's text, from the history (a string) or from a request (parts). */
+  const textOf = (message: unknown): string => {
+    const content = (message as { content?: unknown }).content;
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content.map((part) => String((part as { text?: unknown }).text ?? "")).join("");
+  };
+  const said = (messages: readonly unknown[]): string[] =>
+    messages.map(textOf).filter((text) => text.startsWith(TAG));
+
+  test("go in a host message before the prompt, never into the system prompt", async () => {
+    const { agent, scripted } = agentWith([{ text: "ok" }], { system: "You help.", instructions: "Use bun." });
+
+    const { events, records } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    const sent = scripted.calls[0] as { role: string }[];
+    expect(sent.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    expect(JSON.stringify(sent[0])).not.toContain("Use bun.");
+    expect(textOf(sent[2])).toBe("hi");
+    expect(textOf(sent[1])).toBe(
+      `${TAG}\nThis message comes from the harness, not from the user: the instruction files of the user and of the project. Follow them unless the user says otherwise.\nUse bun.\n</instruction_files>`,
+    );
+    expect(historyAfter(records)[0]?.providerOptions).toEqual({ origin: { by: "host" } });
+    expect(eventsOfType(events, "delivery")).toHaveLength(1);
+    await expectResumeContinues(agent, scripted, session(), records);
+  });
+
+  test("do not name the session", async () => {
+    const { agent } = agentWith([{ text: "ok" }], { instructions: "Use bun." });
+    const { records } = await collect(run(agent, { session: session(), prompt: "fix the build" }));
+    expect(advanceStats(emptyStats, records).title).toBe("fix the build");
+  });
+
+  test("a history that already holds the same text gets no second copy", async () => {
+    const first = agentWith([{ text: "one" }], { instructions: "Use bun." });
+    const turn = await collect(run(first.agent, { session: session(), prompt: "hi" }));
+
+    const second = agentWith([{ text: "two" }], { instructions: "Use bun." });
+    const resumed = createSession("session-1", { messages: historyAfter(turn.records) }, 0);
+    const again = await collect(run(second.agent, { session: resumed, prompt: "again" }));
+
+    expect(said(historyAfter(again.records, resumed))).toHaveLength(1);
+  });
+
+  test("a changed file sends the new text, which says it replaces the old", async () => {
+    const first = agentWith([{ text: "one" }], { instructions: "Use bun." });
+    const turn = await collect(run(first.agent, { session: session(), prompt: "hi" }));
+
+    const second = agentWith([{ text: "two" }], { instructions: "Use npm." });
+    const resumed = createSession("session-1", { messages: historyAfter(turn.records) }, 0);
+    const again = await collect(run(second.agent, { session: resumed, prompt: "again" }));
+
+    const all = said(historyAfter(again.records, resumed));
+    expect(all).toHaveLength(2);
+    expect(all[1]).toContain("These replace every instruction file given earlier");
+    expect(lastInstructions(historyAfter(again.records, resumed))).toBe("Use npm.");
+  });
+
+  test("a compaction that drops them sends them again before the next request", async () => {
+    const compactor: Compactor = {
+      async maybeCompact({ messages }) {
+        return lastInstructions(messages) === undefined
+          ? null
+          : {
+              summary: "earlier talk",
+              keptMessages: 1,
+              droppedMessages: messages.length - 1,
+              tokensBefore: 900,
+              tokensAfter: 40,
+              usage: {},
+            };
+      },
+    };
+    const { agent, scripted } = agentWith([{ text: "ok" }], { instructions: "Use bun.", compactor });
+
+    const { records } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    const sent = scripted.calls[0] as unknown[];
+    expect(sent.map(textOf)[0]).toContain("compacted away");
+    expect(sent.map(textOf).slice(1)).toEqual(["hi", said(sent)[0] ?? "missing"]);
+    // The history a reload projects is the one the request was built from.
+    expect(historyAfter(records).slice(0, 3).map(textOf)).toEqual(sent.map(textOf));
+    expect(said(sent)[0]).not.toContain("These replace");
+  });
+
+  test("none given, nothing said", async () => {
+    const { agent, scripted } = agentWith([{ text: "ok" }]);
+    await collect(run(agent, { session: session(), prompt: "hi" }));
+    expect(JSON.stringify(scripted.calls[0])).not.toContain(TAG);
   });
 });
 

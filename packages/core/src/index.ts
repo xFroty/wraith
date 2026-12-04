@@ -307,6 +307,12 @@ export {
 export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 
 export { isOnDemandNotice, lastOnDemandNotice, onDemandNames, onDemandNotice } from "./agent/on-demand";
+export {
+  instructionFilesOf,
+  instructionsMessage,
+  isInstructionsMessage,
+  lastInstructions,
+} from "./agent/instructions";
 
 export {
   attachmentOf,
