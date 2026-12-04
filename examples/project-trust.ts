@@ -28,7 +28,9 @@ export function forRepositoryFromOutside(cwd: string): LoadedConfig {
 
 /**
  * A host that remembers answers and asks a person for the rest — the shape of
- * our own CLI. `known` stands in for wherever you keep the answers.
+ * our own CLI. `known` stands in for wherever you keep the answers; to share
+ * them with `wraith trust`, keep them with `readTrust` and `writeTrust` under
+ * `inspection.paths.userDir`, as the CLI and `createCodingAgent` do.
  */
 export async function forInteractiveHost(
   cwd: string,
