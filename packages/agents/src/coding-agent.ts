@@ -32,6 +32,7 @@ import {
   fileMcpAuthStore,
   inspectProject,
   loadConfig,
+  loadInstructions,
   loadSubagents,
   parseConfig,
   permissiveCapabilities,
@@ -49,6 +50,7 @@ import {
   type ConfiguredRegistry,
   type Conversation,
   type ExtraRoot,
+  type Instructions,
   type LoadedConfig,
   type McpServers,
   type Model,
@@ -74,8 +76,9 @@ import { capabilitySnapshot } from "@wraith-ai/core/snapshot";
 export const CODING_AGENT_MAX_STEPS = 200;
 
 /**
- * Whether the project's own `.wraith/` files and `.env` settings may configure
- * the agent. The user's own config is read in every case but `undefined`.
+ * Whether the project's own `.wraith/` files, `.env` settings and AGENTS.md
+ * files may configure the agent. The user's own config and AGENTS.md are read
+ * in every case but `undefined`.
  *
  * - `"trusted"`, `"untrusted"`: decided by the host.
  * - `"remembered"`: what `wraith trust` stored for this repository; nothing stored is untrusted.
@@ -146,6 +149,12 @@ export interface CodingAgent {
   mcp?: McpServers;
   /** The config's providers: what a name in `model` was looked up in. */
   providers: ConfiguredRegistry;
+  /**
+   * The AGENTS.md files the model is given: the user's, and a trusted
+   * project's from its root down to `cwd`. Absent when there were none, or
+   * when `config` was not given and no file was read at all.
+   */
+  instructions?: Instructions;
   /** What the config said and this agent does not do. */
   skipped: SkippedSetting[];
   /** Stops the turn, the tasks, the agents and the servers, and removes the session's temp files. */
@@ -176,6 +185,15 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
   const read = await readConfig(options, env);
   const { config, paths } = read;
   const skipped = [...read.skipped, ...notUsed(config)];
+  const instructions = read.loaded === undefined ? undefined : await loadInstructions(read.loaded, { cwd });
+  for (const file of instructions?.files ?? []) {
+    if (!file.truncated) continue;
+    skipped.push({
+      setting: "instructions.maxBytes",
+      source: file.path,
+      reason: `the file was cut: the instruction files together may hold ${String(config.instructions.maxBytes)} bytes`,
+    });
+  }
 
   const capabilities = capabilitiesFor(config);
   const providers = registryFromConfig(config, {
@@ -261,6 +279,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
       maxSteps,
       compaction: config.compaction.enabled ? { model: config.compaction.model } : false,
       environment,
+      instructions: () => instructions?.text,
     });
     opened.push(subagents);
 
@@ -332,6 +351,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     const agent = createAgent({
       model,
       system: composeSystemPrompt(options.system ?? DEFAULT_ROLE, await environment(model), TOOL_POLICY_GUIDANCE),
+      instructions: instructions?.text,
       tools,
       maxSteps,
       ...(compactor === undefined ? {} : { compactor }),
@@ -347,6 +367,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
       subagents,
       ...(mcp === undefined ? {} : { mcp }),
       providers,
+      ...(instructions === undefined ? {} : { instructions }),
       skipped,
       close: async () => {
         await conversation.close();
@@ -387,7 +408,7 @@ async function readConfig(
     return { config: parseConfig(overrides), paths, serviceKeys: {}, skipped: [] };
   }
 
-  const project = await projectTrust(options.config, cwd, env);
+  const project = await projectTrust(options.config, cwd, env, overrides);
   const loaded = loadConfig({ project, cwd, env: { ...env }, overrides });
   return {
     config: loaded.config,
@@ -402,10 +423,12 @@ async function projectTrust(
   decision: ProjectConfig,
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
+  overrides: ConfigInput,
 ): Promise<ProjectTrust> {
   if (decision === "trusted" || decision === "untrusted") return decision;
 
-  const inspection = inspectProject({ cwd, env: { ...env } });
+  // With the overrides: one that names more instruction files makes more to ask about.
+  const inspection = inspectProject({ cwd, env: { ...env }, overrides });
   // Nothing of the project's own to load, so nothing to decide.
   if (inspection.files.length === 0 && inspection.variables.length === 0) return "trusted";
 

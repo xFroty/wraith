@@ -29,6 +29,7 @@ export {
   formatModelIdentity,
   formatRecord,
   formatSessionRow,
+  formatInstructions,
   formatOnDemand,
   formatTask,
   messageBody,

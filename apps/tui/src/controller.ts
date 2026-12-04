@@ -9,6 +9,7 @@ import {
   isAgentError,
   isHostMessage,
   looksLikeImage,
+  instructionFilesOf,
   onDemandNames,
   userInputOf,
   type Attachment,
@@ -40,6 +41,7 @@ import {
   formatFinish,
   formatImage,
   formatMessage,
+  formatInstructions,
   formatOnDemand,
   formatTask,
   type FormatOptions,
@@ -147,6 +149,8 @@ function partRuns(message: ModelMessage): { role: "assistant" | "tool"; message:
 function hostLines(message: ModelMessage, theme: Theme): string[] {
   const names = onDemandNames(message);
   if (names !== undefined) return [formatOnDemand(names, theme)];
+  const files = instructionFilesOf(message);
+  if (files !== undefined) return [formatInstructions(files, theme)];
   return messageBody(message.content)
     .split("\n")
     .map((line) => theme.dim(line));

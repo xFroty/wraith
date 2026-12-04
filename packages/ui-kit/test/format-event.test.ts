@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hostMessage, onDemandNotice, type AgentEvent } from "@wraith-ai/core";
+import { hostMessage, instructionsMessage, onDemandNotice, type AgentEvent } from "@wraith-ai/core";
 import { formatEvent, formatFinish, oneLine, usageLine } from "../src/format-event";
 import { ansiTheme, plainTheme } from "../src/theme";
 
@@ -192,6 +192,13 @@ describe("what entered from outside", () => {
     });
     expect(format({ type: "delivery", record: { type: "message", message: hostMessage(onDemandNotice([])) } })).toEqual({
       lines: ["tools on demand: none reachable now"],
+    });
+  });
+
+  test("instruction files are one line naming them, never their text", () => {
+    const text = '<file path="/work/AGENTS.md">\nUse bun.\n</file>';
+    expect(format({ type: "delivery", record: { type: "message", message: instructionsMessage(text, false) } })).toEqual({
+      lines: ["instructions: /work/AGENTS.md"],
     });
   });
 

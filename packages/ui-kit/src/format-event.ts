@@ -1,5 +1,6 @@
 import {
   formatDuration,
+  instructionFilesOf,
   onDemandNames,
   type AgentEvent,
   type ApprovalDecidedBy,
@@ -11,7 +12,7 @@ import {
   type Usage,
 } from "@wraith-ai/core";
 import { formatChange } from "./diff";
-import { formatCost, formatMessage, formatOnDemand, formatTask } from "./format-session";
+import { formatCost, formatInstructions, formatMessage, formatOnDemand, formatTask } from "./format-session";
 import type { Theme } from "./theme";
 
 /**
@@ -125,6 +126,8 @@ export function formatEvent(
       if (event.record.type === "message") {
         const names = onDemandNames(event.record.message);
         if (names !== undefined) return { lines: [formatOnDemand(names, theme)] };
+        const files = instructionFilesOf(event.record.message);
+        if (files !== undefined) return { lines: [formatInstructions(files, theme)] };
         return { lines: formatMessage(event.record.message, { theme }) };
       }
       const line = formatTask(event.record, theme);

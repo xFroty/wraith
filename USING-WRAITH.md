@@ -69,8 +69,8 @@ await agent.close();
 
 What it returns: `conversation` (section 6), the `model`, the `mode` it runs
 in, the `tools` registry, `subagents`, `mcp` when the config names servers,
-`providers` (the registry a name in `model` was looked up in), `skipped`, and
-`close()`. `examples/coding-agent.ts` is a whole program.
+`providers` (the registry a name in `model` was looked up in), `instructions`
+(the AGENTS.md files it was given), `skipped`, and `close()`. `examples/coding-agent.ts` is a whole program.
 
 The rules that are not obvious from the types:
 
@@ -91,9 +91,15 @@ The rules that are not obvious from the types:
 - **`yolo` asks nobody, but a `deny` rule written in the config still holds**,
   and so does `permissions.mode: "deny"` unless the code says `yolo`.
   `auto` puts the classifier before `approve`, keyed by the session.
+- **AGENTS.md comes with `config`.** The user's `~/.wraith/AGENTS.md`, and a
+  trusted project's from its root down to `cwd`, go to the model as a message
+  before the first prompt, never into `system`. A project with only an
+  AGENTS.md is still one the `config` function is asked about.
 - **`skipped` is where silence would be.** Project settings that were not
-  loaded, agent files that gave no agent, and settings of `wraith` the preset
-  has nothing for (`session.*`, `logLevel`) when someone wrote them.
+  loaded (an untrusted project's AGENTS.md among them), agent files that gave
+  no agent, an instruction file cut at `instructions.maxBytes`, and settings of
+  `wraith` the preset has nothing for (`session.*`, `logLevel`) when someone
+  wrote them.
 - **`session` carries one on, and an id the store does not have is an error**
   (`session/not-found`), not a new session. A resumed session runs on the
   `model` you give now.
@@ -559,6 +565,16 @@ will not tell you.
     Pass `model` to state it, and `session` for lines that name the session,
     such as a scratch directory; they go last so the rest stays one cached
     prefix. It reads the disk, so call it once when you assemble the agent.
+    AGENTS.md is not part of it: `loadInstructions(loaded, { cwd })` reads the
+    user's file and, only for a project you trusted, the project's from its
+    root down to `cwd`, and `createAgent({ instructions: found?.text })` hands
+    them on. The loop sends them as a host message before the prompt, never in
+    the system prompt, sends them again after a compaction drops them, and
+    sends a changed text with a line saying it replaces the old one. Pass the
+    same text to `createSubagents({ instructions })`. Pass the `LoadedConfig`
+    itself, not paths you resolved again: its trust decision is what keeps an
+    untrusted project's file out. `instructionFilesOf(message)` names the files
+    for a front end that draws the message as one line.
 17. **`ToolRunContext.emit` publishes while the call is still running.** Use it
     for anything an observer needs before the outcome — an approval request
     above all, because a remote handler learns there is a question to answer

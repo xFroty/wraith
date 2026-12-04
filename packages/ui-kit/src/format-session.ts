@@ -334,6 +334,11 @@ export function formatTask(record: TaskNotice, theme: Theme = plainTheme): strin
  * What the model was told about tools off its list, as one line: the list of
  * names is for the model, a count per server is for a person.
  */
+/** The instruction files a message gave the model, as one line: their text is the user's own to read. */
+export function formatInstructions(files: readonly string[], theme: Theme = plainTheme): string {
+  return theme.dim(`instructions: ${files.length === 0 ? "given by the host" : files.join(", ")}`);
+}
+
 export function formatOnDemand(names: readonly string[], theme: Theme = plainTheme): string {
   if (names.length === 0) return theme.dim("tools on demand: none reachable now");
   const groups = new Map<string, number>();

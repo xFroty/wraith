@@ -302,6 +302,70 @@ describe("reading the config", () => {
     expect(agent.conversation.agent?.maxSteps).toBe(3);
   });
 
+  describe("AGENTS.md", () => {
+    const sentText = (script: { calls: unknown[] }): string => JSON.stringify(script.calls[0]);
+
+    test("trusted: the user's and the project's reach the model as a message, not in the system prompt", async () => {
+      home.write({ "AGENTS.md": "Answer in English." });
+      workspace.write({ "AGENTS.md": "Use bun." });
+      const { script, model } = scripted([{ text: "ok" }]);
+
+      const agent = await track(createCodingAgent({ cwd: workspace.path, model, env, config: "trusted" }));
+      await agent.conversation.send("hi");
+
+      expect(agent.instructions?.files.map((file) => file.path)).toEqual([
+        join(home.path, "AGENTS.md"),
+        join(workspace.path, "AGENTS.md"),
+      ]);
+      expect(agent.conversation.agent?.system).not.toContain("Use bun.");
+      expect(sentText(script)).toContain("Answer in English.");
+      expect(sentText(script)).toContain("Use bun.");
+    });
+
+    test("untrusted: only the user's, and the project's is reported as skipped", async () => {
+      home.write({ "AGENTS.md": "Answer in English." });
+      workspace.write({ "AGENTS.md": "Use bun." });
+      const { script, model } = scripted([{ text: "ok" }]);
+
+      const agent = await track(createCodingAgent({ cwd: workspace.path, model, env, config: "untrusted" }));
+      await agent.conversation.send("hi");
+
+      expect(sentText(script)).toContain("Answer in English.");
+      expect(sentText(script)).not.toContain("Use bun.");
+      expect(agent.skipped).toContainEqual({
+        setting: "*",
+        source: join(workspace.path, "AGENTS.md"),
+        reason: "the project is not trusted",
+      });
+    });
+
+    test("a project with only an AGENTS.md is still asked about", async () => {
+      workspace.write({ "AGENTS.md": "Use bun." });
+      const { model } = scripted([]);
+      const seen: ProjectInspection[] = [];
+
+      await track(
+        createCodingAgent({
+          cwd: workspace.path,
+          model,
+          env,
+          config: (project) => {
+            seen.push(project);
+            return false;
+          },
+        }),
+      );
+      expect(seen[0]?.files).toEqual([join(workspace.path, "AGENTS.md")]);
+    });
+
+    test("with no config no file is read, AGENTS.md neither", async () => {
+      workspace.write({ "AGENTS.md": "Use bun." });
+      const { model } = scripted([]);
+      const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
+      expect(agent.instructions).toBeUndefined();
+    });
+  });
+
   test("a setting written for wraith that the preset has nothing for is reported", async () => {
     const { model } = scripted([]);
     const agent = await track(
