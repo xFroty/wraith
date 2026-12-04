@@ -28,9 +28,15 @@ function model(overrides: Partial<Model> = {}): Model {
 describe("createAgent defaults", () => {
   test("caps the loop even when nothing is configured", () => {
     const agent = createAgent({ model: languageModel });
-    expect(agent.maxSteps).toBe(20);
-    expect(agent.stopWhen({ step: 20, toolCalls: [], usage: {} })).toBe(true);
-    expect(agent.stopWhen({ step: 19, toolCalls: [], usage: {} })).toBe(false);
+    expect(agent.maxSteps).toBe(100);
+    expect(agent.stopWhen({ step: 100, toolCalls: [], usage: {} })).toBe(true);
+    expect(agent.stopWhen({ step: 99, toolCalls: [], usage: {} })).toBe(false);
+  });
+
+  // A config that names no limit hands its absence straight through.
+  test("an undefined limit is the default, not a loop without one", () => {
+    const agent = createAgent({ model: languageModel, maxSteps: undefined });
+    expect(agent.maxSteps).toBe(100);
   });
 
   test("has no tools and a silent logger until it is given them", () => {

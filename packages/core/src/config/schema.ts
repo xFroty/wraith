@@ -203,7 +203,8 @@ export const configSchema = z.object({
   defaultModel: z.string().optional(),
   limits: z
     .object({
-      maxSteps: z.number().int().positive().max(1000).default(20),
+      // No default: each host applies its own, and a written number beats it.
+      maxSteps: z.number().int().positive().max(1000).optional(),
     })
     .prefault({}),
   tools: z

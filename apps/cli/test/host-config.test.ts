@@ -56,7 +56,7 @@ describe("this application's settings", () => {
   });
 
   test("the core's own settings are still there beside them", () => {
-    expect(load().config.limits.maxSteps).toBe(20);
+    expect(load().config.permissions.mode).toBe("ask");
   });
 });
 

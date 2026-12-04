@@ -79,6 +79,7 @@ export async function configInit(scope: Scope, force: boolean): Promise<string> 
       "Delete anything you do not want to pin — omitted settings keep following the defaults.",
       "Optional settings, left out because they have no default:",
       '  defaultModel — a profile name or "provider:model"; the agent needs one to run',
+      "  limits.maxSteps — steps per turn, at most 1000 (default 100)",
       "  models.<name> — named profiles, e.g. { \"fast\": \"openrouter:openai/gpt-5-mini\" }",
       "  tools.allow — name globs; setting it hides every tool not listed",
       "  tools.bashPath — where bash is, if it is neither on PATH nor beside git",
