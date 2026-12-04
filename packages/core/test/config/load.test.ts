@@ -125,7 +125,8 @@ describe("a host's own settings", () => {
 describe("loadConfig precedence", () => {
   test("falls back to schema defaults", () => {
     const { config, origins, configFiles } = load();
-    expect(config.limits.maxSteps).toBe(20);
+    // Absent, so each host applies its own: the loop's 100, a preset's 200.
+    expect(config.limits.maxSteps).toBeUndefined();
     expect(config.permissions.mode).toBe("ask");
     expect(origins).toEqual(["defaults"]);
     expect(configFiles).toEqual([]);
@@ -537,7 +538,7 @@ describe("a project's own settings", () => {
 
     expect(loaded.config.permissions.mode).toBe("ask");
     expect(loaded.config.tools.ripgrepPath).toBeUndefined();
-    expect(loaded.config.limits.maxSteps).toBe(20);
+    expect(loaded.config.limits.maxSteps).toBeUndefined();
     expect(loaded.configFiles).toEqual([]);
     expect(loaded.ignored).toEqual([
       { source: PROJECT, setting: "*", reason: "the project is not trusted" },
@@ -610,7 +611,7 @@ describe("a project's own settings", () => {
     });
 
     expect(loaded.config.permissions.mode).toBe("ask");
-    expect(loaded.config.limits.maxSteps).toBe(20);
+    expect(loaded.config.limits.maxSteps).toBeUndefined();
     expect(loaded.ignored.map((item) => item.setting)).toEqual([
       "WRAITH_PERMISSIONS_MODE",
       "WRAITH_MAX_STEPS",

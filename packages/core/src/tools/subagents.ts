@@ -72,8 +72,8 @@ export interface SubagentsOptions {
   models?: ProviderRegistry;
   /** Where the agents' sessions are kept. Absent: in memory, gone with the process. */
   store?: SessionStore;
-  /** The step limit of an agent whose type names none. Absent: `createAgent`'s. */
-  maxSteps?: number;
+  /** The step limit of an agent whose type names none. Absent or undefined: `createAgent`'s. */
+  maxSteps?: number | undefined;
   /**
    * Absent: an agent's own model summarises its history when it no longer
    * fits. `{ model }` names a cheaper one, and needs `models`. False: never.

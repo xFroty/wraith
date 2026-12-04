@@ -33,7 +33,8 @@ export interface AgentOptions {
   contextLimit?: number;
   /** Absent means no compaction. */
   compactor?: Compactor;
-  maxSteps?: number;
+  /** Absent or undefined: 100. Undefined too, so an unset config limit passes straight in. */
+  maxSteps?: number | undefined;
   stopWhen?: StopCondition;
   logger?: Logger;
   now?: () => number;
@@ -54,7 +55,7 @@ export interface Agent {
   readonly newId: (prefix: string) => string;
 }
 
-const DEFAULT_MAX_STEPS = 20;
+export const DEFAULT_MAX_STEPS = 100;
 
 function defaultIdGenerator(): (prefix: string) => string {
   let counter = 0;
