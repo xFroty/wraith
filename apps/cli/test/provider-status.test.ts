@@ -31,8 +31,7 @@ function configure(providers: Record<string, unknown>): void {
 
 const open = (): Promise<Workspace> => openWorkspace({ cwd: dir, project: "trusted" });
 
-const status = (workspace: Workspace) =>
-  providerStatus(workspace.config, workspace.registry, fileCredentialStore(workspace.paths.userOAuthDir));
+const status = (workspace: Workspace) => providerStatus(workspace.config, workspace.registry);
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "wraith-status-"));
@@ -100,12 +99,7 @@ describe("provider status", () => {
     configure({ router: { type: "openrouter" }, work: { type: "openai-codex" } });
     const workspace = await open();
 
-    const answer = await providerStatus(
-      workspace.config,
-      workspace.registry,
-      fileCredentialStore(workspace.paths.userOAuthDir),
-      "work",
-    );
+    const answer = await providerStatus(workspace.config, workspace.registry, "work");
 
     expect(answer).toEqual([
       { name: "work", type: "openai-codex", signsIn: true, ready: false, configured: true },

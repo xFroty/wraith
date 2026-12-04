@@ -758,7 +758,12 @@ will not tell you.
     `@wraith-ai/core/providers/openai-codex`: `memoryCredentialStore({ codex:
     { access, refresh, expires } })` for one user in one process,
     `fileCredentialStore(dir)`, which locks its files, or your own
-    `CredentialStore`.
+    `CredentialStore`. The sign-in is kept under the provider's name:
+    `openaiCodex()` is named `"codex"`, as `wraith login codex` is, so
+    `fileCredentialStore(paths.userOAuthDir)` gives it the CLI's sign-in.
+    `provider.signIn()` starts one without a registry and `signedIn()` says
+    whether one is kept; through a registry, `needsSignIn(name)` answers the
+    same before anything is loaded, and is `false` for a provider with a key.
     Its `modify` must run one call at a time per provider, **across processes
     too** if two of them share the sign-in: a refresh token works once, and two
     refreshes of the same one can cost the sign-in. `keyOrigin()` answers

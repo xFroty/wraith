@@ -1,4 +1,4 @@
-import type { Config, CredentialStore, ConfiguredRegistry } from "@wraith-ai/core";
+import type { Config, ConfiguredRegistry } from "@wraith-ai/core";
 import { SIGN_IN_ALIASES } from "./commands/login";
 
 /**
@@ -42,7 +42,6 @@ async function worksWithoutKey(registry: ConfiguredRegistry, name: string): Prom
 export async function providerStatus(
   config: Config,
   registry: ConfiguredRegistry,
-  credentials: CredentialStore,
   only?: string,
 ): Promise<ProviderStatus[]> {
   const names = registry.providerNames().filter((name) => only === undefined || name === only);
@@ -51,7 +50,7 @@ export async function providerStatus(
       const origin = registry.keyOrigin(name);
       const signsIn = origin.source === "sign-in";
       const ready = signsIn
-        ? (await credentials.read(name)) !== undefined
+        ? !(await registry.needsSignIn(name))
         : origin.source !== "none" || (await worksWithoutKey(registry, name));
       return { name, type: config.providers[name]?.type ?? "", signsIn, ready, configured: true };
     }),
