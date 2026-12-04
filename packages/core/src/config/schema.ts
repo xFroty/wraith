@@ -19,6 +19,9 @@ import { mcpServerSchema } from "../tools/mcp/config";
  */
 export const INHERIT_MODEL = "inherit";
 
+/** What `instructions.files` is when nobody wrote it. */
+export const DEFAULT_INSTRUCTION_FILES: readonly string[] = ["AGENTS.md"];
+
 export const logLevelSchema = z.enum(["silent", "error", "warn", "info", "debug"]);
 
 export const permissionModeSchema = z.enum(["ask", "yolo", "deny"]);
@@ -246,6 +249,22 @@ export const configSchema = z.object({
       autoTitle: z.boolean().default(true),
       /** Profile that writes it, or `INHERIT_MODEL` for the conversation's own. */
       titleModel: z.string().min(1).default(INHERIT_MODEL),
+    })
+    .prefault({}),
+  /** The files whose text the agent is given as instructions: AGENTS.md and the like. */
+  instructions: z
+    .object({
+      /** Names looked for in each directory, first found wins; `[]` reads none. */
+      files: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .refine((name) => !/[\\/:\0]/.test(name) && name !== "." && name !== "..", "must be a file name"),
+        )
+        .default([...DEFAULT_INSTRUCTION_FILES]),
+      /** All files together; a longer one is cut there, and says so. `0` reads none. */
+      maxBytes: z.number().int().min(0).default(32_768),
     })
     .prefault({}),
   compaction: z
