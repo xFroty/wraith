@@ -7,12 +7,18 @@ consumer. The same core backs a TUI, an HTTP server, a worker or an eval harness
 
 ## Install
 
+The `wraith` command (also `wr`) is a single executable with nothing to install
+beside it: download the one for your platform from the
+[releases](https://github.com/xFroty/wraith/releases) and put it on your `PATH`.
+
+The libraries are on npm and run on Node 22+ and Bun:
+
 ```bash
-bun install          # from a checkout
+npm i @wraith-ai/core      # the agent
+npm i @wraith-ai/agents    # ready-made agents: createCodingAgent
 ```
 
-Once published, `npm i -g @wraith-ai/cli` provides the `wraith` command
-(aliased to `wr`).
+From a checkout: `bun install`, then `bun run wraith`.
 
 ## Configure
 
@@ -31,7 +37,7 @@ Configuration is merged lowest to highest:
 | Layer | Location |
 | --- | --- |
 | defaults | built in |
-| user | `~/.config/wraith/config.json` · `%APPDATA%\wraith\config.json` |
+| user | `~/.wraith/config.json` (`%USERPROFILE%\.wraith` on Windows) |
 | project | `.wraith/config.json` — commit this |
 | personal | `.wraith/config.local.json` — git-ignored |
 | environment | `WRAITH_*`, plus each provider's key variable |
@@ -112,11 +118,12 @@ bun run wraith --help
 
 | Package | Purpose |
 | --- | --- |
-| `packages/core` | agent loop, tools, permissions, sessions, events |
-| `packages/ui-kit` | terminal formatting shared by CLI and TUI |
-| `packages/testing` | fixtures shared across test suites |
-| `apps/cli` | command line entrypoint, compiled to a single binary |
-| `apps/tui` | Ink front end (milestone M7) |
+| `packages/core` | `@wraith-ai/core`: agent loop, tools, permissions, sessions, events |
+| `packages/agents` | `@wraith-ai/agents`: ready-made agents composed from core |
+| `packages/testing` | `@wraith-ai/testing`: scripted models and fixtures for tests |
+| `packages/ui-kit` | terminal formatting shared by CLI and TUI; not published |
+| `apps/cli` | the `wraith` command, compiled to a single binary |
+| `apps/tui` | the Ink front end behind `wraith chat` |
 
 ## Configuration reference
 
@@ -129,3 +136,7 @@ several providers, model profiles with reasoning effort, and permission rules.
 against the core — a minimal working agent, a tool of your own, and the rules the
 types do not tell you. [`examples/custom-tool.ts`](./examples/custom-tool.ts) is
 the same thing as a file that compiles.
+
+## Licence
+
+[MIT](./LICENSE)
