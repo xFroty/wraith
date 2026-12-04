@@ -31,6 +31,8 @@ background task ends. Details: `docs/internals/overview.md`.
 - `packages/core` — the agent: `agent/` (loop, conversation, compaction, classifier, cost),
   `providers/`, `tools/`, `permissions/`, `session/`, `config/`. Public API only through
   `src/index.ts`.
+- `packages/agents` — ready-made agents composed from core (`createCodingAgent`). A preset
+  only composes; logic it needs goes into core first.
 - `packages/ui-kit` — formats events, sessions, markdown and diffs as ANSI text. No React.
   Ours, for the CLI and the TUI; not a public API.
 - `packages/testing` — scripted models, fake terminal, temp directories.
