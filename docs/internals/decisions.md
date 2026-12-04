@@ -51,6 +51,7 @@ the code needs it.
 - `key set` stores a key; `login` signs in. → [cli](./cli.md)
 - Settings written from the app go to the personal layer, never the team file by default. → [configuration](./configuration.md)
 - A project's kinds of agent are settings: asked about, and withheld from an untrusted project. Their header is `key: value` lines, not YAML, and an unknown key is refused. → [configuration](./configuration.md)
+- AGENTS.md goes to the model as a host message, never in the system prompt, and a project's only when it is trusted. → [configuration](./configuration.md#agentsmd)
 
 ## Models, cache and cost
 

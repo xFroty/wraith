@@ -103,6 +103,14 @@ export {
   type ProjectTrust,
 } from "./config/load";
 
+export {
+  loadInstructions,
+  type InstructionFile,
+  type Instructions,
+  type InstructionSource,
+  type LoadInstructionsOptions,
+} from "./config/instructions";
+
 export { readTrust, trustFilePath, writeTrust } from "./config/trust";
 
 export {
