@@ -3,7 +3,6 @@ import {
   CORE_VERSION,
   describeTools,
   explicitEffort,
-  fileCredentialStore,
   resumeModel,
   type Session,
 } from "@wraith-ai/core";
@@ -237,13 +236,7 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
       () => workspace.reload(),
       () => workspace.reloadCatalog(),
     ),
-    providers: (only) =>
-      providerStatus(
-        workspace.config,
-        workspace.registry,
-        fileCredentialStore(workspace.paths.userOAuthDir),
-        only,
-      ),
+    providers: (only) => providerStatus(workspace.config, workspace.registry, only),
     // The browser and the port are this side's; the front end shows the
     // address and waits. Same sign-in as `wraith login`.
     signIn: async (provider) => {

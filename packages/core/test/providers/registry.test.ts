@@ -9,6 +9,7 @@ import {
   registryFromConfig,
   resolveAuxiliaryModel,
 } from "../../src/providers/registry";
+import { memoryCredentialStore, type OAuthMethod } from "../../src/providers/oauth";
 import type { ProviderFactory } from "../../src/providers/types";
 
 /**
@@ -384,6 +385,44 @@ describe("api key resolution", () => {
       providers: { good: { type: "stub" }, broken: { type: "no-such-type" } },
     });
     expect((await registry.resolve("good:model")).modelId).toBe("model");
+  });
+});
+
+describe("whether a provider needs a sign-in", () => {
+  const method: OAuthMethod = {
+    begin: async () => {
+      throw new Error("not in this test");
+    },
+    refresh: async (current) => current,
+  };
+  const config = configSchema.parse({
+    providers: { codex: { type: "signs-in" }, other: { type: "signs-in" }, main: { type: "stub" } },
+  });
+
+  test("one that signs in needs it until a sign-in is kept under its name", async () => {
+    const registry = registryFromConfig(config, {
+      factories: { stub: async () => stubFactory, "signs-in": async () => stubFactory },
+      oauthMethods: { "signs-in": async () => method },
+      credentials: memoryCredentialStore({ codex: { access: "a", refresh: "r", expires: 0 } }),
+    });
+
+    // Expired still counts: the next request refreshes it.
+    expect(await registry.needsSignIn("codex")).toBe(false);
+    expect(await registry.needsSignIn("other")).toBe(true);
+  });
+
+  test("one that takes a key never does, and an unknown name is an error", async () => {
+    const registry = registryFromConfig(config, { factories: { stub: async () => stubFactory } });
+
+    expect(await registry.needsSignIn("main")).toBe(false);
+    const error = await registry.needsSignIn("nobody").catch((e: unknown) => e);
+    expect(isAgentError(error) && error.code).toBe("provider/unknown");
+  });
+
+  // Nowhere to keep one means it can never be signed in, so it still needs one.
+  test("with no credential store, one that signs in needs it", async () => {
+    const registry = registryFromConfig(config, { oauthMethods: { "signs-in": async () => method } });
+    expect(await registry.needsSignIn("codex")).toBe(true);
   });
 });
 
