@@ -104,6 +104,10 @@ from plain Node.
   that exact version.
 - **The declarations are bundled**, one file per entry. Emitted file by file they keep imports
   without extensions, which a consumer on `module: nodenext` cannot resolve.
+- **`src/` ships beside `dist/`**, with source maps for the JavaScript and the declarations.
+  Go to definition, a stack trace under `--enable-source-maps` and an agent reading
+  `node_modules` reach the TypeScript as written. tsdown writes the maps' paths relative to the
+  repository; the script repoints them at the shipped `src/` and fails on a source outside it.
 - **The Node check is not part of `bun test`**: it installs dependencies from the registry, and
   the suite never touches the network. Bun runs the workspace from source, so nothing else checks
   what Node gets.
