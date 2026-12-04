@@ -1,4 +1,4 @@
-import { hostMessage, summaryMessage, type ModelMessage } from "../agent/messages";
+import { hostMessage, isHostMessage, summaryMessage, type ModelMessage } from "../agent/messages";
 import { WRAITH } from "../app";
 import { AgentError, type SerializedError } from "../errors";
 import {
@@ -847,7 +847,8 @@ const TITLE_LIMIT = 80;
  * stays when there is no model to ask.
  */
 function titleFrom(message: ModelMessage): string | undefined {
-  if (message.role !== "user") return undefined;
+  // The host's words, such as the instruction files sent ahead of the first prompt, name nothing.
+  if (message.role !== "user" || isHostMessage(message)) return undefined;
 
   const text =
     typeof message.content === "string"

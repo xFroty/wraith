@@ -26,6 +26,7 @@ import {
   userMessage,
   withoutResultsFor,
 } from "./messages";
+import { instructionsMessage, lastInstructions } from "./instructions";
 import { lastOnDemandNotice, onDemandNotice } from "./on-demand";
 import { drainAll, planGroups } from "./tool-groups";
 import type { ToolCall, ToolOutcome } from "./tools";
@@ -207,6 +208,20 @@ async function* loop(
     return [event({ type: "delivery", record: keep(record) })];
   };
 
+  // Compared with the history, like the notice above: a compaction that drops
+  // them sends them again, and a changed file sends the new text.
+  const announceInstructions = (): AgentEvent[] => {
+    if (agent.instructions === undefined || agent.instructions === "") return [];
+    const last = lastInstructions(messages);
+    if (last === agent.instructions) return [];
+    const record: InboxRecord = {
+      type: "message",
+      message: instructionsMessage(agent.instructions, last !== undefined),
+    };
+    messages = [...messages, record.message];
+    return [event({ type: "delivery", record: keep(record) })];
+  };
+
   // A run that stopped between a step and its tools left calls without results,
   // and every provider rejects that history. They are answered before anything new enters.
   const unanswered = unansweredCalls(messages);
@@ -219,6 +234,8 @@ async function* loop(
     keep({ type: "message", message: answers });
   }
 
+  // Before the prompt, so the model reads them first, as context for what it is asked.
+  const instructed = announceInstructions();
   if (input.prompt !== undefined) {
     const prompt = userMessage(input.prompt);
     messages = [...messages, prompt];
@@ -268,6 +285,7 @@ async function* loop(
     // rather than a bar against a window somebody guessed.
     ...(agent.contextLimit === undefined ? {} : { contextLimit: agent.contextLimit }),
   });
+  yield* instructed;
   yield* opening;
 
   for (let step = 0; step < agent.maxSteps; step += 1) {
@@ -348,6 +366,7 @@ async function* loop(
     // Here and nowhere else: every tool call has its result by now, and a
     // compaction has already counted the messages it replaced.
     yield* await takeInbox();
+    yield* announceInstructions();
     yield* await announceOnDemand();
 
     // The SDK's overloads are keyed on the shape of `tools`, so the options are
