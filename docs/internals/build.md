@@ -87,3 +87,39 @@ otherwise "runs without Bun" is claimed, not checked. The other five targets rid
 cross-compilation, which is a deliberate limit. A binary cross-compiled for Apple Silicon has no
 signature and the kernel refuses to run it, so the smoke job signs it ad hoc
 (`codesign --force --sign -`); a release needs a real identity with JIT entitlements.
+
+## npm packages
+
+`@wraith-ai/core`, `@wraith-ai/agents` and `@wraith-ai/testing` are published; `ui-kit` and the
+apps are not. `bun run packages` builds each into `.packages/<name>/` with tsdown and packs a
+tarball; `bun scripts/check-packages.ts` installs the tarballs into an empty project and uses them
+from plain Node.
+
+- **In the workspace a package exports its TypeScript; on npm, `dist/`.** Node does not run
+  TypeScript from `node_modules`, and the relative imports have no extensions. The script writes
+  the published manifest into the staging directory instead of editing the source one, so
+  nothing needs restoring and tests run without a build. The source manifests keep `private:
+  true`: `npm publish` from a package directory refuses.
+- **One version**, the root manifest's, for the packages and the binary. `workspace:*` becomes
+  that exact version.
+- **The declarations are bundled**, one file per entry. Emitted file by file they keep imports
+  without extensions, which a consumer on `module: nodenext` cannot resolve.
+- **The Node check is not part of `bun test`**: it installs dependencies from the registry, and
+  the suite never touches the network. Bun runs the workspace from source, so nothing else checks
+  what Node gets.
+
+## Releasing
+
+A tag `v<version>` equal to the root manifest's version runs `.github/workflows/release.yml`:
+tests, the eight binaries, the packages and their Node check; a macOS job signs the two macOS
+binaries ad hoc; then `npm publish` of each tarball and a GitHub release carrying the binaries.
+
+- **npm is reached by trusted publishing (OIDC)**: no npm token is stored anywhere, and each
+  version carries provenance. npm lets a package trust a workflow only once the package exists,
+  so a package's first version is published by hand from `.packages/`; the workflow skips a
+  version already on npm, which also makes a re-run safe.
+- **Provenance checks `repository.url`** against the repository the workflow ran in: moving the
+  repository to another owner changes the root manifest too.
+- **An ad-hoc signature only lets the macOS binaries start.** Without a Developer ID and
+  notarisation, a copy downloaded in a browser is quarantined, and the user removes the flag
+  (`xattr -d com.apple.quarantine`).

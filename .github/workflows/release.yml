@@ -1,0 +1,143 @@
+name: Release
+
+# A tag `v<version>` publishes that version: the npm packages and the binaries.
+# The tag must equal the root package.json's version, which is the one version
+# of everything.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: The tag names the version in package.json
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, package.json $version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
+        run: bun test
+
+      - name: Binaries
+        run: bun scripts/build.ts --targets all --version "$VERSION"
+
+      - name: npm packages
+        run: bun run packages
+
+      - name: The packages work from plain Node
+        run: bun scripts/check-packages.ts
+
+      - name: Nothing was left behind in the source tree
+        run: git diff --exit-code
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: bin/
+
+      # `.packages` is a hidden directory, which upload-artifact skips unless told.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: .packages/*.tgz
+          include-hidden-files: true
+
+  # A binary cross-compiled for Apple Silicon has no signature, and the kernel
+  # refuses to run it. An ad-hoc one is enough to start; without a Developer ID
+  # and notarisation, a downloaded copy still needs its quarantine flag removed.
+  sign-macos:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: bin
+
+      - name: Ad-hoc sign
+        run: |
+          for binary in bin/wraith-darwin-*; do
+            chmod +x "$binary"
+            codesign --force --sign - "$binary"
+            "$binary" --version
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-darwin
+          path: bin/wraith-darwin-*
+
+  publish:
+    needs: [build, sign-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # npm trusted publishing: no npm token is stored anywhere
+    steps:
+      # Trusted publishing needs npm 11.5.1 or newer, which Node 24 ships.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: bin
+
+      # Over the unsigned ones.
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries-darwin
+          path: bin
+
+      # Core first, then what depends on it. A version already on npm is
+      # skipped: a package's first version is published by hand, and a re-run
+      # must not fail on what the last one did.
+      - name: Publish to npm
+        run: |
+          for name in core testing agents; do
+            tarball="$(ls packages/wraith-ai-$name-*.tgz)"
+            spec="$(tar -xzOf "$tarball" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); m.name + "@" + m.version')"
+            if npm view "$spec" version > /dev/null 2>&1; then
+              echo "$spec is already published"
+            else
+              npm publish "$tarball" --access public
+            fi
+          done
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" bin/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

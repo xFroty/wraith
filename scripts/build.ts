@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { parseModelIndex } from "../packages/core/src/providers/models-dev";
+import { restoreSnapshot, writeSnapshot } from "./snapshot";
 
 /**
  * Builds the binaries.
@@ -42,7 +42,6 @@ import { parseModelIndex } from "../packages/core/src/providers/models-dev";
 const repoRoot = resolve(import.meta.dir, "..");
 const entrypoint = join(repoRoot, "apps", "cli", "src", "main.ts");
 const vendorFile = join(repoRoot, "apps", "cli", "src", "vendor", "rg");
-const snapshotFile = join(repoRoot, "packages", "core", "src", "snapshot", "data.json");
 const downloadCache = join(repoRoot, ".build-cache", "ripgrep");
 
 /**
@@ -52,8 +51,6 @@ const downloadCache = join(repoRoot, ".build-cache", "ripgrep");
  */
 const RIPGREP_VERSION = "15.2.0";
 const RIPGREP_BASE = "https://github.com/BurntSushi/ripgrep/releases/download";
-
-const MODELS_ENDPOINT = "https://models.dev/models.json";
 
 /**
  * What the two generated files look like when nobody is building.
@@ -78,12 +75,6 @@ It is committed, and must stay committed, because \`import … with { type: "fil
 is resolved at compile time: a path that does not exist is a build error, and a
 dynamic one does not bundle at all. Running from source therefore sees
 this text, recognises the marker on the first line, and reports no bundled copy.
-`;
-
-const SNAPSHOT_STUB = `{
-  "fetchedAt": "",
-  "byModel": {}
-}
 `;
 
 interface Target {
@@ -271,46 +262,6 @@ async function placeRipgrep(target: Target): Promise<void> {
   log(`  vendored rg ${RIPGREP_VERSION} (${String(statSync(binary).size)} bytes)`);
 }
 
-/**
- * The build's own copy of the catalog.
- *
- * `models.json` is the by-model view — 289 KB against the 4.3 MB of the
- * provider-keyed one — and it is projected by the same `toModelInfo` the
- * runtime uses, through `parseModelIndex`. Writing a second projection here is
- * the obvious move and the wrong one: the two would drift, and the drift would
- * be invisible, because a snapshot only ever applies when there is nothing to
- * check it against.
- */
-async function writeSnapshot(): Promise<boolean> {
-  try {
-    const response = await fetch(MODELS_ENDPOINT, {
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) throw new Error(`status ${String(response.status)}`);
-
-    const index = parseModelIndex(await response.json());
-    const models = Object.keys(index.byModel).length;
-    if (models === 0) throw new Error("no models in the payload");
-
-    writeFileSync(
-      snapshotFile,
-      `${JSON.stringify(
-        { fetchedAt: new Date().toISOString().slice(0, 10), byModel: index.byModel },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    );
-    log(`snapshot: ${String(models)} models`);
-    return true;
-  } catch (error) {
-    // Optional by design: a floor is not worth failing a release over, and a
-    // build machine without a network is a normal thing.
-    log(`snapshot: skipped (${error instanceof Error ? error.message : String(error)})`);
-    return false;
-  }
-}
-
 async function compile(
   target: Target,
   options: { version: string; outDir: string; single: boolean; bytecode: boolean },
@@ -422,7 +373,7 @@ async function main(): Promise<number> {
   }
 
   try {
-    if (values["no-snapshot"] !== true) await writeSnapshot();
+    if (values["no-snapshot"] !== true) await writeSnapshot(log);
 
     for (const target of targets) {
       log(`\n${target.target}`);
@@ -454,7 +405,7 @@ async function main(): Promise<number> {
     writeFileSync(vendorFile, VENDOR_PLACEHOLDER, "utf8");
     // The copied ripgrep made the file executable, and writing keeps the mode: git saw 100755.
     chmodSync(vendorFile, 0o644);
-    writeFileSync(snapshotFile, SNAPSHOT_STUB, "utf8");
+    restoreSnapshot();
   }
 
   log("\ndone");
