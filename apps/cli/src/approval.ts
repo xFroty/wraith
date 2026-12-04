@@ -1,10 +1,5 @@
 import { createInterface, type Interface } from "node:readline/promises";
-import type {
-  ApprovalHandler,
-  ApprovalRequest,
-  ApprovalResolution,
-  Config,
-} from "@wraith-ai/core";
+import type { ApprovalHandler, ApprovalRequest, ApprovalResolution } from "@wraith-ai/core";
 import { formatChange, oneLine, themeFor } from "@wraith-ai/ui-kit";
 import { type CliIO, writeLine } from "./io";
 
@@ -117,49 +112,3 @@ export function terminalApproval(
  * chain, and in what order, is this application's decision (see
  * `commands/run.ts`).
  */
-
-/**
- * Who answers a permission question, as the front ends name it. Not the core's
- * `PermissionMode`, which has a `deny` value.
- */
-export type ApprovalMode = "ask" | "auto" | "yolo";
-
-export interface ApprovalModes {
-  /** Where this process starts. */
-  initial: ApprovalMode;
-  /**
-   * Every mode this process can reach. Decided at launch and never widened:
-   * `yolo` is in the set only when a flag or the config file put it there, so
-   * no keystroke can reach it.
-   */
-  reachable: readonly ApprovalMode[];
-}
-
-export interface ApprovalModeOptions {
-  yolo: boolean;
-  auto: boolean;
-  /** Whether the front end can switch at all. `run` cannot; the TUI can. */
-  switchable: boolean;
-}
-
-/**
- * The launch-time half of the permission mode: where we start, and what the
- * keyboard may reach. `classifier.enabled` folds into the mode and is not read
- * again, so the mode is the single truth about who answers. Otherwise the
- * status bar could say `ask` while a model decides, and switching to `ask`
- * would turn nothing off.
- */
-export function approvalModes(config: Config, options: ApprovalModeOptions): ApprovalModes {
-  // A config file that already says yolo leaves nothing to switch to: `ask` and
-  // `auto` would both run the configured policy, which passes everything.
-  if (config.permissions.mode === "yolo") return { initial: "yolo", reachable: ["yolo"] };
-
-  const initial: ApprovalMode = options.yolo
-    ? "yolo"
-    : options.auto || config.permissions.classifier.enabled
-      ? "auto"
-      : "ask";
-
-  if (!options.switchable) return { initial, reachable: [initial] };
-  return { initial, reachable: options.yolo ? ["ask", "auto", "yolo"] : ["ask", "auto"] };
-}

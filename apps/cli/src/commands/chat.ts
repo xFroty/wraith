@@ -1,4 +1,5 @@
 import {
+  approvalModes,
   CORE_VERSION,
   describeTools,
   explicitEffort,
@@ -6,7 +7,6 @@ import {
   resumeModel,
   type Session,
 } from "@wraith-ai/core";
-import { approvalModes } from "../approval";
 import {
   buildAgent,
   openSession,
