@@ -4,7 +4,15 @@ import { WRAITH, type AppIdentity } from "../../app";
 import { AgentError } from "../../errors";
 import type { CacheOptions, RequestFields } from "../cache";
 import { type Provider, type ProviderOptions, providerFromFactory } from "../model";
-import { type CredentialStore, credentialSource, type OAuthCredential } from "../oauth";
+import {
+  type CredentialStore,
+  credentialSource,
+  type OAuthCredential,
+  type OAuthMethod,
+  type OAuthMethodLoader,
+  startProviderSignIn,
+} from "../oauth";
+import type { SignIn } from "../../sign-in/attempt";
 import { builtinOAuthMethods } from "../oauth/methods";
 import { codexAccountId } from "../oauth/openai-codex";
 import { type ExplicitEffort, explicitEffort, planTurnEfforts, TURN_EFFORT_MODELS } from "../turn-effort";
@@ -318,24 +326,57 @@ export const factory: ProviderFactory = (context): ProviderInstance => {
 };
 
 export interface OpenAICodexOptions extends ProviderOptions {
+  /**
+   * The name of the sign-in too: the token is kept under it. Defaults to
+   * "codex", the name `login codex` gives, so both read the same sign-in.
+   */
+  name?: string;
   /** Where the ChatGPT sign-in is kept and refreshed; the CLI's `login` writes one. */
   credentials: CredentialStore;
+  /** Replaces the built-in ChatGPT sign-in, for tests. */
+  oauthMethod?: OAuthMethodLoader;
 }
+
+export interface CodexProvider extends Provider {
+  /** Whether a sign-in is kept under this provider's name. An expired one still counts: it is refreshed. */
+  signedIn(): Promise<boolean>;
+  /**
+   * The registry's browser sign-in, into `credentials` under this name. Opening
+   * `url` is the host's; `done` settles once the token is stored.
+   */
+  signIn(): Promise<SignIn<void>>;
+}
+
+/** What `login codex` names the provider, and so the file its token is in. */
+export const CODEX_PROVIDER_NAME = "codex";
 
 /**
  * Codex on a ChatGPT subscription, from code. One person, their own account:
  * never back a server for many users with one subscription.
  */
-export function openaiCodex(options: OpenAICodexOptions): Provider {
-  const name = options.name ?? "openai-codex";
+export function openaiCodex(options: OpenAICodexOptions): CodexProvider {
+  const name = options.name ?? CODEX_PROVIDER_NAME;
   const app = options.app ?? WRAITH;
+  // Loaded on first use, so building the provider stays synchronous.
+  let method: Promise<OAuthMethod> | undefined;
+  const loadMethod = (): Promise<OAuthMethod> => {
+    const loader = options.oauthMethod ?? builtinOAuthMethods["openai-codex"];
+    if (loader === undefined) {
+      return Promise.reject(new AgentError("provider/load-failed", "No ChatGPT sign-in method is built in."));
+    }
+    method ??= loader(app);
+    return method;
+  };
+
   let source: (() => Promise<OAuthCredential>) | undefined;
-  // Loaded on the first request, so building the provider stays synchronous.
   const credential = async (): Promise<OAuthCredential> => {
-    const signIn = builtinOAuthMethods["openai-codex"];
-    if (signIn === undefined) throw new AgentError("provider/load-failed", "No ChatGPT sign-in method is built in.");
-    source ??= credentialSource(options.credentials, name, await signIn(app));
+    source ??= credentialSource(options.credentials, name, await loadMethod());
     return source();
   };
-  return providerFromFactory(factory, "openai-codex", { ...options, name, credential });
+
+  return {
+    ...providerFromFactory(factory, "openai-codex", { ...options, name, credential }),
+    signedIn: async () => (await options.credentials.read(name)) !== undefined,
+    signIn: async () => startProviderSignIn(name, await loadMethod(), options.credentials, app.name),
+  };
 }
