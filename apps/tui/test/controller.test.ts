@@ -7,6 +7,7 @@ import {
   createMemorySessionStore,
   createTaskRegistry,
   hostMessage,
+  instructionsMessage,
   onDemandNotice,
   type McpServerStatus,
   type TaskRegistry,
@@ -1500,6 +1501,23 @@ describe("MCP servers", () => {
 
     expect(transcript(controller)).toContain("tools on demand: mcp__docs (2), mcp__db (1)");
     expect(transcript(controller)).not.toContain("mcp__docs__search");
+    await controller.close();
+  });
+
+  test("the instruction files are one line naming them, not their text", async () => {
+    const inbox = createInbox();
+    const workspace = await fakeDeps({ runtime: () => ({ inbox, tasks: createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-mcp"), inbox }) }) });
+    const controller = await createController(workspace.deps, OPTIONS);
+
+    inbox.push({
+      type: "message",
+      message: instructionsMessage('<file path="/work/AGENTS.md">\nUse bun, not npm.\n</file>', false),
+    });
+    controller.submit("go");
+    await until(() => transcript(controller).includes("instructions:"), "the line");
+
+    expect(transcript(controller)).toContain("instructions: /work/AGENTS.md");
+    expect(transcript(controller)).not.toContain("Use bun, not npm.");
     await controller.close();
   });
 });

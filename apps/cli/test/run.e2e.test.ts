@@ -1738,6 +1738,45 @@ describe("a project nobody trusted yet", () => {
   });
 });
 
+describe("wraith run — AGENTS.md", () => {
+  type Sent = { role: string; content: unknown };
+  const messagesOf = (request: Record<string, unknown> | undefined): Sent[] =>
+    (request?.messages as Sent[] | undefined) ?? [];
+  const text = (message: Sent | undefined): string => JSON.stringify(message?.content ?? "");
+
+  test("the user's and the project's go to the model as one message before the prompt, said in one line", async () => {
+    active = await harness([{ text: "ok" }]);
+    writeFileSync(join(active.home, "AGENTS.md"), "Answer in English.", "utf8");
+    writeFileSync(join(active.workspace, "AGENTS.md"), "Use bun, not npm.", "utf8");
+
+    const { stdout, stderr, code } = await active.run(["run", "say hi"]);
+
+    expect(code).toBe(0);
+    const sent = messagesOf(active.provider.requests[0]);
+    expect(sent.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    expect(text(sent[0])).not.toContain("Use bun");
+    expect(text(sent[1])).toContain("<instruction_files>");
+    expect(text(sent[1])).toContain("Answer in English.");
+    expect(text(sent[1])).toContain("Use bun, not npm.");
+    expect(text(sent[2])).toContain("say hi");
+    expect(`${stdout}${stderr}`).toContain(`instructions: ${join(active.home, "AGENTS.md")}, ${join(active.workspace, "AGENTS.md")}`);
+    expect(`${stdout}${stderr}`).not.toContain("Use bun, not npm.");
+  });
+
+  test("a resumed session is not given them twice", async () => {
+    active = await harness([{ text: "one" }, { text: "two" }]);
+    writeFileSync(join(active.workspace, "AGENTS.md"), "Use bun, not npm.", "utf8");
+
+    const first = await active.run(["run", "say hi"]);
+    const id = /session (\S+)/.exec(first.stderr)?.[1] ?? "";
+    const again = await active.run(["run", "and again", "--session", id]);
+    expect(again.code).toBe(0);
+
+    const sent = messagesOf(active.provider.requests[1]);
+    expect(sent.filter((message) => text(message).includes("<instruction_files>"))).toHaveLength(1);
+  });
+});
+
 describe("wraith run — MCP servers", () => {
   const FAKE_SERVER = resolve(import.meta.dir, "..", "..", "..", "packages", "core", "test", "tools", "mcp", "fake-server-main.ts");
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

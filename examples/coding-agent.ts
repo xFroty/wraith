@@ -46,6 +46,9 @@ export async function main(prompt: string): Promise<void> {
   for (const item of agent.skipped) {
     process.stderr.write(`not used: ${item.setting} from ${item.source} — ${item.reason}\n`);
   }
+  for (const file of agent.instructions?.files ?? []) {
+    process.stderr.write(`instructions: ${file.path}\n`);
+  }
 
   const stop = agent.conversation.subscribe((event) => {
     if (event.type === "text-delta") process.stdout.write(event.text);
