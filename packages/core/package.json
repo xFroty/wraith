@@ -1,6 +1,7 @@
 {
   "name": "@wraith-ai/core",
   "version": "0.0.0",
+  "description": "A general-purpose AI agent as a library: the tool loop, any AI SDK provider, tools, permissions, approvals, sessions and compaction.",
   "private": true,
   "type": "module",
   "sideEffects": false,

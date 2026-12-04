@@ -1,6 +1,7 @@
 {
   "name": "@wraith-ai/agents",
   "version": "0.0.0",
+  "description": "Ready-made agents built on @wraith-ai/core, starting with createCodingAgent.",
   "private": true,
   "type": "module",
   "sideEffects": false,

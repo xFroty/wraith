@@ -113,6 +113,7 @@ bun test --coverage         # with coverage (thresholds in bunfig.toml)
 bun run typecheck           # tsc --noEmit across packages
 bun run wraith <args>       # the CLI from source
 bun run build               # binary for this platform → bin/wraith[.exe]
+bun run packages            # npm packages → .packages/; scripts/check-packages.ts runs them on Node
 ```
 
 The build also takes `--targets all` (eight targets), `--no-ripgrep` and `--no-snapshot`; see
