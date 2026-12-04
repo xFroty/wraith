@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { build } from "tsdown";
 import { restoreSnapshot, writeSnapshot } from "./snapshot";
@@ -20,6 +20,11 @@ import { restoreSnapshot, writeSnapshot } from "./snapshot";
  *
  * **One version for everything**, the root manifest's, and each package
  * depends on exactly that version of the others, as the binary does.
+ *
+ * **The TypeScript sources ship too**, under `src/`, with source maps for the
+ * JavaScript and the declarations pointing into them: "go to definition" in an
+ * editor, a stack trace under `--enable-source-maps` and an agent reading
+ * `node_modules` all land on the code as written, not on the bundle.
  */
 
 const repoRoot = resolve(import.meta.dir, "..");
@@ -91,10 +96,37 @@ export function publishedManifest(
     type: "module",
     ...(source.sideEffects === undefined ? {} : { sideEffects: source.sideEffects }),
     exports,
-    files: ["dist"],
+    files: ["dist", "src"],
     engines: { node: NODE_ENGINE },
     dependencies,
   };
+}
+
+/**
+ * tsdown writes each map's sources relative to where it built, which points
+ * back into the repository. Repointed at the copy of `src/` shipped beside
+ * `dist/`; the sources' text is dropped from the maps, since `src/` holds it.
+ */
+export function relinkSourceMaps(distDir: string, packageDir: string, staged: string): number {
+  const sourceRoot = join(packageDir, "src") + sep;
+  let maps = 0;
+  for (const entry of readdirSync(distDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".map")) continue;
+    const file = join(entry.parentPath, entry.name);
+    const map = JSON.parse(readFileSync(file, "utf8")) as { sources: string[]; sourcesContent?: unknown };
+    map.sources = map.sources.map((source) => {
+      const absolute = resolve(dirname(file), source);
+      if (!absolute.startsWith(sourceRoot)) {
+        throw new Error(`${relative(staged, file)} maps to ${source}, outside the package's src/.`);
+      }
+      return relative(dirname(file), join(staged, relative(packageDir, absolute))).split(sep).join("/");
+    });
+    delete map.sourcesContent;
+    writeFileSync(file, JSON.stringify(map), "utf8");
+    maps += 1;
+  }
+  if (maps === 0) throw new Error(`no source maps in ${distDir}`);
+  return maps;
 }
 
 async function stage(directory: string, root: RootManifest, version: string): Promise<string> {
@@ -113,12 +145,16 @@ async function stage(directory: string, root: RootManifest, version: string): Pr
     outDir: join(staged, "dist"),
     format: "esm",
     platform: "node",
-    dts: true,
+    sourcemap: true,
+    dts: { sourcemap: true },
     clean: true,
     // What `CORE_VERSION` reads: the identifier, not the constant, as for the binary.
     define: { WRAITH_VERSION: JSON.stringify(version) },
     logLevel: "warn",
   });
+
+  cpSync(join(packageDir, "src"), join(staged, "src"), { recursive: true });
+  relinkSourceMaps(join(staged, "dist"), packageDir, staged);
 
   writeFileSync(
     join(staged, "package.json"),
