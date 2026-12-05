@@ -85,7 +85,7 @@ async function assemble(options: ToolsOptions): Promise<Assembled> {
   await mcp?.settled();
 
   const registry = await createToolRegistry({
-    sources: [...(await toolSources(config, paths, webToolOptions(loaded))), ...(mcp === undefined ? [] : [mcp.toolSource()])],
+    tools: [...(await toolSources(config, paths, webToolOptions(loaded))), ...(mcp === undefined ? [] : [mcp.toolSource()])],
     cwd: options.cwd,
     roots,
     ...(outside?.resultsDir === undefined ? {} : { resultsDir: outside.resultsDir }),

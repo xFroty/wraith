@@ -95,7 +95,7 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
   const contextLimit = model.contextLimit;
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd,
     policy: createPermissionPolicy(config.permissions, { cwd }),
     approval: approve,

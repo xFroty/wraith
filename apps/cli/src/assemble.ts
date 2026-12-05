@@ -469,7 +469,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     options.subagents === undefined || options.tasks === undefined ? [] : [options.subagents.toolSource()];
 
   const tools = await createToolRegistry({
-    sources: [...(await toolSources(config, paths, workspace.web)), ...agentTools, workspace.mcp.toolSource()],
+    tools: [...(await toolSources(config, paths, workspace.web)), ...agentTools, workspace.mcp.toolSource()],
     cwd,
     roots,
     ...(resultsDir === undefined ? {} : { resultsDir }),

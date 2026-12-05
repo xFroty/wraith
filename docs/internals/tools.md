@@ -35,7 +35,9 @@ Built in: `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`, `b
 ## Sources and the registry
 
 A `ToolSource` has an `id`, an optional `namespace` (`<namespace>__<tool>`), `list()`,
-optional `close()` and `onDemand`. The registry merges sources, applies `tools.allow` and
+optional `close()` and `onDemand`. The registry's `tools` takes tools and sources mixed; tools
+given one by one become one source, `tools`, so a host with two tools of its own writes no
+source. The registry merges sources, applies `tools.allow` and
 `tools.deny`, and refuses duplicate names (`tool/duplicate-name`) instead of overriding.
 Prefixing is the source's declaration: MCP sets a namespace, a host's own tools keep bare
 names, and duplicate detection protects `write_file` from being shadowed.

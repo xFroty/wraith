@@ -191,7 +191,7 @@ describe("MCP servers", () => {
     const { mcp } = harness({ docs: { command: "x" } }, { docs: () => [searchTool] });
     await mcp.settled();
     const registry = await createToolRegistry({
-      sources: [mcp.toolSource()],
+      tools: [mcp.toolSource()],
       cwd: "/workspace",
       policy: createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd: "/workspace" }),
       newId: sequentialIds(),
@@ -206,7 +206,7 @@ describe("MCP servers", () => {
     const { mcp } = harness({ docs: { command: "x" } }, { docs: () => [searchTool] });
     await mcp.settled();
     const registry = await createToolRegistry({
-      sources: [mcp.toolSource()],
+      tools: [mcp.toolSource()],
       cwd: "/workspace",
       policy: createPermissionPolicy({ mode: "ask", rules: [{ tool: "mcp__docs__*", decision: "allow" }] }, {
         cwd: "/workspace",

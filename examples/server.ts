@@ -201,7 +201,7 @@ export async function main(): Promise<void> {
   const model = await providers.resolve(config.defaultModel);
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd,
     policy: createPermissionPolicy(config.permissions, { cwd }),
     approval: approveFromBrowser,

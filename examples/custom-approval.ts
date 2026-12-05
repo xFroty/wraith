@@ -89,7 +89,7 @@ export async function main(prompt: string): Promise<void> {
   });
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd,
     // The policy decides what is asked about at all. Writes inside the
     // workspace are waved through here, so no model is called for an ordinary

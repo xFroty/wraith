@@ -82,7 +82,7 @@ async function build(
   const unchecked = createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd });
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd,
     policy: { decide: (query) => (mode === "yolo" ? unchecked : configured).decide(query) },
     approval: ask,

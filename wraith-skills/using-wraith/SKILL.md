@@ -146,7 +146,6 @@ import {
   createPermissionPolicy,
   createToolRegistry,
   defineTool,
-  type ToolSource,
 } from "@wraith-ai/core";
 import { openrouter } from "@wraith-ai/core/providers/openrouter";
 import { z } from "zod";
@@ -162,10 +161,9 @@ const countWords = defineTool({
   inputSchema: z.object({ text: z.string() }),
   execute: async (input) => ({ words: input.text.split(/\s+/).length }),
 });
-const mine: ToolSource = { id: "mine", list: async () => [countWords] };
 
 const tools = await createToolRegistry({
-  sources: [builtinToolSource(), mine],
+  tools: [builtinToolSource(), countWords], // tools and sources of them, mixed
   cwd,
   policy: createPermissionPolicy({ mode: "ask", rules: [] }, { cwd }),
   approval: async (request) => (request.danger === "read" ? "approved" : "denied"),

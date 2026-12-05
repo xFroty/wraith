@@ -62,6 +62,7 @@ import {
   type SubagentType,
   type Subagents,
   type ToolRegistry,
+  type AgentTool,
   type ToolSource,
 } from "@wraith-ai/core";
 import { capabilitySnapshot } from "@wraith-ai/core/snapshot";
@@ -118,8 +119,8 @@ export interface CodingAgentOptions {
   config?: ProjectConfig | undefined;
   /** Anything a config file can set, over every other layer. */
   overrides?: ConfigInput | undefined;
-  /** Sources beside the built-in tools. `tools.deny` takes a built-in one away. */
-  tools?: readonly ToolSource[] | undefined;
+  /** Tools, or sources of them, beside the built-in ones. `tools.deny` takes a built-in one away. */
+  tools?: readonly (AgentTool | ToolSource)[] | undefined;
   /**
    * A directory to keep sessions in, or a store. Absent: nothing is written;
    * the conversation holds its session, which is gone at `close()`.
@@ -302,7 +303,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
 
     const searchKey = env[SERVICE_KEY_ENV.exa] ?? read.serviceKeys.exa;
     const tools = await createToolRegistry({
-      sources: [
+      tools: [
         builtinToolSource({
           ...(config.tools.bashPath === undefined ? {} : { bashPath: config.tools.bashPath }),
           cacheDir: paths.cacheDir,
