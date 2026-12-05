@@ -37,7 +37,7 @@ Entry points:
 A whole coding agent in one call is [`@wraith-ai/agents`](https://www.npmjs.com/package/@wraith-ai/agents).
 
 The guide, with the rules the types do not tell you:
-[USING-WRAITH.md](https://github.com/xFroty/wraith/blob/main/USING-WRAITH.md).
+the [using-wraith skill](https://github.com/xFroty/wraith/blob/main/wraith-skills/using-wraith/SKILL.md).
 Programs that compile: [examples](https://github.com/xFroty/wraith/tree/main/examples).
 
 MIT

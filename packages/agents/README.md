@@ -31,6 +31,6 @@ await agent.close();
 `grep` needs [ripgrep](https://github.com/BurntSushi/ripgrep) on `PATH`.
 
 What each option does, and what is read from disk when:
-[USING-WRAITH.md](https://github.com/xFroty/wraith/blob/main/USING-WRAITH.md#a-coding-agent-in-one-call).
+the [using-wraith skill](https://github.com/xFroty/wraith/blob/main/wraith-skills/using-wraith/SKILL.md#a-coding-agent-in-one-call).
 
 MIT

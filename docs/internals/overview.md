@@ -84,7 +84,7 @@ The seams a host plugs into:
 | `Compactor` | when and how a long history is folded |
 | `Inbox` | what enters a run from outside between model calls |
 
-`USING-WRAITH.md` shows each seam with complete code; `examples/` holds files that compile.
+The using-wraith skill (`wraith-skills/using-wraith/SKILL.md`) states the rules for code built on core; `examples/` holds files that compile.
 
 ## We own the tool loop
 
