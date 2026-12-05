@@ -14,13 +14,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -54,13 +54,13 @@ jobs:
       - name: Nothing was left behind in the source tree
         run: git diff --exit-code
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries
           path: bin/
 
       # `.packages` is a hidden directory, which upload-artifact skips unless told.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: .packages/*.tgz
@@ -73,7 +73,7 @@ jobs:
     needs: build
     runs-on: macos-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: bin
@@ -86,7 +86,7 @@ jobs:
             "$binary" --version
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries-darwin
           path: bin/wraith-darwin-*
@@ -98,24 +98,25 @@ jobs:
       contents: write # the GitHub release
       id-token: write # npm trusted publishing: no npm token is stored anywhere
     steps:
-      # Trusted publishing needs npm 11.5.1 or newer, which Node 24 ships.
-      - uses: actions/setup-node@v4
+      # No `registry-url`: its .npmrc reads NODE_AUTH_TOKEN, which setup-node v7
+      # no longer sets, and npm fails on an unset variable in its config.
+      # Trusted publishing needs no .npmrc; npmjs.org is the default registry.
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages
           path: packages
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: bin
 
       # Over the unsigned ones.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries-darwin
           path: bin
