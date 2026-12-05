@@ -20,9 +20,9 @@ import {
   createFileSessionStore,
   createInbox,
   createMcpServers,
-  createMemorySessionStore,
   createModelsDevCapabilities,
   createPermissionPolicy,
+  createSession,
   createSubagents,
   createTaskRegistry,
   createToolRegistry,
@@ -120,9 +120,15 @@ export interface CodingAgentOptions {
   overrides?: ConfigInput | undefined;
   /** Sources beside the built-in tools. `tools.deny` takes a built-in one away. */
   tools?: readonly ToolSource[] | undefined;
-  /** A directory to keep sessions in, or a store. Absent: in memory, gone at `close()`. */
+  /**
+   * A directory to keep sessions in, or a store. Absent: nothing is written;
+   * the conversation holds its session, which is gone at `close()`.
+   */
   sessions?: string | SessionStore | undefined;
-  /** A session to carry on, by id. One the store does not have fails with `session/not-found`. */
+  /**
+   * A session to carry on, by id, from `sessions`. Without `sessions` it fails
+   * with `config/invalid`; one the store does not have, with `session/not-found`.
+   */
   session?: string | undefined;
   /** The agent's role. The environment and the permission guidance are always added. */
   system?: string | undefined;
@@ -357,7 +363,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
       ...(compactor === undefined ? {} : { compactor }),
     });
 
-    const conversation = createConversation({ agent, session, store, inbox });
+    const conversation = createConversation({ agent, session, inbox, ...(store === undefined ? {} : { store }) });
 
     return {
       conversation,
@@ -464,14 +470,25 @@ function capabilitiesFor(config: Config): ModelCapabilities {
   });
 }
 
-function sessionStore(sessions: CodingAgentOptions["sessions"]): SessionStore {
-  // Unique ids: the temp directory is named after the session, and two agents
-  // in one process each count from one.
-  if (sessions === undefined) return createMemorySessionStore({ newId: () => `session-${crypto.randomUUID()}` });
+/**
+ * No store without `sessions`: the conversation already holds its session, and
+ * a store in memory would keep every record a second time for nobody to read.
+ */
+function sessionStore(sessions: CodingAgentOptions["sessions"]): SessionStore | undefined {
+  if (sessions === undefined) return undefined;
   return typeof sessions === "string" ? createFileSessionStore({ dir: sessions }) : sessions;
 }
 
-async function openSession(store: SessionStore, id: string | undefined): Promise<Session> {
+async function openSession(store: SessionStore | undefined, id: string | undefined): Promise<Session> {
+  if (store === undefined) {
+    if (id !== undefined) {
+      throw new AgentError("config/invalid", `Session "${id}" cannot be resumed without the sessions option.`, {
+        details: { id },
+      });
+    }
+    // Unique: the temp directory is named after the session.
+    return createSession(`session-${crypto.randomUUID()}`);
+  }
   if (id === undefined) return store.create();
   const found = await store.get(id);
   if (found === null) {

@@ -403,6 +403,21 @@ describe("sessions", () => {
     expect(isAgentError(error) && error.code).toBe("session/not-found");
   });
 
+  test("a session to resume without sessions is a config error, not a missing session", async () => {
+    const { model } = scripted([]);
+    const error = await errorOf(createCodingAgent({ cwd: workspace.path, model, env, session: "nope" }));
+    expect(isAgentError(error) && error.code).toBe("config/invalid");
+  });
+
+  test("without sessions, the conversation holds its turns itself", async () => {
+    const { model } = scripted([{ text: "one" }, { text: "two" }]);
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
+    await agent.conversation.send("first");
+    await agent.conversation.send("second");
+    const said = JSON.stringify(agent.conversation.session.messages);
+    for (const text of ["first", "one", "second", "two"]) expect(said).toContain(text);
+  });
+
   test("close removes the session's temp files, and two agents never share them", async () => {
     const { model } = scripted([]);
     const store: SessionStore = createMemorySessionStore();
