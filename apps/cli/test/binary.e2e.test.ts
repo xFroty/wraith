@@ -2,8 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { DEV_VERSION } from "@wraith-ai/core";
-import { writeTrust } from "../src/trust";
+import { DEV_VERSION, writeTrust } from "@wraith-ai/core";
 import { startFakeProvider, type FakeProvider } from "./fake-provider";
 
 /**

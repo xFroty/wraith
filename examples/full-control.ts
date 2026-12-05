@@ -15,6 +15,7 @@ import {
   createFileSessionStore,
   createInbox,
   loadConfig,
+  loadInstructions,
   registryFromConfig,
   run,
   type Agent,
@@ -52,12 +53,15 @@ async function turn(
 }
 
 export async function main(prompts: readonly string[]): Promise<void> {
-  const { config, paths } = loadConfig({ cwd: process.cwd(), project: "trusted" });
+  const loaded = loadConfig({ cwd: process.cwd(), project: "trusted" });
+  const { config, paths } = loaded;
   const providers = registryFromConfig(config, { env: (variable) => process.env[variable] });
   const store = createFileSessionStore({ dir: config.session.dir ?? paths.projectSessionsDir });
 
   let session = await store.create({ meta: { source: "example" } });
-  const agent = createAgent({ model: await providers.resolve() });
+  // AGENTS.md: the loaded config carries the trust decision that lets the project's in.
+  const instructions = await loadInstructions(loaded, { cwd: process.cwd() });
+  const agent = createAgent({ model: await providers.resolve(), instructions: instructions?.text });
   // (4) One inbox per session, created before anything that writes into it.
   const inbox = createInbox();
 

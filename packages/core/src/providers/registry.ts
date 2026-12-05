@@ -145,6 +145,11 @@ export interface ConfiguredRegistry extends ProviderRegistry {
    * Opening `url` is the host's; `done` settles once the sign-in is stored.
    */
   signIn(name: string): Promise<SignIn<void>>;
+  /**
+   * True when this provider signs in and nothing is kept under its name yet.
+   * False for one that takes a key, and for an expired sign-in, which is refreshed.
+   */
+  needsSignIn(name: string): Promise<boolean>;
 }
 
 export interface AuxiliaryModelOptions {
@@ -321,6 +326,15 @@ export function registryFromConfig(
         });
       }
       return startProviderSignIn(name, method, options.credentials, app.name);
+    },
+
+    async needsSignIn(name: string): Promise<boolean> {
+      const providerConfig = config.providers[name];
+      if (providerConfig === undefined) throw unknownProvider(name, providerNames);
+      // The loader, not the method: knowing that it signs in needs nothing loaded.
+      if (oauthLoaders[providerConfig.type] === undefined) return false;
+      if (options.credentials === undefined) return true;
+      return (await options.credentials.read(name)) === undefined;
     },
 
     async listModels(name, fetchImpl = globalThis.fetch): Promise<CatalogModel[]> {

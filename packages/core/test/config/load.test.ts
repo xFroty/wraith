@@ -125,7 +125,8 @@ describe("a host's own settings", () => {
 describe("loadConfig precedence", () => {
   test("falls back to schema defaults", () => {
     const { config, origins, configFiles } = load();
-    expect(config.limits.maxSteps).toBe(20);
+    // Absent, so each host applies its own: the loop's 100, a preset's 200.
+    expect(config.limits.maxSteps).toBeUndefined();
     expect(config.permissions.mode).toBe("ask");
     expect(origins).toEqual(["defaults"]);
     expect(configFiles).toEqual([]);
@@ -537,7 +538,7 @@ describe("a project's own settings", () => {
 
     expect(loaded.config.permissions.mode).toBe("ask");
     expect(loaded.config.tools.ripgrepPath).toBeUndefined();
-    expect(loaded.config.limits.maxSteps).toBe(20);
+    expect(loaded.config.limits.maxSteps).toBeUndefined();
     expect(loaded.configFiles).toEqual([]);
     expect(loaded.ignored).toEqual([
       { source: PROJECT, setting: "*", reason: "the project is not trusted" },
@@ -610,7 +611,7 @@ describe("a project's own settings", () => {
     });
 
     expect(loaded.config.permissions.mode).toBe("ask");
-    expect(loaded.config.limits.maxSteps).toBe(20);
+    expect(loaded.config.limits.maxSteps).toBeUndefined();
     expect(loaded.ignored.map((item) => item.setting)).toEqual([
       "WRAITH_PERMISSIONS_MODE",
       "WRAITH_MAX_STEPS",
@@ -777,6 +778,64 @@ describe("inspectProject", () => {
   test("the user's own directory of them is always where it is, trusted project or not", () => {
     const loaded = loadConfig({ ...base, project: "untrusted", readFile: () => null, listDir: () => [] });
     expect(loaded.paths.userAgentsDir).toBe("/home/dev/.wraith/agents");
+  });
+
+  /**
+   * An AGENTS.md is the project's words to the agent, like its prompt. A
+   * repository holding only that must still be asked about, or a host that
+   * asks nothing trusts it and reads it.
+   */
+  describe("instruction files", () => {
+    const git: Record<string, "file" | "directory"> = { "/work/.git": "directory", "/work/.git/HEAD": "file" };
+    const inGit = (candidate: string) => git[candidate];
+    const texts =
+      (contents: Record<string, string>) =>
+      (candidate: string): string | null =>
+        contents[candidate] ?? null;
+
+    test("each directory's AGENTS.md from the checkout down to cwd is something to ask about", () => {
+      const found = inspectProject({
+        ...base,
+        entryKind: inGit,
+        readFile: texts({
+          "/work/AGENTS.md": "root",
+          "/work/project/AGENTS.md": "here",
+          "/home/dev/.wraith/AGENTS.md": "the user's own",
+          "/AGENTS.md": "above the checkout",
+        }),
+      });
+      expect(found.files).toEqual(["/work/AGENTS.md", "/work/project/AGENTS.md"]);
+    });
+
+    test("the names come from the host's settings, else the user's", () => {
+      const readFile = texts({
+        "/work/project/CLAUDE.md": "c",
+        "/work/project/AGENTS.md": "a",
+        [USER]: JSON.stringify({ instructions: { files: ["CLAUDE.md"] } }),
+      });
+      expect(inspectProject({ ...base, readFile }).files).toEqual(["/work/project/CLAUDE.md"]);
+      expect(
+        inspectProject({ ...base, readFile, overrides: { instructions: { files: ["AGENTS.md"] } } }).files,
+      ).toEqual(["/work/project/AGENTS.md"]);
+    });
+
+    test("a user config that cannot be read leaves the default, for loadConfig to report", () => {
+      const readFile = texts({ "/work/project/AGENTS.md": "a", [USER]: "{ not json" });
+      expect(inspectProject({ ...base, readFile }).files).toEqual(["/work/project/AGENTS.md"]);
+    });
+
+    test("a distrusted project's are reported as not read", () => {
+      const readFile = texts({
+        "/work/project/AGENTS.md": "a",
+        "/work/project/CLAUDE.md": "c",
+        [USER]: JSON.stringify({ instructions: { files: ["CLAUDE.md", "AGENTS.md"] } }),
+      });
+      const refused = loadConfig({ ...base, project: "untrusted", readFile });
+      expect(refused.ignored).toEqual([
+        { source: "/work/project/CLAUDE.md", setting: "*", reason: "the project is not trusted" },
+      ]);
+      expect(loadConfig({ ...base, project: "trusted", readFile }).ignored).toEqual([]);
+    });
   });
 });
 

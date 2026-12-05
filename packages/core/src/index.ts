@@ -68,6 +68,7 @@ export {
   defaultApiKeyEnv,
   maskSecret,
   modelPricingSchema,
+  parseConfig,
   reasoningEffortSchema,
   withHostSettings,
   DEFAULT_CLASSIFIER_DECIDES,
@@ -101,6 +102,16 @@ export {
   type ProjectInspection,
   type ProjectTrust,
 } from "./config/load";
+
+export {
+  loadInstructions,
+  type InstructionFile,
+  type Instructions,
+  type InstructionSource,
+  type LoadInstructionsOptions,
+} from "./config/instructions";
+
+export { readTrust, trustFilePath, writeTrust } from "./config/trust";
 
 export {
   readConfigLayer,
@@ -304,6 +315,12 @@ export {
 export { TOOL_POLICY_GUIDANCE, composeSystemPrompt } from "./agent/prompts";
 
 export { isOnDemandNotice, lastOnDemandNotice, onDemandNames, onDemandNotice } from "./agent/on-demand";
+export {
+  instructionFilesOf,
+  instructionsMessage,
+  isInstructionsMessage,
+  lastInstructions,
+} from "./agent/instructions";
 
 export {
   attachmentOf,
@@ -563,6 +580,12 @@ export {
 export { analyzeCommand, type CommandAnalysis } from "./permissions/command";
 
 export { chainApproval } from "./permissions/chain";
+export {
+  approvalModes,
+  type ApprovalMode,
+  type ApprovalModeOptions,
+  type ApprovalModes,
+} from "./permissions/modes";
 
 export { resolveApproval } from "./permissions/types";
 

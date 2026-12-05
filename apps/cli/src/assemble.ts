@@ -16,6 +16,7 @@ import {
   defaultCompactionPolicy,
   fileCredentialStore,
   inCheckout,
+  loadInstructions,
   registryFromConfig,
   resolveAuxiliaryModel,
   resumeModel,
@@ -26,6 +27,7 @@ import {
   type CompactionPolicy,
   type ConfiguredRegistry,
   type InboxQueue,
+  type Instructions,
   type McpServers,
   type Model,
   type ModelCapabilities,
@@ -44,9 +46,9 @@ import {
   type ToolRegistry,
   type ToolRunner,
   type WebToolOptions,
+  type ApprovalMode,
 } from "@wraith-ai/core";
 import { agentNotices, loadAgents } from "./agents";
-import type { ApprovalMode } from "./approval";
 import { loadCapabilities, type CapabilitiesForRun } from "./capabilities";
 import { loadHostConfig, type HostConfig } from "./host-config";
 import { surprisingKeySources } from "./key-notice";
@@ -92,6 +94,12 @@ export interface Workspace {
   /** What the web tools are built with: whether search is on, and its key. */
   web: WebToolOptions;
   /**
+   * The user's and, when trusted, the project's instruction files as they are
+   * on disk now. Read for every build, so an edit reaches the next session or
+   * model change; the session's agents read them too.
+   */
+  instructions(): Promise<Instructions | undefined>;
+  /**
    * The MCP servers, started at open and kept for the whole process: a build is
    * made again on every model change and must not restart them. `reload()`
    * starts, stops and restarts what the files now say. Close it on the way out.
@@ -136,6 +144,8 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
   const { capabilities, catalog } = await loadCapabilities(config, paths.cacheDir);
   // Read once: the kinds of agent are in a tool's description, which opens every request.
   const kinds = await loadAgents(loaded);
+  const instructions = (): Promise<Instructions | undefined> =>
+    loadInstructions({ config: workspace.config, paths, project: loaded.project }, { cwd: scope.cwd });
 
   const workspace: Workspace = {
     cwd: scope.cwd,
@@ -148,6 +158,7 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     agents: kinds.agents,
     notices: [...surprisingKeySources(loaded), ...agentNotices(kinds.skipped)],
     web: webToolOptions(loaded),
+    instructions,
     mcp: createMcpServers(config.mcpServers, {
       cwd: scope.cwd,
       env: mcpEnv(loaded),
@@ -181,7 +192,18 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     },
   };
 
+  workspace.notices.push(...instructionNotices(await instructions(), config.instructions.maxBytes));
   return workspace;
+}
+
+/** A file cut short is said, or the agent ignores its end and nobody knows why. */
+function instructionNotices(instructions: Instructions | undefined, maxBytes: number): string[] {
+  return (instructions?.files ?? [])
+    .filter((file) => file.truncated)
+    .map(
+      (file) =>
+        `${file.path} was cut: the instruction files together may hold ${String(maxBytes)} bytes (instructions.maxBytes).`,
+    );
 }
 
 /** Re-exported so a host wiring this up has one import, not two. */
@@ -285,6 +307,7 @@ export function sessionRuntime(workspace: Workspace, session: Session): SessionR
     maxSteps: workspace.config.limits.maxSteps,
     compaction: workspace.config.compaction.enabled ? { model: workspace.config.compaction.model } : false,
     environment: (theirs) => sessionEnvironment(workspace.paths, workspace.cwd, theirs.modelId, outside),
+    instructions: async () => (await workspace.instructions())?.text,
   });
 
   return {
@@ -501,6 +524,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
   const agent = createAgent({
     model: resolved,
     system: await loadSystemPrompt(paths, cwd, resolved.modelId, outside),
+    instructions: (await workspace.instructions())?.text,
     tools: runner,
     maxSteps: options.maxSteps ?? config.limits.maxSteps,
     // No window size means no compactor: one that cannot know when to fire is a

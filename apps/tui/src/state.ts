@@ -1,4 +1,5 @@
 import type {
+  ApprovalMode,
   ApprovalRequest,
   ApprovalResolution,
   Attachment,
@@ -63,13 +64,7 @@ export type FrameMode = "fullscreen" | "classic";
 
 export const FRAME_MODES: readonly FrameMode[] = ["fullscreen", "classic"];
 
-/**
- * Who answers a permission question: a person, the classifier first, or nobody
- * because everything is approved. Its own type rather than the core's
- * `PermissionMode`: that one is a policy setting with a `deny` value, this one
- * is which handler sits in the chain.
- */
-export type ApprovalMode = "ask" | "auto" | "yolo";
+export type { ApprovalMode };
 
 /**
  * Every mode there is, in cycle order. What a given session may *reach* is a

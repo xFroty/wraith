@@ -1,71 +1,113 @@
 # Wraith
 
-Universal AI agent: TypeScript, Bun, AI SDK 7, any provider.
+A TypeScript library for building coding agents. Any model, with permissions and
+sessions built in.
 
-The agent lives in `@wraith-ai/core` as a library — the CLI is only its first
-consumer. The same core backs a TUI, an HTTP server, a worker or an eval harness.
-
-## Install
-
-```bash
-bun install          # from a checkout
-```
-
-Once published, `npm i -g @wraith-ai/cli` provides the `wraith` command
-(aliased to `wr`).
-
-## Configure
-
-Providers are declared in config; model ids are never hardcoded. Copy
-[`examples/config.json`](./examples/config.json) to `.wraith/config.json`, then:
+You embed the agent in your own app: a script, a server, a bot, a test. It reads
+and edits files, searches, runs commands and asks you before it does anything the
+rules do not allow. It runs on Node 22+ and Bun. Wraith is a side project, at
+0.x, MIT-licensed.
 
 ```bash
-wraith models remote      # what does the provider offer today?
-wraith models             # what have I configured?
-wraith config show        # merged settings, and where each layer came from
-wraith config path        # every file location it considers
+npm i @wraith-ai/agents @wraith-ai/core
 ```
 
-Configuration is merged lowest to highest:
+## A coding agent in one file
 
-| Layer | Location |
-| --- | --- |
-| defaults | built in |
-| user | `~/.config/wraith/config.json` · `%APPDATA%\wraith\config.json` |
-| project | `.wraith/config.json` — commit this |
-| personal | `.wraith/config.local.json` — git-ignored |
-| environment | `WRAITH_*`, plus each provider's key variable |
-| flags | command line |
+```ts
+import { createInterface } from "node:readline/promises";
+import { createCodingAgent } from "@wraith-ai/agents";
+import type { ApprovalHandler } from "@wraith-ai/core";
+import { openrouter } from "@wraith-ai/core/providers/openrouter";
 
-API keys never enter a config file: each provider names an environment variable
-(`apiKeyEnv`, defaulting to `<PROVIDER>_API_KEY`). See [`.env.example`](./.env.example).
+const apiKey = process.env.OPENROUTER_API_KEY;
+if (!apiKey) throw new Error("Set OPENROUTER_API_KEY");
 
-## Tools and permissions
+// The key lives in the model; so does the reasoning effort.
+const model = openrouter({ apiKey }).model("anthropic/claude-haiku-5.5", {
+  settings: { reasoning: "low" },
+});
 
-The agent ships with `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`,
-`grep` (ripgrep) and `bash`. Every call is checked against a policy before it
-runs: rules match on tool name, path glob and command glob, and the fallback is
-`permissions.mode` — `ask`, `auto` or `deny`.
+// Asked before a write, a shell command or anything else the policy leaves open.
+const ask: ApprovalHandler = async (request) => {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(`\nAllow ${request.summary}? [y/N] `);
+    return answer.trim().toLowerCase() === "y" ? "approved" : "denied";
+  } finally {
+    rl.close();
+  }
+};
+
+const agent = await createCodingAgent({
+  cwd: process.cwd(),          // the workspace the tools act in
+  model,
+  approve: ask,
+  sessions: ".agent-sessions", // a journal per conversation, resumable; relative to the process's directory
+});
+
+const stop = agent.conversation.subscribe((event) => {
+  if (event.type === "text-delta") process.stdout.write(event.text);
+  if (event.type === "tool-call") process.stdout.write(`\n[${event.toolName}]\n`);
+  if (event.type === "turn-error") process.stderr.write(`\n${event.error.message}\n`);
+});
+
+try {
+  await agent.conversation.send(process.argv.slice(2).join(" ") || "describe this project in three sentences");
+  process.stdout.write(`\n\nsession ${agent.conversation.session.id}\n`);
+} finally {
+  stop();
+  await agent.close();
+}
+```
 
 ```bash
-wraith tools                                   # what the model sees, and what the policy says
-wraith tools call grep '{"pattern":"TODO"}'    # one call, through the same policy
-wraith tools call bash '{"command":"ls"}' --yolo
+export OPENROUTER_API_KEY=sk-or-...
+node agent.ts "what does this project do?"   # Node 22.18+ runs TypeScript as is; or: bun agent.ts
 ```
 
-A refusal is never an exception: the model is told it was denied and takes
-another route. No file tool can touch a path outside the workspace, whatever the
-rules say. The shell can; every command goes through the policy like any other call.
+The project's `package.json` needs `"type": "module"`.
 
-## Using it as a library
+The `grep` tool needs [ripgrep](https://github.com/BurntSushi/ripgrep) on `PATH`.
+On Windows, the `bash` tool uses Git Bash, found through `git`.
 
-A conversation with a model, start to finish:
+## What you get
+
+- **Tools:** `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`,
+  `bash`, `web_fetch` and `web_search`. Long commands can run in the background,
+  and the agent can start sub-agents. Tools from MCP servers join them, and your
+  own tools are a function and a schema.
+- **Permissions:** every call is checked before it runs. Rules match on tool,
+  path, command and domain, and each answers `allow`, `ask` or `deny`. `ask`
+  goes to your approval handler. A denial goes back to the model as the tool's
+  result, so it takes another route instead of the run ending.
+- **An optional classifier** answers approval questions with a model. It only
+  narrows what reaches a human: it can never allow what the policy denies, and
+  when it is unsure it asks you.
+- **Sessions** are an append-only journal you can resume, on disk or in your
+  own store. Every approval records who decided it: you, the classifier, or
+  nobody.
+- **Any model:** OpenRouter, or any OpenAI-compatible endpoint, including local
+  ones (Ollama, vLLM). Reasoning effort, prices, context windows and the cost of
+  each call are tracked.
+- **Long conversations** are compacted when the context fills, for any model whose
+  window is known (from the models.dev catalog, or set by you). The system prompt
+  never changes, so the provider's prompt cache keeps working; `AGENTS.md` is
+  sent as a message, and a project's only once you trust the project.
+- **No terminal in the core:** it emits typed events. The same agent runs in a
+  CLI, behind an HTTP server or in a test with a scripted model
+  (`@wraith-ai/testing`).
+
+## Going lower
+
+`createCodingAgent` composes the pieces of `@wraith-ai/core`. For full control,
+build a conversation yourself:
 
 ```ts
 import { createAgent, createConversation } from "@wraith-ai/core";
 import { openrouter } from "@wraith-ai/core/providers/openrouter";
 
-const model = openrouter({ apiKey: process.env.OPENROUTER_API_KEY ?? "" }).model("anthropic/claude-opus-5");
+const model = openrouter({ apiKey: process.env.OPENROUTER_API_KEY ?? "" }).model("anthropic/claude-haiku-5.5");
 const chat = createConversation({ agent: createAgent({ model }) });
 
 chat.subscribe((event) => {
@@ -76,56 +118,61 @@ await chat.send("What is a prompt cache?");
 await chat.send("Why does the session matter for it?"); // the same conversation, second turn
 ```
 
-`createAgent` only assembles the configuration — model, tools, limits — and
-runs nothing; one agent can serve any number of sessions. The conversation holds
-one session and runs its turns, one at a time; `send` settles when the turn is
-done. This agent has no tools, and its session lives in memory: pass `tools`
+This agent has no tools and keeps its session in memory: pass `tools`
 (`createToolRegistry`) and a `store` (`createFileSessionStore`) to change either.
+Without a conversation, `run(agent, { session, prompt })` is one turn as an event
+stream, for a server or an eval harness that keeps sessions itself.
 
-With providers and profiles in a config object instead:
+- [`examples/`](./examples): compiled examples, covering a custom tool, custom
+  approval, an HTTP server, MCP, sub-agents, background tasks, resuming a session,
+  images, and cost and context.
+- [`wraith-skills/using-wraith`](./wraith-skills/using-wraith/SKILL.md): a skill
+  for coding agents that write code on Wraith, with the rules the types do not
+  show. Copy the folder into your agent's skills directory, for example
+  `.claude/skills/using-wraith/` in your project.
 
-```ts
-import { configSchema, registryFromConfig } from "@wraith-ai/core";
+| Package | What it is |
+| --- | --- |
+| [`@wraith-ai/core`](./packages/core) | the agent loop, tools, permissions, sessions, providers, events |
+| [`@wraith-ai/agents`](./packages/agents) | ready-made agents: `createCodingAgent` |
+| [`@wraith-ai/testing`](./packages/testing) | scripted models and fixtures for testing agents |
 
-const config = configSchema.parse({
-  providers: { openrouter: { type: "openrouter", apiKey: process.env.OPENROUTER_API_KEY } },
-  models: { default: "openrouter:anthropic/claude-opus-5" },
-  defaultModel: "default",
-});
-const model = await registryFromConfig(config).resolve(); // async: loads the vendor's SDK
+## Also: a CLI and a TUI
+
+`wraith` is a command built on the same library, shipped as a single
+executable for Windows, Linux and macOS on the
+[releases](https://github.com/xFroty/wraith/releases) page. `wraith run "..."`
+runs one task; `wraith chat` opens a terminal UI.
+
+The TUI is early and rough. It exists mostly to dogfood the library, so judge
+the library by the code above, not by the TUI.
+
+```bash
+wraith doctor             # what is installed, configured and missing
+wraith models remote      # what the provider offers today
+wraith tools              # what the model sees, and what the policy says of each tool
+wraith config show        # merged settings, and where each layer came from
 ```
 
-Without a conversation, `run(agent, { session, prompt })` is one turn as an
-event stream — for a server or an eval harness that keeps sessions itself.
-[`examples/full-control.ts`](./examples/full-control.ts) shows what that host
-then has to do on its own.
+The CLI reads `~/.wraith/config.json` (`%USERPROFILE%\.wraith` on Windows), then a
+project's `.wraith/config.json` once you trust the project, then `WRAITH_*`
+variables and flags. API keys come from each provider's variable
+(`<PROVIDER>_API_KEY`) or from `wraith key set`. [`examples/config.json`](./examples/config.json)
+covers several providers, model profiles with reasoning effort and permission rules.
 
 ## Development
 
 ```bash
+bun install
 bun test
 bun run typecheck
-bun run wraith --help
+bun run wraith --help     # the CLI from source
 ```
 
-## Layout
+`packages/ui-kit` (terminal formatting), `apps/cli` and `apps/tui` are not
+published. [`AGENTS.md`](./AGENTS.md) and [`docs/internals/`](./docs/internals) explain
+how the code is laid out and why.
 
-| Package | Purpose |
-| --- | --- |
-| `packages/core` | agent loop, tools, permissions, sessions, events |
-| `packages/ui-kit` | terminal formatting shared by CLI and TUI |
-| `packages/testing` | fixtures shared across test suites |
-| `apps/cli` | command line entrypoint, compiled to a single binary |
-| `apps/tui` | Ink front end (milestone M7) |
+## Licence
 
-## Configuration reference
-
-See [`examples/config.json`](./examples/config.json) for a worked example covering
-several providers, model profiles with reasoning effort, and permission rules.
-
-## Building on it
-
-[`USING-WRAITH.md`](./USING-WRAITH.md) is a self-contained guide for writing code
-against the core — a minimal working agent, a tool of your own, and the rules the
-types do not tell you. [`examples/custom-tool.ts`](./examples/custom-tool.ts) is
-the same thing as a file that compiles.
+[MIT](./LICENSE)

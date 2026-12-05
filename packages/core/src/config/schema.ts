@@ -19,6 +19,9 @@ import { mcpServerSchema } from "../tools/mcp/config";
  */
 export const INHERIT_MODEL = "inherit";
 
+/** What `instructions.files` is when nobody wrote it. */
+export const DEFAULT_INSTRUCTION_FILES: readonly string[] = ["AGENTS.md"];
+
 export const logLevelSchema = z.enum(["silent", "error", "warn", "info", "debug"]);
 
 export const permissionModeSchema = z.enum(["ask", "yolo", "deny"]);
@@ -203,7 +206,8 @@ export const configSchema = z.object({
   defaultModel: z.string().optional(),
   limits: z
     .object({
-      maxSteps: z.number().int().positive().max(1000).default(20),
+      // No default: each host applies its own, and a written number beats it.
+      maxSteps: z.number().int().positive().max(1000).optional(),
     })
     .prefault({}),
   tools: z
@@ -245,6 +249,22 @@ export const configSchema = z.object({
       autoTitle: z.boolean().default(true),
       /** Profile that writes it, or `INHERIT_MODEL` for the conversation's own. */
       titleModel: z.string().min(1).default(INHERIT_MODEL),
+    })
+    .prefault({}),
+  /** The files whose text the agent is given as instructions: AGENTS.md and the like. */
+  instructions: z
+    .object({
+      /** Names looked for in each directory, first found wins; `[]` reads none. */
+      files: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .refine((name) => !/[\\/:\0]/.test(name) && name !== "." && name !== "..", "must be a file name"),
+        )
+        .default([...DEFAULT_INSTRUCTION_FILES]),
+      /** All files together; a longer one is cut there, and says so. `0` reads none. */
+      maxBytes: z.number().int().min(0).default(32_768),
     })
     .prefault({}),
   compaction: z
@@ -289,6 +309,26 @@ export function withHostSettings(extend: z.ZodObject | undefined): z.ZodObject {
     );
   }
   return configSchema.extend(extend.shape);
+}
+
+/**
+ * A config from an object, with every default filled in: what `loadConfig`
+ * does once its layers are merged, for a host that reads no files.
+ */
+export function parseConfig(input: unknown, extend?: z.ZodObject): Config {
+  const parsed = withHostSettings(extend).safeParse(input);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message,
+    }));
+    const summary = issues.map((issue) => `${issue.path || "(root)"}: ${issue.message}`).join("; ");
+    throw new AgentError("config/invalid", `Invalid configuration — ${summary}`, {
+      details: { issues },
+    });
+  }
+  // The schema is assembled at run time, so its output type is stated here once.
+  return parsed.data as Config;
 }
 
 export type Config = z.infer<typeof configSchema>;

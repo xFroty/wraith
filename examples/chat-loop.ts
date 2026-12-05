@@ -2,8 +2,7 @@
  * Many turns on one session, in one process — what a chat is, minus the screen.
  *
  * `createConversation` runs the turns: each record is written as the run makes
- * it, and the next turn continues from what was written, one run at a time
- * (rules 1 and 2).
+ * it, and the next turn continues from what was written, one run at a time.
  * What stays with the host is marked (3) to (5) below — naming, totals and the
  * permission mode — because another host may want each of them differently.
  * For the same rules written out over bare `run()`, see full-control.ts.
@@ -43,7 +42,7 @@ interface Build {
 
 /**
  * Which permission mode is live. A keystroke moves it, including mid-turn — in
- * a real front end this is state, here it is one variable (rule 5).
+ * a real front end this is state, here it is one variable (5).
  */
 let mode: "ask" | "yolo" = "ask";
 
@@ -65,7 +64,7 @@ export function cycleMode(): void {
  * call to give. A session is not on that list: the run keys every request by
  * the session it is given.
  *
- * Changing the permission mode is deliberately *not* on that list: see rule (5).
+ * Changing the permission mode is deliberately *not* on that list: see (5).
  */
 async function build(
   config: Config,
@@ -102,7 +101,7 @@ async function build(
  * A terminal answers on stdin, a server leaves the promise pending until
  * somebody clicks, this one approves anything that only reads. Returning
  * `undefined` would mean "I am not answering" and pass the question on — never
- * use it as a polite refusal (rule 31 in USING-WRAITH.md).
+ * use it as a polite refusal (the using-wraith skill, rule 10).
  */
 async function ask(request: ApprovalRequest): Promise<ApprovalResolution> {
   // Nothing here looks at the mode: `yolo` is the policy's to enforce, and a

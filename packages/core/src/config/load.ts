@@ -4,15 +4,18 @@ import { join, posix, win32 } from "node:path";
 import type { z } from "zod";
 import { LOCAL_CONFIG_FILE_NAME, WRAITH, type AppIdentity, envVar } from "../app";
 import { AgentError } from "../errors";
+import { projectInstructionFiles } from "./instructions";
 import { AGENT_FILE_EXTENSION, type AppPaths, type EntryKind, resolveAppPaths } from "./paths";
 import {
   type Config,
   type ConfigInput,
+  DEFAULT_INSTRUCTION_FILES,
+  configSchema,
   SERVICE_KEY_ENV,
   type ServiceName,
   credentialsSchema,
   defaultApiKeyEnv,
-  withHostSettings,
+  parseConfig,
 } from "./schema";
 
 /**
@@ -50,7 +53,7 @@ export interface IgnoredSetting {
 export interface ProjectInspection {
   /** Resolved without a `<APP>_HOME` the workspace declared — a repo must not move `~/.wraith`. */
   paths: AppPaths;
-  /** The project's config files that exist. */
+  /** The project's files that exist: its config, its prompt, its agents, its AGENTS.md. */
   files: string[];
   /** Our variables declared by the workspace's `.env` files — names only. */
   variables: { name: string; file: string }[];
@@ -219,7 +222,36 @@ function declaredWithPrefix(
   return [...contents.matchAll(pattern)].map((match) => match[1] as string);
 }
 
-export type InspectProjectOptions = Omit<LoadConfigOptions, "project" | "overrides">;
+export type InspectProjectOptions = Omit<LoadConfigOptions, "project">;
+
+/**
+ * The instruction file names to ask about, before any config is loaded: the
+ * host's own, else the user's, else the default. A project's own choice needs
+ * no guess, since its config file is asked about already.
+ */
+function instructionNames(
+  overrides: ConfigInput | undefined,
+  userConfig: string,
+  readFile: (path: string) => string | null,
+): readonly string[] {
+  const valid = (raw: unknown): readonly string[] | undefined => {
+    if (raw === undefined) return undefined;
+    const parsed = configSchema.shape.instructions.safeParse(raw);
+    return parsed.success ? parsed.data.files : undefined;
+  };
+  const fromOverrides = valid(overrides?.instructions);
+  if (fromOverrides !== undefined) return fromOverrides;
+  const contents = readFile(userConfig);
+  if (contents !== null) {
+    try {
+      const fromUser = valid(parseFile(userConfig, contents)["instructions"]);
+      if (fromUser !== undefined) return fromUser;
+    } catch {
+      // loadConfig reports an unreadable file; the question goes on with the default.
+    }
+  }
+  return DEFAULT_INSTRUCTION_FILES;
+}
 
 /**
  * What a trust decision would change, for the host that has to ask about it.
@@ -263,6 +295,15 @@ export function inspectProject(options: InspectProjectOptions = {}): ProjectInsp
     (file): file is string => file !== undefined && readFile(file) !== null,
   );
   files.push(...projectAgentFiles(paths, options.listDir ?? defaultListDir, platform));
+  files.push(
+    ...projectInstructionFiles(
+      paths.checkoutRoot,
+      cwd,
+      instructionNames(options.overrides, paths.userConfig, readFile),
+      (file) => readFile(file) !== null,
+      platform === "win32" ? win32 : posix,
+    ),
+  );
   return { paths, files, variables };
 }
 
@@ -521,16 +562,20 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
     origins.push("overrides");
   }
 
-  const parsed = withHostSettings(options.extend).safeParse(merged);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => ({
-      path: issue.path.join("."),
-      message: issue.message,
-    }));
-    const summary = issues.map((issue) => `${issue.path || "(root)"}: ${issue.message}`).join("; ");
-    throw new AgentError("config/invalid", `Invalid configuration — ${summary}`, {
-      details: { issues },
-    });
+  const data = parseConfig(merged, options.extend);
+
+  // Read by the host, not here; reported here, with the rest the project did not get.
+  if (!trusted) {
+    const refusedInstructions = projectInstructionFiles(
+      paths.checkoutRoot,
+      options.cwd ?? process.cwd(),
+      data.instructions.files,
+      (file) => readFile(file) !== null,
+      pathModule,
+    );
+    for (const file of refusedInstructions) {
+      ignored.push({ source: file, setting: "*", reason: "the project is not trusted" });
+    }
   }
 
   // Applied after the schema, not merged before it: a stored key must not
@@ -540,8 +585,6 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const credentialProviders: string[] = [];
   const strandedCredentials: string[] = [];
   const serviceKeys: Partial<Record<ServiceName, string>> = {};
-  // The schema is assembled at run time, so its output type is stated here once.
-  const data = parsed.data as Config;
   const providers: Config["providers"] = { ...data.providers };
 
   for (const [name, entry] of Object.entries(credentials)) {

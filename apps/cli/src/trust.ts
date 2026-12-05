@@ -1,11 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import {
   APP_NAME,
   inspectProject,
   type LoadedConfig,
   type ProjectInspection,
   type ProjectTrust,
+  readTrust,
+  writeTrust,
 } from "@wraith-ai/core";
 import { type CliIO, writeLine } from "./io";
 
@@ -17,47 +18,7 @@ export interface Scope {
   project: ProjectTrust;
 }
 
-const TRUST_FILE = "trusted.json";
 const YES = new Set(["y", "yes"]);
-
-interface TrustFile {
-  version: 1;
-  projects: Record<string, ProjectTrust>;
-}
-
-export function trustFilePath(userDir: string): string {
-  return join(userDir, TRUST_FILE);
-}
-
-// Exact paths only: a trusted parent never overrules a child marked untrusted.
-function keyFor(root: string): string {
-  const full = resolve(root);
-  return process.platform === "win32" ? full.toLowerCase() : full;
-}
-
-function readTrustFile(file: string): TrustFile {
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")) as Partial<TrustFile>;
-    return { version: 1, projects: { ...parsed.projects } };
-  } catch {
-    return { version: 1, projects: {} };
-  }
-}
-
-export function readTrust(userDir: string, root: string): ProjectTrust | undefined {
-  const decision = readTrustFile(trustFilePath(userDir)).projects[keyFor(root)];
-  return decision === "trusted" || decision === "untrusted" ? decision : undefined;
-}
-
-export function writeTrust(userDir: string, root: string, decision: ProjectTrust): void {
-  const file = trustFilePath(userDir);
-  const current = readTrustFile(file);
-  current.projects[keyFor(root)] = decision;
-  mkdirSync(dirname(file), { recursive: true });
-  const temporary = `${file}.${String(process.pid)}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(current, null, 2)}\n`, "utf8");
-  renameSync(temporary, file);
-}
 
 /** What the project brings, as the lines a person reads before answering. */
 export function describeFindings(inspection: ProjectInspection): string[] {

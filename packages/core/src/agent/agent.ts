@@ -20,6 +20,12 @@ export interface AgentOptions {
    */
   model: Model | AgentLanguageModel;
   system?: string;
+  /**
+   * The user's and the project's instruction files (`loadInstructions`), sent
+   * as a message in the conversation, not in `system`: a run sends them when
+   * the history does not hold this text, and again after a compaction.
+   */
+  instructions?: string | undefined;
   tools?: ToolRunner;
   /**
    * What this model costs, over what the model says. The core owns no catalog,
@@ -33,7 +39,8 @@ export interface AgentOptions {
   contextLimit?: number;
   /** Absent means no compaction. */
   compactor?: Compactor;
-  maxSteps?: number;
+  /** Absent or undefined: 100. Undefined too, so an unset config limit passes straight in. */
+  maxSteps?: number | undefined;
   stopWhen?: StopCondition;
   logger?: Logger;
   now?: () => number;
@@ -43,6 +50,7 @@ export interface AgentOptions {
 export interface Agent {
   readonly model: Model;
   readonly system: string | undefined;
+  readonly instructions: string | undefined;
   readonly tools: ToolRunner;
   readonly pricing: ModelPrices | undefined;
   readonly contextLimit: number | undefined;
@@ -54,7 +62,7 @@ export interface Agent {
   readonly newId: (prefix: string) => string;
 }
 
-const DEFAULT_MAX_STEPS = 20;
+export const DEFAULT_MAX_STEPS = 100;
 
 function defaultIdGenerator(): (prefix: string) => string {
   let counter = 0;
@@ -68,6 +76,7 @@ export function createAgent(options: AgentOptions): Agent {
   return {
     model,
     system: options.system,
+    instructions: options.instructions,
     tools: options.tools ?? emptyToolRunner,
     pricing: options.pricing ?? model.pricing,
     contextLimit: options.contextLimit ?? model.contextLimit,

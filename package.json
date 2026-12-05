@@ -1,7 +1,13 @@
 {
   "name": "wraith",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xFroty/wraith.git"
+  },
+  "homepage": "https://github.com/xFroty/wraith#readme",
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
   "engines": {
@@ -13,10 +19,12 @@
     "test:live": "bun test --test-name-pattern live",
     "eval:classifier": "bun run scripts/eval-classifier.ts",
     "build": "bun run scripts/build.ts",
-    "wraith": "bun run apps/cli/src/main.ts"
+    "wraith": "bun run apps/cli/src/main.ts",
+    "packages": "bun run scripts/packages.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "tsdown": "0.23.8",
     "typescript": "^5.9.0",
     "zod": "^4.4.3"
   }

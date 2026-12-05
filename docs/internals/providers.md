@@ -220,9 +220,15 @@ second copy of the provider types that `ai` depends on.
 - Credentials live in `~/.wraith/oauth/<provider>.json` behind a `CredentialStore` port, not
   in `credentials.json` (which `loadConfig` reads once; a token must be read per request).
   `fileCredentialStore` is in core, so a library host gets the lock without writing one.
-- `registry.signIn(name)` is the same `SignIn` as an MCP server's (see [tools](./tools.md)):
-  core listens on port 1455, the only redirect the Codex client takes, and the host opens
-  the page. A taken port leaves a pasted answer, and a bare code is taken too, since that is
+- The token is kept under the provider's **name**, not its type. `wraith login codex` adds an
+  entry named `codex`, and `openaiCodex()` is named `codex` by default, so a provider made in
+  code reads the CLI's sign-in; under its old default, `openai-codex`, it read a file nobody
+  wrote.
+- `registry.signIn(name)` and `openaiCodex().signIn()` start the same `SignIn` as an MCP
+  server's (see [tools](./tools.md)), through `startProviderSignIn`: core listens on port
+  1455, the only redirect the Codex client takes, and the host opens the page.
+  `registry.needsSignIn(name)` is what the CLI's provider list asks; it knows a provider
+  signs in from its loader, without loading the method. A taken port leaves a pasted answer, and a bare code is taken too, since that is
   sometimes all the page shows.
 - **The store has a file lock from day one.** The refresh token is single-use; two processes
   refreshing at once lose the sign-in, and a server may revoke the winner's token too. Under

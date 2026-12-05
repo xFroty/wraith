@@ -41,7 +41,13 @@
   "defaultModel": "default",
 
   "limits": {
-    "maxSteps": 20
+    "maxSteps": 100
+  },
+
+  "$comment-instructions": "Read in each directory from the checkout's root down to the working directory, first name found wins, and in ~/.wraith/. A project's only once it is trusted.",
+  "instructions": {
+    "files": ["AGENTS.md"],
+    "maxBytes": 32768
   },
 
   "$comment-tools": "Deliberately not set here, because a copied absolute path breaks the machine that copies it. \"tools.bashPath\" and \"tools.ripgrepPath\" are escape hatches that win over every other lookup; add them only when `wraith doctor` reports something missing. Otherwise bash is found via `git --exec-path` and then PATH on Windows, and on PATH elsewhere; ripgrep from the copy inside the binary and then PATH.",

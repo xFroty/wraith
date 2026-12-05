@@ -106,9 +106,9 @@ or point a provider's `baseURL` elsewhere so the user's key and code go there.
 - `loadConfig({ project: "trusted" | "untrusted" })` — **required, no default**. A host that
   forgets cannot get trust by accident; a default of `"trusted"` would make every bot running
   on other people's pull requests unsafe by construction.
-- `inspectProject()` says whether there is anything to ask about: project config files, and
-  the **names** of `WRAITH_*` variables declared in the workspace's `.env*` files, never their
-  values.
+- `inspectProject()` says whether there is anything to ask about: project config files, its
+  prompt, kinds of agent and AGENTS.md files, and the **names** of `WRAITH_*` variables
+  declared in the workspace's `.env*` files, never their values.
 - `"untrusted"` skips both project files and the workspace's `WRAITH_*` variables.
 - **A hard floor regardless of trust:** project files never set `permissions.mode: "yolo"` or
   enable the classifier; a workspace `.env` never sets `WRAITH_PERMISSIONS_MODE=yolo` or
@@ -120,7 +120,9 @@ or point a provider's `baseURL` elsewhere so the user's key and code go there.
 The CLI host (`apps/cli/src/trust.ts`) asks only when `inspectProject` found something, on
 stderr, before anything from the project is loaded. The answer, "no" included, is stored in
 `~/.wraith/trusted.json`, keyed by the exact repository path with no inheritance from parent
-directories. `--trust` is for one run, `wraith trust [--revoke]` for good; without a terminal
+directories. Reading and writing that file is core's (`config/trust.ts`, `readTrust` and
+`writeTrust`), so `createCodingAgent({ config: "remembered" })` sees what `wraith trust`
+stored; asking stays the host's. `--trust` is for one run, `wraith trust [--revoke]` for good; without a terminal
 and without a stored answer the project is untrusted. A server asks nobody: it passes the
 decision from its own logic. Not done on purpose: asking again when a trusted project's config
 changes.
@@ -150,6 +152,30 @@ in core reads them on its own, and `createSubagents` takes the result as data.
 - A file that gives no agent is said at the start of a run and in `doctor`, with the reason.
 - Read once per process: the kinds are listed in the `subagent` tool's description, which
   opens every request.
+
+### AGENTS.md
+
+`loadInstructions({ config, paths, project }, { cwd })` reads the instruction files: the
+user's own (`~/.wraith/AGENTS.md`), then, for a trusted project, one per directory from the
+checkout's root down to `cwd`. `instructions.files` names what is looked for in each
+directory, first found wins; `instructions.maxBytes` caps them all together, and a file cut
+there says so to the model and to the user. The host calls it and hands the text to
+`createAgent({ instructions })`; the loop sends it (see `agent/instructions.ts`).
+
+- **They are settings like the project's prompt**, so `inspectProject()` lists them and an
+  untrusted project's are reported in `ignored` and not read. A repository with nothing but an
+  AGENTS.md is asked about. Codex skips them for an untrusted project too.
+- **A message, not the system prompt.** The project's words would otherwise speak with the
+  application's authority, and a file edited mid-session would cost the prompt cache. Codex
+  and Claude Code send them as a user-role message; we send a host message, so the classifier
+  and the transcript never take them for the user's words.
+- **The trust question has to know the names before any config is loaded.** `inspectProject`
+  takes them from `overrides`, else the user's config, else the default; a project's own
+  choice needs no guess, because its config file is asked about already.
+- **A worktree reads its own files.** The walk starts at `checkoutRoot`, not `repoRoot`, as
+  `prompt.md` comes from the checkout you stand in.
+- Read for every build: an edit reaches the next session or model change, not a running turn.
+  A resumed session whose history holds the same text is not sent it again.
 
 ## API keys
 

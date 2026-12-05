@@ -31,13 +31,15 @@ background task ends. Details: `docs/internals/overview.md`.
 - `packages/core` — the agent: `agent/` (loop, conversation, compaction, classifier, cost),
   `providers/`, `tools/`, `permissions/`, `session/`, `config/`. Public API only through
   `src/index.ts`.
+- `packages/agents` — ready-made agents composed from core (`createCodingAgent`). A preset
+  only composes; logic it needs goes into core first.
 - `packages/ui-kit` — formats events, sessions, markdown and diffs as ANSI text. No React.
   Ours, for the CLI and the TUI; not a public API.
 - `packages/testing` — scripted models, fake terminal, temp directories.
 - `apps/cli` — the `wraith` command; `assemble.ts` builds an agent from config.
 - `apps/tui` — the Ink front end behind `wraith chat`, loaded on demand.
-- `examples/` — compiled examples of using core. `USING-WRAITH.md` — the guide for code built on
-  core.
+- `examples/` — compiled examples of using core. `wraith-skills/using-wraith/SKILL.md` — the skill
+  for code built on core.
 - `scripts/` — the binary build and the classifier eval.
 
 The user-facing name comes only from `APP_NAME` in `packages/core/src/app.ts` (`.wraith/`,
@@ -99,7 +101,7 @@ Each of these compiles and passes the existing tests:
   result answers: a history every provider rejects on resume.
 - **`createCompactor({ model, contextLimit })`** takes the summarising model and the window of the
   run's model, not the summariser's.
-- **Changing a rule in the host but not in `examples/` and `USING-WRAITH.md`.** Examples compile
+- **Changing a rule in the host but not in `examples/` and the using-wraith skill.** Examples compile
   either way and keep teaching the old rule.
 
 ## Commands
@@ -111,6 +113,7 @@ bun test --coverage         # with coverage (thresholds in bunfig.toml)
 bun run typecheck           # tsc --noEmit across packages
 bun run wraith <args>       # the CLI from source
 bun run build               # binary for this platform → bin/wraith[.exe]
+bun run packages            # npm packages → .packages/; scripts/check-packages.ts runs them on Node
 ```
 
 The build also takes `--targets all` (eight targets), `--no-ripgrep` and `--no-snapshot`; see

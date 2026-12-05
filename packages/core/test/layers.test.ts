@@ -59,7 +59,7 @@ const NODE_ONLY = [
 const rules: Rule[] = [
   {
     name: "AI SDK is confined to agent/ and providers/",
-    roots: ["packages/core/src"],
+    roots: ["packages/core/src", "packages/agents/src"],
     pattern: /(?:from|import)\s*\(?\s*["'](?:ai|@ai-sdk\/[^"']+|@openrouter\/[^"']+)["']/,
     exempt: (path) =>
       path.startsWith("packages/core/src/agent/") ||
@@ -67,12 +67,12 @@ const rules: Rule[] = [
   },
   {
     name: "packages/* stay runtime-portable (no Bun.*)",
-    roots: ["packages/core/src", "packages/ui-kit/src", "packages/testing/src"],
+    roots: ["packages/core/src", "packages/agents/src", "packages/ui-kit/src", "packages/testing/src"],
     pattern: /\bBun\s*\./,
   },
   {
-    name: "core does not talk to a terminal",
-    roots: ["packages/core/src"],
+    name: "core and the presets do not talk to a terminal",
+    roots: ["packages/core/src", "packages/agents/src"],
     pattern: /\bconsole\s*\.|process\s*\.\s*exit\s*\(/,
   },
   {
@@ -83,7 +83,7 @@ const rules: Rule[] = [
   },
   {
     name: "packages/* do not depend on a UI framework",
-    roots: ["packages/core/src", "packages/ui-kit/src", "packages/testing/src"],
+    roots: ["packages/core/src", "packages/agents/src", "packages/ui-kit/src", "packages/testing/src"],
     pattern: /(?:from|import)\s*\(?\s*["'](?:react|react\/[^"']+|ink|ink\/[^"']+)["']/,
   },
   {

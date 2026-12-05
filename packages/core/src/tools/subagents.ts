@@ -73,8 +73,8 @@ export interface SubagentsOptions {
   models?: ProviderRegistry;
   /** Where the agents' sessions are kept. Absent: in memory, gone with the process. */
   store?: SessionStore;
-  /** The step limit of an agent whose type names none. Absent: `createAgent`'s. */
-  maxSteps?: number;
+  /** The step limit of an agent whose type names none. Absent or undefined: `createAgent`'s. */
+  maxSteps?: number | undefined;
   /**
    * Absent: an agent's own model summarises its history when it no longer
    * fits. `{ model }` names a cheaper one, and needs `models`. False: never.
@@ -82,6 +82,8 @@ export interface SubagentsOptions {
   compaction?: false | { model: string };
   /** The facts of the workspace, for the agent's prompt: `environmentBlock`, with its model. */
   environment?: (model: Model) => string | Promise<string>;
+  /** The instruction files, as the parent agent is given them: `createAgent`'s `instructions`. */
+  instructions?: () => string | undefined | Promise<string | undefined>;
   /** How many agents may work at once. */
   maxWorking?: number;
   logger?: Logger;
@@ -313,6 +315,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     const agent = createAgent({
       model: spec.model,
       system: composeSystemPrompt(type.system, await options.environment?.(spec.model), TOOL_POLICY_GUIDANCE),
+      instructions: await options.instructions?.(),
       tools: delegation.tools,
       ...(maxSteps === undefined ? {} : { maxSteps }),
       ...(compactor === undefined ? {} : { compactor }),

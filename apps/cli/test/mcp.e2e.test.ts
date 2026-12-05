@@ -7,7 +7,7 @@ import {
   startFakeOAuthServer,
   type FakeOAuthServer,
 } from "../../../packages/core/test/tools/mcp/fake-oauth-server";
-import { writeTrust } from "../src/trust";
+import { writeTrust } from "@wraith-ai/core";
 
 /**
  * `wraith mcp` as a user runs it: a real process, a throwaway home and project,

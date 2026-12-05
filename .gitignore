@@ -22,3 +22,6 @@ wraith-test/
 
 .DS_Store
 Thumbs.db
+
+# What scripts/packages.ts stages for npm.
+.packages/

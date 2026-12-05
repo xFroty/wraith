@@ -84,7 +84,55 @@ describe("openaiCodex()", () => {
     );
     expect(JSON.stringify(error)).toContain("not-signed-in");
   });
+
+  // `wraith login codex` keeps its token under "codex"; a provider named otherwise reads another file.
+  test("is named codex, so a sign-in made by the CLI is the one it uses", async () => {
+    const signedInByCli = memoryCredentialStore({
+      codex: { access: "a", refresh: "r", expires: Date.now() + 3_600_000 },
+    });
+    const provider = openaiCodex({ credentials: signedInByCli });
+
+    expect(provider.name).toBe("codex");
+    expect(provider.model("gpt-5.5").ref).toBe("codex:gpt-5.5");
+    expect(await provider.signedIn()).toBe(true);
+    expect(await openaiCodex({ credentials: memoryCredentialStore({}) }).signedIn()).toBe(false);
+  });
+
+  test("signs in under its own name, through the same sign-in a registry starts", async () => {
+    const port = await freePort();
+    const credentials = memoryCredentialStore({});
+    const provider = openaiCodex({
+      name: "codex-work",
+      credentials,
+      oauthMethod: async () => ({
+        begin: async () => ({
+          url: "https://auth.example.test/authorize?state=s",
+          redirect: { port, path: "/auth/callback" },
+          complete: async () => ({ access: "a", refresh: "r", expires: Date.now() + 3_600_000 }),
+        }),
+        refresh: async (current) => current,
+      }),
+    });
+
+    const signIn = await provider.signIn();
+    expect(signIn.url).toBe("https://auth.example.test/authorize?state=s");
+    expect(signIn.listening).toBe(true);
+    // The browser coming back to the port the method named.
+    await fetch(`http://127.0.0.1:${String(port)}/auth/callback?code=abc&state=s`);
+    await signIn.done;
+
+    expect(await credentials.read("codex-work")).toMatchObject({ access: "a" });
+    expect(await credentials.read("codex")).toBeUndefined();
+    expect(await provider.signedIn()).toBe(true);
+  });
 });
+
+async function freePort(): Promise<number> {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = probe.port ?? 0;
+  await probe.stop(true);
+  return port;
+}
 
 describe("fromAiSdk()", () => {
   test("any AI SDK provider, read against the catalog table it is named after", () => {

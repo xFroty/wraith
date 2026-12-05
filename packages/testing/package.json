@@ -1,6 +1,7 @@
 {
   "name": "@wraith-ai/testing",
   "version": "0.0.0",
+  "description": "Scripted models, a fake terminal and temporary directories for testing code built on @wraith-ai/core.",
   "private": true,
   "type": "module",
   "exports": {

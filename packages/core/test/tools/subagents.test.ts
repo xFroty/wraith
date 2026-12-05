@@ -319,6 +319,21 @@ describe("what an agent may use", () => {
     expect(system).toContain("Model: child/model");
     expect(system.indexOf("You were started")).toBeLessThan(system.indexOf("## Environment"));
   });
+
+  test("it is given the instruction files too, as a message and not in its prompt", async () => {
+    const h = await harness({
+      parent: [spawnCall(), { text: "Done." }],
+      child: [{ text: "ok" }],
+      over: { instructions: () => "Use bun." },
+      graceMs: 5_000,
+    });
+    await h.chat.send("go");
+
+    const [system, ...rest] = h.child.calls[0] as { role: string }[];
+    expect(JSON.stringify(system)).not.toContain("Use bun.");
+    expect(JSON.stringify(rest)).toContain("<instruction_files>");
+    expect(JSON.stringify(rest)).toContain("Use bun.");
+  });
 });
 
 describe("talking to an agent", () => {

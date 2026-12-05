@@ -13,6 +13,7 @@ const repoRoot = resolve(import.meta.dir, "..", "..", "..");
 
 const ROOTS = [
   "packages/core/src",
+  "packages/agents/src",
   "packages/ui-kit/src",
   "packages/testing/src",
   "apps/cli/src",
