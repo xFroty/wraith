@@ -98,9 +98,15 @@ export interface BackgroundSpec<TInput> {
   /**
    * How a person sees this call's task named, for a call that continues one:
    * the earlier task's name, not this call's. Absent, or answering
-   * `undefined`: the call's own line.
+   * `undefined`: the call's own line. May look the name up, so may be async.
    */
-  label?: (input: TInput) => string | undefined;
+  label?: (input: TInput, context: TaskLabelContext) => string | undefined | Promise<string | undefined>;
+}
+
+/** What a `label` knows of the call beside its input. */
+export interface TaskLabelContext {
+  /** The session the call runs in, so a name read from storage can be checked as this session's. */
+  sessionId: string;
 }
 
 /** Which of a runner's tools somebody else may use. Names are globs; deny wins. */
@@ -200,7 +206,7 @@ export interface AgentTool {
     always: boolean;
     moveAfterMs?(input: unknown): number;
     taskId?(input: unknown): string | undefined;
-    label?(input: unknown): string | undefined;
+    label?(input: unknown, context: TaskLabelContext): string | undefined | Promise<string | undefined>;
   };
   execute(input: unknown, context: ToolContext): Promise<unknown>;
 }
@@ -237,7 +243,7 @@ export function defineTool<TInput, TOutput>(
             ? {}
             : { moveAfterMs: (input: unknown) => moveAfterMs(parseInput(input)) }),
           ...(taskId === undefined ? {} : { taskId: (input: unknown) => taskId(parseInput(input)) }),
-          ...(label === undefined ? {} : { label: (input: unknown) => label(parseInput(input)) }),
+          ...(label === undefined ? {} : { label: (input: unknown, context: TaskLabelContext) => label(parseInput(input), context) }),
         };
 
   return {

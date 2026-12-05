@@ -644,6 +644,57 @@ describe("an agent's session", () => {
     expect(sent(second.child.calls[0])).toContain("The bug is in auth.");
   });
 
+  test("an agent of an earlier process keeps the name it started under", async () => {
+    const store = createMemorySessionStore();
+    const first = await harness({
+      parent: [spawnCall(), { text: "Done." }],
+      child: [{ text: "The bug is in auth." }],
+      over: { store },
+      graceMs: 5_000,
+    });
+    await first.chat.send("go");
+
+    // The round holds past the grace, so it is listed as a task of its own.
+    let release = (): void => {};
+    const hold = defineTool({
+      name: "hold",
+      description: "Waits until told.",
+      danger: "read",
+      inputSchema: z.object({}),
+      execute: () => new Promise<string>((resolve) => (release = () => resolve("held"))),
+    });
+    const second = await harness({
+      parent: [sendCall("task-1", "And the fix?"), { text: "Asked." }, { text: "Done." }],
+      child: [{ toolCalls: [{ toolCallId: "h1", toolName: "hold", input: {} }] }, { text: "Change line 42." }],
+      tools: [hold],
+      over: { store },
+    });
+    await second.chat.send("carry on");
+    await until(() => second.tasks.list().length === 1, "the round to be listed");
+
+    expect(second.tasks.list().map((task) => task.label)).toEqual(["subagent(general: find the bug)"]);
+    release();
+    await until(() => second.turns() === 2, "the report");
+  });
+
+  test("a session that is not this session's agent lends no name to the call", async () => {
+    const store = createMemorySessionStore();
+    await store.create({
+      id: "other",
+      meta: { source: "subagent", parent: "somebody-else", agent: "general", description: "theirs" },
+    });
+    const h = await harness({
+      parent: [sendCall("other", "hi"), { text: "No." }],
+      child: [],
+      over: { store },
+      graceMs: 5_000,
+    });
+
+    await h.chat.send("go");
+
+    expect(h.tasks.list().map((task) => task.label).join()).not.toContain("theirs");
+  });
+
   test("a session that is not this session's agent cannot be woken as one", async () => {
     const store = createMemorySessionStore();
     await store.create({ id: "other", meta: { source: "subagent", parent: "somebody-else", agent: "general" } });

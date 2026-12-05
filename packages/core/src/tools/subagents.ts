@@ -367,18 +367,21 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     return child;
   };
 
-  /** An agent this process did not start: its session is on disk, from an earlier one. */
-  const revive = async (id: string, context: ToolContext): Promise<Child> => {
-    if (store === undefined || !/^[A-Za-z0-9_-]+$/.test(id)) throw unknownAgent(id);
+  /** An agent's session on disk, if it is one of this session's agents. */
+  const ownSession = async (id: string, parentId: string): Promise<Session | undefined> => {
+    if (store === undefined || !/^[A-Za-z0-9_-]+$/.test(id)) return undefined;
     const session = await store.get(id);
     // Only its own: a session id from elsewhere must not become an agent here.
-    if (
-      session === null ||
-      session.meta.source !== SUBAGENT_SESSION_SOURCE ||
-      session.meta.parent !== context.sessionId
-    ) {
-      throw unknownAgent(id);
+    if (session === null || session.meta.source !== SUBAGENT_SESSION_SOURCE || session.meta.parent !== parentId) {
+      return undefined;
     }
+    return session;
+  };
+
+  /** An agent this process did not start: its session is on disk, from an earlier one. */
+  const revive = async (id: string, context: ToolContext): Promise<Child> => {
+    const session = await ownSession(id, context.sessionId);
+    if (session === undefined) throw unknownAgent(id);
     const type = typeof session.meta.agent === "string" ? session.meta.agent : "";
     if (options.agents[type] === undefined) {
       throw new AgentError(
@@ -552,11 +555,21 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       // A new round runs under the agent's id; a word to a working agent is no task of its own.
       taskId: (input) => (children.get(input.agent_id)?.working === true ? undefined : input.agent_id),
       // The round is the agent's task again, so it keeps the name the agent started under.
-      label: (input) => {
+      // Before a resume revives it, the agent is only on disk; its session keeps the same name.
+      label: (input, { sessionId }) => {
         const child = children.get(input.agent_id);
-        return child === undefined || child.working
-          ? undefined
-          : callLine(SUBAGENT_NAME, agentLine(child.type, child.description));
+        if (child !== undefined) {
+          return child.working ? undefined : callLine(SUBAGENT_NAME, agentLine(child.type, child.description));
+        }
+        return ownSession(input.agent_id, sessionId).then(
+          (session) => {
+            if (session === undefined || typeof session.meta.agent !== "string") return undefined;
+            const description =
+              typeof session.meta.description === "string" ? session.meta.description : session.meta.agent;
+            return callLine(SUBAGENT_NAME, agentLine(session.meta.agent, description));
+          },
+          () => undefined,
+        );
       },
     },
     execute: async (input, context) => {
