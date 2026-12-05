@@ -131,10 +131,13 @@ jobs:
       # Core first, then what depends on it. A version already published is
       # skipped: a package's first version is published by hand. One already
       # staged by an earlier run fails the step; approve or reject it first.
+      #
+      # The `./` is load-bearing: npm reads `packages/x.tgz` as a GitHub
+      # repository, `github:packages/x.tgz`, and tries to clone it.
       - name: Stage on npm
         run: |
           for name in core testing agents; do
-            tarball="$(ls packages/wraith-ai-$name-*.tgz)"
+            tarball="$(ls ./packages/wraith-ai-$name-*.tgz)"
             spec="$(tar -xzOf "$tarball" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); m.name + "@" + m.version')"
             if npm view "$spec" version > /dev/null 2>&1; then
               echo "$spec is already published"
