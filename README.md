@@ -1,18 +1,34 @@
 # Wraith
 
-A TypeScript library for building coding agents. Any model, with permissions and
-sessions built in.
+A whole coding agent in one function call. TypeScript, MIT.
 
-You embed the agent in your own app: a script, a server, a bot, a test. It reads
-and edits files, searches, runs commands and asks you before it does anything the
-rules do not allow. It runs on Node 22+ and Bun. Wraith is a side project, at
-0.x, MIT-licensed.
+```ts
+const agent = await createCodingAgent({
+  cwd,
+  model,
+  approve: askMe,          // your function: a terminal prompt, a Slack button
+  sessions: ".sessions",   // where conversations are kept, to resume them
+});
+
+await agent.conversation.send("fix the failing test");
+```
+
+That agent reads and edits files, searches and runs commands. It hands work to
+sub-agents, keeps going while your test suite runs in the background, asks you
+before anything your rules don't allow, and picks up where it left off after a
+restart. None of it is a plugin you install or something you wire up.
+
+When you need something different, you replace one piece and keep the rest:
+your own tools, your own rules, sessions in your own database, or your own agent
+built from the same parts.
 
 ```bash
 npm i @wraith-ai/agents @wraith-ai/core
 ```
 
-## A coding agent in one file
+It runs on Node 22+ and Bun. Wraith is a side project, at 0.x.
+
+## The whole file
 
 ```ts
 import { createInterface } from "node:readline/promises";
@@ -23,13 +39,12 @@ import { openrouter } from "@wraith-ai/core/providers/openrouter";
 const apiKey = process.env.OPENROUTER_API_KEY;
 if (!apiKey) throw new Error("Set OPENROUTER_API_KEY");
 
-// The key lives in the model; so does the reasoning effort.
 const model = openrouter({ apiKey }).model("anthropic/claude-haiku-5.5", {
   settings: { reasoning: "low" },
 });
 
-// Asked before a write, a shell command or anything else the policy leaves open.
-const ask: ApprovalHandler = async (request) => {
+// Asked before a write, a shell command or anything else the rules leave open.
+const askMe: ApprovalHandler = async (request) => {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const answer = await rl.question(`\nAllow ${request.summary}? [y/N] `);
@@ -40,10 +55,10 @@ const ask: ApprovalHandler = async (request) => {
 };
 
 const agent = await createCodingAgent({
-  cwd: process.cwd(),          // the workspace the tools act in
+  cwd: process.cwd(),
   model,
-  approve: ask,
-  sessions: ".agent-sessions", // a journal per conversation, resumable; relative to the process's directory
+  approve: askMe,
+  sessions: ".sessions",
 });
 
 const stop = agent.conversation.subscribe((event) => {
@@ -63,65 +78,87 @@ try {
 
 ```bash
 export OPENROUTER_API_KEY=sk-or-...
-node agent.ts "what does this project do?"   # Node 22.18+ runs TypeScript as is; or: bun agent.ts
+node agent.ts "the tests are failing, find out why and fix it"   # Node 22.18+ runs TypeScript; or: bun agent.ts
 ```
 
-The project's `package.json` needs `"type": "module"`.
+The project's `package.json` needs `"type": "module"`. The `grep` tool needs
+[ripgrep](https://github.com/BurntSushi/ripgrep) on `PATH`; on Windows, `bash`
+uses Git Bash, found through `git`.
 
-The `grep` tool needs [ripgrep](https://github.com/BurntSushi/ripgrep) on `PATH`.
-On Windows, the `bash` tool uses Git Bash, found through `git`.
+Pass `session: "<id>"` to continue a conversation after a restart. Ask for
+parallel work and you get it: "run the whole suite in the background, and have a
+sub-agent review `src/` meanwhile" starts both, and each one's end wakes the
+agent with its result.
 
-## What you get
+## Replace any piece
 
-- **Tools:** `read_file`, `write_file`, `edit_file`, `list_dir`, `glob`, `grep`,
-  `bash`, `web_fetch` and `web_search`. Long commands can run in the background,
-  and the agent can start sub-agents. Tools from MCP servers join them, and your
-  own tools are a function and a schema.
-- **Permissions:** every call is checked before it runs. Rules match on tool,
-  path, command and domain, and each answers `allow`, `ask` or `deny`. `ask`
-  goes to your approval handler. A denial goes back to the model as the tool's
-  result, so it takes another route instead of the run ending.
-- **An optional classifier** answers approval questions with a model. It only
-  narrows what reaches a human: it can never allow what the policy denies, and
-  when it is unsure it asks you.
-- **Sessions** are an append-only journal you can resume, on disk or in your
-  own store. Every approval records who decided it: you, the classifier, or
-  nobody.
-- **Any model:** OpenRouter, or any OpenAI-compatible endpoint, including local
-  ones (Ollama, vLLM). Reasoning effort, prices, context windows and the cost of
-  each call are tracked.
-- **Long conversations** are compacted when the context fills, for any model whose
-  window is known (from the models.dev catalog, or set by you). The system prompt
-  never changes, so the provider's prompt cache keeps working; `AGENTS.md` is
-  sent as a message, and a project's only once you trust the project.
-- **No terminal in the core:** it emits typed events. The same agent runs in a
-  CLI, behind an HTTP server or in a test with a scripted model
-  (`@wraith-ai/testing`).
-
-## Going lower
-
-`createCodingAgent` composes the pieces of `@wraith-ai/core`. For full control,
-build a conversation yourself:
+**Your own tool.** A schema and a function, beside the built-in ones:
 
 ```ts
-import { createAgent, createConversation } from "@wraith-ai/core";
-import { openrouter } from "@wraith-ai/core/providers/openrouter";
-
-const model = openrouter({ apiKey: process.env.OPENROUTER_API_KEY ?? "" }).model("anthropic/claude-haiku-5.5");
-const chat = createConversation({ agent: createAgent({ model }) });
-
-chat.subscribe((event) => {
-  if (event.type === "text-delta") process.stdout.write(event.text);
+const deploy = defineTool({
+  name: "deploy",
+  description: "Deploy the current branch to staging.",
+  danger: "exec",
+  inputSchema: z.object({ service: z.string() }),
+  resources: () => ({}),
+  execute: async ({ service }) => ({ url: await deployToStaging(service) }),
 });
 
-await chat.send("What is a prompt cache?");
-await chat.send("Why does the session matter for it?"); // the same conversation, second turn
+const agent = await createCodingAgent({ cwd, model, approve: askMe, tools: [deploy] });
 ```
 
-This agent has no tools and keeps its session in memory: pass `tools`
-(`createToolRegistry`) and a `store` (`createFileSessionStore`) to change either.
-Without a conversation, `run(agent, { session, prompt })` is one turn as an event
-stream, for a server or an eval harness that keeps sessions itself.
+**Your own rules.** What runs without asking, what is never allowed:
+
+```ts
+const agent = await createCodingAgent({
+  cwd, model, approve: askMe,
+  overrides: {
+    permissions: {
+      workspaceWrites: "allow", // edits inside cwd go through; commands still ask
+      rules: [
+        { tool: "bash", command: "git *", decision: "allow" },
+        { path: ".env*", decision: "deny" },
+      ],
+    },
+  },
+});
+```
+
+A denial goes back to the model as the tool's result, so it takes another route
+instead of the run ending.
+
+**Sessions in your database.** Six methods over your storage, and the journal,
+resume and compaction work on it unchanged:
+
+```ts
+const agent = await createCodingAgent({
+  cwd, model, approve: askMe,
+  sessions: createSessionStore(postgresBackend), // create, append, read, ends, list, delete
+});
+```
+
+**Your own agent from the same parts.** `createCodingAgent` composes
+`@wraith-ai/core`; nothing in it is private. Take the pieces you want:
+
+```ts
+const tools = await createToolRegistry({
+  tools: [builtinToolSource(), deploy],
+  cwd,
+  policy: createPermissionPolicy({ mode: "ask", rules: [{ tool: "read_file", decision: "allow" }] }, { cwd }),
+  approval: askMe,
+});
+
+const chat = createConversation({
+  agent: createAgent({ model, tools }),
+  store: createFileSessionStore({ dir: ".sessions" }),
+});
+
+await chat.send("what does this project do?");
+```
+
+The `wraith` CLI in this repository is built that way.
+
+## Where to go next
 
 - [`examples/`](./examples): compiled examples, covering a custom tool, custom
   approval, an HTTP server, MCP, sub-agents, background tasks, resuming a session,
@@ -136,6 +173,9 @@ stream, for a server or an eval harness that keeps sessions itself.
 | [`@wraith-ai/core`](./packages/core) | the agent loop, tools, permissions, sessions, providers, events |
 | [`@wraith-ai/agents`](./packages/agents) | ready-made agents: `createCodingAgent` |
 | [`@wraith-ai/testing`](./packages/testing) | scripted models and fixtures for testing agents |
+
+Models: OpenRouter, or any OpenAI-compatible endpoint, including local ones
+(Ollama, vLLM).
 
 ## Also: a CLI and a TUI
 
@@ -171,7 +211,8 @@ bun run wraith --help     # the CLI from source
 
 `packages/ui-kit` (terminal formatting), `apps/cli` and `apps/tui` are not
 published. [`AGENTS.md`](./AGENTS.md) and [`docs/internals/`](./docs/internals) explain
-how the code is laid out and why.
+how the code is laid out and why. Before a pull request, read
+[`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 ## Licence
 
