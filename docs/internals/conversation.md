@@ -97,7 +97,10 @@ agent started do, because nothing wakes them.
 **A tool may defer every call** (`background: { always: true }`): the model gets no flag, and a
 registry with such a tool and no task registry refuses to be built, since in the foreground the
 call would hold its turn for minutes. `taskId` names the task a call continues, so work done in
-rounds keeps one id, and that id is refused while its last round still runs.
+rounds keeps one id, and that id is refused while its last round still runs. `label` gives such a
+round the earlier task's name, or the task list would show it under the call that continued it.
+It may be async: after a resume a sub-agent is only on disk until its round revives it, so
+`send_message` reads the name from the agent's session, checked as this session's own.
 
 ### Tasks of a task
 

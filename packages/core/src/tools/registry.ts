@@ -825,10 +825,14 @@ async function runDeferrable(
 
   const spec = entry.tool.background ?? { log: false, always: false };
   const id = spec.taskId?.(input);
+  // Awaited only when it is a promise: a tick here would move every deferred call's start.
+  const named = spec.label?.(input, { sessionId: context.sessionId });
+  const label = named instanceof Promise ? await named : named;
+  if (context.signal.aborted) throw cancelled();
   const task = tasks.open({
     toolName: entry.name,
     toolCallId: call.toolCallId,
-    label: callLine(entry.name, describeCall(entry.tool, input) ?? ""),
+    label: label ?? callLine(entry.name, describeCall(entry.tool, input) ?? ""),
     log: spec.log,
     ...(id === undefined ? {} : { id }),
   });
