@@ -4,7 +4,7 @@
  * Getting the image is the host's whole job — from a clipboard, a file or an
  * upload. Checking it, keeping it in the session, putting it in each vendor's
  * format and leaving it out for a model that takes none is the library's
- * (rules 83 to 86 in USING-WRAITH.md).
+ * (the using-wraith skill, rule 44).
  *
  * Run it with:  bun run examples/images.ts screenshot.png "what is wrong in this layout?"
  */

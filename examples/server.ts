@@ -196,7 +196,7 @@ export async function main(): Promise<void> {
   const cwd = process.cwd();
   // This machine's own workspace. Repositories sent from outside are "untrusted".
   const { config, paths } = loadConfig({ cwd, project: "trusted" });
-  // One operator's keys from the environment. A server for many tenants passes no `env` (rule 36).
+  // One operator's keys from the environment. A server for many tenants passes no `env` (the using-wraith skill, rule 33).
   const providers = registryFromConfig(config, { env: (name) => process.env[name] });
   const model = await providers.resolve(config.defaultModel);
 
