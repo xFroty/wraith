@@ -62,7 +62,7 @@ export async function main(prompt: string): Promise<void> {
     { cwd },
   );
   const tools = await createToolRegistry({
-    sources: [builtinToolSource(), mcp.toolSource()],
+    tools: [builtinToolSource(), mcp.toolSource()],
     cwd,
     policy,
   });

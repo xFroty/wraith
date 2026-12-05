@@ -58,7 +58,7 @@ async function registryWith(
   permissions: Partial<PermissionPolicyConfig> = {},
 ) {
   return createToolRegistry({
-    sources: [source("builtin", [noteTool, lookTool])],
+    tools: [source("builtin", [noteTool, lookTool])],
     cwd,
     policy: createPermissionPolicy({ mode: "ask", rules: [], ...permissions }, { cwd }),
     newId: sequentialIds(),
@@ -98,10 +98,10 @@ describe("building a registry", () => {
     // prefix. Insertion order would mean a resumed session sends a different
     // prefix than the live one did and pays full price for it.
     const registry = await registryWith({
-      sources: [source("builtin", [noteTool, lookTool])],
+      tools: [source("builtin", [noteTool, lookTool])],
     });
     const reversed = await registryWith({
-      sources: [source("builtin", [lookTool, noteTool])],
+      tools: [source("builtin", [lookTool, noteTool])],
     });
 
     expect(Object.keys(registry.modelTools)).toEqual(["look", "note"]);
@@ -111,7 +111,7 @@ describe("building a registry", () => {
 
   test("a source that declares a namespace cannot shadow a builtin", async () => {
     const registry = await registryWith({
-      sources: [source("builtin", [noteTool]), source("mcp:files", [noteTool], "mcp:files")],
+      tools: [source("builtin", [noteTool]), source("mcp:files", [noteTool], "mcp:files")],
     });
 
     expect(registry.entries.map((entry) => entry.name).sort()).toEqual(["mcp__files__note", "note"]);
@@ -119,7 +119,7 @@ describe("building a registry", () => {
 
   test("a host's own source keeps its plain names", async () => {
     const registry = await registryWith({
-      sources: [source("builtin", [lookTool]), source("mine", [noteTool])],
+      tools: [source("builtin", [lookTool]), source("mine", [noteTool])],
     });
 
     expect(registry.entries.map((entry) => entry.name).sort()).toEqual(["look", "note"]);
@@ -127,7 +127,7 @@ describe("building a registry", () => {
 
   test("two sources claiming the same name is a configuration error", async () => {
     const attempt = registryWith({
-      sources: [source("builtin", [noteTool]), source("builtin", [noteTool])],
+      tools: [source("builtin", [noteTool]), source("builtin", [noteTool])],
     });
 
     await expect(attempt).rejects.toThrow(/both provide/);
@@ -143,10 +143,30 @@ describe("building a registry", () => {
     expect(Object.keys(registry.modelTools)).toEqual(["look"]);
   });
 
+  test("takes tools one by one beside sources, under their own names and the same rules", async () => {
+    const registry = await registryWith(
+      { tools: [source("builtin", [lookTool]), noteTool] },
+      { rules: [{ tool: "note", decision: "deny" }] },
+    );
+
+    expect(registry.entries.map((entry) => [entry.name, entry.sourceId]).sort()).toEqual([
+      ["look", "builtin"],
+      ["note", "tools"],
+    ]);
+    const outcome = await registry.execute(call("note"), runContext);
+    expect(outcome.error?.code).toBe("tool/denied");
+    expect(outcome.output).toBeUndefined();
+  });
+
+  test("a tool given by itself still clashes with a source's tool of the same name", async () => {
+    const attempt = registryWith({ tools: [source("builtin", [noteTool]), noteTool] });
+    await expect(attempt).rejects.toThrow(/both provide "note" \("builtin" and "tools"\)/);
+  });
+
   test("closes its sources", async () => {
     let closed = false;
     const registry = await registryWith({
-      sources: [{ id: "builtin", list: async () => [lookTool], close: async () => void (closed = true) }],
+      tools: [{ id: "builtin", list: async () => [lookTool], close: async () => void (closed = true) }],
     });
 
     await registry.close();
@@ -390,12 +410,12 @@ describe("running the tool", () => {
       execute: async (_input, context) => ({ roots: context.roots ?? "none" }),
     });
     const roots = [{ path: "/tmp/scratch", access: "write" as const }];
-    const sources = [source("builtin", [telling])];
+    const tools = [source("builtin", [telling])];
 
-    const opened = await registryWith({ sources, roots });
+    const opened = await registryWith({ tools, roots });
     expect((await opened.execute(call("telling", {}), runContext)).output).toEqual({ roots });
 
-    const closed = await registryWith({ sources });
+    const closed = await registryWith({ tools });
     expect((await closed.execute(call("telling", {}), runContext)).output).toEqual({ roots: "none" });
   });
 
@@ -407,17 +427,17 @@ describe("running the tool", () => {
       inputSchema: z.object({}),
       execute: async (_input, context) => ({ resultsDir: context.resultsDir ?? "none" }),
     });
-    const sources = [source("builtin", [telling])];
+    const tools = [source("builtin", [telling])];
     const resultsDir = "/data/session-1/tool-results";
 
     const keeping = await registryWith({
-      sources,
+      tools,
       roots: [{ path: resultsDir, access: "read" }],
       resultsDir,
     });
     expect((await keeping.execute(call("telling", {}), runContext)).output).toEqual({ resultsDir });
 
-    const cutting = await registryWith({ sources });
+    const cutting = await registryWith({ tools });
     expect((await cutting.execute(call("telling", {}), runContext)).output).toEqual({
       resultsDir: "none",
     });
@@ -448,7 +468,7 @@ describe("running the tool", () => {
       },
     });
 
-    const registry = await registryWith({ sources: [source("builtin", [failing])] });
+    const registry = await registryWith({ tools: [source("builtin", [failing])] });
     const outcome = await registry.execute(call("failing", {}), runContext);
 
     expect(outcome.error?.code).toBe("tool/too-large");
@@ -466,7 +486,7 @@ describe("running the tool", () => {
       },
     });
 
-    const registry = await registryWith({ sources: [source("builtin", [exploding])] });
+    const registry = await registryWith({ tools: [source("builtin", [exploding])] });
     const outcome = await registry.execute(call("exploding", {}), runContext);
 
     expect(outcome.error?.code).toBe("unknown");
@@ -482,7 +502,7 @@ describe("running the tool", () => {
     });
 
     const controller = new AbortController();
-    const registry = await registryWith({ sources: [source("builtin", [hanging])] });
+    const registry = await registryWith({ tools: [source("builtin", [hanging])] });
     setTimeout(() => controller.abort(), 20);
     const outcome = await registry.execute(call("hanging", {}), {
       ...runContext,
@@ -505,7 +525,7 @@ describe("running the tool", () => {
       },
     });
 
-    const registry = await registryWith({ sources: [source("builtin", [spy])] });
+    const registry = await registryWith({ tools: [source("builtin", [spy])] });
     await registry.execute(call("spy", {}), runContext);
 
     expect(seen).toEqual({ cwd, sessionId: "session-1", runId: "run-1" });
@@ -549,7 +569,7 @@ describe("what a write changes", () => {
   test("the approval request carries the would-be change, cut to the region", async () => {
     const requests: unknown[] = [];
     const registry = await registryWith({
-      sources: [source("builtin", [editTool])],
+      tools: [source("builtin", [editTool])],
       approval: async (request) => {
         requests.push(request.change);
         return "approved";
@@ -565,7 +585,7 @@ describe("what a write changes", () => {
 
   test("the outcome carries what the write did, and the output does not", async () => {
     const registry = await registryWith({
-      sources: [source("builtin", [editTool])],
+      tools: [source("builtin", [editTool])],
       approval: async () => "approved",
     });
 
@@ -587,7 +607,7 @@ describe("what a write changes", () => {
     });
     const requests: unknown[] = [];
     const registry = await registryWith({
-      sources: [source("builtin", [brittle])],
+      tools: [source("builtin", [brittle])],
       approval: async (request) => {
         requests.push(request);
         return "approved";
@@ -631,7 +651,7 @@ describe("preflight", () => {
       inputSchema: z.object({}),
       execute: async () => "read",
     });
-    const registry = await registryWith({ sources: [source("builtin", [together, alone])] }, { mode: "yolo" });
+    const registry = await registryWith({ tools: [source("builtin", [together, alone])] }, { mode: "yolo" });
 
     expect(registry.preflight(call("together", {}))).toBe("parallel");
     expect(registry.preflight(call("alone", {}))).toBe("serial");
@@ -646,7 +666,7 @@ describe("preflight", () => {
       inputSchema: z.object({}),
       execute: async () => "ran",
     });
-    const registry = await registryWith({ sources: [source("builtin", [together])] });
+    const registry = await registryWith({ tools: [source("builtin", [together])] });
 
     expect(registry.preflight(call("together", {}))).toBe("serial");
   });
@@ -679,7 +699,7 @@ describe("preflight", () => {
     });
     const approval = approvalHandler("approved");
     const registry = await registryWith({
-      sources: [source("builtin", [counted, noteTool])],
+      tools: [source("builtin", [counted, noteTool])],
       approval: approval.handler,
     });
 
@@ -834,7 +854,7 @@ describe("a call that may run in the background", () => {
 
   test("without a task registry the model is offered nothing new", async () => {
     const { tool } = slowTool();
-    const registry = await registryWith({ sources: [source("builtin", [tool])] });
+    const registry = await registryWith({ tools: [source("builtin", [tool])] });
 
     expect(shapeOf(registry, "deploy")).toEqual(["environment"]);
     expect(registry.entries.map((entry) => entry.name)).toEqual(["deploy"]);
@@ -843,7 +863,7 @@ describe("a call that may run in the background", () => {
   test("with one, the model sees the flag and a way to stop a task; the tool itself is untouched", async () => {
     const { tool } = slowTool();
     const { tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool, lookTool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool, lookTool])], tasks });
     const shown = registry.modelTools.deploy as { description: string };
 
     expect(shapeOf(registry, "deploy")).toEqual(["environment", "run_in_background"]);
@@ -872,7 +892,7 @@ describe("a call that may run in the background", () => {
     });
     const { tasks } = background();
 
-    const failure = await registryWith({ sources: [source("builtin", [loose])], tasks }).catch(
+    const failure = await registryWith({ tools: [source("builtin", [loose])], tasks }).catch(
       (error: unknown) => error,
     );
     expect(isAgentError(failure) && failure.code).toBe("config/invalid");
@@ -881,7 +901,7 @@ describe("a call that may run in the background", () => {
   test("asked into the background, a call that ends at once is an ordinary result and no task", async () => {
     const { tool, seen, finish } = slowTool();
     const { inbox, tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(deployCall({ run_in_background: true }), runContext);
     finish({ deployed: "staging" });
@@ -897,7 +917,7 @@ describe("a call that may run in the background", () => {
   test("one that runs on is answered with `running`, and its ending arrives through the inbox", async () => {
     const { tool, finish } = slowTool();
     const { inbox, tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const outcome = await registry.execute(deployCall({ run_in_background: true }), runContext);
 
@@ -920,7 +940,7 @@ describe("a call that may run in the background", () => {
   test("a failure while the registry still waits is an ordinary tool error", async () => {
     const { tool, fail } = slowTool();
     const { inbox, tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(deployCall({ run_in_background: true }), runContext);
     fail(new AgentError("tool/failed", "no such environment"));
@@ -934,7 +954,7 @@ describe("a call that may run in the background", () => {
   test("a foreground call past the wait its tool declared is moved, and told so", async () => {
     const { tool } = slowTool({ background: { moveAfterMs: () => 30 } });
     const { inbox, tasks } = background(5_000);
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const outcome = await registry.execute(deployCall(), runContext);
 
@@ -948,7 +968,7 @@ describe("a call that may run in the background", () => {
   test("a foreground call whose tool declared no wait is never moved", async () => {
     const { tool, finish } = slowTool();
     const { tasks } = background(10);
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(deployCall(), runContext);
     await new Promise((resolve) => setTimeout(resolve, 40));
@@ -962,7 +982,7 @@ describe("a call that may run in the background", () => {
     const { tool, seen } = slowTool();
     const { inbox, tasks } = background(5_000);
     const controller = new AbortController();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(deployCall({ run_in_background: true }), {
       ...runContext,
@@ -983,7 +1003,7 @@ describe("a call that may run in the background", () => {
     const { tool, seen } = slowTool();
     const { inbox, tasks } = background();
     const controller = new AbortController();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     await registry.execute(deployCall({ run_in_background: true }), {
       ...runContext,
@@ -1008,7 +1028,7 @@ describe("a call that may run in the background", () => {
     const { tasks } = background();
     const asked: ApprovalRequest[] = [];
     const registry = await registryWith({
-      sources: [source("builtin", [tool])],
+      tools: [source("builtin", [tool])],
       tasks,
       approval: async (request) => {
         asked.push(request);
@@ -1038,7 +1058,7 @@ describe("a call that may run in the background", () => {
       },
     });
     const { tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [own])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [own])], tasks });
 
     await registry.execute(call("own", { run_in_background: true }), runContext);
 
@@ -1048,7 +1068,7 @@ describe("a call that may run in the background", () => {
 
   test("with no task registry, a tool that allows deferring runs the way every tool does", async () => {
     const { tool, seen, finish } = slowTool({ background: { moveAfterMs: () => 10 } });
-    const registry = await registryWith({ sources: [source("builtin", [tool])] });
+    const registry = await registryWith({ tools: [source("builtin", [tool])] });
 
     const running = registry.execute(deployCall(), runContext);
     await new Promise((resolve) => setTimeout(resolve, 40));
@@ -1100,7 +1120,7 @@ describe("a tool that always runs in the background", () => {
   test("is shown to the model as it was written: there is no flag to set", async () => {
     const { tool } = longTool();
     const { tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
     const shown = registry.modelTools.research as { description: string; inputSchema: z.ZodObject };
 
     expect(Object.keys(shown.inputSchema.shape)).toEqual(["question", "carry_on"]);
@@ -1110,7 +1130,7 @@ describe("a tool that always runs in the background", () => {
   test("every call is deferred, and the tool gets its input whole", async () => {
     const { tool, seen, finish } = longTool();
     const { inbox, tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const outcome = await registry.execute(ask(), runContext);
 
@@ -1128,7 +1148,7 @@ describe("a tool that always runs in the background", () => {
   test("a registry with no task registry refuses to be built with one", async () => {
     const { tool } = longTool();
 
-    const failure = await registryWith({ sources: [source("builtin", [tool])] }).catch(
+    const failure = await registryWith({ tools: [source("builtin", [tool])] }).catch(
       (error: unknown) => error,
     );
 
@@ -1139,7 +1159,7 @@ describe("a tool that always runs in the background", () => {
   test("a call that carries on earlier work runs under the id its tool names", async () => {
     const { tool } = longTool();
     const { inbox, tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const outcome = await registry.execute(ask({ carry_on: "agent-7" }), runContext);
 
@@ -1154,7 +1174,7 @@ describe("a tool that always runs in the background", () => {
   test("what a call spent comes back with it when it ended in time", async () => {
     const { tool, seen, finish } = longTool();
     const { inbox, tasks } = background(5_000);
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(ask(), runContext);
     seen.context?.task?.spend({ inputTokens: 10, costMicros: 40 });
@@ -1169,7 +1189,7 @@ describe("a tool that always runs in the background", () => {
   test("and with its ending when it went to the background, never twice", async () => {
     const { tool, seen, finish } = longTool();
     const { inbox, tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(ask(), runContext);
     seen.context?.task?.spend({ inputTokens: 10 });
@@ -1200,7 +1220,7 @@ describe("a tool that always runs in the background", () => {
       },
     });
     const { tasks } = background(5_000);
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
 
     const running = registry.execute(ask(), runContext);
     seen.context?.task?.spend({ outputTokens: 3 });
@@ -1214,7 +1234,7 @@ describe("a tool that always runs in the background", () => {
   test("and is refused while that work is still running", async () => {
     const { tool } = longTool();
     const { tasks } = background();
-    const registry = await registryWith({ sources: [source("builtin", [tool])], tasks });
+    const registry = await registryWith({ tools: [source("builtin", [tool])], tasks });
     await registry.execute(ask({ carry_on: "agent-7" }), runContext);
 
     const second = await registry.execute({ ...ask({ carry_on: "agent-7" }), toolCallId: "c2" }, runContext);
@@ -1300,7 +1320,7 @@ describe("tools handed on to another agent", () => {
     });
     const registry = await registryWith({
       ...over,
-      sources: [...(over.sources ?? [source("builtin", [noteTool, lookTool])]), source("host", [grab])],
+      tools: [...(over.tools ?? [source("builtin", [noteTool, lookTool])]), source("host", [grab])],
     });
     await registry.execute(call("grab", {}), runContext);
     const delegate = given?.delegate;
@@ -1384,7 +1404,7 @@ describe("tools handed on to another agent", () => {
   test("given tasks, its deferred calls are announced to its own inbox, never the registry's", async () => {
     const { inbox, tasks } = background();
     const theirs = createInbox();
-    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+    const { delegate } = await handingOn({ tools: [source("builtin", [deployTool, lookTool])], tasks });
 
     const handed = delegate({ tasks: { id: "agent-7", inbox: theirs } });
     const outcome = await handed.tools.execute(
@@ -1402,7 +1422,7 @@ describe("tools handed on to another agent", () => {
 
   test("the task tools follow the tasks, not the list of names", async () => {
     const { tasks } = background();
-    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+    const { delegate } = await handingOn({ tools: [source("builtin", [deployTool, lookTool])], tasks });
 
     const handed = delegate({ allow: ["deploy"], tasks: { id: "agent-7", inbox: createInbox() } });
 
@@ -1412,7 +1432,7 @@ describe("tools handed on to another agent", () => {
 
   test("with nothing that can be deferred it gets no tasks at all", async () => {
     const { tasks } = background();
-    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+    const { delegate } = await handingOn({ tools: [source("builtin", [deployTool, lookTool])], tasks });
 
     const handed = delegate({ allow: ["look"], tasks: { id: "agent-7", inbox: createInbox() } });
 
@@ -1422,7 +1442,7 @@ describe("tools handed on to another agent", () => {
 
   test("without tasks its calls cannot be deferred, and it is offered no flag", async () => {
     const { tasks } = background();
-    const { delegate } = await handingOn({ sources: [source("builtin", [deployTool, lookTool])], tasks });
+    const { delegate } = await handingOn({ tools: [source("builtin", [deployTool, lookTool])], tasks });
 
     const { tools } = delegate({ allow: ["deploy"] });
     const shown = tools.modelTools.deploy as { inputSchema: z.ZodObject };
@@ -1470,7 +1490,7 @@ describe("tools kept off the list", () => {
     permissions: Partial<PermissionPolicyConfig> = {},
   ) {
     return registryWith(
-      { sources: [source("builtin", [noteTool, lookTool]), onDemand(tools)], ...over },
+      { tools: [source("builtin", [noteTool, lookTool]), onDemand(tools)], ...over },
       permissions,
     );
   }
@@ -1502,7 +1522,7 @@ describe("tools kept off the list", () => {
   test("handed on, `call_tool` reaches only what the other agent was given", async () => {
     const { held, grab } = grabbing();
     const registry = await registryWith({
-      sources: [source("builtin", [noteTool, lookTool, grab]), onDemand(() => [searchTool, issueTool])],
+      tools: [source("builtin", [noteTool, lookTool, grab]), onDemand(() => [searchTool, issueTool])],
       approval: async () => "approved",
     });
     await delegateOf(registry, "grab");
@@ -1521,7 +1541,7 @@ describe("tools kept off the list", () => {
   test("handed on without `call_tool`, nothing on demand is announced to that agent", async () => {
     const { held, grab } = grabbing();
     const registry = await registryWith({
-      sources: [source("builtin", [lookTool, grab]), onDemand(() => [searchTool])],
+      tools: [source("builtin", [lookTool, grab]), onDemand(() => [searchTool])],
     });
     await delegateOf(registry, "grab");
 
@@ -1656,7 +1676,7 @@ describe("tools kept off the list", () => {
       execute: async () => "x",
     });
     const registry = await registryWith({
-      sources: [source("builtin", [lookTool]), { id: "extra", onDemand: true, list: async () => [shadow, searchTool] }],
+      tools: [source("builtin", [lookTool]), { id: "extra", onDemand: true, list: async () => [shadow, searchTool] }],
     });
 
     expect(registry.onDemandEntries().map((entry) => entry.name)).toEqual(["docs__search"]);

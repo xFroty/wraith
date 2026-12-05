@@ -67,7 +67,11 @@ export interface ToolRegistryEntry {
 }
 
 export interface ToolRegistryOptions {
-  sources: readonly ToolSource[];
+  /**
+   * What the model is offered: tools, sources of tools, or both. Tools given
+   * one by one form one source, `"tools"`, with their names unchanged.
+   */
+  tools: readonly (AgentTool | ToolSource)[];
   /** Workspace root. Tools cannot touch anything outside it, except `roots`. */
   cwd: string;
   /**
@@ -191,9 +195,10 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   }
 
   // What the sources list. The tools the registry adds itself are made for each scope.
+  const sources = toSources(options.tools);
   const fromSources = new Map<string, ToolRegistryEntry>();
-  const onDemandSources = options.sources.filter((source) => source.onDemand === true);
-  for (const source of options.sources) {
+  const onDemandSources = sources.filter((source) => source.onDemand === true);
+  for (const source of sources) {
     if (source.onDemand === true) continue;
     for (const tool of await source.list()) {
       const name = exposedName(source.namespace, tool.name);
@@ -264,9 +269,24 @@ export async function createToolRegistry(options: ToolRegistryOptions): Promise<
   return {
     ...root,
     async close(): Promise<void> {
-      for (const source of options.sources) await source.close?.();
+      for (const source of sources) await source.close?.();
     },
   };
+}
+
+/** The source tools given one by one are listed under. */
+const TOOLS_SOURCE_ID = "tools";
+
+/** Tools given one by one, gathered into the one source they need. */
+function toSources(items: readonly (AgentTool | ToolSource)[]): ToolSource[] {
+  const sources: ToolSource[] = [];
+  const single: AgentTool[] = [];
+  for (const item of items) {
+    if ("list" in item) sources.push(item);
+    else single.push(item);
+  }
+  if (single.length > 0) sources.push({ id: TOOLS_SOURCE_ID, list: async () => single });
+  return sources;
 }
 
 /** What every scope of one registry shares: its sources, its policy, its one queue of questions. */

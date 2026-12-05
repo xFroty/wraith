@@ -74,7 +74,7 @@ async function writeNote(scenario: Scenario = {}) {
   const handler = scenario.approval ?? human;
 
   const registry = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd: dir.path,
     policy: createPermissionPolicy(
       { mode: "ask", rules: [], ...scenario.permissions },
@@ -332,7 +332,7 @@ describe("the workspace boundary", () => {
     workspaces.push(dir);
 
     const registry = await createToolRegistry({
-      sources: [builtinToolSource()],
+      tools: [builtinToolSource()],
       cwd: dir.path,
       policy: createPermissionPolicy({ mode: "yolo", rules: [] }, { cwd: dir.path }),
       newId: sequentialIds(),
@@ -389,7 +389,7 @@ describe("an approval in flight", () => {
     });
 
     const registry = await createToolRegistry({
-      sources: [builtinToolSource()],
+      tools: [builtinToolSource()],
       cwd: dir.path,
       policy: createPermissionPolicy({ mode: "ask", rules: [] }, { cwd: dir.path }),
       approval: async (): Promise<ApprovalDecision> => {
@@ -488,7 +488,7 @@ describe("several calls in one step", () => {
     dir.write({ "a.txt": "alpha\n", "b.txt": "beta\n" });
 
     const registry = await createToolRegistry({
-      sources: [builtinToolSource()],
+      tools: [builtinToolSource()],
       cwd: dir.path,
       policy: createPermissionPolicy({ mode: "ask", rules: [] }, { cwd: dir.path }),
       approval: async () => "approved",

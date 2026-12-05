@@ -80,7 +80,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
   });
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource(), subagents.toolSource()],
+    tools: [builtinToolSource(), subagents.toolSource()],
     cwd,
     roots,
     tasks,
