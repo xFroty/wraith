@@ -85,6 +85,10 @@ The project's `package.json` needs `"type": "module"`. The `grep` tool needs
 [ripgrep](https://github.com/BurntSushi/ripgrep) on `PATH`; on Windows, `bash`
 uses Git Bash, found through `git`.
 
+This agent reads no file it was not given. Pass `config: "trusted"` to have it
+read `~/.wraith/config.json` and `AGENTS.md`, yours and the project's;
+`"untrusted"` reads only yours.
+
 Pass `session: "<id>"` to continue a conversation after a restart. Ask for
 parallel work and you get it: "run the whole suite in the background, and have a
 sub-agent review `src/` meanwhile" starts both, and each one's end wakes the
