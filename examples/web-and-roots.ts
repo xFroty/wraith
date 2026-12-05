@@ -139,7 +139,7 @@ export async function main(prompt: string): Promise<void> {
   const exaApiKey = process.env[SERVICE_KEY_ENV.exa] ?? loaded.serviceKeys.exa;
 
   const tools = await createToolRegistry({
-    sources: [
+    tools: [
       builtinToolSource(),
       // Its own source on purpose: leave this line out and nothing is sent to
       // anybody. `search: false` keeps `web_fetch` alone; a function of your

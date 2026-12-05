@@ -23,7 +23,6 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   type ToolDescriber,
-  type ToolSource,
 } from "@wraith-ai/core";
 
 /**
@@ -52,12 +51,6 @@ const countWords = defineTool({
   describeResult: (output) => `${String(output.words)} words`,
 });
 
-/** Tools reach the registry through a source; this is the whole interface. */
-const myTools: ToolSource = {
-  id: "example",
-  list: async () => [countWords],
-};
-
 /** The host decides how a human is asked. Here: approve reads, refuse the rest. */
 async function askUser(request: ApprovalRequest): Promise<ApprovalDecision> {
   process.stdout.write(`\nallow: ${request.summary}? [auto-answering] `);
@@ -73,7 +66,8 @@ export async function main(prompt: string): Promise<void> {
   const model = await providers.resolve(config.defaultModel);
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource(), myTools],
+    // A tool goes in as it is; a source is for tools that come and go, like an MCP server's.
+    tools: [builtinToolSource(), countWords],
     cwd,
     policy: createPermissionPolicy(config.permissions, { cwd }),
     approval: askUser,

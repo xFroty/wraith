@@ -131,7 +131,7 @@ async function harness(setup: Setup) {
     ...setup.over,
   });
   const tools = await createToolRegistry({
-    sources: [
+    tools: [
       { id: "builtin", list: async () => [lookTool, noteTool, ...(setup.tools ?? [])] },
       subagents.toolSource(),
     ],

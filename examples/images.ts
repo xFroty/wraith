@@ -22,7 +22,6 @@ import {
   imagesNote,
   loadConfig,
   registryFromConfig,
-  type ToolSource,
 } from "@wraith-ai/core";
 
 /**
@@ -43,8 +42,6 @@ const showLogo = defineTool({
   },
 });
 
-const myTools: ToolSource = { id: "example", list: async () => [showLogo] };
-
 export async function main(imagePath: string, question: string): Promise<void> {
   const cwd = process.cwd();
   const { config } = loadConfig({ cwd, project: "trusted" });
@@ -52,7 +49,7 @@ export async function main(imagePath: string, question: string): Promise<void> {
   const model = await providers.resolve(config.defaultModel);
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource(), myTools],
+    tools: [builtinToolSource(), showLogo],
     cwd,
     policy: createPermissionPolicy(config.permissions, { cwd }),
     approval: async (request) => (request.danger === "read" ? "approved" : "denied"),

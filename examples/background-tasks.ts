@@ -76,7 +76,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
   const tasks = createTaskRegistry({ dir: tasksDir, inbox });
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource(), { id: "mine", list: async () => [deploy] }],
+    tools: [builtinToolSource(), deploy],
     cwd,
     roots,
     tasks,

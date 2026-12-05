@@ -225,7 +225,7 @@ export async function main(prompt: string, flag?: Mode): Promise<void> {
   });
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd,
     policy,
     ...(approval === undefined ? {} : { approval }),

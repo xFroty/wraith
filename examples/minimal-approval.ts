@@ -39,7 +39,7 @@ export async function main(prompt: string): Promise<void> {
   const judge = createClassifierApproval({ model });
 
   const tools = await createToolRegistry({
-    sources: [builtinToolSource()],
+    tools: [builtinToolSource()],
     cwd,
     policy: createPermissionPolicy(config.permissions, { cwd }),
     // 2. It answers the questions the policy would otherwise put to a human.
