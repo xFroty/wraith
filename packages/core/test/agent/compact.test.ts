@@ -11,6 +11,7 @@ import {
   findCut,
   renderTranscript,
 } from "../../src/agent/compact";
+import type { CompactionInput, Compactor, CompactorOptions } from "../../src/agent/compact";
 import type { ModelMessage } from "../../src/agent/messages";
 import { toolResultMessage, userMessage } from "../../src/agent/messages";
 
@@ -21,6 +22,19 @@ import { toolResultMessage, userMessage } from "../../src/agent/messages";
  * result does not make the answer worse, it makes the provider reject the
  * request.
  */
+
+/**
+ * A compactor driven the way the loop drives it: the run's window and model
+ * come with each history. The run's model here is one that never answers.
+ */
+function compactorFor(contextLimit: number, options: CompactorOptions) {
+  const compactor: Compactor = createCompactor(options);
+  const run = { model: testModel(scriptedSummary("the run's model was not to be asked").model), contextLimit };
+  return {
+    maybeCompact: (input: Omit<CompactionInput, "run">) => compactor.maybeCompact({ ...input, run }),
+    compactNow: (input: Omit<CompactionInput, "run">, note?: string) => compactor.compactNow?.({ ...input, run }, note),
+  };
+}
 
 const assistantWithCall = (id: string): ModelMessage => ({
   role: "assistant",
@@ -116,9 +130,8 @@ describe("the kept tail has a budget", () => {
 
   test("a compaction leaves a history that fits, so the next step does not summarize again", async () => {
     const summarizer = scriptedSummary("## Goal\nsummary text");
-    const compactor = createCompactor({
+    const compactor = compactorFor(2_200, {
       model: summarizer.model as never,
-      contextLimit: 2_200,
       policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 2 },
     });
 
@@ -206,9 +219,8 @@ describe("createCompactor", () => {
    */
   test("fires exactly where the shared sum reaches one", async () => {
     const policy = { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 1 };
-    const compactor = createCompactor({
+    const compactor = compactorFor(1_000, {
       model: summarizer().model as never,
-      contextLimit: 1_000,
       policy,
     });
     const messages = conversation(3);
@@ -223,18 +235,16 @@ describe("createCompactor", () => {
   });
 
   test("does nothing while the history still fits", async () => {
-    const compactor = createCompactor({
+    const compactor = compactorFor(1_000_000, {
       model: summarizer().model as never,
-      contextLimit: 1_000_000,
     });
     expect(await compactor.maybeCompact({ messages: conversation(4) })).toBeNull();
   });
 
   test("summarizes the head and keeps the tail once the window is tight", async () => {
     const scripted = summarizer();
-    const compactor = createCompactor({
+    const compactor = compactorFor(1_000, {
       model: scripted.model as never,
-      contextLimit: 1_000,
       policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 1 },
     });
 
@@ -257,14 +267,13 @@ describe("createCompactor", () => {
   test("keys its request by the cache key the caller passes", async () => {
     const scripted = summarizer();
     const keys: (string | undefined)[] = [];
-    const compactor = createCompactor({
+    const compactor = compactorFor(300, {
       model: testModel(scripted.model, {
         requestFields: (key) => {
           keys.push(key);
           return { providerOptions: { vendor: { prompt_cache_key: key } }, headers: { "session-id": String(key) } };
         },
       }),
-      contextLimit: 300,
       policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
     });
     await compactor.maybeCompact({ messages: conversation(6), cacheKey: "session-1" });
@@ -278,9 +287,8 @@ describe("createCompactor", () => {
 
   test("sends the template as the system prompt", async () => {
     const scripted = summarizer();
-    const compactor = createCompactor({
+    const compactor = compactorFor(300, {
       model: scripted.model as never,
-      contextLimit: 300,
       policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
     });
     await compactor.maybeCompact({ messages: conversation(6) });
@@ -290,9 +298,8 @@ describe("createCompactor", () => {
 
   test("trusts the provider's token count over its own estimate", async () => {
     const scripted = summarizer();
-    const compactor = createCompactor({
+    const compactor = compactorFor(1_000, {
       model: scripted.model as never,
-      contextLimit: 1_000,
       policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns: 1 },
     });
 
@@ -302,9 +309,8 @@ describe("createCompactor", () => {
   });
 
   test("gives up rather than dropping everything when there is no tail to keep", async () => {
-    const compactor = createCompactor({
+    const compactor = compactorFor(100, {
       model: summarizer().model as never,
-      contextLimit: 100,
       policy: { bufferTokens: 10, reserveOutputTokens: 10, keepLastTurns: 2 },
     });
 
@@ -312,12 +318,11 @@ describe("createCompactor", () => {
   });
 
   test("says it started only when a summary is really being written", async () => {
-    const tight = createCompactor({
+    const tight = compactorFor(300, {
       model: summarizer().model as never,
-      contextLimit: 300,
       policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
     });
-    const roomy = createCompactor({ model: summarizer().model as never, contextLimit: 1_000_000 });
+    const roomy = compactorFor(1_000_000, { model: summarizer().model as never });
 
     let started = 0;
     const onStart = () => {
@@ -330,9 +335,8 @@ describe("createCompactor", () => {
   });
 
   test("an empty summary is treated as a failure to compact", async () => {
-    const compactor = createCompactor({
+    const compactor = compactorFor(300, {
       model: scriptedSummary("   ").model as never,
-      contextLimit: 300,
       policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
     });
 
@@ -345,9 +349,8 @@ describe("createCompactor", () => {
    */
   describe("compactNow", () => {
     const roomy = (model: unknown, keepLastTurns = 1) =>
-      createCompactor({
+      compactorFor(1_000_000, {
         model: model as never,
-        contextLimit: 1_000_000,
         policy: { bufferTokens: 100, reserveOutputTokens: 100, keepLastTurns },
       });
 
@@ -384,9 +387,8 @@ describe("createCompactor", () => {
       const automatic = summarizer();
       const asked = summarizer();
       const tight = (model: unknown) =>
-        createCompactor({
+        compactorFor(300, {
           model: model as never,
-          contextLimit: 300,
           policy: { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 },
         });
       const messages = conversation(6);
@@ -413,6 +415,80 @@ describe("createCompactor", () => {
       expect(scripted.calls).toHaveLength(0);
       expect(started).toBe(0);
     });
+  });
+});
+
+/**
+ * The window that says the conversation is full is the run's; the one that
+ * says whether a summary request fits is the summariser's. A cheaper
+ * summariser often has a smaller one, and its request would fail on every step.
+ */
+describe("who summarises", () => {
+  const tight = { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 };
+  const runOf = (text: string) => {
+    const scripted = scriptedSummary(text, { inputTokens: 90, outputTokens: 20 });
+    return { scripted, model: testModel(scripted.model, { ref: "vendor:big", pricing: { input: 1, output: 2 } }) };
+  };
+
+  test("a summariser too small for the transcript leaves it to the run's model, and says so", async () => {
+    const own = scriptedSummary("## Goal\nfrom the small one");
+    const run = runOf("## Goal\nfrom the run's model");
+    const compactor = createCompactor({
+      model: testModel(own.model, { ref: "vendor:small", contextLimit: 4_200, pricing: { input: 100, output: 100 } }),
+      policy: tight,
+    });
+
+    const result = await compactor.maybeCompact({
+      messages: conversation(6),
+      run: { model: run.model, contextLimit: 300 },
+    });
+
+    expect(own.calls).toHaveLength(0);
+    expect(run.scripted.calls).toHaveLength(1);
+    expect(result?.summary).toContain("from the run's model");
+    expect(result?.fellBack).toMatch(/^the transcript needs about \d+ tokens and vendor:small holds 4200/);
+    // Billed at the prices of the model that wrote it.
+    expect(result?.usage.costMicros).toBe(90 * 1 + 20 * 2);
+  });
+
+  test("a summariser with room writes it, at its own prices", async () => {
+    const own = scriptedSummary("## Goal\nfrom the small one", { inputTokens: 90, outputTokens: 20 });
+    const run = runOf("unused");
+    const compactor = createCompactor({
+      model: testModel(own.model, { contextLimit: 100_000, pricing: { input: 3, output: 3 } }),
+      policy: tight,
+    });
+
+    const result = await compactor.maybeCompact({ messages: conversation(6), run: { model: run.model, contextLimit: 300 } });
+
+    expect(run.scripted.calls).toHaveLength(0);
+    expect(result?.fellBack).toBeUndefined();
+    expect(result?.usage.costMicros).toBe(110 * 3);
+  });
+
+  test("a summariser whose window is unknown is tried, since only its provider can say", async () => {
+    const own = scriptedSummary("## Goal\nfrom the small one");
+    const run = runOf("unused");
+    const compactor = createCompactor({ model: own.model as never, policy: tight });
+
+    const result = await compactor.maybeCompact({ messages: conversation(6), run: { model: run.model, contextLimit: 300 } });
+
+    expect(own.calls).toHaveLength(1);
+    expect(result?.fellBack).toBeUndefined();
+  });
+
+  test("without a model of its own, the run's model summarises at the run's prices", async () => {
+    const run = runOf("## Goal\nfrom the run's model");
+    const compactor = createCompactor({ policy: tight });
+
+    const result = await compactor.maybeCompact({
+      messages: conversation(6),
+      run: { model: run.model, contextLimit: 300, pricing: { input: 10, output: 10 } },
+    });
+
+    expect(result?.summary).toContain("from the run's model");
+    expect(result?.fellBack).toBeUndefined();
+    expect(result?.usage.costMicros).toBe(110 * 10);
   });
 });
 

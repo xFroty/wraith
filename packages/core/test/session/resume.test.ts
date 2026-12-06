@@ -50,10 +50,10 @@ function setup() {
       newId: sequentialIds(),
       ...(compact
         ? {
+            // A window small enough that any real history overflows it.
+            contextLimit: 20,
             compactor: createCompactor({
               model: summarizer.model as never,
-              // Small enough that any real history overflows it.
-              contextLimit: 20,
               policy: { bufferTokens: 5, reserveOutputTokens: 5, keepLastTurns: 1 },
             }),
           }

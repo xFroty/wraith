@@ -283,6 +283,7 @@ export {
   findCut,
   renderTranscript,
   type CompactionInput,
+  type CompactionRun,
   type CompactionPolicy,
   type CompactionResult,
   type Compactor,

@@ -86,6 +86,19 @@ describe("what is shown regardless of verbosity", () => {
       tokensAfter: 12_000,
     });
     expect(rendered.lines?.[0]).toContain("compacted 12 messages");
+    expect(rendered.lines).toHaveLength(1);
+  });
+
+  test("a summary the run's model wrote says why under the line", () => {
+    const rendered = format({
+      type: "compaction",
+      summary: "…",
+      droppedMessages: 12,
+      tokensBefore: 90_000,
+      tokensAfter: 12_000,
+      fellBack: "the transcript needs about 90000 tokens and vendor:small holds 32000, so the run's model summarised it",
+    });
+    expect(rendered.lines?.[1]).toContain("so the run's model summarised it");
   });
 
   test("a failed summary is said once, and a cancelled one leaves it to the run's error", () => {

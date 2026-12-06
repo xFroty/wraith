@@ -275,18 +275,12 @@ export function createSubagents(options: SubagentsOptions): Subagents {
 
   const compactorFor = async (model: Model): Promise<Compactor | undefined> => {
     if (options.compaction === false) return undefined;
-    // No window size means no compactor: one that cannot know when to fire does nothing.
-    if (model.contextLimit === undefined) {
-      logger.warn("sub-agent runs without compaction: its model's window is unknown", {
-        model: model.modelId,
-      });
-      return undefined;
-    }
+    // Built whatever the window: an unknown one is the loop's to report, as for every agent.
     const named = options.compaction?.model;
     const summariser =
       named === undefined || named === INHERIT_MODEL || models === undefined ? model : await models.resolve(named);
-    // The summarising model, and the window of the model that runs.
-    return createCompactor({ model: summariser, contextLimit: model.contextLimit });
+    // The window is the run's, which the loop passes with each history.
+    return createCompactor({ model: summariser });
   };
 
   /** Builds an agent around a session: a new one, or one read back from the store. */
