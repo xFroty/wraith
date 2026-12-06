@@ -241,6 +241,16 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     config.compaction.enabled && model.contextLimit !== undefined
       ? await auxiliary(config.compaction.model)
       : undefined;
+  if (config.compaction.enabled && model.contextLimit === undefined) {
+    const name = model.ref ?? `${model.providerName}:${model.modelId}`;
+    skipped.push({
+      setting: "compaction",
+      source: name,
+      reason:
+        `the context window of ${name} is unknown, so the conversation is never compacted; ` +
+        "give it as .model(id, { contextLimit })",
+    });
+  }
 
   // Per session, not per agent: a resumed session sends the system prompt it
   // was started with, and that names these directories.

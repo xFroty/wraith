@@ -45,6 +45,13 @@ assert.equal(CORE_VERSION, version, "the version was not injected");
 for (const factory of [openrouter, openaiCompatible, openaiCodex]) assert.equal(typeof factory, "function");
 const snapshot = capabilitySnapshot();
 console.log("snapshot models:", snapshot === undefined ? 0 : Object.keys(snapshot.byModel).length);
+if (snapshot !== undefined) {
+  // A model made in code reads the bundled table: the README's own example knows its window.
+  const [id, info] = Object.entries(snapshot.byProvider.openrouter ?? {}).find(([, row]) => row.contextLimit) ?? [];
+  assert.ok(id, "the snapshot has no openrouter table");
+  assert.equal(openrouter({ apiKey: "x" }).model(id).contextLimit, info.contextLimit, "openrouter() read no window");
+  console.log("openrouter() window:", id, info.contextLimit);
+}
 
 const plain = scriptedModel([{ text: "hello from node" }]);
 const agent = createAgent({ model: testModel(plain.model) });

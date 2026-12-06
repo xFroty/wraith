@@ -9,6 +9,7 @@ import {
   isAgentError,
   sessionSideDir,
   writeTrust,
+  type Model,
   type ProjectInspection,
   type SessionStore,
 } from "@wraith-ai/core";
@@ -50,9 +51,10 @@ async function track(agent: Promise<CodingAgent>): Promise<CodingAgent> {
   return made;
 }
 
-function scripted(steps: readonly ScriptedStep[]) {
+// A window by default, as a model from the catalog has; the test of an unknown one says so.
+function scripted(steps: readonly ScriptedStep[], fields: Partial<Model> = { contextLimit: 200_000 }) {
   const script = scriptedModel(steps);
-  return { script, model: testModel(script.model) };
+  return { script, model: testModel(script.model, fields) };
 }
 
 const call = (toolName: string, input: unknown, toolCallId = "call-1"): ScriptedStep => ({
@@ -374,6 +376,31 @@ describe("reading the config", () => {
     expect(agent.skipped).toEqual([
       { setting: "session.autoTitle", source: "config", reason: "createCodingAgent does not use it" },
     ]);
+  });
+
+  test("a model whose window is unknown runs, and the missing compaction is reported", async () => {
+    const { model } = scripted([{ text: "ok" }], { ref: "local:small" });
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
+
+    await agent.conversation.send("hi");
+
+    expect(agent.conversation.agent?.compactor).toBeUndefined();
+    expect(agent.skipped).toEqual([
+      {
+        setting: "compaction",
+        source: "local:small",
+        reason:
+          "the context window of local:small is unknown, so the conversation is never compacted; " +
+          "give it as .model(id, { contextLimit })",
+      },
+    ]);
+  });
+
+  test("a known window gets a compactor and no report", async () => {
+    const { model } = scripted([]);
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
+    expect(agent.conversation.agent?.compactor).toBeDefined();
+    expect(agent.skipped).toEqual([]);
   });
 });
 

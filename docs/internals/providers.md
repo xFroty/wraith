@@ -64,8 +64,18 @@ released yesterday must be usable. Unknown means "don't know", not "no".
   the backend serves and whose window applies is the provider's knowledge, in
   `providers/catalog-view.ts`. The table is chosen by provider **type**: models.dev knows
   Codex models under `openai`.
-- A snapshot of the catalog ships in the binary (`@wraith-ai/core/snapshot`), so a first run
-  offline still knows windows and prices. It only adds knowledge.
+- A snapshot of the catalog ships in the binary and the packages (`@wraith-ai/core/snapshot`), so
+  a first run offline still knows windows and prices. It only adds knowledge. It holds the
+  by-model view and, one file each, the tables of the built-in types (`BUNDLED_TABLES`,
+  derived from the views). A table is needed, not just the by-model view: OpenRouter calls a
+  model `anthropic/claude-haiku-5.5` where the canonical id is `…-5-5`, and a gateway's window
+  is often not the vendor's.
+- **A provider made in code reads its own table by default.** `openrouter()` and
+  `openaiCodex()` pass their bundled table as `capabilities` unless given one, so `.model()`
+  knows the window without a catalog wired by hand. Each imports only its own file, so
+  OpenRouter does not load OpenAI's rows. `openaiCompatible()` has no table: its name is the
+  user's, so a local model's window comes from `.model(id, { contextLimit })`. The config's
+  registry is unchanged: its host brings the catalog, refreshed.
 - **The Codex window is kept by hand** (`CODEX_WINDOW`, `CODEX_WINDOWS` in
   `providers/catalog-view.ts`). The `openai` table gives the API window; the ChatGPT backend
   accepts far less, so compaction would start several times too late and the session would

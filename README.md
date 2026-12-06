@@ -186,7 +186,13 @@ The `wraith` CLI in this repository is built that way.
 | [`@wraith-ai/testing`](./packages/testing) | scripted models and fixtures for testing agents |
 
 Models: OpenRouter, or any OpenAI-compatible endpoint, including local ones
-(Ollama, vLLM).
+(Ollama, vLLM). OpenRouter models come with their window and prices; a local
+model's window is yours to give, or the conversation is never compacted:
+
+```ts
+const model = openaiCompatible({ name: "ollama", baseURL: "http://localhost:11434/v1" })
+  .model("qwen3", { contextLimit: 32_000 });
+```
 
 ## Also: a CLI and a TUI
 
