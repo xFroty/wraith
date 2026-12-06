@@ -245,6 +245,7 @@ export {
 
 export {
   COMPACTION_TEMPLATE,
+  compactionSpend,
   contextUsage,
   createCompactor,
   defaultCompactionPolicy,

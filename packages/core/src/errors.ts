@@ -20,6 +20,7 @@ export type AgentErrorCode =
   | "run/aborted"
   | "run/nothing-to-run"
   | "compaction/unknown-window"
+  | "compaction/truncated"
   | "conversation/busy"
   | "conversation/no-agent"
   | "attachment/invalid"

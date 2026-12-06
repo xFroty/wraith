@@ -135,6 +135,17 @@ export function providerEnv(loaded: LoadedConfig): (variable: string) => string 
   return (variable) => (refused.has(variable) ? undefined : process.env[variable]);
 }
 
+/**
+ * Settings in a file that was read and that were not applied, said on every run:
+ * a misspelled key otherwise does nothing and looks fine. A refused project's
+ * files were already named at the trust question.
+ */
+export function settingNotices(loaded: LoadedConfig): string[] {
+  return loaded.ignored
+    .filter((item) => item.setting !== "*" && loaded.configFiles.includes(item.source))
+    .map((item) => `setting not applied: ${item.setting} in ${item.source} — ${item.reason}`);
+}
+
 /** The lines `doctor` and `config show` print about trust, so nothing is ignored silently. */
 export function trustReport(loaded: LoadedConfig): string[] {
   const lines = [`project: ${loaded.project}`];

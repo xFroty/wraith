@@ -45,6 +45,9 @@ behaviour without showing it in the types:
   same hard deny.
 - **Command patterns match flat**, without path semantics: `rm *` must cover `rm -rf /`.
   The space before `*` gives a word boundary: `ls *` covers `ls -la`, not `lsof`.
+- **A rule is strict and never empty.** An unknown key or no condition at all is
+  `config/invalid`. Stripped, `{ "tol": "bash", "decision": "allow" }` became a rule with no
+  condition, and a rule with no condition matches every call. Every tool is `"tool": "*"`.
 - **`ask` with no handler is a refusal with its own wording** (`decidedBy: "unattended"`):
   nobody was asked, and the model may know that.
 

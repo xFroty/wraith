@@ -1,5 +1,5 @@
 import { generateText } from "ai";
-import { AgentError } from "../errors";
+import { AgentError, isAgentError } from "../errors";
 import { type Usage, normaliseUsage } from "../events/types";
 import { withRequestFields } from "../providers/cache";
 import { type Model, toModel } from "../providers/model";
@@ -21,16 +21,29 @@ export interface CompactionPolicy {
   keepLastTurns: number;
   /** Head-room for the system prompt and tool declarations, which we do not measure. */
   bufferTokens: number;
-  summaryMaxTokens: number;
+  /**
+   * A cap on the summary's length. Absent: as long as the summarising model
+   * writes and its window still holds. A cap of ours cut long sessions'
+   * summaries short, and a cut summary is refused, not kept.
+   */
+  summaryMaxTokens?: number | undefined;
   reserveOutputTokens: number;
 }
 
 export const defaultCompactionPolicy: CompactionPolicy = {
   keepLastTurns: 2,
   bufferTokens: 20_000,
-  summaryMaxTokens: 4_096,
   reserveOutputTokens: 4_096,
 };
+
+/** The least room a summary needs, to judge whether a summariser can take the transcript at all. */
+const SUMMARY_ROOM = 4_096;
+
+/** What a compaction spent before it failed, so a host can still bill it; undefined when it spent nothing. */
+export function compactionSpend(error: unknown): Usage | undefined {
+  if (!isAgentError(error) || error.code !== "compaction/truncated") return undefined;
+  return error.details.usage as Usage | undefined;
+}
 
 /**
  * What compaction decided, not the resulting history.
@@ -331,6 +344,22 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
   const template = options.template ?? COMPACTION_TEMPLATE;
   const own = options.model === undefined ? undefined : toModel(options.model);
 
+  const promptTokens = (prompt: string): number => Math.ceil((template.length + prompt.length) / CHARACTERS_PER_TOKEN);
+
+  /**
+   * The cap the summary call is sent with: the policy's, else the model's output
+   * limit and the room its window has left after the prompt, whichever is less.
+   * The room keeps `bufferTokens` back, since the prompt's size is an estimate.
+   * Undefined when nothing is known: the provider's own limit applies.
+   */
+  const budgetFor = (model: Model, prompt: string): number | undefined => {
+    if (policy.summaryMaxTokens !== undefined) return policy.summaryMaxTokens;
+    const room =
+      model.contextLimit === undefined ? undefined : model.contextLimit - promptTokens(prompt) - policy.bufferTokens;
+    const limits = [model.info?.outputLimit, room].filter((limit): limit is number => limit !== undefined && limit > 0);
+    return limits.length === 0 ? undefined : Math.min(...limits);
+  };
+
   /**
    * The compactor's own model when the request fits its window, or when its
    * window is unknown and only the provider can say; the run's model when it
@@ -340,7 +369,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
     if (own === undefined) return { model: run };
     if (own.contextLimit === undefined) return { model: own };
 
-    const needed = Math.ceil((template.length + prompt.length) / CHARACTERS_PER_TOKEN) + policy.summaryMaxTokens;
+    const needed = promptTokens(prompt) + (policy.summaryMaxTokens ?? SUMMARY_ROOM);
     if (needed <= own.contextLimit) return { model: own };
     const name = own.ref ?? own.modelId;
     return {
@@ -367,6 +396,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
 
     const prompt = `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`;
     const { model, fellBack } = summariserFor(input.model, prompt);
+    const budget = budgetFor(model, prompt);
 
     // Same boundary cast as the loop: the SDK's option types are keyed on the
     // shape of the call, so one cast here keeps the rest of the file plain.
@@ -375,12 +405,31 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
       system: template,
       prompt,
       ...withRequestFields(options.settings ?? {}, model.requestFields(input.cacheKey)),
-      maxOutputTokens: policy.summaryMaxTokens,
+      ...(budget === undefined ? {} : { maxOutputTokens: budget }),
       ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
     } as Parameters<typeof generateText>[0];
 
     input.onStart?.();
     const generated = await generateText(callOptions);
+    // Priced here, where the model that ran is known. The loop folds this
+    // into the session total through the one door every spend goes through.
+    const usage = priceCall(normaliseUsage(generated.usage), model.pricing, {
+      providerUsage: (generated.usage as { raw?: unknown }).raw,
+      metadata: generated.providerMetadata,
+    });
+
+    // A summary cut short would replace the history with its beginning: the end,
+    // where the latest work is described, would be lost without a word.
+    if (generated.finishReason === "length") {
+      const name = model.ref ?? model.modelId;
+      throw new AgentError(
+        "compaction/truncated",
+        `The summary from ${name} was cut off at its output limit` +
+          `${budget === undefined ? "" : ` (${String(budget)} tokens)`}, so the history is left as it is.` +
+          (policy.summaryMaxTokens === undefined ? "" : " Raise compaction.summaryMaxTokens, or remove it."),
+        { details: { usage } },
+      );
+    }
 
     const summary = generated.text.trim();
     if (summary === "") return null;
@@ -395,12 +444,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
       droppedMessages: dropped.length,
       tokensBefore,
       tokensAfter: estimateTokens(compacted),
-      // Priced here, where the model that ran is known. The loop folds this
-      // into the session total through the one door every spend goes through.
-      usage: priceCall(normaliseUsage(generated.usage), model.pricing, {
-        providerUsage: (generated.usage as { raw?: unknown }).raw,
-        metadata: generated.providerMetadata,
-      }),
+      usage,
       ...(fellBack === undefined ? {} : { fellBack }),
     };
   };

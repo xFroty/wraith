@@ -40,14 +40,24 @@ const domainPatternSchema = z
     'must be a host name, "*.name" for its subdomains, or "*"',
   );
 
-export const permissionRuleSchema = z.object({
-  tool: z.string().optional(),
-  path: z.string().optional(),
-  command: z.string().optional(),
-  /** The host of the address a call claims. Never matched against the address as text. */
-  domain: domainPatternSchema.optional(),
-  decision: permissionDecisionSchema,
-});
+/**
+ * Strict, and never empty: a rule with a misspelled key, its condition stripped,
+ * matched every call, so `{ "tol": "bash", "decision": "allow" }` allowed all of them.
+ * A rule for every tool says so with `"tool": "*"`.
+ */
+export const permissionRuleSchema = z
+  .strictObject({
+    tool: z.string().optional(),
+    path: z.string().optional(),
+    command: z.string().optional(),
+    /** The host of the address a call claims. Never matched against the address as text. */
+    domain: domainPatternSchema.optional(),
+    decision: permissionDecisionSchema,
+  })
+  .refine(
+    (rule) => rule.tool !== undefined || rule.path !== undefined || rule.command !== undefined || rule.domain !== undefined,
+    'a rule needs tool, path, command or domain; "tool": "*" is every tool',
+  );
 
 export const dangerLevelSchema = z.enum(DANGER_LEVELS);
 
@@ -279,7 +289,8 @@ export const configSchema = z.object({
       model: z.string().min(1).default(INHERIT_MODEL),
       keepLastTurns: z.number().int().min(0).max(50).default(2),
       bufferTokens: z.number().int().min(0).default(20_000),
-      summaryMaxTokens: z.number().int().positive().default(4_096),
+      /** A cap on the summary's length. Absent: as long as the model writes and its window holds. */
+      summaryMaxTokens: z.number().int().positive().optional(),
     })
     .prefault({}),
   capabilities: z

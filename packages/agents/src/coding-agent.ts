@@ -374,6 +374,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
             ...defaultCompactionPolicy,
             keepLastTurns: config.compaction.keepLastTurns,
             bufferTokens: config.compaction.bufferTokens,
+            summaryMaxTokens: config.compaction.summaryMaxTokens,
           },
         });
 
