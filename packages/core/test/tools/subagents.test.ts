@@ -320,6 +320,21 @@ describe("what an agent may use", () => {
     expect(system.indexOf("You were started")).toBeLessThan(system.indexOf("## Environment"));
   });
 
+  test("whatever its role, it is told to finish its background work before it reports", async () => {
+    const h = await harness({
+      parent: [spawnCall({ agent: "terse" }), { text: "Done." }],
+      child: [{ text: "ok" }],
+      over: { agents: { terse: { description: "Brief.", system: "Be brief." } } },
+      graceMs: 5_000,
+    });
+    await h.chat.send("go");
+
+    const system = sent(h.child.calls[0]);
+    expect(system).toContain("Be brief.");
+    expect(system).toContain("Do not end with your report while something you started in the background");
+    expect(system).toContain("task_wait");
+  });
+
   test("it is given the instruction files too, as a message and not in its prompt", async () => {
     const h = await harness({
       parent: [spawnCall(), { text: "Done." }],

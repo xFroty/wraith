@@ -144,6 +144,13 @@ const SHARED_ROLE = [
     "will be sent to you, and you carry on with everything you know.",
 ].join("\n\n");
 
+// Every type gets this, its own role or ours: nothing wakes an agent that has reported, so a
+// task it leaves running ends unread.
+const FINISH_IN_THE_BACKGROUND =
+  "Do not end with your report while something you started in the background is still running. " +
+  `Once you have reported, its result reaches no one: wait for what you still need with ${TASK_WAIT_NAME}, ` +
+  `and stop the rest with ${TASK_STOP_NAME}.`;
+
 export const builtinSubagents = {
   explore: {
     description:
@@ -308,7 +315,12 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     const maxSteps = type.maxSteps ?? options.maxSteps;
     const agent = createAgent({
       model: spec.model,
-      system: composeSystemPrompt(type.system, await options.environment?.(spec.model), TOOL_POLICY_GUIDANCE),
+      system: composeSystemPrompt(
+        type.system,
+        FINISH_IN_THE_BACKGROUND,
+        await options.environment?.(spec.model),
+        TOOL_POLICY_GUIDANCE,
+      ),
       instructions: await options.instructions?.(),
       tools: delegation.tools,
       ...(maxSteps === undefined ? {} : { maxSteps }),
