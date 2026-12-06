@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scriptedAnswers, scriptedSummary } from "@wraith-ai/testing";
+import { scriptedAnswers, scriptedSummary, testModel } from "@wraith-ai/testing";
 import { userMessage } from "../../src/agent/messages";
 import { cleanTitle, createTitler } from "../../src/agent/title";
 
@@ -59,11 +59,8 @@ describe("createTitler", () => {
       inputTokens: 120,
       outputTokens: 9,
     });
-    const titler = createTitler({
-      model: scripted.model as never,
-      // A dollar per million either way, so the arithmetic is readable.
-      pricing: { input: 1, output: 1 },
-    });
+    // A dollar per million either way, so the arithmetic is readable.
+    const titler = createTitler({ model: testModel(scripted.model as never, { pricing: { input: 1, output: 1 } }) });
 
     const suggestion = await titler.suggest(exchange);
 

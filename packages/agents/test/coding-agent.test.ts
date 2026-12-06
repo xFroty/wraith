@@ -456,6 +456,36 @@ describe("switching models", () => {
     expect(agent.conversation.agent?.model.ref).toBe("other:big");
   });
 
+  test("a classifier that inherits the model judges on the new one", async () => {
+    const first = scripted([{ text: "one" }]);
+    const firstJudge = scriptedAnswers([{ text: "allow" }]);
+    first.script.model.doGenerate = firstJudge.model.doGenerate;
+    const second = scripted([call("bash", { command: "echo ran", description: "say ran" }), { text: "ok" }], {
+      modelId: "vendor/second",
+      contextLimit: 64_000,
+    });
+    const secondJudge = scriptedAnswers([{ text: "allow" }]);
+    second.script.model.doGenerate = secondJudge.model.doGenerate;
+    const agent = await track(
+      createCodingAgent({
+        cwd: workspace.path,
+        model: first.model,
+        env,
+        mode: "auto",
+        approve: async () => {
+          throw new Error("the classifier allowed it; nobody should be asked");
+        },
+      }),
+    );
+
+    await agent.conversation.send("first question");
+    await agent.setModel(second.model);
+    await agent.conversation.send("run it");
+
+    expect(firstJudge.calls).toHaveLength(0);
+    expect(secondJudge.calls).toHaveLength(1);
+  });
+
   test("a sub-agent started after the switch runs on the new model", async () => {
     const first = scripted([{ text: "one" }]);
     // Shared by the parent and the agent it starts, which run at once: every answer fits either.

@@ -68,7 +68,7 @@ the code needs it.
 - The bill prices `noCacheTokens`, never `inputTokens`. → [providers](./providers.md)
 - Cost is frozen when recorded; reading only sums. → [providers](./providers.md)
 - Prices from config beat the catalog. No price is not zero. → [providers](./providers.md)
-- An agent has no window or prices of its own; its model carries them. → [providers](./providers.md)
+- Only the model carries a window, prices or catalog facts; agents and side models take none of their own. → [providers](./providers.md)
 - OpenRouter's upstream cost is added only for BYOK accounts. → [providers](./providers.md)
 - The Codex context window is kept by hand, per model. → [providers](./providers.md)
 - A ChatGPT subscription serves one person; no multi-user server on it. → [providers](./providers.md)

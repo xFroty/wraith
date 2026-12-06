@@ -13,6 +13,7 @@ import {
 } from "../../src/agent/compact";
 import type { CompactionInput, Compactor, CompactorOptions } from "../../src/agent/compact";
 import type { ModelMessage } from "../../src/agent/messages";
+import { AgentError } from "../../src/errors";
 import { toolResultMessage, userMessage } from "../../src/agent/messages";
 
 /**
@@ -24,15 +25,16 @@ import { toolResultMessage, userMessage } from "../../src/agent/messages";
  */
 
 /**
- * A compactor driven the way the loop drives it: the run's window and model
- * come with each history. The run's model here is one that never answers.
+ * A compactor driven the way the loop drives it: the run's model, with its
+ * window, comes with each history. That model here is one that never answers.
  */
 function compactorFor(contextLimit: number, options: CompactorOptions) {
   const compactor: Compactor = createCompactor(options);
-  const run = { model: testModel(scriptedSummary("the run's model was not to be asked").model), contextLimit };
+  const model = testModel(scriptedSummary("the run's model was not to be asked").model, { contextLimit });
   return {
-    maybeCompact: (input: Omit<CompactionInput, "run">) => compactor.maybeCompact({ ...input, run }),
-    compactNow: (input: Omit<CompactionInput, "run">, note?: string) => compactor.compactNow?.({ ...input, run }, note),
+    maybeCompact: (input: Omit<CompactionInput, "model">) => compactor.maybeCompact({ ...input, model }),
+    compactNow: (input: Omit<CompactionInput, "model">, note?: string) =>
+      compactor.compactNow?.({ ...input, model }, note),
   };
 }
 
@@ -425,9 +427,9 @@ describe("createCompactor", () => {
  */
 describe("who summarises", () => {
   const tight = { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 };
-  const runOf = (text: string) => {
+  const runOf = (text: string, pricing = { input: 1, output: 2 }) => {
     const scripted = scriptedSummary(text, { inputTokens: 90, outputTokens: 20 });
-    return { scripted, model: testModel(scripted.model, { ref: "vendor:big", pricing: { input: 1, output: 2 } }) };
+    return { scripted, model: testModel(scripted.model, { ref: "vendor:big", contextLimit: 300, pricing }) };
   };
 
   test("a summariser too small for the transcript leaves it to the run's model, and says so", async () => {
@@ -438,10 +440,7 @@ describe("who summarises", () => {
       policy: tight,
     });
 
-    const result = await compactor.maybeCompact({
-      messages: conversation(6),
-      run: { model: run.model, contextLimit: 300 },
-    });
+    const result = await compactor.maybeCompact({ messages: conversation(6), model: run.model });
 
     expect(own.calls).toHaveLength(0);
     expect(run.scripted.calls).toHaveLength(1);
@@ -459,7 +458,7 @@ describe("who summarises", () => {
       policy: tight,
     });
 
-    const result = await compactor.maybeCompact({ messages: conversation(6), run: { model: run.model, contextLimit: 300 } });
+    const result = await compactor.maybeCompact({ messages: conversation(6), model: run.model });
 
     expect(run.scripted.calls).toHaveLength(0);
     expect(result?.fellBack).toBeUndefined();
@@ -471,24 +470,33 @@ describe("who summarises", () => {
     const run = runOf("unused");
     const compactor = createCompactor({ model: own.model as never, policy: tight });
 
-    const result = await compactor.maybeCompact({ messages: conversation(6), run: { model: run.model, contextLimit: 300 } });
+    const result = await compactor.maybeCompact({ messages: conversation(6), model: run.model });
 
     expect(own.calls).toHaveLength(1);
     expect(result?.fellBack).toBeUndefined();
   });
 
   test("without a model of its own, the run's model summarises at the run's prices", async () => {
-    const run = runOf("## Goal\nfrom the run's model");
+    const run = runOf("## Goal\nfrom the run's model", { input: 10, output: 10 });
     const compactor = createCompactor({ policy: tight });
 
-    const result = await compactor.maybeCompact({
-      messages: conversation(6),
-      run: { model: run.model, contextLimit: 300, pricing: { input: 10, output: 10 } },
-    });
+    const result = await compactor.maybeCompact({ messages: conversation(6), model: run.model });
 
     expect(result?.summary).toContain("from the run's model");
     expect(result?.fellBack).toBeUndefined();
     expect(result?.usage.costMicros).toBe(110 * 10);
+  });
+
+  test("a run's model with no known window is refused, not compacted against a guess", async () => {
+    const run = runOf("unused");
+    const compactor = createCompactor({ policy: tight });
+    const model = { ...run.model, contextLimit: undefined };
+
+    const refused = await compactor.maybeCompact({ messages: conversation(6), model }).catch((error) => error);
+
+    expect(refused).toBeInstanceOf(AgentError);
+    expect((refused as AgentError).code).toBe("compaction/unknown-window");
+    expect(run.scripted.calls).toHaveLength(0);
   });
 });
 

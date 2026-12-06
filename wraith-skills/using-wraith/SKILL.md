@@ -110,8 +110,8 @@ The rules the types do not show:
   takes: a profile, `"provider:model"`, a bare id when the config has one
   provider, or a `Model`. A name it cannot resolve throws and changes nothing.
   The conversation, its tasks and its sub-agents stay. Sub-agents started
-  afterwards and an inherited compaction model follow; the classifier keeps the
-  model it was built with.
+  afterwards follow, and so do the compactor and the classifier when the config
+  gives them no model of their own.
 - **`sessions` is a directory or a `SessionStore`.**
   - A relative directory is relative to the process's working directory, not
     to `cwd`.

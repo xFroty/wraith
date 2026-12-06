@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import { addUsage, normaliseUsage, type Usage } from "../events/types";
-import { type ModelPrices, priceCall } from "./cost";
+import { priceCall } from "./cost";
 import { noopLogger, type Logger } from "../logger";
 import type {
   ApprovalContext,
@@ -10,7 +10,6 @@ import type {
 } from "../permissions/types";
 import { DEFAULT_CLASSIFIER_DECIDES, type ReasoningEffort } from "../config/schema";
 import { withRequestFields } from "../providers/cache";
-import type { ModelInfo } from "../providers/capabilities";
 import { type Model, toModel } from "../providers/model";
 import { quickestEffort } from "../providers/turn-effort";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
@@ -67,8 +66,12 @@ export interface ClassifierPromptOptions {
 }
 
 export interface ClassifierOptions extends ClassifierPromptOptions {
-  /** The judge's own model; its prices and catalog entry come with it. */
-  model: Model | AgentLanguageModel;
+  /**
+   * The judge's own model; its prices and catalog entry come with it. A
+   * function for a host whose judge follows its own changing model: asked
+   * with each question.
+   */
+  model: Model | AgentLanguageModel | (() => Model | AgentLanguageModel);
   /**
    * The judge's cache key, such as `classifier:<sessionId>`: a key of its own
    * keeps its prompt from evicting the run's. Absent sends no routing key.
@@ -79,20 +82,9 @@ export interface ClassifierOptions extends ClassifierPromptOptions {
   /** What a timeout, provider error or unparseable answer means. */
   onUnsure?: "ask" | "deny";
   escalateAfter?: { consecutive: number; total: number };
-  /**
-   * What the catalog knows about the model, over the model's own `info`. Null
-   * means `low` (`quickestEffort`); models without a `none` level refuse it.
-   * A refused first stage sends every question to a person.
-   */
-  modelInfo?: ModelInfo | null;
   settings?: ModelCallSettings;
   timeoutMs?: number;
   logger?: Logger;
-  /**
-   * Prices over the model's own. Absent on both means the verdict is recorded
-   * without a cost.
-   */
-  pricing?: ModelPrices;
 }
 
 const DEFAULT_ESCALATE = { consecutive: 3, total: 20 };
@@ -303,6 +295,8 @@ export async function classifyCall(
   const logger = options.logger ?? noopLogger;
   const system = classifierSystemPrompt(options);
   const prefix = classifierPrompt(input.request, projectTranscript(input.messages));
+  // Once a question: both stages of one verdict ask the same judge.
+  const judge = toModel(typeof options.model === "function" ? options.model() : options.model);
   let usage: Usage = {};
 
   let first: string;
@@ -312,10 +306,13 @@ export async function classifyCall(
     // Stage 2 keeps the provider default: it answers worse without thinking.
     const stage1 = await callModel(
       options,
+      judge,
       system,
       `${prefix}\n\n${STAGE_1_INSTRUCTION}`,
       STAGE_1_MAX_TOKENS,
-      quickestEffort(options.modelInfo === undefined ? toModel(options.model).info : options.modelInfo),
+      // No catalog entry means `low`: models without a `none` level refuse it,
+      // and a refused first stage sends every question to a person.
+      quickestEffort(judge.info),
     );
     usage = addUsage(usage, stage1.usage);
     first = stage1.text;
@@ -339,6 +336,7 @@ export async function classifyCall(
   try {
     const stage2 = await callModel(
       options,
+      judge,
       system,
       `${prefix}\n\n${STAGE_2_INSTRUCTION}`,
       STAGE_2_MAX_TOKENS,
@@ -366,13 +364,13 @@ interface ModelAnswer {
 
 async function callModel(
   options: ClassifierOptions,
+  model: Model,
   system: string,
   prompt: string,
   maxOutputTokens: number,
   reasoning?: ReasoningEffort,
 ): Promise<ModelAnswer> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const model = toModel(options.model);
 
   // The SDK's option types are keyed on the shape of the call, so one cast
   // keeps the rest plain. The model's own settings stay out: each stage picks
@@ -392,7 +390,7 @@ async function callModel(
     text: generated.text.trim(),
     // Its own rates, not the run's: a cheap judge billed at the conversation's
     // rate passes any test that only checks the cost is above zero.
-    usage: priceCall(normaliseUsage(generated.usage), options.pricing ?? model.pricing, {
+    usage: priceCall(normaliseUsage(generated.usage), model.pricing, {
       providerUsage: (generated.usage as { raw?: unknown }).raw,
       metadata: generated.providerMetadata,
     }),

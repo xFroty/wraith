@@ -3,7 +3,7 @@ import { normaliseUsage, type Usage } from "../events/types";
 import { withRequestFields } from "../providers/cache";
 import { type Model, toModel } from "../providers/model";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
-import { type ModelPrices, priceCall } from "./cost";
+import { priceCall } from "./cost";
 import type { ModelMessage } from "./messages";
 import { renderTranscript } from "./compact";
 
@@ -35,8 +35,6 @@ export interface TitlerOptions {
   model: Model | AgentLanguageModel;
   /** Its own cache key, such as `title:<sessionId>`, so it does not evict the run's prompt. */
   cacheKey?: string;
-  /** Prices over the model's own. */
-  pricing?: ModelPrices;
   settings?: ModelCallSettings;
   template?: string;
 }
@@ -56,7 +54,6 @@ export interface Titler {
 export function createTitler(options: TitlerOptions): Titler {
   const template = options.template ?? TITLE_TEMPLATE;
   const model = toModel(options.model);
-  const pricing = options.pricing ?? model.pricing;
 
   return {
     async suggest(messages, callOptions = {}) {
@@ -88,7 +85,7 @@ export function createTitler(options: TitlerOptions): Titler {
 
       return {
         title,
-        usage: priceCall(normaliseUsage(generated.usage), pricing, {
+        usage: priceCall(normaliseUsage(generated.usage), model.pricing, {
           providerUsage: (generated.usage as { raw?: unknown }).raw,
           metadata: generated.providerMetadata,
         }),

@@ -152,8 +152,8 @@ export interface CodingAgent {
   /**
    * Runs the next turn on another model: a profile, "provider:model", a bare id
    * when the config has one provider, or a `Model` made in code. A turn in
-   * flight finishes on the old one. New sub-agents and the compactor, when the
-   * config inherits, follow; the classifier keeps the model it was built with.
+   * flight finishes on the old one. New sub-agents follow, and so do the
+   * compactor and the classifier when the config gives them no model of their own.
    */
   setModel(model: string | Model): Promise<Model>;
   /** The mode it runs in, after the config had its say. */
@@ -220,8 +220,6 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
   // Resolved before anything is started: a missing model leaves nothing to close.
   let model =
     typeof options.model === "object" ? options.model : await providers.resolve(options.model);
-  const auxiliary = (ref: string): Promise<Model> =>
-    ref === INHERIT_MODEL ? Promise.resolve(model) : providers.resolve(ref);
 
   const store = sessionStore(options.sessions);
   const session = await openSession(store, options.session);
@@ -232,7 +230,8 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     mode === "auto"
       ? chainApproval(
           createClassifierApproval({
-            model: await auxiliary(classifier.model),
+            // Inherited, it asks whichever model the conversation is on now.
+            model: classifier.model === INHERIT_MODEL ? () => model : await providers.resolve(classifier.model),
             cacheKey: `classifier:${session.id}`,
             decides: classifier.decides,
             onUnsure: classifier.onUnsure,
@@ -248,7 +247,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
   // Inherited, the summariser is left out and the compactor uses the run's model, whichever it is now.
   const compactionModel =
     config.compaction.enabled && config.compaction.model !== INHERIT_MODEL
-      ? await auxiliary(config.compaction.model)
+      ? await providers.resolve(config.compaction.model)
       : undefined;
   if (config.compaction.enabled && model.contextLimit === undefined) {
     const name = model.ref ?? `${model.providerName}:${model.modelId}`;

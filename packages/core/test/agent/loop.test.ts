@@ -1238,7 +1238,7 @@ describe("compaction", () => {
     await expectResumeContinues(agent, scripted, seeded, records);
   });
 
-  test("passes the run's model, window and prices with the history", async () => {
+  test("passes the run's model, which carries its window and prices, with the history", async () => {
     const seen: CompactionInput[] = [];
     const compactor: Compactor = {
       async maybeCompact(input) {
@@ -1253,7 +1253,8 @@ describe("compaction", () => {
 
     await collect(run(agent, { session: session(), prompt: "hi" }));
 
-    expect(seen[0]?.run).toEqual({ model: agent.model, contextLimit: 64_000, pricing: { input: 3, output: 15 } });
+    expect(seen[0]?.model).toBe(agent.model);
+    expect(seen[0]?.model.contextLimit).toBe(64_000);
   });
 
   test("a compactor with no window to measure against says so once, and is never asked", async () => {
