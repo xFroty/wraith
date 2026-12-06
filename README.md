@@ -85,6 +85,14 @@ The project's `package.json` needs `"type": "module"`. The `grep` tool needs
 [ripgrep](https://github.com/BurntSushi/ripgrep) on `PATH`; on Windows, `bash`
 uses Git Bash, found through `git`.
 
+Who answers the questions is one option:
+
+```ts
+createCodingAgent({ cwd, model, approve: askMe });                 // you answer
+createCodingAgent({ cwd, model, mode: "auto", approve: askMe });   // a model answers first, and asks you when unsure
+createCodingAgent({ cwd, model, mode: "yolo" });                   // nobody is asked; deny rules still hold
+```
+
 This agent reads no file it was not given. Pass `config: "trusted"` to have it
 read `~/.wraith/config.json` and `AGENTS.md`, yours and the project's;
 `"untrusted"` reads only yours.
