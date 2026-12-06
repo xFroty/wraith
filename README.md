@@ -104,7 +104,6 @@ const deploy = defineTool({
   description: "Deploy the current branch to staging.",
   danger: "exec",
   inputSchema: z.object({ service: z.string() }),
-  resources: () => ({}),
   execute: async ({ service }) => ({ url: await deployToStaging(service) }),
 });
 
