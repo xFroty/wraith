@@ -32,7 +32,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CORE_VERSION, createAgent, createSession, run } from "@wraith-ai/core";
+import { CORE_VERSION, configSchema, createAgent, createSession, registryFromConfig, run } from "@wraith-ai/core";
 import { openrouter } from "@wraith-ai/core/providers/openrouter";
 import { openaiCompatible } from "@wraith-ai/core/providers/openai-compatible";
 import { openaiCodex } from "@wraith-ai/core/providers/openai-codex";
@@ -51,6 +51,9 @@ if (snapshot !== undefined) {
   assert.ok(id, "the snapshot has no openrouter table");
   assert.equal(openrouter({ apiKey: "x" }).model(id).contextLimit, info.contextLimit, "openrouter() read no window");
   console.log("openrouter() window:", id, info.contextLimit);
+  // The config's registry, given no catalog, loads the same table on demand.
+  const registry = registryFromConfig(configSchema.parse({ providers: { openrouter: { type: "openrouter", apiKey: "x" } } }));
+  assert.equal((await registry.resolve("openrouter:" + id)).contextLimit, info.contextLimit, "registryFromConfig read no window");
 }
 
 const plain = scriptedModel([{ text: "hello from node" }]);

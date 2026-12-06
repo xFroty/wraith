@@ -1,6 +1,7 @@
 import { WRAITH, type AppIdentity } from "../app";
 import { type Config, defaultApiKeyEnv, INHERIT_MODEL, type ReasoningEffort } from "../config/schema";
 import { AgentError } from "../errors";
+import { bundledTableLoaders } from "../snapshot/table";
 import { cacheOptionsFor } from "./cache";
 import type { ModelCapabilities } from "./capabilities";
 import { type CatalogModel, parseModelCatalog } from "./catalog";
@@ -103,7 +104,11 @@ export interface RegistryFromConfigOptions {
   env?: (variable: string) => string | undefined;
   /** Extra loaders, merged over the built-ins and keyed by provider type. Lets a host add vendors. */
   factories?: Record<string, ProviderFactoryLoader>;
-  /** Where windows and prices come from; without it they are unknown. */
+  /**
+   * Where windows and prices come from. Left out, each built-in type reads the
+   * table bundled with the package, as its constructor does; a type with no
+   * table, such as openai-compatible, knows neither.
+   */
   capabilities?: ModelCapabilities;
   /** Whose command and directory error messages name. Only branding. */
   app?: AppIdentity;
@@ -249,10 +254,11 @@ export function registryFromConfig(
       app,
       ...(credential === undefined ? {} : { credential }),
     });
+    const capabilities = options.capabilities ?? (await bundledTableLoaders[providerConfig.type]?.());
     const provider = providerFrom(instance, {
       name,
       view: catalogView(name, providerConfig.type),
-      capabilities: options.capabilities,
+      capabilities,
       cache: cacheOptionsFor(config, name),
     });
     return { provider, instance };

@@ -5,15 +5,16 @@ import { capabilitiesFromTable, memoryCredentialStore } from "@wraith-ai/core";
 import { openaiCodex } from "@wraith-ai/core/providers/openai-codex";
 import { openrouter } from "@wraith-ai/core/providers/openrouter";
 import { BUNDLED_TABLES } from "../../src/providers/catalog-view";
-import { bundledTable } from "../../src/snapshot/table";
+import { bundledTable, bundledTableLoaders } from "../../src/snapshot/table";
 
 /**
  * The bundled tables are written by the build, so a checkout holds empty
  * stubs and no window can be read from them here; `scripts/check-packages.ts`
  * reads one from a real build. What a checkout can check is the wiring: each
  * table a built-in type reads has a stub, the snapshot carries it, and the
- * type's constructor imports it. A JSON import is static, so these are lists;
- * this keeps them from drifting from the views.
+ * type's constructor imports it and the registry's loader loads it. A JSON
+ * import is a literal, so these are lists; this keeps them from drifting from
+ * the views.
  */
 
 const src = resolve(import.meta.dir, "..", "..", "src");
@@ -24,14 +25,21 @@ describe("the bundled tables", () => {
   });
 
   for (const [type, table] of Object.entries(BUNDLED_TABLES)) {
-    test(`${type}: a committed stub, carried by the snapshot, read by the constructor`, () => {
+    test(`${type}: a committed stub, carried by the snapshot, read by the constructor and the registry`, async () => {
       expect(existsSync(join(src, "snapshot", "tables", `${table}.json`))).toBe(true);
       expect(readFileSync(join(src, "snapshot", "index.ts"), "utf8")).toContain(`"./tables/${table}.json"`);
       expect(readFileSync(join(src, "providers", `${type}.ts`), "utf8")).toContain(
         `"../snapshot/tables/${table}.json"`,
       );
+      expect(readFileSync(join(src, "snapshot", "table.ts"), "utf8")).toContain(`"./tables/${table}.json"`);
+      const loaded = await bundledTableLoaders[type]?.();
+      expect(loaded?.lookup(table, "no/such-model")).toBeNull();
     });
   }
+
+  test("the registry has a loader for each, and for nothing else", () => {
+    expect(Object.keys(bundledTableLoaders).sort()).toEqual(Object.keys(BUNDLED_TABLES).sort());
+  });
 
   test("a table is a catalog for the table's own name only", () => {
     const capabilities = bundledTable("openrouter", { "vendor/big": { contextLimit: 200_000 } });

@@ -70,12 +70,16 @@ released yesterday must be usable. Unknown means "don't know", not "no".
   derived from the views). A table is needed, not just the by-model view: OpenRouter calls a
   model `anthropic/claude-haiku-5.5` where the canonical id is `…-5-5`, and a gateway's window
   is often not the vendor's.
-- **A provider made in code reads its own table by default.** `openrouter()` and
-  `openaiCodex()` pass their bundled table as `capabilities` unless given one, so `.model()`
-  knows the window without a catalog wired by hand. Each imports only its own file, so
-  OpenRouter does not load OpenAI's rows. `openaiCompatible()` has no table: its name is the
-  user's, so a local model's window comes from `.model(id, { contextLimit })`. The config's
-  registry is unchanged: its host brings the catalog, refreshed.
+- **A provider reads its own table by default.** `openrouter()` and `openaiCodex()` pass
+  their bundled table as `capabilities` unless given one, so `.model()` knows the window
+  without a catalog wired by hand. Each imports only its own file, so OpenRouter does not
+  load OpenAI's rows. `registryFromConfig` without `capabilities` does the same by type
+  (`bundledTableLoaders` in `snapshot/table.ts`), with a dynamic import when it first builds
+  the provider, since it is in the main entry and does not know the config's types up front.
+  `openai-compatible` has no table: its name is the user's, so a local model's window comes
+  from `.model(id, { contextLimit })` or the profile. A bundled table is frozen at build
+  time and holds two tables; the CLI and the preset still pass the cached models.dev catalog,
+  which knows newer models and every table a config names.
 - **The Codex window is kept by hand** (`CODEX_WINDOW`, `CODEX_WINDOWS` in
   `providers/catalog-view.ts`). The `openai` table gives the API window; the ChatGPT backend
   accepts far less, so compaction would start several times too late and the session would

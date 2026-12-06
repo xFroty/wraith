@@ -12,3 +12,13 @@ import { capabilitiesFromTable, type ModelCapabilities, type ModelInfo } from ".
 export function bundledTable(table: string, rows: unknown): ModelCapabilities {
   return capabilitiesFromTable({ [table]: rows as Record<string, ModelInfo> });
 }
+
+/**
+ * The bundled table of each built-in type, loaded on demand: a registry made from
+ * config loads only the tables of the providers it builds. Keyed by provider type,
+ * like the factories; the specifiers stay literal so the bundler still finds them.
+ */
+export const bundledTableLoaders: Readonly<Record<string, () => Promise<ModelCapabilities>>> = {
+  openrouter: () => import("./tables/openrouter.json").then((module) => bundledTable("openrouter", module.default)),
+  "openai-codex": () => import("./tables/openai.json").then((module) => bundledTable("openai", module.default)),
+};
