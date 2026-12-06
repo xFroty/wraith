@@ -118,6 +118,8 @@ export interface ScriptedModel {
 export interface ScriptedSummaryOptions {
   inputTokens?: number;
   outputTokens?: number;
+  /** `"length"` for a summary cut off at the output limit. */
+  finishReason?: "stop" | "length";
 }
 
 /**
@@ -143,7 +145,7 @@ export function scriptedSummary(
       });
       return {
         content: [{ type: "text", text }],
-        finishReason: { unified: "stop", raw: undefined },
+        finishReason: { unified: options.finishReason ?? "stop", raw: undefined },
         usage: {
           inputTokens: { total: options.inputTokens ?? 0 },
           outputTokens: { total: options.outputTokens ?? 0 },

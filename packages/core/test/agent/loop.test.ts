@@ -16,7 +16,7 @@ import { run } from "../../src/agent/loop";
 import { userMessage } from "../../src/agent/messages";
 import { hasToolCall } from "../../src/agent/stop";
 import type { ToolRunner } from "../../src/agent/tools";
-import { isAgentError } from "../../src/errors";
+import { AgentError, isAgentError } from "../../src/errors";
 import type { AgentEvent } from "../../src/events/types";
 import type { Model } from "../../src/providers/model";
 import { lastInstructions } from "../../src/agent/instructions";
@@ -1321,6 +1321,28 @@ describe("compaction", () => {
     const { events } = await collect(run(agent, { session: seeded, prompt: "next" }));
 
     expect(eventsOfType(events, "compaction")[0]?.fellBack).toBe("the summariser had no room");
+  });
+
+  test("a summary refused for being cut off leaves the history whole, and is still billed", async () => {
+    const compactor: Compactor = {
+      async maybeCompact({ onStart }) {
+        onStart?.();
+        throw new AgentError("compaction/truncated", "The summary was cut off.", {
+          details: { usage: { inputTokens: 30, outputTokens: 10 } },
+        });
+      },
+    };
+    const { agent, scripted } = agentWith([{ text: "ok", inputTokens: 5, outputTokens: 1 }], { compactor });
+    const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
+
+    const { types, events, records, result } = await collect(run(agent, { session: seeded, prompt: "next" }));
+
+    expect(types.slice(0, 4)).toEqual(["run-start", "step-start", "compaction-start", "compaction-failed"]);
+    expect(eventsOfType(events, "compaction-failed")[0]?.error.code).toBe("compaction/truncated");
+    expect(records.some((record) => record.type === "compaction")).toBe(false);
+    expect(JSON.stringify(scripted.calls[0])).toContain("old talk");
+    expect(result.reason).toBe("stop");
+    expect(result.usage.inputTokens).toBe(35);
   });
 
   test("no compactor means no compaction events at all", async () => {

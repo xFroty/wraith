@@ -57,7 +57,7 @@ import { loadSystemPrompt, sessionEnvironment, trustBoundary } from "./prompt";
 import { dropEmptyScratchpad, dropEmptyTasksDir, sessionRoots, touchScratchpad } from "./roots";
 import { openSessionStore, sessionDirOf } from "./store";
 import { toolSources, webToolOptions } from "./tool-options";
-import { mcpEnv, providerEnv, type Scope } from "./trust";
+import { mcpEnv, providerEnv, type Scope, settingNotices } from "./trust";
 
 /**
  * Assembles the agent in two halves. A workspace is read once from disk and
@@ -156,7 +156,7 @@ export async function openWorkspace(scope: Scope): Promise<Workspace> {
     registry: registryFor(loaded, capabilities),
     store: openSessionStore(config, paths),
     agents: kinds.agents,
-    notices: [...surprisingKeySources(loaded), ...agentNotices(kinds.skipped)],
+    notices: [...settingNotices(loaded), ...surprisingKeySources(loaded), ...agentNotices(kinds.skipped)],
     web: webToolOptions(loaded),
     instructions,
     mcp: createMcpServers(config.mcpServers, {
@@ -486,6 +486,7 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
     ...defaultCompactionPolicy,
     keepLastTurns: config.compaction.keepLastTurns,
     bufferTokens: config.compaction.bufferTokens,
+    summaryMaxTokens: config.compaction.summaryMaxTokens,
   };
 
   const compactionModel =

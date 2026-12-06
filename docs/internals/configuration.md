@@ -67,6 +67,12 @@ or `cwd`.
 
 ## Settings you can see
 
+**A key no schema declares is reported, not refused.** It lands in `ignored` with its file,
+and the CLI says it on every run: stripped silently, a misspelled key was a setting that did
+nothing while the file looked right. Not an error, because one file serves several hosts and
+each knows only its own `extend`. Permission rules are the exception and are strict
+([approvals](./approvals.md)): there a dropped key widens what is allowed.
+
 `wraith config show` prints the merged config, so every `.default()` in the schema is
 visible and every `.optional()` disappears. **If a field's default has a name, the field is
 not optional**: it gets that name as its default (`INHERIT_MODEL`, `"inherit"`, for model

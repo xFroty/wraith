@@ -182,6 +182,14 @@ while dropping the oldest messages loses exactly what tells the agent what it is
   result's `fellBack` says why, the `compaction` event carries it, and the usage is priced at
   the run's model. Its own window unknown, the summariser is tried. A summary in parts, each
   without the rest, was rejected: it contradicts itself.
+- **The summary has no length of ours.** Its cap is the summarising model's output limit or
+  the room its window has left after the transcript, whichever is less; with neither known,
+  the provider's. A fixed 4096 cut long sessions' summaries short. `compaction.summaryMaxTokens`
+  is an optional cap for whoever wants one.
+- **A summary cut off at the cap is refused** (`compaction/truncated`): it would replace the
+  history with its beginning and lose the end, where the latest work is. The history stays
+  as it is, and the call is still billed: the error carries its usage, which
+  `compactionSpend(error)` returns for the loop and for a host's `/compact`.
 - **Events:** `compaction-start` only when the model is really called (summarising takes tens
   of seconds; without a signal people press Esc). Every start has exactly one end:
   `compaction` or `compaction-failed`.

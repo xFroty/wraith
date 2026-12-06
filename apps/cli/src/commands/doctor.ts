@@ -198,9 +198,10 @@ export async function doctor(scope: Scope): Promise<{ output: string; ok: boolea
 
   const lines = [`${APP_NAME} doctor`, "", ...rows.map(render)];
 
-  // Said, not counted: an ignored project setting is the protection working.
+  // Said, not counted: an ignored project setting is the protection working,
+  // and a misspelled key has to be found to be fixed.
   const ignored = trustReport(loaded).slice(1);
-  if (ignored.length > 0) lines.push("", "project settings not applied:", ...ignored);
+  if (ignored.length > 0) lines.push("", "settings not applied:", ...ignored);
 
   // With the reason, so the file can be fixed without reading how they are parsed.
   if (kinds.skipped.length > 0) {

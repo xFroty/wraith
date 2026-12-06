@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, readTrust, trustFilePath } from "@wraith-ai/core";
 import { captureIO } from "../src/io";
-import { decideTrust, providerEnv, trustCommand } from "../src/trust";
+import { decideTrust, providerEnv, settingNotices, trustCommand } from "../src/trust";
 
 // The question lives here, in the host. Each test gets its own home and workspace.
 
@@ -229,5 +229,24 @@ describe("provider keys from a project's .env", () => {
       if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
       else process.env.OPENROUTER_API_KEY = previous;
     }
+  });
+});
+
+describe("settings that were not applied", () => {
+  /** A misspelled key used to vanish in the schema, and the file looked right. */
+  test("a key no schema declares is said on every run; an untrusted project's files are not repeated", () => {
+    writeFileSync(join(home, "config.json"), '{"compaction":{"summaryMaxToken":9}}');
+    withProjectConfig();
+
+    const untrusted = loadConfig({ project: "untrusted", cwd: workspace, env: { WRAITH_HOME: home } });
+    expect(settingNotices(untrusted)).toEqual([
+      `setting not applied: compaction.summaryMaxToken in ${join(home, "config.json")} — no such setting; misspelled, or another program's`,
+    ]);
+
+    // The project's yolo was refused by the floor, in a file that was read.
+    const trusted = loadConfig({ project: "trusted", cwd: workspace, env: { WRAITH_HOME: home } });
+    const notices = settingNotices(trusted);
+    expect(notices).toHaveLength(2);
+    expect(notices.some((line) => line.includes("permissions.mode") && line.includes("yolo"))).toBe(true);
   });
 });

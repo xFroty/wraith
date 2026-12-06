@@ -4,6 +4,7 @@ import {
   COMPACTION_TEMPLATE,
   IMAGE_TOKEN_ESTIMATE,
   applyCompaction,
+  compactionSpend,
   contextUsage,
   createCompactor,
   defaultCompactionPolicy,
@@ -497,6 +498,90 @@ describe("who summarises", () => {
     expect(refused).toBeInstanceOf(AgentError);
     expect((refused as AgentError).code).toBe("compaction/unknown-window");
     expect(run.scripted.calls).toHaveLength(0);
+  });
+});
+
+describe("the summary's length", () => {
+  const tight = { bufferTokens: 50, reserveOutputTokens: 50, keepLastTurns: 1 };
+  const capOf = (scripted: { requests: { options?: Record<string, unknown> }[] }) =>
+    scripted.requests[0]?.options?.["maxOutputTokens"];
+
+  /**
+   * A fixed cap of ours cut long sessions' summaries short, and the cut summary
+   * replaced the history: the end, where the latest work was described, was lost.
+   */
+  test("a summary cut off at its output limit is refused, and the refusal carries what it cost", async () => {
+    const scripted = scriptedSummary("## Goal\nship M4 and then", {
+      inputTokens: 90,
+      outputTokens: 20,
+      finishReason: "length",
+    });
+    const model = testModel(scripted.model, { ref: "vendor:big", contextLimit: 100_000, pricing: { input: 1, output: 2 } });
+    const compactor = createCompactor({ policy: tight });
+
+    const refused = await compactor.compactNow?.({ messages: conversation(6), model }).catch((error) => error);
+
+    expect(refused).toBeInstanceOf(AgentError);
+    expect((refused as AgentError).code).toBe("compaction/truncated");
+    expect((refused as AgentError).message).toContain("vendor:big");
+    expect(compactionSpend(refused)?.costMicros).toBe(90 * 1 + 20 * 2);
+    expect(compactionSpend(new AgentError("compaction/unknown-window", "no window"))).toBeUndefined();
+  });
+
+  test("a cap someone set is named in the refusal, since raising it is the way out", async () => {
+    const scripted = scriptedSummary("cut", { finishReason: "length" });
+    const model = testModel(scripted.model, { contextLimit: 100_000 });
+    const compactor = createCompactor({ policy: { ...tight, summaryMaxTokens: 500 } });
+
+    const refused = (await compactor.compactNow?.({ messages: conversation(6), model }).catch((error) => error)) as AgentError;
+
+    expect(refused.message).toContain("(500 tokens)");
+    expect(refused.message).toContain("compaction.summaryMaxTokens");
+  });
+
+  test("without a cap the summary may run to the model's output limit", async () => {
+    const scripted = scriptedSummary("## Goal\nship M4");
+    const model = testModel(scripted.model, { contextLimit: 1_000_000, info: { outputLimit: 32_000 } });
+
+    await createCompactor({ policy: tight }).compactNow?.({ messages: conversation(6), model });
+
+    expect(capOf(scripted)).toBe(32_000);
+  });
+
+  test("and no further than the room the window has left after the transcript", async () => {
+    const scripted = scriptedSummary("## Goal\nship M4");
+    const model = testModel(scripted.model, { contextLimit: 2_000, info: { outputLimit: 32_000 } });
+
+    await createCompactor({ policy: tight }).compactNow?.({ messages: conversation(6), model });
+
+    const cap = capOf(scripted) as number;
+    expect(cap).toBeGreaterThan(0);
+    expect(cap).toBeLessThan(2_000 - tight.bufferTokens);
+  });
+
+  test("a cap someone set is sent as it is", async () => {
+    const scripted = scriptedSummary("## Goal\nship M4");
+    const model = testModel(scripted.model, { contextLimit: 1_000_000, info: { outputLimit: 32_000 } });
+
+    await createCompactor({ policy: { ...tight, summaryMaxTokens: 1_234 } }).compactNow?.({
+      messages: conversation(6),
+      model,
+    });
+
+    expect(capOf(scripted)).toBe(1_234);
+  });
+
+  test("with nothing known about the summariser, no cap is sent and the provider's own applies", async () => {
+    const own = scriptedSummary("## Goal\nship M4");
+    const run = testModel(scriptedSummary("unused").model, { contextLimit: 300 });
+
+    await createCompactor({ model: own.model as never, policy: tight }).compactNow?.({
+      messages: conversation(6),
+      model: run,
+    });
+
+    expect(own.requests).toHaveLength(1);
+    expect(capOf(own)).toBeUndefined();
   });
 });
 

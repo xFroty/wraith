@@ -106,9 +106,31 @@ describe("a host's own settings", () => {
   });
 
   /** The reason the extension exists: this is what happened to every host's setting before it. */
-  test("without the extension the key is dropped", () => {
-    const { config } = load({ readFile: files({ [USER]: { ui: { wide: true } } }) });
+  test("without the extension the key is dropped, and said to be", () => {
+    const { config, ignored } = load({ readFile: files({ [USER]: { ui: { wide: true } } }) });
     expect("ui" in config).toBe(false);
+    expect(ignored).toEqual([{ source: USER, setting: "ui", reason: "no such setting; misspelled, or another program's" }]);
+  });
+
+  /** Stripped, a misspelled key was a setting that did nothing and looked fine. */
+  test("a key no schema declares is reported with its file and path, at any depth", () => {
+    const { config, ignored } = loadConfig({
+      ...base,
+      project: "trusted",
+      extend: host,
+      readFile: files({
+        [USER]: { ui: { wide: true, wdie: true }, compaction: { summaryMaxToken: 9 } },
+        [PROJECT]: { limit: { maxSteps: 3 }, providers: { local: { type: "openai-compatible", baseURL: "http://localhost:1", modle: "x" } } },
+      }),
+    });
+
+    expect(config.ui.wide).toBe(true);
+    expect(ignored.map((item) => `${item.source}: ${item.setting}`)).toEqual([
+      `${USER}: ui.wdie`,
+      `${USER}: compaction.summaryMaxToken`,
+      `${PROJECT}: limit`,
+      `${PROJECT}: providers.local.modle`,
+    ]);
   });
 
   /** A host's `permissions` would be a second policy, so it adds keys and replaces none. */
@@ -145,6 +167,25 @@ describe("loadConfig precedence", () => {
     expect(load().config.permissions.classifier.decides).toEqual(["write", "exec", "network"]);
   });
 
+  /** A misspelled key was stripped, and the rule left behind matched every call. */
+  test("a rule with a key it does not know, or with no condition at all, is refused rather than allowing everything", () => {
+    const refusal = (rule: Record<string, unknown>): string => {
+      try {
+        load({ overrides: { permissions: { rules: [rule as never] } } });
+      } catch (error) {
+        expect(isAgentError(error) && error.code).toBe("config/invalid");
+        return (error as Error).message;
+      }
+      throw new Error(`expected ${JSON.stringify(rule)} to be refused`);
+    };
+
+    expect(refusal({ tol: "bash", decision: "allow" })).toContain("tol");
+    expect(refusal({ decision: "allow" })).toContain('"tool": "*"');
+    expect(load({ overrides: { permissions: { rules: [{ tool: "*", decision: "allow" }] } } }).config.permissions.rules).toEqual([
+      { tool: "*", decision: "allow" },
+    ]);
+  });
+
   test("a rule may name a host, its subdomains, or every host — and no other pattern", () => {
     const rules = (domain: string) => ({
       overrides: { permissions: { rules: [{ tool: "web_fetch", domain, decision: "allow" as const }] } },
@@ -175,7 +216,6 @@ describe("loadConfig precedence", () => {
       model: INHERIT_MODEL,
       keepLastTurns: 2,
       bufferTokens: 20_000,
-      summaryMaxTokens: 4_096,
     });
     expect(config.capabilities).toEqual({ source: "models.dev", ttlHours: 24 });
   });

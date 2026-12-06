@@ -2,6 +2,7 @@ import {
   APP_NAME,
   addUsage,
   builtinOAuthMethods,
+  compactionSpend,
   createConversation,
   formatDuration,
   imageFromBytes,
@@ -1649,7 +1650,17 @@ export async function createController(
       ]);
       await refreshTotals(session.id);
     } catch (error) {
+      // A summary refused for being cut off was still paid for.
+      const spent = compactionSpend(error);
       fail(problem(error));
+      if (spent !== undefined) {
+        try {
+          await chat.append([{ type: "usage", usage: spent }]);
+          await refreshTotals(session.id);
+        } catch (writeError) {
+          fail(problem(writeError));
+        }
+      }
     }
   };
 

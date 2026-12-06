@@ -294,7 +294,10 @@ Each of these compiles either way. Only one way works.
     passes the run's model, with its window, with each history. With no window there is no
     compaction rather than a guessed one, and the run says so once with
     `compaction-failed`. A summariser too small for the transcript is skipped
-    for the run's model, and the `compaction` event's `fellBack` says so.
+    for the run's model, and the `compaction` event's `fellBack` says so. A
+    summary cut off at its output limit is refused (`compaction/truncated`) and
+    the history is kept; a host calling `compactNow` itself records
+    `compactionSpend(error)` as usage, since the call was paid for.
 
 ### Prompt cache and cost
 
@@ -378,7 +381,8 @@ Each of these compiles either way. Only one way works.
     default.** A repository's `.wraith/` and `.env` can point the agent at a
     program and your keys at a server. Show `loaded.ignored`.
 46. **Your own settings go in the same files through `loadConfig({ extend })`.**
-    A key nobody declared is stripped.
+    A key nobody declared is not applied and comes back in `loaded.ignored`:
+    show it, or a misspelled setting silently does nothing.
 47. **Another product name: `defineApp({ name })`.** It changes `.wraith/`,
     `~/.wraith/` and `WRAITH_*` everywhere.
 

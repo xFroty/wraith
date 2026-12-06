@@ -871,6 +871,38 @@ describe("the other commands", () => {
     await controller.close();
   });
 
+  /** Refused for being cut off, the summary was still written and paid for. */
+  test("/compact with a summary cut off keeps the history, says why, and bills the call", async () => {
+    const store = createMemorySessionStore({ newId: () => "seeded" });
+    const seeded = await store.create({ meta: { source: "chat" }, messages: threeTurns() });
+    const workspace = await fakeDeps({ store, session: seeded, contextLimit: 100_000 });
+    const original = workspace.deps.buildAgent.bind(workspace.deps);
+    const deps = {
+      ...workspace.deps,
+      buildAgent: async (request: Parameters<typeof original>[0]) => {
+        const built = await original(request);
+        const cutOff = async (): Promise<never> => {
+          throw new AgentError("compaction/truncated", "The summary was cut off.", {
+            details: { usage: { inputTokens: 30, outputTokens: 10 } },
+          });
+        };
+        return { ...built, agent: { ...built.agent, compactor: { maybeCompact: async () => null, compactNow: cutOff } } };
+      },
+    };
+    const controller = await createController(deps, OPTIONS);
+
+    controller.submit("/compact");
+    await until(() => transcript(controller).includes("The summary was cut off."), "the refusal");
+    await until(async () => ((await store.records("seeded")) ?? []).some((record) => record.type === "usage"), "the bill");
+
+    expect(controller.session.messages).toHaveLength(6);
+    const written = ((await store.records("seeded")) ?? []).filter(
+      (record) => record.type === "compaction" || record.type === "usage",
+    );
+    expect(written).toMatchObject([{ type: "usage", usage: { inputTokens: 30, outputTokens: 10 } }]);
+    await controller.close();
+  });
+
   test("/compact on a compactor that cannot be asked says so instead of throwing", async () => {
     const workspace = await fakeDeps({ contextLimit: 100_000 });
     const original = workspace.deps.buildAgent.bind(workspace.deps);

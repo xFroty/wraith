@@ -16,7 +16,7 @@ import type { Session } from "../session/session";
 import type { Agent } from "./agent";
 import type { Prompt } from "./attachments";
 import { imagesForModel } from "./request-images";
-import { applyCompaction, type CompactionResult } from "./compact";
+import { applyCompaction, compactionSpend, type CompactionResult } from "./compact";
 import { priceCall, routedProvider } from "./cost";
 import type { Inbox, InboxRecord } from "./inbox";
 import {
@@ -343,6 +343,9 @@ async function* loop(
         }
         agent.logger.warn("compaction failed, continuing without it", { error: String(error) });
         failure = serializeError(error);
+        // A summary that was written and refused was still paid for.
+        const spent = compactionSpend(error);
+        if (spent !== undefined) addUsageRecord(spent);
       }
 
       // Every start gets an end, so a front end's "compacting…" always goes away.

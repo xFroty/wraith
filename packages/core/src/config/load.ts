@@ -64,7 +64,10 @@ export interface LoadedConfig<C extends Config = Config> {
   paths: AppPaths;
   /** The decision this was loaded under, echoed for whoever prints the result. */
   project: ProjectTrust;
-  /** Everything the project tried to set and did not get to. */
+  /**
+   * Every setting present and not applied: what the project was refused, and
+   * keys no schema declares, misspelled or another host's.
+   */
   ignored: IgnoredSetting[];
   /** Which layers actually contributed, for `wraith config show`. */
   origins: ConfigOrigin[];
@@ -342,6 +345,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** Objects merge recursively; arrays and scalars are replaced wholesale. */
+/** Keys a file set that the parsed config lacks, as dotted paths. */
+function undeclaredKeys(given: Record<string, unknown>, parsed: Record<string, unknown>, prefix = ""): string[] {
+  const found: string[] = [];
+  for (const [key, value] of Object.entries(given)) {
+    const path = prefix === "" ? key : `${prefix}.${key}`;
+    const kept = parsed[key];
+    if (!Object.hasOwn(parsed, key)) found.push(path);
+    else if (isPlainObject(value) && isPlainObject(kept)) found.push(...undeclaredKeys(value, kept, path));
+  }
+  return found;
+}
+
 function deepMerge(
   base: Record<string, unknown>,
   patch: Record<string, unknown>,
@@ -470,6 +485,7 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   const origins: ConfigOrigin[] = ["defaults"];
   const configFiles: string[] = [];
   let merged: Record<string, unknown> = {};
+  const applied: { path: string; settings: Record<string, unknown> }[] = [];
 
   const layers: { path: string | undefined; origin: ConfigOrigin; project: boolean }[] = [
     { path: paths.userConfig, origin: "user", project: false },
@@ -486,7 +502,9 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
       continue;
     }
     const parsed = parseFile(layer.path, contents);
-    merged = deepMerge(merged, layer.project ? applyFloor(parsed, layer.path, ignored) : parsed);
+    const settings = layer.project ? applyFloor(parsed, layer.path, ignored) : parsed;
+    merged = deepMerge(merged, settings);
+    applied.push({ path: layer.path, settings });
     configFiles.push(layer.path);
     origins.push(layer.origin);
   }
@@ -563,6 +581,15 @@ export function loadConfig(options: LoadConfigOptions): LoadedConfig {
   }
 
   const data = parseConfig(merged, options.extend);
+
+  // The schema strips what it does not declare, so a misspelled key was a
+  // setting that did nothing. Not an error: the file may be shared with
+  // another host whose settings this one's schema does not know.
+  for (const { path, settings } of applied) {
+    for (const setting of undeclaredKeys(settings, data)) {
+      ignored.push({ source: path, setting, reason: "no such setting; misspelled, or another program's" });
+    }
+  }
 
   // Read by the host, not here; reported here, with the rest the project did not get.
   if (!trusted) {
