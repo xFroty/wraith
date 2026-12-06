@@ -503,7 +503,6 @@ export async function buildAgent(workspace: Workspace, options: BuildOptions): P
           // Reads `compaction.model`, resolved above, with its own prices; its
           // requests are keyed by the session the run passes.
           model: compactionModel,
-          contextLimit,
           policy: contextPolicy,
         });
 

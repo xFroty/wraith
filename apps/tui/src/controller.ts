@@ -1586,6 +1586,11 @@ export async function createController(
       say([theme.dim("this compactor only compacts on its own, at the threshold")]);
       return;
     }
+    const agent = build?.agent;
+    if (agent?.contextLimit === undefined) {
+      say([theme.dim("compaction is off: no context window is known for this model")]);
+      return;
+    }
 
     const state = store.get();
     const { session } = chat;
@@ -1601,6 +1606,7 @@ export async function createController(
               ? {}
               : { lastInputTokens: state.lastInputTokens }),
             cacheKey: session.id,
+            run: { model: agent.model, contextLimit: agent.contextLimit, pricing: agent.pricing },
             onStart: () => {
               asked = true;
               showCompacting(true);

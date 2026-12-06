@@ -10,7 +10,7 @@ import {
   testModel,
 } from "@wraith-ai/testing";
 import { type Agent, type AgentOptions, createAgent } from "../../src/agent/agent";
-import type { Compactor } from "../../src/agent/compact";
+import type { CompactionInput, Compactor } from "../../src/agent/compact";
 import { createInbox } from "../../src/agent/inbox";
 import { run } from "../../src/agent/loop";
 import { userMessage } from "../../src/agent/messages";
@@ -35,10 +35,13 @@ function agentWith(
   { model, ...overrides }: Partial<Omit<AgentOptions, "model">> & { model?: Partial<Model> } = {},
 ) {
   const scripted = scriptedModel(steps);
+  // A compactor measures against the run's window, so an agent given one gets one.
+  const window = overrides.compactor !== undefined && model?.contextLimit === undefined ? { contextLimit: 100_000 } : {};
   const agent = createAgent({
     model: testModel(scripted.model, model),
     now: fixedClock(),
     newId: sequentialIds(),
+    ...window,
     ...overrides,
   });
   return { agent, scripted };
@@ -1234,6 +1237,78 @@ describe("compaction", () => {
     expect(compaction).toMatchObject({ keptMessages: 1, droppedMessages: 1 });
     expect(result.usage.inputTokens).toBe(35);
     await expectResumeContinues(agent, scripted, seeded, records);
+  });
+
+  test("passes the run's model, window and prices with the history", async () => {
+    const seen: CompactionInput[] = [];
+    const compactor: Compactor = {
+      async maybeCompact(input) {
+        seen.push(input);
+        return null;
+      },
+    };
+    const { agent } = agentWith([{ text: "ok" }], {
+      model: { contextLimit: 64_000 },
+      pricing: { input: 3, output: 15 },
+      compactor,
+    });
+
+    await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(seen[0]?.run).toEqual({ model: agent.model, contextLimit: 64_000, pricing: { input: 3, output: 15 } });
+  });
+
+  test("a compactor with no window to measure against says so once, and is never asked", async () => {
+    let asked = 0;
+    const compactor: Compactor = {
+      async maybeCompact() {
+        asked += 1;
+        return null;
+      },
+    };
+    // Built here, not by `agentWith`, which gives an agent with a compactor a window.
+    const scripted = scriptedModel([
+      { toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: { path: "a.ts" } }] },
+      { text: "done" },
+    ]);
+    const agent = createAgent({
+      model: testModel(scripted.model, { ref: "local:small" }),
+      compactor,
+      tools: stubToolRunner({ output: "contents" }),
+      now: fixedClock(),
+      newId: sequentialIds(),
+    });
+
+    const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
+
+    expect(result.reason).toBe("stop");
+    expect(asked).toBe(0);
+    const failed = eventsOfType(events, "compaction-failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.error.code).toBe("compaction/unknown-window");
+    expect(failed[0]?.error.message).toContain("local:small");
+  });
+
+  test("a summary the run's model wrote says so in the event", async () => {
+    const compactor: Compactor = {
+      async maybeCompact({ messages }) {
+        return {
+          summary: "earlier",
+          keptMessages: 1,
+          droppedMessages: messages.length - 1,
+          tokensBefore: 900,
+          tokensAfter: 40,
+          usage: {},
+          fellBack: "the summariser had no room",
+        };
+      },
+    };
+    const { agent } = agentWith([{ text: "ok" }], { compactor });
+    const seeded = createSession("session-1", { messages: [userMessage("old talk")] }, 0);
+
+    const { events } = await collect(run(agent, { session: seeded, prompt: "next" }));
+
+    expect(eventsOfType(events, "compaction")[0]?.fellBack).toBe("the summariser had no room");
   });
 
   test("no compactor means no compaction events at all", async () => {

@@ -99,8 +99,6 @@ Each of these compiles and passes the existing tests:
 - **A host that applies a `record` event to its session before writing it.** A failed write
   then leaves memory one record ahead of the log, and that record can be the call a written
   result answers: a history every provider rejects on resume.
-- **`createCompactor({ model, contextLimit })`** takes the summarising model and the window of the
-  run's model, not the summariser's.
 - **Changing a rule in the host but not in `examples/` and the using-wraith skill.** Examples compile
   either way and keep teaching the old rule.
 

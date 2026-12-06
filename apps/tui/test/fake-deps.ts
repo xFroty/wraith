@@ -273,7 +273,6 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
       ? undefined
       : createCompactor({
           model: scriptedSummary(options.compaction.summary).model as never,
-          contextLimit: options.compaction.contextLimit,
           policy: options.compaction.policy,
         });
 

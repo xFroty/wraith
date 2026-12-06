@@ -285,8 +285,8 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     const named = options.compaction?.model;
     const summariser =
       named === undefined || named === INHERIT_MODEL || models === undefined ? model : await models.resolve(named);
-    // The summarising model, and the window of the model that runs.
-    return createCompactor({ model: summariser, contextLimit: model.contextLimit });
+    // The window is the run's, which the loop passes with each history.
+    return createCompactor({ model: summariser });
   };
 
   /** Builds an agent around a session: a new one, or one read back from the store. */

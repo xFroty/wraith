@@ -92,8 +92,6 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     last.reasoning === undefined ? {} : { reasoning: last.reasoning },
   );
 
-  const contextLimit = model.contextLimit;
-
   const tools = await createToolRegistry({
     tools: [builtinToolSource()],
     cwd,
@@ -106,13 +104,12 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
     model,
     tools,
     maxSteps: config.limits.maxSteps,
-    // No context limit means no compaction: missing catalog data must never
-    // stop a run, it only stops us from knowing when to compact.
-    ...(config.compaction.enabled && contextLimit !== undefined
+    // No model given: the run's own model summarises. The window is the run's
+    // too, so it is not given here; when it is unknown, the run says so once
+    // with `compaction-failed` and carries on without compacting.
+    ...(config.compaction.enabled
       ? {
           compactor: createCompactor({
-            model,
-            contextLimit,
             policy: {
               keepLastTurns: config.compaction.keepLastTurns,
               bufferTokens: config.compaction.bufferTokens,
@@ -137,7 +134,10 @@ export async function ask(prompt: string, sessionId?: string): Promise<string> {
         `\n[compacted ${String(event.droppedMessages)} messages: ` +
           `${String(event.tokensBefore)} → ${String(event.tokensAfter)} tokens]\n`,
       );
+      if (event.fellBack !== undefined) process.stdout.write(`[${event.fellBack}]\n`);
     }
+    // An unknown window, a failed summary: the run goes on, and the user is told.
+    if (event.type === "compaction-failed") process.stdout.write(`\n[no compaction: ${event.error.message}]\n`);
   }
 
   await tools.close();

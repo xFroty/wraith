@@ -95,8 +95,14 @@ export type AgentEvent = EventBase &
         droppedMessages: number;
         tokensBefore: number;
         tokensAfter: number;
+        /** Set when the run's model wrote it: the compactor's own model had no room. */
+        fellBack?: string;
       }
-    /** The summary did not happen; the run goes on without it, or ends if cancelled. */
+    /**
+     * The summary did not happen; the run goes on without it, or ends if cancelled.
+     * Also once at the start of a run whose compactor has no window to measure
+     * against (`compaction/unknown-window`): that compactor never runs.
+     */
     | { type: "compaction-failed"; error: SerializedError }
     /**
      * A part of the step's answer, text or reasoning, is `(step, index)`: `index` counts the

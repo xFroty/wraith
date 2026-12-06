@@ -281,9 +281,12 @@ Each of these compiles either way. Only one way works.
     effort together.
 23. **Two processes must not write one session.** A file store notices with
     `session/concurrent-write` only once it has written to that session itself.
-24. **Compaction needs a known context window.** `createCompactor({ model,
-    contextLimit })` takes the summarising model and the window of the *run's*
-    model. With no window, there is no compaction rather than a guessed one.
+24. **Compaction needs a known context window, the run's.** `createCompactor({
+    model })` takes only who summarises (absent: the run's own model); the loop
+    passes the agent's window with each history. With no window there is no
+    compaction rather than a guessed one, and the run says so once with
+    `compaction-failed`. A summariser too small for the transcript is skipped
+    for the run's model, and the `compaction` event's `fellBack` says so.
 
 ### Prompt cache and cost
 

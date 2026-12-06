@@ -288,6 +288,19 @@ async function* loop(
   yield* instructed;
   yield* opening;
 
+  // A compactor that cannot tell when the conversation is full never runs; said
+  // once a run, or the conversation grows until the provider refuses it.
+  const window = agent.contextLimit;
+  if (agent.compactor !== undefined && window === undefined) {
+    const unknown = new AgentError(
+      "compaction/unknown-window",
+      `The context window of ${agent.model.ref ?? agent.model.modelId} is unknown, so nothing is compacted; ` +
+        "give it as .model(id, { contextLimit }) or createAgent({ contextLimit }).",
+    );
+    agent.logger.warn(unknown.message);
+    yield event({ type: "compaction-failed", error: serializeError(unknown) });
+  }
+
   for (let step = 0; step < agent.maxSteps; step += 1) {
     yield event({ type: "step-start", step });
     // `run-finish` carries the last answer alone, not every step's text glued together.
@@ -295,7 +308,7 @@ async function* loop(
 
     // Before the request, never after a context-length error: recovering from
     // one costs a wasted round trip at the least convenient moment.
-    if (agent.compactor !== undefined) {
+    if (agent.compactor !== undefined && window !== undefined) {
       let markStarted = (): void => {};
       const started = new Promise<"started">((resolve) => {
         markStarted = () => resolve("started");
@@ -306,6 +319,7 @@ async function* loop(
         signal,
         onStart: markStarted,
         cacheKey: input.session.id,
+        run: { model: agent.model, contextLimit: window, pricing: agent.pricing },
       });
 
       // A generator cannot yield while it awaits, so the start races the result;
@@ -350,6 +364,7 @@ async function* loop(
           tokensAfter: compacted.tokensAfter,
         });
         addUsageRecord(compacted.usage);
+        if (compacted.fellBack !== undefined) agent.logger.warn(`compaction: ${compacted.fellBack}`);
         // The history was just rewritten, so the cache is lost either way and a
         // frozen prompt has nothing left to protect.
         if (agent.system !== undefined && agent.system !== system) useSystem(agent.system);
@@ -359,6 +374,7 @@ async function* loop(
           droppedMessages: compacted.droppedMessages,
           tokensBefore: compacted.tokensBefore,
           tokensAfter: compacted.tokensAfter,
+          ...(compacted.fellBack === undefined ? {} : { fellBack: compacted.fellBack }),
         });
       }
     }

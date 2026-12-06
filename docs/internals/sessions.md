@@ -171,11 +171,16 @@ while dropping the oldest messages loses exactly what tells the agent what it is
   `contextUsage()`, which the context meter in the UI uses too. Two thresholds computed in
   two places disagree at the moment someone looks at the meter. The count is the previous
   step's `inputTokens` from the provider; before the first step, characters divided by four.
-- **`contextLimit` is required.** An optional limit with `return null` inside made a
-  compactor that could be built, attached and run while doing nothing. When the catalog does
-  not know the window, the host decides in its own code to run without compaction.
-- **Trap:** `createCompactor({ model, contextLimit })` takes the **summarising** model and the
-  window of the **run's** model. The decision is about when the conversation stops fitting.
+- **The window comes from the run, with each history** (`CompactionInput.run`), not from
+  `createCompactor`. The decision is when the conversation stops fitting, so it is the run's
+  window; given at construction it was easy to pass the summariser's. A compactor on an agent
+  with no known window is never asked: the loop says so once a run, with
+  `compaction-failed` (`compaction/unknown-window`), and the run goes on uncompacted.
+- **A summariser too small for the transcript is not asked.** The run's model writes that
+  summary: its window held the whole history, and one such call costs about one step. The
+  result's `fellBack` says why, the `compaction` event carries it, and the usage is priced at
+  the run's model. Its own window unknown, the summariser is tried. A summary in parts, each
+  without the rest, was rejected: it contradicts itself.
 - **Events:** `compaction-start` only when the model is really called (summarising takes tens
   of seconds; without a signal people press Esc). Every start has exactly one end:
   `compaction` or `compaction-failed`.

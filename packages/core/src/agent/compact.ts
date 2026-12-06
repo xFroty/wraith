@@ -50,6 +50,11 @@ export interface CompactionResult {
    * What the summarizing call itself cost. It is counted in the session total.
    */
   usage: Usage;
+  /**
+   * Why the run's model wrote the summary instead of the compactor's own:
+   * the transcript did not fit the smaller window. Absent when it did.
+   */
+  fellBack?: string;
 }
 
 /** The one way to turn a compaction decision into history, used everywhere. */
@@ -72,6 +77,21 @@ export interface CompactionInput {
   onStart?: () => void;
   /** The session's id, as the routing key: the run passes it, so must a host. */
   cacheKey?: string;
+  /** The run this history belongs to: the loop passes its own, so must a host. */
+  run: CompactionRun;
+}
+
+/**
+ * The run's side of a compaction. Its window says when the conversation is
+ * full, which the summariser's window cannot: a cheaper summariser often has
+ * a smaller one. Its model writes a summary the summariser has no room for,
+ * since the run's window held the whole history to begin with.
+ */
+export interface CompactionRun {
+  model: Model;
+  contextLimit: number;
+  /** What the run's model costs, when the agent was given prices over its own. */
+  pricing?: ModelPrices | undefined;
 }
 
 export interface Compactor {
@@ -87,16 +107,10 @@ export interface CompactorOptions {
   /**
    * The summarising model, which may be cheaper than the run's: its own prices
    * come with it, and its requests are keyed by the session the run passes.
+   * Absent: the run's own model summarises. The window is never this model's:
+   * the run passes its own with each history.
    */
-  model: Model | AgentLanguageModel;
-  /**
-   * The window of the **run's** model, not the summariser's: it decides when
-   * the conversation is full. Required.
-   *
-   * A host with no window size must decide not to build a compactor at all,
-   * and say so in its own code. Missing data never blocks a run.
-   */
-  contextLimit: number;
+  model?: Model | AgentLanguageModel | undefined;
   policy?: Partial<CompactionPolicy>;
   /** Overrides the built-in summarization template. */
   template?: string;
@@ -178,6 +192,9 @@ export function contextUsage(
  */
 export const IMAGE_TOKEN_ESTIMATE = 1_600;
 
+/** The rough rate every estimate here uses; the provider's own count corrects it. */
+const CHARACTERS_PER_TOKEN = 4;
+
 /** Cheap and rough; the provider's own count corrects it. */
 export function estimateTokens(messages: readonly ModelMessage[]): number {
   let characters = 0;
@@ -193,7 +210,7 @@ export function estimateTokens(messages: readonly ModelMessage[]): number {
       characters += JSON.stringify(counted.part).length;
     }
   }
-  return Math.ceil(characters / 4) + images * IMAGE_TOKEN_ESTIMATE;
+  return Math.ceil(characters / CHARACTERS_PER_TOKEN) + images * IMAGE_TOKEN_ESTIMATE;
 }
 
 /** A part with its images taken out and counted, in a prompt or in a tool result. */
@@ -302,11 +319,39 @@ export function findCut(
 /** Share of the threshold the verbatim tail may take. */
 const TAIL_SHARE = 0.25;
 
-export function createCompactor(options: CompactorOptions): Compactor {
+/** Who writes this summary, at what price, and why when it is not the compactor's own model. */
+interface Summariser {
+  model: Model;
+  pricing: ModelPrices | undefined;
+  fellBack?: string;
+}
+
+export function createCompactor(options: CompactorOptions = {}): Compactor {
   const policy = { ...defaultCompactionPolicy, ...options.policy };
   const template = options.template ?? COMPACTION_TEMPLATE;
-  const model = toModel(options.model);
-  const pricing = options.pricing ?? model.pricing;
+  const own = options.model === undefined ? undefined : toModel(options.model);
+
+  /**
+   * The compactor's own model when the request fits its window, or when its
+   * window is unknown and only the provider can say; the run's model when it
+   * would not fit. A request that is sure to fail fails on every step after.
+   */
+  const summariserFor = (run: CompactionRun, prompt: string): Summariser => {
+    const runs: Summariser = { model: run.model, pricing: run.pricing ?? run.model.pricing };
+    if (own === undefined) return runs;
+    const ownPrices = options.pricing ?? own.pricing;
+    if (own.contextLimit === undefined) return { model: own, pricing: ownPrices };
+
+    const needed = Math.ceil((template.length + prompt.length) / CHARACTERS_PER_TOKEN) + policy.summaryMaxTokens;
+    if (needed <= own.contextLimit) return { model: own, pricing: ownPrices };
+    const name = own.ref ?? own.modelId;
+    return {
+      ...runs,
+      fellBack:
+        `the transcript needs about ${String(needed)} tokens and ${name} holds ${String(own.contextLimit)}, ` +
+        "so the run's model summarised it",
+    };
+  };
 
   /** Everything after the decision to compact, shared so both roads bill alike. */
   const summarize = async (
@@ -322,12 +367,15 @@ export function createCompactor(options: CompactorOptions): Compactor {
     const guidance = note?.trim() ?? "";
     const heading = guidance === "" ? "" : `The user asked this of the summary: ${guidance}\n\n`;
 
+    const prompt = `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`;
+    const { model, pricing, fellBack } = summariserFor(input.run, prompt);
+
     // Same boundary cast as the loop: the SDK's option types are keyed on the
     // shape of the call, so one cast here keeps the rest of the file plain.
     const callOptions = {
       model: model.languageModel,
       system: template,
-      prompt: `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`,
+      prompt,
       ...withRequestFields(options.settings ?? {}, model.requestFields(input.cacheKey)),
       maxOutputTokens: policy.summaryMaxTokens,
       ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
@@ -355,6 +403,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
         providerUsage: (generated.usage as { raw?: unknown }).raw,
         metadata: generated.providerMetadata,
       }),
+      ...(fellBack === undefined ? {} : { fellBack }),
     };
   };
 
@@ -365,7 +414,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
       // The same sum a status bar draws. Taking it from `contextUsage` keeps
       // the two from disagreeing.
-      const usage = contextUsage(policy, options.contextLimit, tokensBefore);
+      const usage = contextUsage(policy, input.run.contextLimit, tokensBefore);
       if (usage.fraction < 1) return null;
 
       const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);
@@ -374,7 +423,7 @@ export function createCompactor(options: CompactorOptions): Compactor {
 
     async compactNow(input: CompactionInput, note?: string): Promise<CompactionResult | null> {
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
-      const usage = contextUsage(policy, options.contextLimit, tokensBefore);
+      const usage = contextUsage(policy, input.run.contextLimit, tokensBefore);
 
       // Asked for, so the threshold is not consulted; the tail is kept all the same.
       const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);

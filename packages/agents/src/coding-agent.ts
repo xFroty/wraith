@@ -347,7 +347,6 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
         ? undefined
         : createCompactor({
             model: compactionModel,
-            contextLimit: model.contextLimit,
             policy: {
               ...defaultCompactionPolicy,
               keepLastTurns: config.compaction.keepLastTurns,

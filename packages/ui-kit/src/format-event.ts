@@ -99,7 +99,13 @@ export function formatEvent(
      * away, and a reader who is not told assumes a bug.
      */
     case "compaction":
-      return { lines: [formatCompaction(event.droppedMessages, event.tokensBefore, event.tokensAfter, theme)] };
+      return {
+        lines: [
+          formatCompaction(event.droppedMessages, event.tokensBefore, event.tokensAfter, theme),
+          // A bill from the run's model where the user chose a cheaper one: said, not slipped in.
+          ...(event.fellBack === undefined ? [] : [theme.warning(`  ${event.fellBack}`)]),
+        ],
+      };
 
     // The wait is the host's to show, and to take down again at the end.
     case "compaction-start":
