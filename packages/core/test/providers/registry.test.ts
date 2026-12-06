@@ -475,6 +475,25 @@ describe("capabilities", () => {
     expect((await registry.resolve("mine")).pricing).toMatchObject({ input: 1, output: 2 });
     expect((await registry.resolve("main:vendor/big")).pricing).toMatchObject({ input: 3, output: 15 });
   });
+
+  test("a profile's own window wins over the catalog's, and gives one to a model it does not know", async () => {
+    const registry = registryFor(
+      {
+        providers: { main: { type: "stub" } },
+        models: {
+          mine: { model: "main:vendor/big", contextLimit: 64_000 },
+          local: { model: "main:vendor/unknown", contextLimit: 32_000 },
+        },
+      },
+      {},
+      { capabilities: capabilitiesFromTable({ main: { "vendor/big": { contextLimit: 200_000 } } }) },
+    );
+
+    expect((await registry.resolve("mine")).contextLimit).toBe(64_000);
+    expect((await registry.resolve("main:vendor/big")).contextLimit).toBe(200_000);
+    expect((await registry.resolve("local")).contextLimit).toBe(32_000);
+    expect((await registry.resolve("main:vendor/unknown")).contextLimit).toBeUndefined();
+  });
 });
 
 describe("a registry made in code", () => {

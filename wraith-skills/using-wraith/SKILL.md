@@ -416,7 +416,8 @@ wraith run "and now fix it" --session <id>     # the id is in run-start; pin it 
   read the catalog bundled at build time; `openaiCompatible()` and
   `registryFromConfig` without `capabilities` know no window, so nothing
   compacts until the provider rejects the request. Give a local model
-  `.model(id, { contextLimit })`; for config, wire `createModelsDevCapabilities`,
+  `.model(id, { contextLimit })` or `contextLimit` in its config profile; for
+  config, wire `createModelsDevCapabilities`,
   which is what the preset does. A model newer than the build is unknown too.
 - **Calling `capabilities.refresh()` on every start.** It goes to the network.
   `load()` only reads storage.

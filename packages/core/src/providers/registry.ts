@@ -399,6 +399,8 @@ export function registryFromConfig(
         settings: withReasoning(settings, resolveOptions.reasoning),
         // A price written by hand states this user's bill; the catalog's is the public one.
         ...(profile?.pricing === undefined ? {} : { pricing: profile.pricing }),
+        // A window written by hand is this backend's; the catalog may not know the model at all.
+        ...(profile?.contextLimit === undefined ? {} : { contextLimit: profile.contextLimit }),
       });
       return { ...model, ref: requested };
     },

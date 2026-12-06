@@ -26,7 +26,8 @@
       "reasoning": "high"
     },
     "cheap": "openrouter:google/gemini-3.7-flash",
-    "local": "ollama:llama3.2",
+    "$comment-local": "No catalog knows a local model's window; without one nothing is compacted.",
+    "local": { "model": "ollama:llama3.2", "contextLimit": 32000 },
     "reviewer": {
       "model": "openrouter:anthropic/claude-fable-5",
       "reasoning": "xhigh",

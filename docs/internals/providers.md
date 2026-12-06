@@ -194,9 +194,10 @@ the prefix.
   drops it.
 - **No price is not zero.** Without prices there is no `costMicros` and the UI shows `—`. Zero
   is true for Ollama and false for a company gateway.
-- **Prices from config beat the catalog** (`models.<profile>.pricing`): a price written by hand
-  states the bill this user actually gets; the catalog gives the public price of a model with
-  the same name.
+- **Prices and windows from config beat the catalog** (`models.<profile>.pricing`,
+  `models.<profile>.contextLimit`): a price written by hand states the bill this user actually
+  gets, and a window the backend this user talks to; the catalog gives the public values of a
+  model with the same name, and knows no local model at all.
 - **Cost is frozen when recorded; reading only sums.** Re-pricing at display time changes the
   past when a price or the model changes.
 - One door for spending: `addUsageRecord` in the loop. Compaction, the classifier and the

@@ -248,7 +248,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
       source: name,
       reason:
         `the context window of ${name} is unknown, so the conversation is never compacted; ` +
-        "give it as .model(id, { contextLimit })",
+        "give it as .model(id, { contextLimit }), or as contextLimit in the model's profile in the config",
     });
   }
 

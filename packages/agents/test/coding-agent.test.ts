@@ -391,7 +391,7 @@ describe("reading the config", () => {
         source: "local:small",
         reason:
           "the context window of local:small is unknown, so the conversation is never compacted; " +
-          "give it as .model(id, { contextLimit })",
+          "give it as .model(id, { contextLimit }), or as contextLimit in the model's profile in the config",
       },
     ]);
   });
