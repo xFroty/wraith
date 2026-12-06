@@ -77,6 +77,7 @@ await agent.close();
 It returns:
 - `conversation`
 - `model` and `mode`
+- `setModel()`
 - `tools` and `subagents`
 - `mcp`, when the config names servers
 - `providers`
@@ -105,6 +106,12 @@ The rules the types do not show:
   carries its own key and asks nothing.
 - **Effort lives in the model**: `.model(id, { settings: { reasoning } })`, or
   `reasoning` in a profile. To change it between turns, see "Models and effort".
+- **`setModel()` switches the model for the next turn.** It takes what `model`
+  takes: a profile, `"provider:model"`, a bare id when the config has one
+  provider, or a `Model`. A name it cannot resolve throws and changes nothing.
+  The conversation, its tasks and its sub-agents stay. Sub-agents started
+  afterwards and an inherited compaction model follow; the classifier keeps the
+  model it was built with.
 - **`sessions` is a directory or a `SessionStore`.**
   - A relative directory is relative to the process's working directory, not
     to `cwd`.
@@ -315,9 +322,9 @@ Each of these compiles either way. Only one way works.
     conversation the same agent with the same model at another effort:
     `chat.use({ ...chat.agent!, model: sameModelAtHighEffort })`. It applies
     from the next turn, never mid-turn. On models listed in
-    `TURN_EFFORT_MODELS`, the change keeps the prompt cache. Another model
-    means another agent: its prices and window come from the model when the
-    agent is created.
+    `TURN_EFFORT_MODELS`, the change keeps the prompt cache. Another model goes
+    the same way; its prices and window come with it, since an agent has none
+    of its own.
 33. **Leave `env` out of `registryFromConfig` on a multi-tenant server.** One
     stray `OPENROUTER_API_KEY` on the host would serve every tenant. Put each
     tenant's key in `providers.<name>.apiKey`.

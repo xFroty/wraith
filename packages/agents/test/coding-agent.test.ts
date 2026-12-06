@@ -382,15 +382,21 @@ describe("reading the config", () => {
     const { model } = scripted([{ text: "ok" }], { ref: "local:small" });
     const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
 
+    const failed: string[] = [];
+    agent.conversation.subscribe((event) => {
+      if (event.type === "compaction-failed") failed.push(event.error.code);
+    });
     await agent.conversation.send("hi");
 
-    expect(agent.conversation.agent?.compactor).toBeUndefined();
+    // Built all the same, so a model chosen later with a known window compacts; the loop says why it cannot now.
+    expect(agent.conversation.agent?.compactor).toBeDefined();
+    expect(failed).toEqual(["compaction/unknown-window"]);
     expect(agent.skipped).toEqual([
       {
         setting: "compaction",
         source: "local:small",
         reason:
-          "the context window of local:small is unknown, so the conversation is never compacted; " +
+          "the context window of local:small is unknown, so the conversation is not compacted while it runs on it; " +
           "give it as .model(id, { contextLimit }), or as contextLimit in the model's profile in the config",
       },
     ]);
@@ -401,6 +407,93 @@ describe("reading the config", () => {
     const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
     expect(agent.conversation.agent?.compactor).toBeDefined();
     expect(agent.skipped).toEqual([]);
+  });
+});
+
+describe("switching models", () => {
+  test("the next turn runs on the new model, with the conversation so far, and the prompt names it", async () => {
+    const first = scripted([{ text: "one" }]);
+    const second = scripted([{ text: "two" }], { modelId: "vendor/second", contextLimit: 64_000 });
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model: first.model, env }));
+
+    await agent.conversation.send("first question");
+    expect(await agent.setModel(second.model)).toBe(second.model);
+    await agent.conversation.send("second question");
+
+    expect(first.script.calls).toHaveLength(1);
+    expect(second.script.calls).toHaveLength(1);
+    const sent = JSON.stringify(second.script.calls[0]);
+    expect(sent).toContain("first question");
+    expect(sent).toContain("one");
+    expect(sent).toContain("Model: vendor/second");
+    expect(agent.model).toBe(second.model);
+    // The window is the new model's: nothing of the first one stays on the agent.
+    expect(agent.conversation.agent?.model.contextLimit).toBe(64_000);
+  });
+
+  test("a name goes through the config's providers, and one they do not know changes nothing", async () => {
+    const agent = await track(
+      createCodingAgent({
+        cwd: workspace.path,
+        env,
+        model: "local:small",
+        overrides: {
+          providers: {
+            local: { type: "openai-compatible", baseURL: "http://127.0.0.1:9/v1" },
+            other: { type: "openai-compatible", baseURL: "http://127.0.0.1:9/v1" },
+          },
+        },
+      }),
+    );
+
+    await agent.setModel("other:big");
+    expect(agent.model.ref).toBe("other:big");
+    expect(agent.conversation.agent?.model.ref).toBe("other:big");
+
+    const error = await errorOf(agent.setModel("nowhere:big"));
+    expect(isAgentError(error)).toBe(true);
+    expect(agent.model.ref).toBe("other:big");
+    expect(agent.conversation.agent?.model.ref).toBe("other:big");
+  });
+
+  test("a sub-agent started after the switch runs on the new model", async () => {
+    const first = scripted([{ text: "one" }]);
+    // Shared by the parent and the agent it starts, which run at once: every answer fits either.
+    const second = scripted(
+      [
+        call("subagent", { agent: "explore", description: "look around", prompt: "list the files" }),
+        { text: "done" },
+        { text: "done" },
+        { text: "done" },
+        { text: "done" },
+      ],
+      { modelId: "vendor/second", contextLimit: 64_000 },
+    );
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model: first.model, env }));
+
+    await agent.conversation.send("hi");
+    await agent.setModel(second.model);
+    await agent.conversation.send("start an agent");
+
+    expect(agent.subagents.list().map((child) => child.model)).toEqual(["vendor/second"]);
+    expect(first.script.calls).toHaveLength(1);
+  });
+
+  test("a model with a known window, chosen after one without, compacts", async () => {
+    const blind = scripted([{ text: "one" }], { ref: "local:small" });
+    const known = scripted([{ text: "two" }], { contextLimit: 64_000 });
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model: blind.model, env }));
+    const failed: string[] = [];
+    agent.conversation.subscribe((event) => {
+      if (event.type === "compaction-failed") failed.push(event.error.code);
+    });
+
+    await agent.conversation.send("hi");
+    await agent.setModel(known.model);
+    await agent.conversation.send("again");
+
+    expect(failed).toEqual(["compaction/unknown-window"]);
+    expect(agent.conversation.agent?.compactor).toBeDefined();
   });
 });
 

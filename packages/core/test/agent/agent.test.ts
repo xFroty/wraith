@@ -66,8 +66,8 @@ describe("the model an agent runs on", () => {
     // No reference: a resumed session must not ask a registry for a name it never had.
     expect(agent.model.ref).toBeUndefined();
     expect(agent.model.requestFields("session-1")).toEqual({});
-    expect(agent.pricing).toBeUndefined();
-    expect(agent.contextLimit).toBeUndefined();
+    expect(agent.model.pricing).toBeUndefined();
+    expect(agent.model.contextLimit).toBeUndefined();
   });
 
   test("a model brings its identity, settings, prices and window", () => {
@@ -76,18 +76,20 @@ describe("the model an agent runs on", () => {
     expect(agent.model.ref).toBe("careful");
     expect(agent.model.providerName).toBe("openrouter");
     expect(agent.model.settings).toEqual({ reasoning: "high", temperature: 0.1 });
-    expect(agent.pricing).toEqual({ input: 3, output: 15 });
-    expect(agent.contextLimit).toBe(200_000);
+    expect(agent.model.pricing).toEqual({ input: 3, output: 15 });
+    expect(agent.model.contextLimit).toBe(200_000);
   });
 
-  test("prices and a window given to the agent win over the model's", () => {
-    const agent = createAgent({
-      model: model(),
-      pricing: { input: 1, output: 2 },
-      contextLimit: 32_000,
-    });
+  test("an agent remade with another model takes that model's prices and window", () => {
+    const first = createAgent({ model: model() });
+    const small = model({ modelId: "vendor/small", pricing: { input: 1, output: 2 }, contextLimit: 32_000 });
 
-    expect(agent.pricing).toEqual({ input: 1, output: 2 });
-    expect(agent.contextLimit).toBe(32_000);
+    // How a host switches models between turns: everything else is kept.
+    const next = createAgent({ ...first, model: small });
+
+    expect(next.model.pricing).toEqual({ input: 1, output: 2 });
+    expect(next.model.contextLimit).toBe(32_000);
+    expect(Object.keys(next)).not.toContain("pricing");
+    expect(Object.keys(next)).not.toContain("contextLimit");
   });
 });

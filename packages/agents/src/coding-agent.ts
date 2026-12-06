@@ -147,7 +147,15 @@ export interface SkippedSetting {
 export interface CodingAgent {
   /** Send prompts here, and subscribe to what happens. */
   conversation: Conversation;
-  model: Model;
+  /** The model the next turn runs on. */
+  readonly model: Model;
+  /**
+   * Runs the next turn on another model: a profile, "provider:model", a bare id
+   * when the config has one provider, or a `Model` made in code. A turn in
+   * flight finishes on the old one. New sub-agents and the compactor, when the
+   * config inherits, follow; the classifier keeps the model it was built with.
+   */
+  setModel(model: string | Model): Promise<Model>;
   /** The mode it runs in, after the config had its say. */
   mode: ApprovalMode;
   tools: ToolRegistry;
@@ -210,7 +218,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
   });
 
   // Resolved before anything is started: a missing model leaves nothing to close.
-  const model =
+  let model =
     typeof options.model === "object" ? options.model : await providers.resolve(options.model);
   const auxiliary = (ref: string): Promise<Model> =>
     ref === INHERIT_MODEL ? Promise.resolve(model) : providers.resolve(ref);
@@ -237,8 +245,9 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
         )
       : options.approve;
 
+  // Inherited, the summariser is left out and the compactor uses the run's model, whichever it is now.
   const compactionModel =
-    config.compaction.enabled && model.contextLimit !== undefined
+    config.compaction.enabled && config.compaction.model !== INHERIT_MODEL
       ? await auxiliary(config.compaction.model)
       : undefined;
   if (config.compaction.enabled && model.contextLimit === undefined) {
@@ -247,7 +256,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
       setting: "compaction",
       source: name,
       reason:
-        `the context window of ${name} is unknown, so the conversation is never compacted; ` +
+        `the context window of ${name} is unknown, so the conversation is not compacted while it runs on it; ` +
         "give it as .model(id, { contextLimit }), or as contextLimit in the model's profile in the config",
     });
   }
@@ -287,7 +296,8 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     const maxSteps = config.limits.maxSteps ?? CODING_AGENT_MAX_STEPS;
     const subagents = createSubagents({
       agents: kinds.agents,
-      model,
+      // Asked at each start, so agents started after setModel run on the new model.
+      model: () => model,
       models: providers,
       ...(typeof options.sessions === "string"
         ? { store: subagentSessionStore({ dir: options.sessions, parentId: session.id }) }
@@ -351,22 +361,24 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     });
     opened.push(tools);
 
-    // No window known, no compactor: one that cannot tell when to fire only looks present.
-    const compactor =
-      compactionModel === undefined || model.contextLimit === undefined
-        ? undefined
-        : createCompactor({
-            model: compactionModel,
-            policy: {
-              ...defaultCompactionPolicy,
-              keepLastTurns: config.compaction.keepLastTurns,
-              bufferTokens: config.compaction.bufferTokens,
-            },
-          });
+    // Built whatever the window: an unknown one is the loop's to report each run, and a
+    // model chosen later with a known one compacts.
+    const compactor = !config.compaction.enabled
+      ? undefined
+      : createCompactor({
+          ...(compactionModel === undefined ? {} : { model: compactionModel }),
+          policy: {
+            ...defaultCompactionPolicy,
+            keepLastTurns: config.compaction.keepLastTurns,
+            bufferTokens: config.compaction.bufferTokens,
+          },
+        });
 
+    const systemFor = async (of: Model): Promise<string> =>
+      composeSystemPrompt(options.system ?? DEFAULT_ROLE, await environment(of), TOOL_POLICY_GUIDANCE);
     const agent = createAgent({
       model,
-      system: composeSystemPrompt(options.system ?? DEFAULT_ROLE, await environment(model), TOOL_POLICY_GUIDANCE),
+      system: await systemFor(model),
       instructions: instructions?.text,
       tools,
       maxSteps,
@@ -377,7 +389,18 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
 
     return {
       conversation,
-      model,
+      get model() {
+        return model;
+      },
+      async setModel(next) {
+        // Resolved first: a name the registry does not know throws, and nothing changes.
+        const resolved = typeof next === "object" ? next : await providers.resolve(next);
+        const current = conversation.agent ?? agent;
+        // The system prompt names the model, so it is written again for the new one.
+        conversation.use(createAgent({ ...current, model: resolved, system: await systemFor(resolved) }));
+        model = resolved;
+        return resolved;
+      },
       mode,
       tools,
       subagents,

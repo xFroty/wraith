@@ -23,6 +23,13 @@ the catalog entry, prices, window and `requestFields(key)`. `createAgent`, the c
 classifier and the titler all take a `Model`, so prices and cache fields cannot be forgotten
 on the way. A bare AI SDK model is accepted and brings only its ids.
 
+- **An agent has no window or prices of its own.** It once copied them from its model, so
+  `createAgent({ ...agent, model: other })`, the obvious way to switch models, kept the old
+  model's: the next turns were billed at its prices and compacted against its window, and
+  nothing said so. A window or a price written by hand goes on the model
+  (`.model(id, { contextLimit, pricing })`, a profile, or `fromAiSdk` for a bare SDK model),
+  and travels with it.
+
 - **The core's index never loads a vendor SDK.** The constructors (`openrouter()`,
   `openaiCompatible()`, `openaiCodex()`) live at subpaths (`@wraith-ai/core/providers/*`);
   importing one loads that vendor only. `layers.test.ts` walks the index's static imports.

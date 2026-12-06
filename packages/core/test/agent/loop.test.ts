@@ -38,10 +38,9 @@ function agentWith(
   // A compactor measures against the run's window, so an agent given one gets one.
   const window = overrides.compactor !== undefined && model?.contextLimit === undefined ? { contextLimit: 100_000 } : {};
   const agent = createAgent({
-    model: testModel(scripted.model, model),
+    model: testModel(scripted.model, { ...window, ...model }),
     now: fixedClock(),
     newId: sequentialIds(),
-    ...window,
     ...overrides,
   });
   return { agent, scripted };
@@ -1248,8 +1247,7 @@ describe("compaction", () => {
       },
     };
     const { agent } = agentWith([{ text: "ok" }], {
-      model: { contextLimit: 64_000 },
-      pricing: { input: 3, output: 15 },
+      model: { contextLimit: 64_000, pricing: { input: 3, output: 15 } },
       compactor,
     });
 
@@ -1723,7 +1721,7 @@ describe("cost and context", () => {
 
   test("estimates from the injected prices, and says the number is an estimate", async () => {
     const { agent } = agentWith([{ text: "hi", inputTokens: 1_000, outputTokens: 100 }], {
-      pricing: prices,
+      model: { pricing: prices },
     });
 
     const { events, result } = await collect(run(agent, { session: session(), prompt: "hi" }));
@@ -1744,7 +1742,7 @@ describe("cost and context", () => {
           providerMetadata: { openrouter: { usage: { cost: 0.02 } } },
         },
       ],
-      { pricing: prices },
+      { model: { pricing: prices } },
     );
 
     const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
@@ -1779,7 +1777,7 @@ describe("cost and context", () => {
         },
         { text: "done", inputTokens: 200, outputTokens: 20 },
       ],
-      { tools: recordingTools(), pricing: prices },
+      { tools: recordingTools(), model: { pricing: prices } },
     );
 
     const { result } = await collect(run(agent, { session: session(), prompt: "hi" }));
@@ -1810,8 +1808,23 @@ describe("cost and context", () => {
     expect(steps[1]?.usage.inputTokens).toBe(300);
   });
 
+  test("an agent remade with another model is billed at that model's prices, against its window", async () => {
+    const { agent: first } = agentWith([{ text: "hi" }], { model: { contextLimit: 1_000_000, pricing: prices } });
+    const cheap = scriptedModel([{ text: "hi", inputTokens: 1_000, outputTokens: 100 }]);
+    const next = createAgent({
+      ...first,
+      model: testModel(cheap.model, { modelId: "vendor/cheap", contextLimit: 32_000, pricing: { input: 1, output: 2 } }),
+    });
+
+    const { events, result } = await collect(run(next, { session: session(), prompt: "hi" }));
+
+    expect(eventsOfType(events, "run-start")[0]?.contextLimit).toBe(32_000);
+    // 1000 fresh input × 1 + 100 output × 2, not the first model's 4_500.
+    expect(result.usage.costMicros).toBe(1_200);
+  });
+
   test("run-start carries the window when the host knows it, and nothing when it does not", async () => {
-    const { agent } = agentWith([{ text: "hi" }], { contextLimit: 128_000 });
+    const { agent } = agentWith([{ text: "hi" }], { model: { contextLimit: 128_000 } });
     const { events } = await collect(run(agent, { session: session(), prompt: "hi" }));
     expect(eventsOfType(events, "run-start")[0]?.contextLimit).toBe(128_000);
 
