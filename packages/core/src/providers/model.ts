@@ -1,6 +1,6 @@
 import type { AppIdentity } from "../app";
 import { type ModelPrices, resolvePrices } from "../agent/cost";
-import type { ModelPricingConfig, ProviderConfig } from "../config/schema";
+import type { ProviderConfig } from "../config/schema";
 import {
   type CacheDialect,
   type CacheOptions,
@@ -55,7 +55,7 @@ export interface ModelOverrides {
   ref?: string;
   settings?: ModelCallSettings;
   /** Wins over the catalog's, whole: a price written by hand states this user's bill. */
-  pricing?: ModelPricingConfig;
+  pricing?: ModelPrices;
   contextLimit?: number;
 }
 

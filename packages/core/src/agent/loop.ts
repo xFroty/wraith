@@ -633,7 +633,7 @@ async function* loop(
       toolCalls: calls.map((call) => call.toolName),
       usage,
     };
-    if (agent.stopWhen(state)) return yield* close("max-steps");
+    if (agent.stopWhen?.(state) === true) return yield* close("stop");
   }
 
   return yield* close("max-steps");

@@ -349,7 +349,6 @@ export type ProviderConfig = z.infer<typeof providerSchema>;
 export type CacheConfig = z.infer<typeof cacheSchema>;
 export type ProviderCacheConfig = z.infer<typeof providerCacheSchema>;
 export type ModelProfile = z.infer<typeof modelProfileSchema>;
-export type ModelPricingConfig = z.infer<typeof modelPricingSchema>;
 export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
 
 /** Conventional environment variable for a provider that declares none. */

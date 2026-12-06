@@ -14,7 +14,7 @@ import type { CompactionInput, Compactor } from "../../src/agent/compact";
 import { createInbox } from "../../src/agent/inbox";
 import { run } from "../../src/agent/loop";
 import { userMessage } from "../../src/agent/messages";
-import { isStepCount } from "../../src/agent/stop";
+import { hasToolCall } from "../../src/agent/stop";
 import type { ToolRunner } from "../../src/agent/tools";
 import { isAgentError } from "../../src/errors";
 import type { AgentEvent } from "../../src/events/types";
@@ -1074,15 +1074,28 @@ describe("stopping", () => {
     expect(eventsOfType(events, "run-finish")[0]?.text).toBe("");
   });
 
-  test("a custom stop condition is honoured", async () => {
+  test("a custom stop condition ends the run as stopped, not as out of steps", async () => {
     const { agent } = agentWith(
       [{ toolCalls: [{ toolCallId: "c1", toolName: "read_file", input: {} }] }],
-      { tools: recordingTools(), maxSteps: 10, stopWhen: isStepCount(1) },
+      { tools: recordingTools(), maxSteps: 10, stopWhen: hasToolCall("read_file") },
     );
 
     const { types, result } = await collect(run(agent, { session: session(), prompt: "go" }));
-    expect(result.reason).toBe("max-steps");
+    expect(result.reason).toBe("stop");
     expect(types.filter((type) => type === "step-start")).toHaveLength(1);
+  });
+
+  test("an agent remade with a higher step limit runs to that limit", async () => {
+    const readCall = (id: string) => ({ toolCalls: [{ toolCallId: id, toolName: "read_file", input: {} }] });
+    const { agent } = agentWith([readCall("c1"), readCall("c2"), { text: "done" }], {
+      tools: recordingTools(),
+      maxSteps: 1,
+    });
+    const raised = createAgent({ ...agent, maxSteps: 3 });
+
+    const { types, result } = await collect(run(raised, { session: session(), prompt: "go" }));
+    expect(result.reason).toBe("stop");
+    expect(types.filter((type) => type === "step-start")).toHaveLength(3);
   });
 });
 

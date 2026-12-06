@@ -18,7 +18,7 @@ export interface LoopState {
 
 export type StopCondition = (state: LoopState) => boolean;
 
-/** The safety net against a runaway loop. Always present. */
+/** A step count of your own; the safety net against a runaway loop is the agent's `maxSteps`. */
 export function isStepCount(max: number): StopCondition {
   return (state) => state.step >= max;
 }

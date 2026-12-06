@@ -22,6 +22,8 @@ the code needs it.
   belong to `createSessionStore`. → [sessions](./sessions.md)
 - A host that stops reading `run()` ends the run, request and tools included. → [overview](./overview.md)
 - `AgentEvent` only grows; renderers ignore unknown types. → [overview](./overview.md)
+- Core exports what hosts and replacement parts need, not its own helpers. → [overview](./overview.md)
+- `maxSteps` is the loop's own limit; `stopWhen` holds only the host's condition. → [overview](./overview.md)
 - No description field on `tool-call` until a consumer without tool access exists. → [cli](./cli.md)
 - The conversation object hides no host decisions. → [conversation](./conversation.md)
 - A conversation writes each record before the run goes on and keeps in memory only what it

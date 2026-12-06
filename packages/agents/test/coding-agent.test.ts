@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   APP_NAME,
+  createAgent,
   createMemorySessionStore,
   inspectProject,
   isAgentError,
@@ -486,6 +487,39 @@ describe("switching models", () => {
     expect(secondJudge.calls).toHaveLength(1);
   });
 
+  test("a model switched through the conversation itself is the one everything follows", async () => {
+    const first = scripted([{ text: "one" }]);
+    const firstJudge = scriptedAnswers([{ text: "allow" }]);
+    first.script.model.doGenerate = firstJudge.model.doGenerate;
+    const second = scripted([call("bash", { command: "echo ran", description: "say ran" }), { text: "ok" }], {
+      modelId: "vendor/second",
+      contextLimit: 64_000,
+    });
+    const secondJudge = scriptedAnswers([{ text: "allow" }]);
+    second.script.model.doGenerate = secondJudge.model.doGenerate;
+    const agent = await track(
+      createCodingAgent({
+        cwd: workspace.path,
+        model: first.model,
+        env,
+        mode: "auto",
+        approve: async () => {
+          throw new Error("the classifier allowed it; nobody should be asked");
+        },
+      }),
+    );
+
+    await agent.conversation.send("first question");
+    const current = agent.conversation.agent;
+    if (current === undefined) throw new Error("the conversation has no agent");
+    agent.conversation.use(createAgent({ ...current, model: second.model }));
+    await agent.conversation.send("run it");
+
+    expect(agent.model).toBe(second.model);
+    expect(firstJudge.calls).toHaveLength(0);
+    expect(secondJudge.calls).toHaveLength(1);
+  });
+
   test("a sub-agent started after the switch runs on the new model", async () => {
     const first = scripted([{ text: "one" }]);
     // Shared by the parent and the agent it starts, which run at once: every answer fits either.
@@ -602,5 +636,23 @@ describe("what it starts", () => {
       createCodingAgent({ cwd: workspace.path, model, env, overrides: { tools: { deny: ["web_fetch"] } } }),
     );
     expect(agent.tools.entries.map((entry) => entry.name)).not.toContain("web_fetch");
+  });
+});
+
+describe("what it returns", () => {
+  test("is read-only: changing a field would change nothing the agent does", async () => {
+    const { model } = scripted([]);
+    const agent = await track(createCodingAgent({ cwd: workspace.path, model, env }));
+
+    const assignments = (target: CodingAgent): void => {
+      // @ts-expect-error The mode is built into the approval chain; a new value would do nothing.
+      target.mode = "yolo";
+      // @ts-expect-error The tools are the ones the agent was made with.
+      target.tools = target.tools;
+      // @ts-expect-error A setting reported as skipped cannot be taken back.
+      target.skipped.push({ setting: "x", source: "y", reason: "z" });
+    };
+    expect(typeof assignments).toBe("function");
+    expect(agent.mode).toBe("ask");
   });
 });
