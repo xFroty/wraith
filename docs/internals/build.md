@@ -73,7 +73,8 @@ A file in the binary's virtual filesystem can be read but not executed, so it is
 
 ## The source tree stays clean
 
-The build overwrites `apps/cli/src/vendor/rg` and `packages/core/src/snapshot/data.json` and, in
+The build overwrites `apps/cli/src/vendor/rg`, `packages/core/src/snapshot/data.json` and the
+table files in `packages/core/src/snapshot/tables/` and, in
 `finally`, restores **its own constants**, not what it found on disk. The first version restored
 what it read, so an interrupted build left a 4 MB executable in the repository and every later
 build faithfully "restored" it. After a build `git status` must be clean; CI checks it with

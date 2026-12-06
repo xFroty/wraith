@@ -64,8 +64,22 @@ released yesterday must be usable. Unknown means "don't know", not "no".
   the backend serves and whose window applies is the provider's knowledge, in
   `providers/catalog-view.ts`. The table is chosen by provider **type**: models.dev knows
   Codex models under `openai`.
-- A snapshot of the catalog ships in the binary (`@wraith-ai/core/snapshot`), so a first run
-  offline still knows windows and prices. It only adds knowledge.
+- A snapshot of the catalog ships in the binary and the packages (`@wraith-ai/core/snapshot`), so
+  a first run offline still knows windows and prices. It only adds knowledge. It holds the
+  by-model view and, one file each, the tables of the built-in types (`BUNDLED_TABLES`,
+  derived from the views). A table is needed, not just the by-model view: OpenRouter calls a
+  model `anthropic/claude-haiku-5.5` where the canonical id is `…-5-5`, and a gateway's window
+  is often not the vendor's.
+- **A provider reads its own table by default.** `openrouter()` and `openaiCodex()` pass
+  their bundled table as `capabilities` unless given one, so `.model()` knows the window
+  without a catalog wired by hand. Each imports only its own file, so OpenRouter does not
+  load OpenAI's rows. `registryFromConfig` without `capabilities` does the same by type
+  (`bundledTableLoaders` in `snapshot/table.ts`), with a dynamic import when it first builds
+  the provider, since it is in the main entry and does not know the config's types up front.
+  `openai-compatible` has no table: its name is the user's, so a local model's window comes
+  from `.model(id, { contextLimit })` or the profile. A bundled table is frozen at build
+  time and holds two tables; the CLI and the preset still pass the cached models.dev catalog,
+  which knows newer models and every table a config names.
 - **The Codex window is kept by hand** (`CODEX_WINDOW`, `CODEX_WINDOWS` in
   `providers/catalog-view.ts`). The `openai` table gives the API window; the ChatGPT backend
   accepts far less, so compaction would start several times too late and the session would
@@ -184,9 +198,10 @@ the prefix.
   drops it.
 - **No price is not zero.** Without prices there is no `costMicros` and the UI shows `—`. Zero
   is true for Ollama and false for a company gateway.
-- **Prices from config beat the catalog** (`models.<profile>.pricing`): a price written by hand
-  states the bill this user actually gets; the catalog gives the public price of a model with
-  the same name.
+- **Prices and windows from config beat the catalog** (`models.<profile>.pricing`,
+  `models.<profile>.contextLimit`): a price written by hand states the bill this user actually
+  gets, and a window the backend this user talks to; the catalog gives the public values of a
+  model with the same name, and knows no local model at all.
 - **Cost is frozen when recorded; reading only sums.** Re-pricing at display time changes the
   past when a price or the model changes.
 - One door for spending: `addUsageRecord` in the loop. Compaction, the classifier and the

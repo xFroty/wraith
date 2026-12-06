@@ -412,9 +412,13 @@ wraith run "and now fix it" --session <id>     # the id is in run-start; pin it 
 
 ## Antipatterns
 
-- **Expecting compaction without a catalog.** Without `capabilities`, no model
-  has a window, so nothing compacts until the provider rejects the request.
-  Wire `createModelsDevCapabilities`, which is what the preset does.
+- **Expecting compaction without a window.** `openrouter()`, `openaiCodex()`
+  and their types in `registryFromConfig` read the catalog bundled at build
+  time; `openaiCompatible()` knows no window, so nothing compacts until the
+  provider rejects the request. Give a local model `.model(id, { contextLimit })`
+  or `contextLimit` in its config profile. A model newer than the build is
+  unknown too: for config, wire `createModelsDevCapabilities`, which is what the
+  preset does.
 - **Calling `capabilities.refresh()` on every start.** It goes to the network.
   `load()` only reads storage.
 - **Retrying a denied call.** The result says "Do not retry". If you replace

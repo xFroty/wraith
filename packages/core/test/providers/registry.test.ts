@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { APP_NAME } from "../../src/app";
 import { type ConfigInput, configSchema, INHERIT_MODEL } from "../../src/config/schema";
 import { isAgentError } from "../../src/errors";
@@ -11,6 +11,7 @@ import {
 } from "../../src/providers/registry";
 import { memoryCredentialStore, type OAuthMethod } from "../../src/providers/oauth";
 import type { ProviderFactory } from "../../src/providers/types";
+import { bundledTableLoaders } from "../../src/snapshot/table";
 
 /**
  * No network and no vendor SDK here: a stub factory proves the resolution
@@ -474,6 +475,73 @@ describe("capabilities", () => {
 
     expect((await registry.resolve("mine")).pricing).toMatchObject({ input: 1, output: 2 });
     expect((await registry.resolve("main:vendor/big")).pricing).toMatchObject({ input: 3, output: 15 });
+  });
+
+  test("a profile's own window wins over the catalog's, and gives one to a model it does not know", async () => {
+    const registry = registryFor(
+      {
+        providers: { main: { type: "stub" } },
+        models: {
+          mine: { model: "main:vendor/big", contextLimit: 64_000 },
+          local: { model: "main:vendor/unknown", contextLimit: 32_000 },
+        },
+      },
+      {},
+      { capabilities: capabilitiesFromTable({ main: { "vendor/big": { contextLimit: 200_000 } } }) },
+    );
+
+    expect((await registry.resolve("mine")).contextLimit).toBe(64_000);
+    expect((await registry.resolve("main:vendor/big")).contextLimit).toBe(200_000);
+    expect((await registry.resolve("local")).contextLimit).toBe(32_000);
+    expect((await registry.resolve("main:vendor/unknown")).contextLimit).toBeUndefined();
+  });
+});
+
+describe("a registry made from config without a catalog", () => {
+  /**
+   * The checkout's tables are empty stubs, so the loader is replaced: what is
+   * under test is that the registry reads its type's table, and only on demand.
+   */
+  function withBundledTable(rows: Record<string, { contextLimit: number }>) {
+    const loaders = bundledTableLoaders as Record<string, () => Promise<ReturnType<typeof capabilitiesFromTable>>>;
+    return spyOn(loaders, "openrouter").mockImplementation(async () => capabilitiesFromTable({ openrouter: rows }));
+  }
+
+  const config: ConfigInput = {
+    providers: { openrouter: { type: "openrouter" }, local: { type: "stub" } },
+  };
+  const stubAsOpenRouter = { factories: { stub: async () => stubFactory, openrouter: async () => stubFactory } };
+
+  test("a built-in type reads the table bundled for it, once, when the provider is first used", async () => {
+    const loader = withBundledTable({ "vendor/big": { contextLimit: 200_000 } });
+    try {
+      const registry = registryFor(config, {}, stubAsOpenRouter);
+      expect(loader).not.toHaveBeenCalled();
+
+      expect((await registry.resolve("openrouter:vendor/big")).contextLimit).toBe(200_000);
+      expect((await registry.resolve("openrouter:vendor/big")).contextLimit).toBe(200_000);
+      expect(loader).toHaveBeenCalledTimes(1);
+    } finally {
+      loader.mockRestore();
+    }
+  });
+
+  test("a given catalog wins, and the bundled table is never loaded", async () => {
+    const loader = withBundledTable({ "vendor/big": { contextLimit: 200_000 } });
+    try {
+      const capabilities = capabilitiesFromTable({ openrouter: { "vendor/big": { contextLimit: 64_000 } } });
+      const registry = registryFor(config, {}, { ...stubAsOpenRouter, capabilities });
+
+      expect((await registry.resolve("openrouter:vendor/big")).contextLimit).toBe(64_000);
+      expect(loader).not.toHaveBeenCalled();
+    } finally {
+      loader.mockRestore();
+    }
+  });
+
+  test("a type with no bundled table knows no window", async () => {
+    const registry = registryFor(config, {}, stubAsOpenRouter);
+    expect((await registry.resolve("local:vendor/big")).contextLimit).toBeUndefined();
   });
 });
 

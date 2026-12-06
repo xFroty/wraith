@@ -54,6 +54,15 @@ const VIEWS_BY_TYPE: Readonly<Record<string, CatalogView>> = {
 };
 
 /**
+ * Each built-in type with a table of its own, and that table: what a build
+ * bundles and what the type's constructor reads by default. Derived from the
+ * views, so a new type's table cannot be left out.
+ */
+export const BUNDLED_TABLES: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(VIEWS_BY_TYPE).map(([type, view]) => [type, view.table]),
+);
+
+/**
  * The table follows the provider's **type**, not its name: `codex` is what a
  * config calls it and `openai` is what models.dev does. Any other type keeps
  * the name, which is what a gateway called `groq` or `deepinfra` needs.

@@ -183,6 +183,11 @@ export const modelProfileSchema = z.object({
   /** "provider:model", or a bare model id when only one provider is configured. */
   model: z.string().min(1),
   pricing: modelPricingSchema.optional(),
+  /**
+   * The model's context window in tokens, over the catalog's. For a local model,
+   * which no catalog knows; without a window nothing is compacted.
+   */
+  contextLimit: z.number().int().positive().optional(),
   reasoning: reasoningEffortSchema.optional(),
   temperature: z.number().min(0).max(2).optional(),
   topP: z.number().min(0).max(1).optional(),
