@@ -22,6 +22,8 @@ the code needs it.
   belong to `createSessionStore`. → [sessions](./sessions.md)
 - A host that stops reading `run()` ends the run, request and tools included. → [overview](./overview.md)
 - `AgentEvent` only grows; renderers ignore unknown types. → [overview](./overview.md)
+- Core exports what hosts and replacement parts need, not its own helpers. → [overview](./overview.md)
+- `maxSteps` is the loop's own limit; `stopWhen` holds only the host's condition. → [overview](./overview.md)
 - No description field on `tool-call` until a consumer without tool access exists. → [cli](./cli.md)
 - The conversation object hides no host decisions. → [conversation](./conversation.md)
 - A conversation writes each record before the run goes on and keeps in memory only what it
@@ -68,7 +70,7 @@ the code needs it.
 - The bill prices `noCacheTokens`, never `inputTokens`. → [providers](./providers.md)
 - Cost is frozen when recorded; reading only sums. → [providers](./providers.md)
 - Prices from config beat the catalog. No price is not zero. → [providers](./providers.md)
-- An agent has no window or prices of its own; its model carries them. → [providers](./providers.md)
+- Only the model carries a window, prices or catalog facts; agents and side models take none of their own. → [providers](./providers.md)
 - OpenRouter's upstream cost is added only for BYOK accounts. → [providers](./providers.md)
 - The Codex context window is kept by hand, per model. → [providers](./providers.md)
 - A ChatGPT subscription serves one person; no multi-user server on it. → [providers](./providers.md)

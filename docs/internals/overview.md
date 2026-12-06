@@ -29,7 +29,10 @@ CLI prints them, the TUI renders them, a server would push them over SSE.
 ```
 
 - **`packages/core`** — the agent. Public API leaves through `src/index.ts`, plus
-  `@wraith-ai/core/snapshot` for the bundled model catalog.
+  `@wraith-ai/core/snapshot` for the bundled model catalog. It exports what a host uses and
+  what a part it replaces needs (its own conversation, compactor, tool runner, session
+  backend), the names a host compares against, and the defaults an option overrides. Helpers
+  that only the core's own code calls stay out: once exported, changing one breaks a host.
 - **`packages/agents`** — ready-made agents built only from core's public API.
   `createCodingAgent` is the agent `wraith` runs without the terminal: what it needs and core
   lacked (`parseConfig`, `readTrust`, `approvalModes`) was moved into core rather than written
@@ -146,7 +149,10 @@ only when told to, because their loops run whether or not anyone reads.
 
 A run stops on a step without tool calls, on `maxSteps`, on an abort signal, or on a
 `stopWhen` condition built from `agent/stop.ts` (step count, a named tool was called, a token
-count, `anyOf`). All are ours and testable without a model.
+count, `anyOf`). All are ours and testable without a model. `maxSteps` is checked by the loop
+itself and ends a run as `max-steps`; `stopWhen` is only what the host gave and ends it as
+`stop`. A default condition made from `maxSteps` was a copy of it: spreading an agent with a
+higher limit kept the old one.
 
 `createConversation` is the layer most hosts want: one session, `send` for a new turn,
 `steer` for a line typed during a turn, `recall` to take typed lines back, an inbox that

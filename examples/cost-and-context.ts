@@ -54,8 +54,8 @@ export async function main(prompt: string): Promise<void> {
   });
 
   // Prices and the window come off the resolved model, so a host with a catalog
-  // gets both without asking for either. Passing `pricing` explicitly overrides
-  // them — that is the hook for a gateway whose rates the catalog cannot know.
+  // gets both without asking for either. A profile's `pricing` wins over the
+  // catalog's: the hook for a gateway whose rates the catalog cannot know.
   const agent = createAgent({ model, tools, maxSteps: config.limits.maxSteps });
   const session = createSession(`session-${String(Date.now())}`);
 

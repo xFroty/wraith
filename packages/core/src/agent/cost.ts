@@ -16,9 +16,12 @@ import type { ModelInfo } from "../providers/capabilities";
 export interface ModelPrices {
   input: number;
   output: number;
-  /** Absent means "derive it from `input`" — the result is still an estimate. */
-  cacheRead?: number;
-  cacheWrite?: number;
+  /**
+   * Absent means "derive it from `input`" — the result is still an estimate.
+   * Undefined too: the config schema's prices are this type, and parse to it.
+   */
+  cacheRead?: number | undefined;
+  cacheWrite?: number | undefined;
 }
 
 /** Vendor-independent ratios, used only when a rate is missing. */

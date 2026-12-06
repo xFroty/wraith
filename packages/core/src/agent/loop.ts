@@ -319,7 +319,7 @@ async function* loop(
         signal,
         onStart: markStarted,
         cacheKey: input.session.id,
-        run: { model: agent.model, contextLimit: window, pricing: agent.model.pricing },
+        model: agent.model,
       });
 
       // A generator cannot yield while it awaits, so the start races the result;
@@ -633,7 +633,7 @@ async function* loop(
       toolCalls: calls.map((call) => call.toolName),
       usage,
     };
-    if (agent.stopWhen(state)) return yield* close("max-steps");
+    if (agent.stopWhen?.(state) === true) return yield* close("stop");
   }
 
   return yield* close("max-steps");

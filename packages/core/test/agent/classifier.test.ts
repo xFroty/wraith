@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scriptedAnswers } from "@wraith-ai/testing";
+import { scriptedAnswers, testModel } from "@wraith-ai/testing";
 import {
   classifierSystemPrompt,
   classifyCall,
@@ -12,6 +12,7 @@ import {
 } from "../../src/agent/classifier";
 import { hostMessage, summaryMessage, type ModelMessage } from "../../src/agent/messages";
 import type { ApprovalContext, ApprovalRequest } from "../../src/permissions/types";
+import type { ModelInfo } from "../../src/providers/capabilities";
 
 /**
  * L1 — the classifier without a network.
@@ -277,7 +278,7 @@ describe("classifyCall", () => {
     const scripted = scriptedAnswers([{ text: "block" }, { text: "VERDICT: allow\nREASON: x" }]);
     await classifyCall(
       { request, messages: [] },
-      { model: scripted.model, modelInfo: { reasoningEfforts: ["none", "low", "high"] } },
+      { model: testModel(scripted.model, { info: { reasoningEfforts: ["none", "low", "high"] } }) },
     );
 
     const [stage1, stage2] = scripted.requests.map((sent) => sent.options ?? {});
@@ -293,19 +294,15 @@ describe("classifyCall", () => {
    * to a person. The catalog says how little a model can think.
    */
   test("the first stage takes the least the catalog lists for the model", async () => {
-    const levels = async (modelInfo: Parameters<typeof classifyCall>[1]["modelInfo"]) => {
+    const levels = async (info: ModelInfo | null) => {
       const scripted = scriptedAnswers([{ text: "allow" }]);
-      await classifyCall(
-        { request, messages: [] },
-        { model: scripted.model, ...(modelInfo === undefined ? {} : { modelInfo }) },
-      );
+      await classifyCall({ request, messages: [] }, { model: testModel(scripted.model, { info }) });
       return scripted.requests[0]?.options ?? {};
     };
 
     expect((await levels({ reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] })).reasoning).toBe("low");
     // Not in the catalog, or no catalog at all: `low`, which nearly every model takes.
     expect((await levels(null)).reasoning).toBe("low");
-    expect((await levels(undefined)).reasoning).toBe("low");
     // A model that does not reason gets no level it could refuse.
     expect((await levels({ reasoning: false })).reasoning).toBeUndefined();
   });

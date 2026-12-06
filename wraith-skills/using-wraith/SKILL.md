@@ -110,8 +110,9 @@ The rules the types do not show:
   takes: a profile, `"provider:model"`, a bare id when the config has one
   provider, or a `Model`. A name it cannot resolve throws and changes nothing.
   The conversation, its tasks and its sub-agents stay. Sub-agents started
-  afterwards and an inherited compaction model follow; the classifier keeps the
-  model it was built with.
+  afterwards follow, and so do the compactor and the classifier when the config
+  gives them no model of their own. They all read the conversation's agent, so
+  a switch through `conversation.use()` is followed the same way.
 - **`sessions` is a directory or a `SessionStore`.**
   - A relative directory is relative to the process's working directory, not
     to `cwd`.
@@ -290,7 +291,7 @@ Each of these compiles either way. Only one way works.
     `session/concurrent-write` only once it has written to that session itself.
 24. **Compaction needs a known context window, the run's.** `createCompactor({
     model })` takes only who summarises (absent: the run's own model); the loop
-    passes the agent's window with each history. With no window there is no
+    passes the run's model, with its window, with each history. With no window there is no
     compaction rather than a guessed one, and the run says so once with
     `compaction-failed`. A summariser too small for the transcript is skipped
     for the run's model, and the `compaction` event's `fellBack` says so.

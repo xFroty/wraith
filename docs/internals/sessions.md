@@ -171,11 +171,12 @@ while dropping the oldest messages loses exactly what tells the agent what it is
   `contextUsage()`, which the context meter in the UI uses too. Two thresholds computed in
   two places disagree at the moment someone looks at the meter. The count is the previous
   step's `inputTokens` from the provider; before the first step, characters divided by four.
-- **The window comes from the run, with each history** (`CompactionInput.run`), not from
-  `createCompactor`. The decision is when the conversation stops fitting, so it is the run's
-  window; given at construction it was easy to pass the summariser's. A compactor on an agent
-  with no known window is never asked: the loop says so once a run, with
-  `compaction-failed` (`compaction/unknown-window`), and the run goes on uncompacted.
+- **The window comes from the run's model, with each history** (`CompactionInput.model`), not
+  from `createCompactor`. The decision is when the conversation stops fitting, so it is the
+  run's window; given at construction it was easy to pass the summariser's. A compactor on an
+  agent with no known window is never asked: the loop says so once a run, with
+  `compaction-failed` (`compaction/unknown-window`), and the run goes on uncompacted. A host
+  that asks anyway gets that error thrown.
 - **A summariser too small for the transcript is not asked.** The run's model writes that
   summary: its window held the whole history, and one such call costs about one step. The
   result's `fellBack` says why, the `compaction` event carries it, and the usage is priced at

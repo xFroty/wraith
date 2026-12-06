@@ -1,10 +1,11 @@
 import { generateText } from "ai";
+import { AgentError } from "../errors";
 import { type Usage, normaliseUsage } from "../events/types";
 import { withRequestFields } from "../providers/cache";
 import { type Model, toModel } from "../providers/model";
 import type { AgentLanguageModel, ModelCallSettings } from "../providers/types";
 import { summaryMessage } from "../session/format";
-import { type ModelPrices, priceCall } from "./cost";
+import { priceCall } from "./cost";
 import { attachmentOf, type ModelMessage } from "./messages";
 
 /**
@@ -77,21 +78,13 @@ export interface CompactionInput {
   onStart?: () => void;
   /** The session's id, as the routing key: the run passes it, so must a host. */
   cacheKey?: string;
-  /** The run this history belongs to: the loop passes its own, so must a host. */
-  run: CompactionRun;
-}
-
-/**
- * The run's side of a compaction. Its window says when the conversation is
- * full, which the summariser's window cannot: a cheaper summariser often has
- * a smaller one. Its model writes a summary the summariser has no room for,
- * since the run's window held the whole history to begin with.
- */
-export interface CompactionRun {
+  /**
+   * The run's model: the loop passes its own, so must a host. Its window says
+   * when the conversation is full, which the summariser's cannot: a cheaper
+   * summariser often has a smaller one. It also writes a summary the
+   * summariser has no room for, since its window held the whole history.
+   */
   model: Model;
-  contextLimit: number;
-  /** What the run's model costs, when the agent was given prices over its own. */
-  pricing?: ModelPrices | undefined;
 }
 
 export interface Compactor {
@@ -115,8 +108,6 @@ export interface CompactorOptions {
   /** Overrides the built-in summarization template. */
   template?: string;
   settings?: ModelCallSettings;
-  /** Prices over the summarising model's own. */
-  pricing?: ModelPrices;
 }
 
 /**
@@ -319,11 +310,20 @@ export function findCut(
 /** Share of the threshold the verbatim tail may take. */
 const TAIL_SHARE = 0.25;
 
-/** Who writes this summary, at what price, and why when it is not the compactor's own model. */
+/** Who writes this summary, and why when it is not the compactor's own model. */
 interface Summariser {
   model: Model;
-  pricing: ModelPrices | undefined;
   fellBack?: string;
+}
+
+/** The run's window. Unknown is said, never guessed: a guess compacts too late or too often. */
+function windowOf(model: Model): number {
+  if (model.contextLimit !== undefined) return model.contextLimit;
+  throw new AgentError(
+    "compaction/unknown-window",
+    `The context window of ${model.ref ?? model.modelId} is unknown, so nothing is compacted; ` +
+      "give it as .model(id, { contextLimit }).",
+  );
 }
 
 export function createCompactor(options: CompactorOptions = {}): Compactor {
@@ -336,17 +336,15 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
    * window is unknown and only the provider can say; the run's model when it
    * would not fit. A request that is sure to fail fails on every step after.
    */
-  const summariserFor = (run: CompactionRun, prompt: string): Summariser => {
-    const runs: Summariser = { model: run.model, pricing: run.pricing ?? run.model.pricing };
-    if (own === undefined) return runs;
-    const ownPrices = options.pricing ?? own.pricing;
-    if (own.contextLimit === undefined) return { model: own, pricing: ownPrices };
+  const summariserFor = (run: Model, prompt: string): Summariser => {
+    if (own === undefined) return { model: run };
+    if (own.contextLimit === undefined) return { model: own };
 
     const needed = Math.ceil((template.length + prompt.length) / CHARACTERS_PER_TOKEN) + policy.summaryMaxTokens;
-    if (needed <= own.contextLimit) return { model: own, pricing: ownPrices };
+    if (needed <= own.contextLimit) return { model: own };
     const name = own.ref ?? own.modelId;
     return {
-      ...runs,
+      model: run,
       fellBack:
         `the transcript needs about ${String(needed)} tokens and ${name} holds ${String(own.contextLimit)}, ` +
         "so the run's model summarised it",
@@ -368,7 +366,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
     const heading = guidance === "" ? "" : `The user asked this of the summary: ${guidance}\n\n`;
 
     const prompt = `${heading}Here is the transcript to compact:\n\n${renderTranscript(dropped)}`;
-    const { model, pricing, fellBack } = summariserFor(input.run, prompt);
+    const { model, fellBack } = summariserFor(input.model, prompt);
 
     // Same boundary cast as the loop: the SDK's option types are keyed on the
     // shape of the call, so one cast here keeps the rest of the file plain.
@@ -399,7 +397,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
       tokensAfter: estimateTokens(compacted),
       // Priced here, where the model that ran is known. The loop folds this
       // into the session total through the one door every spend goes through.
-      usage: priceCall(normaliseUsage(generated.usage), pricing, {
+      usage: priceCall(normaliseUsage(generated.usage), model.pricing, {
         providerUsage: (generated.usage as { raw?: unknown }).raw,
         metadata: generated.providerMetadata,
       }),
@@ -414,7 +412,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
       // The same sum a status bar draws. Taking it from `contextUsage` keeps
       // the two from disagreeing.
-      const usage = contextUsage(policy, input.run.contextLimit, tokensBefore);
+      const usage = contextUsage(policy, windowOf(input.model), tokensBefore);
       if (usage.fraction < 1) return null;
 
       const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);
@@ -423,7 +421,7 @@ export function createCompactor(options: CompactorOptions = {}): Compactor {
 
     async compactNow(input: CompactionInput, note?: string): Promise<CompactionResult | null> {
       const tokensBefore = Math.max(estimateTokens(input.messages), input.lastInputTokens ?? 0);
-      const usage = contextUsage(policy, input.run.contextLimit, tokensBefore);
+      const usage = contextUsage(policy, windowOf(input.model), tokensBefore);
 
       // Asked for, so the threshold is not consulted; the tail is kept all the same.
       const cut = findCut(input.messages, policy.keepLastTurns, usage.threshold * TAIL_SHARE);

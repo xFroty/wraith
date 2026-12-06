@@ -2,7 +2,7 @@ import { type Model, toModel } from "../providers/model";
 import type { AgentLanguageModel } from "../providers/types";
 import type { Compactor } from "./compact";
 import { type Logger, noopLogger } from "../logger";
-import { type StopCondition, isStepCount } from "./stop";
+import type { StopCondition } from "./stop";
 import { type ToolRunner, emptyToolRunner } from "./tools";
 
 /**
@@ -32,7 +32,11 @@ export interface AgentOptions {
   compactor?: Compactor | undefined;
   /** Absent or undefined: 100. Undefined too, so an unset config limit passes straight in. */
   maxSteps?: number | undefined;
-  stopWhen?: StopCondition;
+  /**
+   * Your own reason to end a run early, such as `hasToolCall("done")`; the run
+   * then ends as `stop`. The step limit is `maxSteps`, checked whatever this says.
+   */
+  stopWhen?: StopCondition | undefined;
   logger?: Logger;
   now?: () => number;
   newId?: (prefix: string) => string;
@@ -45,7 +49,8 @@ export interface Agent {
   readonly tools: ToolRunner;
   readonly compactor: Compactor | undefined;
   readonly maxSteps: number;
-  readonly stopWhen: StopCondition;
+  /** Only what was given: a default made from `maxSteps` would keep the old limit in a copy. */
+  readonly stopWhen: StopCondition | undefined;
   readonly logger: Logger;
   readonly now: () => number;
   readonly newId: (prefix: string) => string;
@@ -69,7 +74,7 @@ export function createAgent(options: AgentOptions): Agent {
     tools: options.tools ?? emptyToolRunner,
     compactor: options.compactor,
     maxSteps,
-    stopWhen: options.stopWhen ?? isStepCount(maxSteps),
+    stopWhen: options.stopWhen,
     logger: options.logger ?? noopLogger,
     now: options.now ?? Date.now,
     newId: options.newId ?? defaultIdGenerator(),

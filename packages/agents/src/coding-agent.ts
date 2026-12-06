@@ -146,32 +146,32 @@ export interface SkippedSetting {
 
 export interface CodingAgent {
   /** Send prompts here, and subscribe to what happens. */
-  conversation: Conversation;
+  readonly conversation: Conversation;
   /** The model the next turn runs on. */
   readonly model: Model;
   /**
    * Runs the next turn on another model: a profile, "provider:model", a bare id
    * when the config has one provider, or a `Model` made in code. A turn in
-   * flight finishes on the old one. New sub-agents and the compactor, when the
-   * config inherits, follow; the classifier keeps the model it was built with.
+   * flight finishes on the old one. New sub-agents follow, and so do the
+   * compactor and the classifier when the config gives them no model of their own.
    */
   setModel(model: string | Model): Promise<Model>;
   /** The mode it runs in, after the config had its say. */
-  mode: ApprovalMode;
-  tools: ToolRegistry;
-  subagents: Subagents;
+  readonly mode: ApprovalMode;
+  readonly tools: ToolRegistry;
+  readonly subagents: Subagents;
   /** Present when the config names MCP servers. */
-  mcp?: McpServers;
+  readonly mcp?: McpServers;
   /** The config's providers: what a name in `model` was looked up in. */
-  providers: ConfiguredRegistry;
+  readonly providers: ConfiguredRegistry;
   /**
    * The AGENTS.md files the model is given: the user's, and a trusted
    * project's from its root down to `cwd`. Absent when there were none, or
    * when `config` was not given and no file was read at all.
    */
-  instructions?: Instructions;
+  readonly instructions?: Instructions;
   /** What the config said and this agent does not do. */
-  skipped: SkippedSetting[];
+  readonly skipped: readonly SkippedSetting[];
   /** Stops the turn, the tasks, the agents and the servers, and removes the session's temp files. */
   close(): Promise<void>;
 }
@@ -218,10 +218,12 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
   });
 
   // Resolved before anything is started: a missing model leaves nothing to close.
-  let model =
+  const model =
     typeof options.model === "object" ? options.model : await providers.resolve(options.model);
-  const auxiliary = (ref: string): Promise<Model> =>
-    ref === INHERIT_MODEL ? Promise.resolve(model) : providers.resolve(ref);
+  // One place says which model the conversation is on: its agent's, however it was switched.
+  // A copy kept here went stale when a host called `conversation.use` itself.
+  let chat: Conversation | undefined;
+  const currentModel = (): Model => chat?.agent?.model ?? model;
 
   const store = sessionStore(options.sessions);
   const session = await openSession(store, options.session);
@@ -232,7 +234,8 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     mode === "auto"
       ? chainApproval(
           createClassifierApproval({
-            model: await auxiliary(classifier.model),
+            // Inherited, it asks whichever model the conversation is on now.
+            model: classifier.model === INHERIT_MODEL ? currentModel : await providers.resolve(classifier.model),
             cacheKey: `classifier:${session.id}`,
             decides: classifier.decides,
             onUnsure: classifier.onUnsure,
@@ -248,7 +251,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
   // Inherited, the summariser is left out and the compactor uses the run's model, whichever it is now.
   const compactionModel =
     config.compaction.enabled && config.compaction.model !== INHERIT_MODEL
-      ? await auxiliary(config.compaction.model)
+      ? await providers.resolve(config.compaction.model)
       : undefined;
   if (config.compaction.enabled && model.contextLimit === undefined) {
     const name = model.ref ?? `${model.providerName}:${model.modelId}`;
@@ -296,8 +299,8 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     const maxSteps = config.limits.maxSteps ?? CODING_AGENT_MAX_STEPS;
     const subagents = createSubagents({
       agents: kinds.agents,
-      // Asked at each start, so agents started after setModel run on the new model.
-      model: () => model,
+      // Asked at each start, so agents started after a model switch run on the new model.
+      model: currentModel,
       models: providers,
       ...(typeof options.sessions === "string"
         ? { store: subagentSessionStore({ dir: options.sessions, parentId: session.id }) }
@@ -386,11 +389,12 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
     });
 
     const conversation = createConversation({ agent, session, inbox, ...(store === undefined ? {} : { store }) });
+    chat = conversation;
 
     return {
       conversation,
       get model() {
-        return model;
+        return currentModel();
       },
       async setModel(next) {
         // Resolved first: a name the registry does not know throws, and nothing changes.
@@ -398,7 +402,6 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
         const current = conversation.agent ?? agent;
         // The system prompt names the model, so it is written again for the new one.
         conversation.use(createAgent({ ...current, model: resolved, system: await systemFor(resolved) }));
-        model = resolved;
         return resolved;
       },
       mode,

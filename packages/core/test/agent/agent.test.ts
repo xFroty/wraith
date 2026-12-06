@@ -29,8 +29,8 @@ describe("createAgent defaults", () => {
   test("caps the loop even when nothing is configured", () => {
     const agent = createAgent({ model: languageModel });
     expect(agent.maxSteps).toBe(100);
-    expect(agent.stopWhen({ step: 100, toolCalls: [], usage: {} })).toBe(true);
-    expect(agent.stopWhen({ step: 99, toolCalls: [], usage: {} })).toBe(false);
+    // The loop checks the limit itself; a condition made from it would be a copy.
+    expect(agent.stopWhen).toBeUndefined();
   });
 
   // A config that names no limit hands its absence straight through.
@@ -50,10 +50,10 @@ describe("createAgent defaults", () => {
     expect(agent.newId("run")).not.toBe(agent.newId("run"));
   });
 
-  test("a custom stop condition replaces the step cap", () => {
+  test("a custom stop condition is kept beside the step cap, not in place of it", () => {
     const agent = createAgent({ model: languageModel, maxSteps: 50, stopWhen: () => true });
     expect(agent.maxSteps).toBe(50);
-    expect(agent.stopWhen({ step: 0, toolCalls: [], usage: {} })).toBe(true);
+    expect(agent.stopWhen?.({ step: 0, toolCalls: [], usage: {} })).toBe(true);
   });
 });
 
