@@ -820,3 +820,50 @@ describe("what a host sees of an agent", () => {
     expect(ends).toEqual(["aborted"]);
   });
 });
+
+describe("an agent's compaction", () => {
+  const unknownWindow = (events: { agentId: string; event: { type: string; error?: { code: string } } }[]) =>
+    events.filter(({ event }) => event.type === "compaction-failed" && event.error?.code === "compaction/unknown-window");
+
+  test("on a model with no known window, the agent's own run says so, as any run does", async () => {
+    const h = await harness({ parent: [spawnCall(), { text: "Done." }], child: [{ text: "ok" }], graceMs: 5_000 });
+    const seen: { agentId: string; event: { type: string; error?: { code: string } } }[] = [];
+    h.subagents.subscribe((update) => seen.push(update));
+
+    await h.chat.send("go");
+
+    expect(unknownWindow(seen)).toHaveLength(1);
+    expect(unknownWindow(seen)[0]?.agentId).toBe("task-1");
+  });
+
+  test("on a model with a window, nothing is said", async () => {
+    const h = await harness({
+      parent: [spawnCall(), { text: "Done." }],
+      child: [{ text: "ok" }],
+      graceMs: 5_000,
+      over: { model: testModel(scriptedModel([{ text: "ok" }]).model, { contextLimit: 100_000 }) },
+    });
+    const seen: { agentId: string; event: { type: string; error?: { code: string } } }[] = [];
+    h.subagents.subscribe((update) => seen.push(update));
+
+    await h.chat.send("go");
+
+    expect(seen.some(({ event }) => event.type === "run-finish")).toBe(true);
+    expect(unknownWindow(seen)).toHaveLength(0);
+  });
+
+  test("switched off, there is no compactor to report anything", async () => {
+    const h = await harness({
+      parent: [spawnCall(), { text: "Done." }],
+      child: [{ text: "ok" }],
+      graceMs: 5_000,
+      over: { compaction: false },
+    });
+    const seen: { agentId: string; event: { type: string; error?: { code: string } } }[] = [];
+    h.subagents.subscribe((update) => seen.push(update));
+
+    await h.chat.send("go");
+
+    expect(unknownWindow(seen)).toHaveLength(0);
+  });
+});
