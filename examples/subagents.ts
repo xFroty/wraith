@@ -27,8 +27,11 @@ import {
   loadConfig,
   registryFromConfig,
   subagentSessionStore,
+  type ApprovalContext,
+  type ApprovalHandler,
   type ApprovalRequest,
   type ApprovalResolution,
+  type Subagents,
   type SubagentType,
 } from "@wraith-ai/core";
 
@@ -44,11 +47,21 @@ const reviewer: SubagentType = {
   tools: ["read_file", "list_dir", "glob", "grep"],
 };
 
-/** Approves what only reads and refuses the rest, for an agent and for the agents it starts alike. */
-async function ask(request: ApprovalRequest): Promise<ApprovalResolution> {
-  return request.danger === "read" || request.danger === "safe"
-    ? { decision: "approved", reason: "a read" }
-    : { decision: "denied", reason: "this example approves nothing that writes or runs" };
+/**
+ * Approves what only reads and refuses the rest, for an agent and for the agents it starts alike.
+ *
+ * Every agent has a session of its own, and an agent's session id is its id, so
+ * `context.sessionId` says whose question this is: a card can say which agent asks.
+ */
+function askFor(subagents: Subagents): ApprovalHandler {
+  return async (request: ApprovalRequest, context: ApprovalContext): Promise<ApprovalResolution> => {
+    const asking = subagents.list().find((agent) => agent.id === context.sessionId);
+    const who = asking === undefined ? "the agent" : `agent ${asking.id} (${asking.agent}: ${asking.description})`;
+    process.stdout.write(`\n${who} asks: ${request.summary}\n`);
+    return request.danger === "read" || request.danger === "safe"
+      ? { decision: "approved", reason: "a read" }
+      : { decision: "denied", reason: "this example approves nothing that writes or runs" };
+  };
 }
 
 export async function main(prompts: readonly string[]): Promise<void> {
@@ -86,7 +99,7 @@ export async function main(prompts: readonly string[]): Promise<void> {
     tasks,
     policy: createPermissionPolicy(config.permissions, { cwd, roots }),
     // One handler: an agent's tools are a scope of this registry, not another registry.
-    approval: ask,
+    approval: askFor(subagents),
   });
   const agent = createAgent({ model, tools });
   const chat = createConversation({ agent, session, store, inbox });

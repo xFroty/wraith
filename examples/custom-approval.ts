@@ -51,8 +51,9 @@ function officeHoursOnly(): ApprovalHandler {
 }
 
 /** The person, always last: whatever reaches here, no automatic handler would settle. */
-const askTheUser: ApprovalHandler = async (request) => {
-  process.stdout.write(`\nallow: ${request.summary}? [auto-answering yes] `);
+const askTheUser: ApprovalHandler = async (request, context) => {
+  // Whose question: a sub-agent's session id is the agent's id (see examples/subagents.ts).
+  process.stdout.write(`\n[${context.sessionId}] allow: ${request.summary}? [auto-answering yes] `);
   return { decision: "approved", reason: "answered at the terminal" };
 };
 

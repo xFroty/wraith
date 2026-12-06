@@ -247,6 +247,19 @@ Each of these compiles either way. Only one way works.
     See `examples/approval-modes.ts`.
 17. **Approval questions are asked one at a time.** A screen needs one modal card.
     If you cancel a turn while a card is open, refuse the card too.
+18. **The handler's second argument says who asks.** `context` holds the
+    `sessionId` and `runId` of the run that asks, and its `messages`. A
+    sub-agent asks through the same handler, and its session id is its id, so
+    a card can name it:
+
+    ```ts
+    let agent: CodingAgent | undefined;
+    const approve: ApprovalHandler = async (request, context) => {
+      const sub = agent?.subagents.list().find((one) => one.id === context.sessionId);
+      return askOnSlack(sub === undefined ? request.summary : `${sub.agent}: ${request.summary}`);
+    };
+    agent = await createCodingAgent({ cwd, model, approve });
+    ```
 
 ### Sessions and history
 
