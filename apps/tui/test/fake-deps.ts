@@ -311,12 +311,14 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
           };
 
     const agent = createAgent({
-      model: testModel(model as never, { modelId: request.model ?? "vendor/model" }),
+      model: testModel(model as never, {
+        modelId: request.model ?? "vendor/model",
+        ...(contextLimit === undefined ? {} : { contextLimit }),
+      }),
       tools: runnerFor(request),
       maxSteps: 4,
       now: fixedClock(),
       newId: sequentialIds(),
-      ...(contextLimit === undefined ? {} : { contextLimit }),
     });
 
     return {

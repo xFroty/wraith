@@ -44,14 +44,13 @@ function setup() {
   const agentWith = (steps: Parameters<typeof scriptedModel>[0], compact: boolean) => {
     const scripted = scriptedModel(steps);
     const agent = createAgent({
-      model: testModel(scripted.model),
+      // A window small enough that any real history overflows it.
+      model: testModel(scripted.model, compact ? { contextLimit: 20 } : {}),
       tools: stubToolRunner({ output: "contents of a.txt" }),
       now: fixedClock(),
       newId: sequentialIds(),
       ...(compact
         ? {
-            // A window small enough that any real history overflows it.
-            contextLimit: 20,
             compactor: createCompactor({
               model: summarizer.model as never,
               policy: { bufferTokens: 5, reserveOutputTokens: 5, keepLastTurns: 1 },

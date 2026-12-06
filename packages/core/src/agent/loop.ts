@@ -283,19 +283,19 @@ async function* loop(
     provider: agent.model.providerName,
     // Only when known: a front end without it draws no context meter at all,
     // rather than a bar against a window somebody guessed.
-    ...(agent.contextLimit === undefined ? {} : { contextLimit: agent.contextLimit }),
+    ...(agent.model.contextLimit === undefined ? {} : { contextLimit: agent.model.contextLimit }),
   });
   yield* instructed;
   yield* opening;
 
   // A compactor that cannot tell when the conversation is full never runs; said
   // once a run, or the conversation grows until the provider refuses it.
-  const window = agent.contextLimit;
+  const window = agent.model.contextLimit;
   if (agent.compactor !== undefined && window === undefined) {
     const unknown = new AgentError(
       "compaction/unknown-window",
       `The context window of ${agent.model.ref ?? agent.model.modelId} is unknown, so nothing is compacted; ` +
-        "give it as .model(id, { contextLimit }) or createAgent({ contextLimit }).",
+        "give it as .model(id, { contextLimit }).",
     );
     agent.logger.warn(unknown.message);
     yield event({ type: "compaction-failed", error: serializeError(unknown) });
@@ -319,7 +319,7 @@ async function* loop(
         signal,
         onStart: markStarted,
         cacheKey: input.session.id,
-        run: { model: agent.model, contextLimit: window, pricing: agent.pricing },
+        run: { model: agent.model, contextLimit: window, pricing: agent.model.pricing },
       });
 
       // A generator cannot yield while it awaits, so the start races the result;
@@ -528,7 +528,7 @@ async function* loop(
       return finish("error", error);
     }
 
-    const priced = priceCall(stepUsage, agent.pricing, {
+    const priced = priceCall(stepUsage, agent.model.pricing, {
       providerUsage: stepProviderUsage,
       metadata: stepMetadata,
     });

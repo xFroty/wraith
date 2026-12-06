@@ -1587,7 +1587,8 @@ export async function createController(
       return;
     }
     const agent = build?.agent;
-    if (agent?.contextLimit === undefined) {
+    const window = agent?.model.contextLimit;
+    if (agent === undefined || window === undefined) {
       say([theme.dim("compaction is off: no context window is known for this model")]);
       return;
     }
@@ -1606,7 +1607,7 @@ export async function createController(
               ? {}
               : { lastInputTokens: state.lastInputTokens }),
             cacheKey: session.id,
-            run: { model: agent.model, contextLimit: agent.contextLimit, pricing: agent.pricing },
+            run: { model: agent.model, contextLimit: window, pricing: agent.model.pricing },
             onStart: () => {
               asked = true;
               showCompacting(true);
