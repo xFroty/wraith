@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { makeTempDir, sequentialIds, type TempDir } from "@wraith-ai/testing";
+import { makeTempDir, sequentialIds, toolContext, type TempDir } from "@wraith-ai/testing";
 import { createInbox } from "../../src/agent/inbox";
 import { isAgentError } from "../../src/errors";
 import { toPosix } from "../../src/paths";
+import { describeTools } from "../../src/tools/describe";
 import {
   TASK_TAIL_BYTES,
+  TASK_WAIT_NAME,
   createTaskRegistry,
   taskStopTool,
+  taskWaitTool,
   type TaskRegistryOptions,
 } from "../../src/tools/tasks";
 
@@ -694,5 +697,41 @@ describe("waiting for news", () => {
     tasks.child("agent-7", createInbox()).open(spec).background(deferred().promise);
 
     expect(await tasks.wait({ timeoutMs: forever, signal: never })).toBe("idle");
+  });
+});
+
+describe("task_wait in words", () => {
+  function described() {
+    const { tasks } = harness();
+    const tool = taskWaitTool(tasks);
+    return { tasks, tool, words: describeTools([{ name: TASK_WAIT_NAME, tool }]) };
+  }
+
+  // An empty description reads as none, and the screen shows `task_wait({})`.
+  test("a wait without a limit says what it waits for", () => {
+    expect(described().words.call(TASK_WAIT_NAME, {})).toBe("until something arrives");
+  });
+
+  test("a wait with a limit says how long, in words", () => {
+    expect(described().words.call(TASK_WAIT_NAME, { timeout_ms: 120_000 })).toBe("up to 2m 00s");
+  });
+
+  test("each way a wait ends is one line, not the object the model reads", async () => {
+    const { tasks, tool, words } = described();
+    const context = toolContext({ cwd: "/workspace" });
+
+    const idle = await tool.execute({}, context);
+    expect(words.result(TASK_WAIT_NAME, idle)).toBe("nothing was running");
+
+    const work = deferred<unknown>();
+    tasks.open(spec).background(work.promise);
+    const waiting = tool.execute({}, context);
+    work.resolve("done");
+    expect(words.result(TASK_WAIT_NAME, await waiting)).toBe("something arrived");
+
+    // The floor is 10 s, too long for a test; the shape is the one execute returns.
+    expect(words.result(TASK_WAIT_NAME, { status: "timeout", notice: "Nothing arrived in 120 s." })).toBe(
+      "nothing arrived in time",
+    );
   });
 });
