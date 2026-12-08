@@ -12,6 +12,7 @@ import {
   type TaskStopper,
   unfinishedTasks,
 } from "../session/format";
+import { formatDuration } from "../units";
 import { defineTool, type AgentTool, type ToolTask } from "./define";
 import { SPILL_LIMIT_BYTES } from "./spill";
 
@@ -549,7 +550,8 @@ export function taskWaitTool(tasks: Pick<TaskRegistry, "wait" | "list">): AgentT
             `at least ${String(TASK_WAIT_MIN_MS)}, at most ${String(TASK_WAIT_MAX_MS)}.`,
         ),
     }),
-    describe: (input) => (input.timeout_ms === undefined ? "" : `${String(input.timeout_ms)} ms`),
+    describe: (input) =>
+      input.timeout_ms === undefined ? "until something arrives" : `up to ${formatDuration(input.timeout_ms)}`,
     execute: async (input, context) => {
       const asked = input.timeout_ms ?? TASK_WAIT_DEFAULT_MS;
       const timeoutMs = Math.min(TASK_WAIT_MAX_MS, Math.max(TASK_WAIT_MIN_MS, asked));
@@ -578,6 +580,12 @@ export function taskWaitTool(tasks: Pick<TaskRegistry, "wait" | "list">): AgentT
           `${running.map((task) => `${task.id} ${task.label}`).join("; ")}. ` +
           "Wait again, do something else, or stop what is no longer needed.",
       };
+    },
+    // What arrived has a line of its own right after this one.
+    describeResult: (output) => {
+      if (output.status === "news") return "something arrived";
+      if (output.status === "idle") return "nothing was running";
+      return "nothing arrived in time";
     },
   });
 }
