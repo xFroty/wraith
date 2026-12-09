@@ -14,6 +14,7 @@ import { keyList, keyRemove, keySet } from "./commands/key";
 import { login, logout } from "./commands/login";
 import { mcpAdd, mcpGet, mcpList, mcpLogin, mcpLogout, mcpRemove } from "./commands/mcp";
 import { modelsList, modelsRefresh, modelsRemote } from "./commands/models";
+import { rpcCommand } from "./commands/rpc";
 import { runCommand, type RunOptions } from "./commands/run";
 import {
   sessionsList,
@@ -29,6 +30,7 @@ import { decideTrust, type Scope, trustCommand } from "./trust";
 const COMMANDS = new Set([
   "run",
   "chat",
+  "rpc",
   "config",
   "doctor",
   "key",
@@ -57,6 +59,7 @@ Usage:
 Commands:
   run "<prompt>"         Run the agent once and stream the result
   chat                   Open the interactive front end
+  rpc                    Hold one conversation for another program: JSON lines in, JSON lines out
   config show            Print the merged configuration and where it came from
   config path            Print the config and data file locations
   config init            Write a config file with every setting and its default
@@ -94,14 +97,14 @@ Options:
       --classic         With "chat": draw in the terminal's own scrollback
       --fullscreen      With "chat": take the screen, even after a failed start
       --json            With "run": one AgentEvent per line (NDJSON)
-      --model <ref>     Profile name or "provider:model" for this run or chat
-      --max-steps <n>   With "run": stop after this many steps
+      --model <ref>     Profile name or "provider:model" for this run, chat or rpc
+      --max-steps <n>   With "run" and "rpc": stop each turn after this many steps
   -i, --image <path>    With "run": attach a PNG, JPEG, GIF or WebP image; repeatable
-  -c, --continue        Continue this project's most recent run or chat
+  -c, --continue        Continue this project's most recent run, chat or rpc
       --session <id>    Continue a specific session; it has to exist
       --reasoning       With "run": show the model's reasoning, when it emits any
       --verbose         With "run": show steps and token counts
-      --source <kind>   With "sessions": show only "run" or "chat" sessions
+      --source <kind>   With "sessions": show only "run", "chat" or "rpc" sessions
       --raw             With "sessions show": print the stored records
       --user            With "config set": write ~/.wraith/config.json
       --unset           With "config set": remove the setting instead
@@ -144,7 +147,9 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
   if (command === "trust") return answer(trustCommand(cwd, flag("revoke")));
 
   // Decided before anything reads the project's files, let alone the network.
-  const scope: Scope = { cwd, project: await decideTrust(io, { cwd, once: flag("trust") }) };
+  // `rpc`'s stdin carries commands, so a trust question there would eat the first one.
+  const asker = command === "rpc" ? { ...io, interactive: false } : io;
+  const scope: Scope = { cwd, project: await decideTrust(asker, { cwd, once: flag("trust") }) };
 
   const tools: ToolsOptions = {
     ...scope,
@@ -179,6 +184,33 @@ async function dispatch(io: CliIO, parsed: Parsed): Promise<number> {
         images: (parsed.values.image as string[] | undefined) ?? [],
       };
       return runCommand(io, options);
+    }
+
+    case "rpc": {
+      const ignored = [
+        ...(subcommand === undefined ? [] : ["a prompt argument"]),
+        ...(parsed.values.image === undefined ? [] : ["--image"]),
+        ...["reasoning", "verbose", "json", "classic", "fullscreen"].filter(flag).map((name) => `--${name}`),
+      ];
+      if (ignored.length > 0) {
+        return answer(
+          `"${APP_NAME} rpc" takes no ${ignored.join(", ")}: prompts and images come as commands on stdin.`,
+          EXIT.usageError,
+        );
+      }
+      const maxSteps = text("max-steps");
+      if (maxSteps !== undefined && !/^[1-9][0-9]*$/.test(maxSteps)) {
+        return answer(`--max-steps expects a positive number, got "${maxSteps}"`, EXIT.usageError);
+      }
+      return rpcCommand(io, {
+        ...scope,
+        yolo: flag("yolo"),
+        auto: flag("auto"),
+        continueSession: flag("continue"),
+        ...(text("model") === undefined ? {} : { model: text("model") as string }),
+        ...(text("session") === undefined ? {} : { sessionId: text("session") as string }),
+        ...(maxSteps === undefined ? {} : { maxSteps: Number(maxSteps) }),
+      });
     }
 
     case "chat": {

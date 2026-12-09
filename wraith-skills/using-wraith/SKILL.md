@@ -410,7 +410,7 @@ Each is a compiled program in `examples/`:
 | images | `images.ts` |
 | asking about project trust | `project-trust.ts` |
 | your own product name | `custom-app-name.ts` |
-| driving the CLI from another language | `cli-stream.ts` |
+| driving the CLI from another language | `cli-stream.ts`, `cli-rpc.ts` |
 
 ## Driving the CLI instead
 
@@ -426,6 +426,24 @@ wraith run "and now fix it" --session <id>     # the id is in run-start; pin it 
 - **Without a terminal, nobody can approve anything** and nobody can trust the
   project. Give the run a policy that allows what it needs, or `--yolo`, and
   `--trust` for a project's own settings.
+
+To hold one conversation and answer the questions yourself, use `wraith rpc`:
+commands go in on stdin, events and a `response` to each command come out on
+stdout, all as JSON lines.
+
+```jsonl
+{"id":1,"type":"prompt","text":"add a test for parseArgs"}
+{"type":"approval","approvalId":"<from tool-approval-request>","decision":"approved"}
+{"type":"steer","text":"use bun:test"}
+{"type":"abort"}
+```
+
+- The first line out is `{"type":"ready","sessionId":…}`; `--session <id>`
+  continues that conversation in a later process.
+- A `response` says whether the command was taken (`ok`, `error.code`), not how
+  the turn went: that comes as `turn-end` or `turn-error`.
+- Closing stdin cancels the turn and ends the process; a question still open is
+  recorded as unanswered (`unattended`), not as yours.
 - **`wraith doctor` exits `2` when something is missing.**
 
 ## Antipatterns

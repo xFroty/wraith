@@ -106,6 +106,24 @@ refusal, so a dead classifier provider stops one call, not the session, and the 
 `--yolo` drops the rules, including a `deny` by domain; `permissions.mode: "yolo"` in a file is
 blocked for projects (see [configuration](./configuration.md)).
 
+### `wraith rpc`
+
+One conversation held for another program: commands come in on stdin as JSON lines (`prompt`,
+`steer`, `approval`, `abort`), and stdout carries a `ready` line with the session id, then every
+event as `run --json` writes it, with one `response` for each command.
+
+- **A `response` says whether the command was taken, not how the turn went.** It is written
+  before the turn runs, so a bad image or an unknown `approvalId` is answered at once and with
+  the command's `id`. A turn that fails later reaches the client as `turn-error`.
+- **stdin is the protocol, so nothing may read from it.** The project trust question is not
+  asked; an untrusted project runs without its settings and says so on stderr, as a pipe does.
+- **Closing stdin means the client is gone.** The turn is cancelled and the journal closed, and
+  every open question, and any asked after that, ends as `unattended`: nobody answered it, and
+  the journal must not say a user did.
+- **`abort` refuses the open questions of the conversation in the user's name.** Not the
+  agents': an agent at work is not part of the turn, and it keeps waiting for its answer.
+- Sessions are marked `rpc`, so `run --continue` never picks up an editor's conversation.
+
 ### Interrupting
 
 In `run`, SIGINT aborts the run, the loop finishes as `aborted`, **the journal is closed**, and the

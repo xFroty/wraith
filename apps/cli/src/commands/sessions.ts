@@ -39,7 +39,7 @@ const storedCallNames = describeTools(
 export interface SessionsOptions extends Scope {
   /** Print the record log instead of the conversation. */
   raw?: boolean;
-  /** Show only sessions started this way — "run" or "chat". */
+  /** Show only sessions started this way — "run", "chat" or "rpc". */
   source?: string;
 }
 
