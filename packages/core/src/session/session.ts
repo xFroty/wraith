@@ -28,6 +28,8 @@ export interface Session {
    * for a new session and for logs older than format 5.
    */
   system?: string;
+  /** The session whose agent started this one. Set at creation and never changed. */
+  parent?: string;
 }
 
 export interface SessionSummary {
@@ -63,6 +65,11 @@ export interface CreateSessionInit {
   createdAt?: number;
   messages?: ModelMessage[];
   meta?: Record<string, unknown>;
+  /**
+   * The session whose agent starts this one. A store leaves it out of `list()`
+   * and deletes it with that session, so a backend keeps it like any other.
+   */
+  parent?: string;
 }
 
 export function createSession(id: string, init: CreateSessionInit = {}, now = Date.now()): Session {
@@ -73,6 +80,7 @@ export function createSession(id: string, init: CreateSessionInit = {}, now = Da
     messages: init.messages ?? [],
     usage: {},
     meta: init.meta ?? {},
+    ...(init.parent === undefined ? {} : { parent: init.parent }),
   };
 }
 

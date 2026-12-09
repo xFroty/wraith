@@ -71,7 +71,11 @@ export interface SubagentsOptions {
    * effort per agent, and a type may name its own; without it nobody can.
    */
   models?: ProviderRegistry;
-  /** Where the agents' sessions are kept. Absent: in memory, gone with the process. */
+  /**
+   * The store of the sessions that start agents. Each agent's session goes into
+   * it under its parent's, so it is never listed and is deleted with that one.
+   * Absent: in memory, gone with the process.
+   */
   store?: SessionStore;
   /** The step limit of an agent whose type names none. Absent or undefined: `createAgent`'s. */
   maxSteps?: number | undefined;
@@ -91,8 +95,10 @@ export interface SubagentsOptions {
 }
 
 export interface SubagentSnapshot {
-  /** Also its task's id, and its session's. */
+  /** Also its task's id: what the model calls it. */
   id: string;
+  /** What its tool calls carry as `sessionId`: unique in the store, unlike `id`. */
+  sessionId: string;
   /** The name of its type. */
   agent: string;
   description: string;
@@ -329,18 +335,18 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       now,
     });
 
-    const meta = {
-      source: SUBAGENT_SESSION_SOURCE,
+    const init = {
+      id: sessionIdOf(context.sessionId, spec.id),
       parent: context.sessionId,
-      parentRunId: context.runId,
-      agent: spec.type,
-      description: spec.description,
+      meta: {
+        source: SUBAGENT_SESSION_SOURCE,
+        parentRunId: context.runId,
+        agent: spec.type,
+        description: spec.description,
+      },
     };
     const session =
-      spec.session ??
-      (store === undefined
-        ? createSession(spec.id, { meta }, now())
-        : await store.create({ id: spec.id, meta }));
+      spec.session ?? (store === undefined ? createSession(init.id, init, now()) : await store.create(init));
 
     const child: Child = {
       id: spec.id,
@@ -373,18 +379,18 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     return child;
   };
 
-  /** An agent's session on disk, if it is one of this session's agents. */
+  /** An agent's session in the store, if it is one of this session's agents. */
   const ownSession = async (id: string, parentId: string): Promise<Session | undefined> => {
     if (store === undefined || !/^[A-Za-z0-9_-]+$/.test(id)) return undefined;
-    const session = await store.get(id);
+    const session = await store.get(sessionIdOf(parentId, id));
     // Only its own: a session id from elsewhere must not become an agent here.
-    if (session === null || session.meta.source !== SUBAGENT_SESSION_SOURCE || session.meta.parent !== parentId) {
+    if (session === null || session.meta.source !== SUBAGENT_SESSION_SOURCE || session.parent !== parentId) {
       return undefined;
     }
     return session;
   };
 
-  /** An agent this process did not start: its session is on disk, from an earlier one. */
+  /** An agent this process did not start: its session is in the store, from an earlier one. */
   const revive = async (id: string, context: ToolContext): Promise<Child> => {
     const session = await ownSession(id, context.sessionId);
     if (session === undefined) throw unknownAgent(id);
@@ -561,7 +567,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       // A new round runs under the agent's id; a word to a working agent is no task of its own.
       taskId: (input) => (children.get(input.agent_id)?.working === true ? undefined : input.agent_id),
       // The round is the agent's task again, so it keeps the name the agent started under.
-      // Before a resume revives it, the agent is only on disk; its session keeps the same name.
+      // Before a resume revives it, the agent is only in the store; its session keeps the same name.
       label: (input, { sessionId }) => {
         const child = children.get(input.agent_id);
         if (child !== undefined) {
@@ -598,6 +604,7 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     list: () =>
       [...children.values()].map((child) => ({
         id: child.id,
+        sessionId: child.conversation.session.id,
         agent: child.type,
         description: child.description,
         model: child.model.modelId,
@@ -615,6 +622,14 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       await Promise.all([...children.values()].map((child) => child.conversation.close()));
     },
   };
+}
+
+/**
+ * An agent's id is its task's, unique only among one session's tasks, so two
+ * parents in one store can have the same one; its session's id cannot.
+ */
+function sessionIdOf(parentId: string, agentId: string): string {
+  return `${parentId}.${agentId}`;
 }
 
 /** An agent as its `subagent` call describes it. */

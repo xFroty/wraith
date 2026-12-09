@@ -373,8 +373,8 @@ export async function createController(
       });
     }
 
-    // An agent's session is named by its id, which is how the card knows who asks.
-    const asking = runtime?.subagents?.list().find((agent) => agent.id === context.sessionId);
+    // An agent's calls carry its session's id, which is how the card knows who asks.
+    const asking = runtime?.subagents?.list().find((agent) => agent.sessionId === context.sessionId);
 
     return new Promise<ApprovalResolution>((resolve) => {
       const open: OpenApproval = {

@@ -614,7 +614,7 @@ describe("choosing a model for an agent", () => {
 });
 
 describe("an agent's session", () => {
-  test("is kept in the store it was given, under the agent's id, and says whose it is", async () => {
+  test("is kept in the store it was given, under its parent's id, and says whose it is", async () => {
     const store = createMemorySessionStore();
     const h = await harness({
       parent: [spawnCall(), { text: "Done." }],
@@ -625,13 +625,11 @@ describe("an agent's session", () => {
 
     await h.chat.send("go");
 
-    const session = await store.get("task-1");
-    expect(session?.meta).toMatchObject({
-      source: "subagent",
-      parent: "parent-1",
-      agent: "general",
-      description: "find the bug",
-    });
+    // The agent's id is unique only among its parent's tasks; the session's is unique in the store.
+    const session = await store.get("parent-1.task-1");
+    expect(session?.parent).toBe("parent-1");
+    expect(session?.meta).toMatchObject({ source: "subagent", agent: "general", description: "find the bug" });
+    expect(await store.list()).toEqual([]);
     expect(session?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
     expect(isHostMessage(session?.messages[0] as never)).toBe(true);
   });
@@ -808,8 +806,9 @@ describe("what a host sees of an agent", () => {
     const parentRun = h.events.find((event) => event.type === "run-start");
     const childRun = seen.find(({ event }) => event.type === "run-start");
     expect(childRun?.agentId).toBe("task-1");
+    expect(h.subagents.list()).toMatchObject([{ id: "task-1", sessionId: "parent-1.task-1" }]);
     expect(childRun?.event).toMatchObject({
-      sessionId: "task-1",
+      sessionId: "parent-1.task-1",
       parentRunId: (parentRun as { runId: string }).runId,
     });
     expect(seen.some(({ event }) => event.type === "text-delta")).toBe(true);

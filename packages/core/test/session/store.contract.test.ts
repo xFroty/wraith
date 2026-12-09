@@ -84,6 +84,24 @@ for (const [name, make] of implementations) {
       expect(created.meta).toEqual({ source: "cli" });
     });
 
+    test("a session started under another is read by its id, never listed, and deleted with it", async () => {
+      const store = open();
+      const parent = await store.create({ messages: [userMessage("hello")] });
+      const other = await store.create({ messages: [userMessage("unrelated")] });
+      const child = await store.create({ id: `${parent.id}.a`, parent: parent.id, messages: [userMessage("task")] });
+      const grandchild = await store.create({ id: `${child.id}.b`, parent: child.id, messages: [userMessage("t")] });
+      // Not written yet where the store defers: dropped all the same.
+      const quiet = await store.create({ id: `${parent.id}.c`, parent: parent.id });
+
+      const again = harness.reopen();
+      expect((await again.get(child.id))?.parent).toBe(parent.id);
+      expect((await again.list()).map((summary) => summary.id).sort()).toEqual([parent.id, other.id].sort());
+
+      expect(await store.delete(parent.id)).toBe(true);
+      for (const gone of [parent, child, grandchild, quiet]) expect(await store.get(gone.id)).toBeNull();
+      expect((await store.list()).map((summary) => summary.id)).toEqual([other.id]);
+    });
+
     test("returns null for an unknown id rather than throwing", async () => {
       const store = open();
       expect(await store.get("nope")).toBeNull();

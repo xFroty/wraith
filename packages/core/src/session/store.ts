@@ -1,4 +1,4 @@
-import { type SessionBackend, sessionExists, sessionNotFound } from "./backend";
+import { type SessionBackend, type SessionEnds, sessionExists, sessionNotFound } from "./backend";
 import {
   type LogStats,
   type SessionRecord,
@@ -36,7 +36,9 @@ export interface SessionStore {
   /** The raw log, for tooling that shows what actually happened. */
   records(id: string): Promise<SessionRecord[] | null>;
   append(id: string, records: readonly SessionRecordInput[]): Promise<void>;
+  /** Sessions with no `parent`: an agent's session is reached through its parent's id. */
   list(limit?: number): Promise<SessionSummary[]>;
+  /** Also every session started under this one. */
   delete(id: string): Promise<boolean>;
 }
 
@@ -200,8 +202,14 @@ export function createSessionStore(
     },
 
     async list(limit?: number): Promise<SessionSummary[]> {
+      let ends = await backend.list(limit);
+      // A backend that cut the list at `limit` may have filled it with agents' sessions.
+      if (limit !== undefined && ends.length >= limit && ends.filter(isOwn).length < limit) {
+        ends = await backend.list();
+      }
+
       const summaries: SessionSummary[] = [];
-      for (const { first, last } of await backend.list(limit)) {
+      for (const { first, last } of ends.filter(isOwn)) {
         const header = headerOf([first]);
         summaries.push(summaryFrom(header, last.ts, await statsAfter(header.id, last)));
       }
@@ -211,9 +219,40 @@ export function createSessionStore(
     },
 
     async delete(id: string): Promise<boolean> {
-      if (unwritten.delete(id)) return true;
-      cursors.delete(id);
-      return backend.delete(id);
+      // The agents' sessions first: a failure then leaves the parent, and deleting it again finds them.
+      for (const child of (await descendants(id)).reverse()) await remove(child);
+      return remove(id);
     },
   };
+
+  async function remove(id: string): Promise<boolean> {
+    if (unwritten.delete(id)) return true;
+    cursors.delete(id);
+    return backend.delete(id);
+  }
+
+  /** Every session started under this one, nearest first. Found by reading every header. */
+  async function descendants(id: string): Promise<string[]> {
+    const parents = new Map<string, string>();
+    const note = (header: SessionHeader): void => {
+      if (header.parent !== undefined) parents.set(header.id, header.parent);
+    };
+    for (const { first } of await backend.list()) note(headerOf([first]));
+    for (const { records } of unwritten.values()) note(headerOf(records));
+
+    const found: string[] = [];
+    let generation = [id];
+    while (generation.length > 0) {
+      const next = [...parents.entries()]
+        .filter(([child, parent]) => generation.includes(parent) && child !== id && !found.includes(child))
+        .map(([child]) => child);
+      found.push(...next);
+      generation = next;
+    }
+    return found;
+  }
 }
+
+type SessionHeader = ReturnType<typeof headerOf>;
+
+const isOwn = ({ first }: SessionEnds): boolean => headerOf([first]).parent === undefined;

@@ -48,6 +48,10 @@ differ only there.
   file backend compares sizes instead, see "Who writes".
 - **Appends to one session run one after another** inside the store. Two at once would read
   the same cursor and take the same `seq`.
+- **A session whose header names a `parent`** (an agent's) is left out of `list()`, and
+  `delete` removes it before its parent, so a failure leaves the parent to delete again. Both
+  read every header; the backend keeps such a session like any other, and one that cuts
+  `list(limit)` short is asked again without the limit when agents' sessions filled it.
 - **A write the backend refuses drops the cursor.** The next append asks for the ends again,
   and when the last record is not a checkpoint — another writer's, or an append cut off
   before its own — the totals are replayed from the log instead of read from a stale one.
