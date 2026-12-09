@@ -615,7 +615,7 @@ export async function titleRecords(
 }
 
 /** Which front end started a session, for `--continue` to filter by. */
-export type SessionSource = "run" | "chat";
+export type SessionSource = "run" | "chat" | "rpc";
 
 export interface OpenedSession {
   session: Session;

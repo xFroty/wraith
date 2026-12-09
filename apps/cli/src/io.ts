@@ -23,6 +23,8 @@ export interface CliIO {
   colourDepth: ColourDepth;
   /** Reads the whole of stdin, for `run` with a piped prompt. */
   readStdin(): Promise<string>;
+  /** Stdin one line at a time, ending when it closes; `rpc` reads its commands this way. */
+  readLines(): AsyncIterable<string>;
   /**
    * Asks for a secret, such as an API key, and reads one line with echo off.
    * Resolves to undefined when the person cancelled with Ctrl+C.
@@ -126,6 +128,7 @@ export function processIO(): CliIO {
       for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
       return Buffer.concat(chunks).toString("utf8");
     },
+    readLines: () => createInterface({ input: process.stdin, crlfDelay: Infinity }),
     readSecret: readSecretFromTerminal,
     readLine: readLineFromTerminal,
   };
@@ -148,6 +151,7 @@ export function captureIO(options: Partial<Omit<CliIO, "out" | "err">> = {}): Ca
     colour: options.colour ?? false,
     colourDepth: options.colourDepth ?? "basic",
     readStdin: options.readStdin ?? (async () => ""),
+    readLines: options.readLines ?? (async function* () {}),
     readSecret: options.readSecret ?? (async () => undefined),
     readLine: options.readLine ?? (async () => undefined),
     stdout: () => out.join(""),
