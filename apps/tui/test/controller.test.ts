@@ -430,7 +430,14 @@ describe("approvals", () => {
         tasks: createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-agents"), inbox }),
         subagents: {
           list: () => [
-            { id: "agent-7", agent: "general", description: "fix the tests", model: "m", working: true },
+            {
+              id: "agent-7",
+              sessionId: "parent.agent-7",
+              agent: "general",
+              description: "fix the tests",
+              model: "m",
+              working: true,
+            },
           ],
         },
       }),
@@ -447,7 +454,8 @@ describe("approvals", () => {
       claim: {},
       summary: "bash would run",
     };
-    const from = (runId: string, sessionId = "agent-7") => ({ sessionId, runId, messages: [] });
+    // An agent's calls carry its session's id, which is not the id the model knows it by.
+    const from = (runId: string, sessionId = "parent.agent-7") => ({ sessionId, runId, messages: [] });
 
     const first = human(asked, from("run-1"));
     await until(() => controller.store.get().approval !== undefined, "the agent's card");

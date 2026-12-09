@@ -29,7 +29,7 @@ import { type Session, type SessionSummary, checkoutOf, sourceOf } from "./sessi
  * last point known to be complete.
  */
 
-export const SESSION_FORMAT_VERSION = 6;
+export const SESSION_FORMAT_VERSION = 7;
 
 /** What became of a call that left the foreground. `lost`: its process is gone. */
 export const TASK_STATES = ["started", "finished", "failed", "stopped", "lost"] as const;
@@ -109,6 +109,8 @@ export type SessionRecord = RecordBase &
         id: string;
         createdAt: number;
         meta: Record<string, unknown>;
+        /** The session whose agent started this one. Such a session is never listed. */
+        parent?: string;
       }
     | { type: "message"; message: ModelMessage }
     | { type: "usage"; usage: Usage }
@@ -395,6 +397,7 @@ export function parseRecord(raw: unknown, where: string): SessionRecord {
         id: requireString(source, "id", where),
         createdAt: requireNumber(source, "createdAt", where),
         meta: readMeta(source.meta),
+        ...(typeof source.parent === "string" ? { parent: source.parent } : {}),
       };
     case "message": {
       const message = asRecord(source.message);
@@ -536,7 +539,8 @@ export type Migration = (records: SessionRecord[]) => SessionRecord[];
  * 1 → 2 added the `approval` record. 2 → 3 added three optional `checkpoint`
  * fields: model, provider and title. 3 → 4 added the `title` record and
  * `checkpoint.titleSource`. 4 → 5 added `system`, `change` and `finish`.
- * 5 → 6 added `task`.
+ * 5 → 6 added `task`. 6 → 7 added the header's `parent`: an older build would list
+ * an agent's session among the user's.
  */
 export const migrations: Record<number, Migration> = {
   1: (records) => records,
@@ -552,6 +556,7 @@ export const migrations: Record<number, Migration> = {
    */
   4: (records) => records,
   5: (records) => records,
+  6: (records) => records,
 };
 
 export function migrate(
@@ -800,6 +805,7 @@ export function project(records: readonly SessionRecord[]): Session {
     usage: folded.usage,
     meta: folded.meta,
     ...(folded.system === undefined ? {} : { system: folded.system }),
+    ...(header.parent === undefined ? {} : { parent: header.parent }),
   };
 }
 
@@ -1031,6 +1037,7 @@ export function initialRecords(session: Session): SessionRecordInput[] {
       id: session.id,
       createdAt: session.createdAt,
       meta: session.meta,
+      ...(session.parent === undefined ? {} : { parent: session.parent }),
     },
     ...session.messages.map((message) => ({ type: "message" as const, message })),
   ];

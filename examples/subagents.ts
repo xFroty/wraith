@@ -26,7 +26,6 @@ import {
   environmentBlock,
   loadConfig,
   registryFromConfig,
-  subagentSessionStore,
   type ApprovalContext,
   type ApprovalHandler,
   type ApprovalRequest,
@@ -55,7 +54,7 @@ const reviewer: SubagentType = {
  */
 function askFor(subagents: Subagents): ApprovalHandler {
   return async (request: ApprovalRequest, context: ApprovalContext): Promise<ApprovalResolution> => {
-    const asking = subagents.list().find((agent) => agent.id === context.sessionId);
+    const asking = subagents.list().find((agent) => agent.sessionId === context.sessionId);
     const who = asking === undefined ? "the agent" : `agent ${asking.id} (${asking.agent}: ${asking.description})`;
     process.stdout.write(`\n${who} asks: ${request.summary}\n`);
     return request.danger === "read" || request.danger === "safe"
@@ -85,8 +84,8 @@ export async function main(prompts: readonly string[]): Promise<void> {
     // What agents run on; `models` lets the model name another when the user asks for one.
     model,
     models: providers,
-    // Beside this session's log: never listed as sessions, deleted with it.
-    store: subagentSessionStore({ dir: sessionsDir, parentId: session.id }),
+    // The conversation's store: an agent's session is never listed, and is deleted with this one.
+    store,
     maxSteps: config.limits.maxSteps,
     // An agent's prompt is its role and then this, so it does not rediscover the workspace.
     environment: (theirs) => environmentBlock({ cwd, paths, model: theirs.modelId }),

@@ -780,10 +780,10 @@ describe("task records", () => {
     );
     const head = records[0];
     if (head?.type !== "header") throw new Error("expected a header");
-    head.formatVersion = 5;
+    head.formatVersion = 6;
 
-    expect(SESSION_FORMAT_VERSION).toBe(6);
-    expect(project(migrate(records, 5)).messages).toEqual([userMessage("one")]);
+    expect(SESSION_FORMAT_VERSION).toBe(7);
+    expect(project(migrate(records, 6)).messages).toEqual([userMessage("one")]);
   });
 });
 

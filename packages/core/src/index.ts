@@ -574,7 +574,6 @@ export {
 export {
   createFileSessionStore,
   sessionSideDir,
-  subagentSessionStore,
   type FileSessionBackendOptions,
   type FileSessionStoreOptions,
 } from "./session/file-store";

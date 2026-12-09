@@ -933,7 +933,7 @@ describe("wraith run — agents", () => {
     expect(theirs.some((event) => event.type === "record")).toBe(false);
   }, 60_000);
 
-  test("the agent's session is kept beside the run's, and is not a session of the project", async () => {
+  test("the agent's session is kept in the run's store, and is not a session of the project", async () => {
     active = await harness(startsAnAgent);
 
     const { stdout } = await active.run(["run", "start an agent", "--yolo", "--json"]);
@@ -942,13 +942,18 @@ describe("wraith run — agents", () => {
     const agent = events.find((event) => event.type === "run-start" && event.parentRunId !== null)?.sessionId ?? "";
 
     const sessions = join(active.home, "projects", readdirSync(join(active.home, "projects"))[0] ?? "", "sessions");
-    expect(readdirSync(sessions).filter((name) => name.endsWith(".jsonl"))).toEqual([`${parent}.jsonl`]);
-    const log = readFileSync(join(sessions, parent, "subagents", `${agent}.jsonl`), "utf8");
+    expect(agent.startsWith(`${parent}.`)).toBe(true);
+    const log = readFileSync(join(sessions, `${agent}.jsonl`), "utf8");
     expect(JSON.parse(log.split("\n")[0] ?? "")).toMatchObject({
       type: "header",
-      meta: { source: "subagent", parent, agent: "general" },
+      parent,
+      meta: { source: "subagent", agent: "general" },
     });
     expect(log).toContain("The sleep is over.");
+
+    const { stdout: listed } = await active.run(["sessions"]);
+    expect(listed).toContain(parent);
+    expect(listed).not.toContain(agent);
   }, 60_000);
 
   test("an agent is offered its parent's tools, and neither of the two that start agents", async () => {

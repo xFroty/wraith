@@ -141,11 +141,14 @@ the parent's inbox like the end of a command.
 - **The module is in `tools/`, not `agent/`**: it writes that file, and it cannot exist without
   a registry to take a scope from. It still imports nothing from the AI SDK.
 
-An agent's session is the host's to place. In files it sits in a folder beside the parent's log
-(`subagentSessionStore`), which keeps it out of every listing and deletes it with its parent: it
-is not a session to resume, since its first message is another model's task and it has nobody to
-report to. `send_message` reads an agent of an earlier process back from the store, and refuses
-a session whose header names another parent.
+An agent's session goes into the parent's store, the one `createSubagents` is given, with the
+parent's id in its header's `parent`. The store leaves such a session out of `list()` and deletes
+it with its parent: it is not a session to resume, since its first message is another model's
+task and it has nobody to report to. All of this is in `createSessionStore`, so a backend keeps an
+agent's session like any other; a separate store for agents had to be derived per parent, and only
+the file backend could. Its id is `<parent>.<agent>`, because an agent's id is its task's, unique only
+among one session's tasks. `send_message` reads an agent of an earlier process back from the store,
+and refuses a session whose header names another parent.
 
 ## `bash` in the background
 

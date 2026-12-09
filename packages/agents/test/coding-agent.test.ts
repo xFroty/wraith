@@ -62,6 +62,14 @@ const call = (toolName: string, input: unknown, toolCallId = "call-1"): Scripted
   toolCalls: [{ toolCallId, toolName, input }],
 });
 
+async function until(done: () => boolean, what: string): Promise<void> {
+  for (let tries = 0; tries < 300; tries += 1) {
+    if (done()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for ${what}.`);
+}
+
 async function errorOf(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(
     () => undefined,
@@ -577,6 +585,39 @@ describe("sessions", () => {
     await resumed.conversation.send("which number?");
 
     expect(JSON.stringify(second.script.calls[0])).toContain("remember the number 7");
+  });
+
+  test("a store, not a directory, keeps the sub-agents too: a resumed parent writes to one again", async () => {
+    const store = createMemorySessionStore();
+    const done = { text: "done" };
+    const first = scripted([
+      call("subagent", { agent: "explore", description: "look around", prompt: "list the files" }),
+      done,
+      done,
+      done,
+    ]);
+    const agent = await createCodingAgent({ cwd: workspace.path, model: first.model, env, sessions: store });
+    await agent.conversation.send("start an agent");
+    await until(() => agent.subagents.list().some((child) => !child.working), "the agent to report");
+    const parent = agent.conversation.session.id;
+    const child = agent.subagents.list()[0]?.id ?? "";
+    await agent.close();
+
+    const second = scripted([call("send_message", { agent_id: child, message: "carry on" }), done, done, done]);
+    const resumed = await track(
+      createCodingAgent({ cwd: workspace.path, model: second.model, env, sessions: store, session: parent }),
+    );
+    await resumed.conversation.send("ask it again");
+
+    // Revived from its session: the agent is sent its first task before the new message.
+    // Only an agent is sent these two lines; the parent sees the calls' inputs alone.
+    const revived = (): boolean =>
+      second.script.calls.some((one) => {
+        const sent = JSON.stringify(one);
+        return sent.includes("[Task from the agent that started you") && sent.includes("[Message from the agent");
+      });
+    await until(revived, "the agent to be sent its history");
+    expect((await store.list()).map((summary) => summary.id)).toEqual([parent]);
   });
 
   test("an id the store does not have is an error, not a new session", async () => {

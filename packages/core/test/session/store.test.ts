@@ -12,6 +12,22 @@ import { createSessionStore } from "../../src/session/store";
  */
 
 describe("createSessionStore", () => {
+  test("a backend that cuts the list at the limit is asked again when agents' sessions filled it", async () => {
+    const inner = createMemorySessionBackend();
+    // As a database would: the sessions written last, and no more than asked for.
+    const backend: SessionBackend = {
+      ...inner,
+      list: async (limit) => (await inner.list()).reverse().slice(0, limit),
+    };
+    const store = createSessionStore(backend);
+    const parent = await store.create({ messages: [userMessage("hello")] });
+    for (const name of ["a", "b"]) {
+      await store.create({ id: `${parent.id}.${name}`, parent: parent.id, messages: [userMessage("task")] });
+    }
+
+    expect((await store.list(2)).map((summary) => summary.id)).toEqual([parent.id]);
+  });
+
   test("keeps a session from create(), so another instance finds one nobody wrote in", async () => {
     const backend = createMemorySessionBackend();
     const created = await createSessionStore(backend).create({ meta: { source: "server" } });

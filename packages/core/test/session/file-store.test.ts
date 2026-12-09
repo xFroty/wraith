@@ -4,11 +4,7 @@ import { dirname, join } from "node:path";
 import { type TempDir, makeTempDir } from "@wraith-ai/testing";
 import { userMessage } from "../../src/agent/messages";
 import { isAgentError } from "../../src/errors";
-import {
-  createFileSessionStore,
-  sessionSideDir,
-  subagentSessionStore,
-} from "../../src/session/file-store";
+import { createFileSessionStore, sessionSideDir } from "../../src/session/file-store";
 import { SESSION_FORMAT_VERSION } from "../../src/session/format";
 
 /**
@@ -282,28 +278,6 @@ describe("a session nobody has written in", () => {
     expect(await sessions.delete(created.id)).toBe(true);
     expect(existsSync(sessionSideDir(dir, created.id))).toBe(false);
     expect(existsSync(untouched)).toBe(true);
-  });
-
-  /**
-   * An agent a session started is not a session to pick or resume: its log
-   * names a task from another model as its first message, and it has nobody
-   * to report to once its parent is gone.
-   */
-  test("the agents a session started are kept beside it: never listed, and deleted with it", async () => {
-    const { dir, open } = store();
-    const sessions = open();
-    const parent = await sessions.create({ messages: [userMessage("hello")] });
-
-    const agents = subagentSessionStore({ dir, parentId: parent.id });
-    const agent = await agents.create({ id: "agent-7", messages: [userMessage("the task")] });
-
-    expect(existsSync(join(dir, parent.id, "subagents", "agent-7.jsonl"))).toBe(true);
-    expect((await agents.get(agent.id))?.messages).toHaveLength(1);
-    expect((await sessions.list()).map((summary) => summary.id)).toEqual([parent.id]);
-    expect(await sessions.get("agent-7")).toBeNull();
-
-    expect(await sessions.delete(parent.id)).toBe(true);
-    expect(await agents.get(agent.id)).toBeNull();
   });
 
   test("the directory beside a log cannot be steered out of the store", () => {

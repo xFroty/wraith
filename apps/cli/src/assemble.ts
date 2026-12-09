@@ -20,7 +20,6 @@ import {
   registryFromConfig,
   resolveAuxiliaryModel,
   resumeModel,
-  subagentSessionStore,
   type Agent,
   type AppPaths,
   type ApprovalHandler,
@@ -55,7 +54,7 @@ import { surprisingKeySources } from "./key-notice";
 import { mcpAuthStore } from "./oauth-store";
 import { loadSystemPrompt, sessionEnvironment, trustBoundary } from "./prompt";
 import { dropEmptyScratchpad, dropEmptyTasksDir, sessionRoots, touchScratchpad } from "./roots";
-import { openSessionStore, sessionDirOf } from "./store";
+import { openSessionStore } from "./store";
 import { toolSources, webToolOptions } from "./tool-options";
 import { mcpEnv, providerEnv, type Scope, settingNotices } from "./trust";
 
@@ -295,15 +294,7 @@ export function sessionRuntime(workspace: Workspace, session: Session): SessionR
       provider: (name) => workspace.registry.provider(name),
       resolve: (ref, options) => workspace.registry.resolve(ref, options),
     },
-    // Beside the session's log, so the list of sessions never shows an agent's.
-    ...(workspace.config.session.store === "memory"
-      ? {}
-      : {
-          store: subagentSessionStore({
-            dir: sessionDirOf(workspace.config, workspace.paths),
-            parentId: session.id,
-          }),
-        }),
+    store: workspace.store,
     maxSteps: workspace.config.limits.maxSteps,
     compaction: workspace.config.compaction.enabled ? { model: workspace.config.compaction.model } : false,
     environment: (theirs) => sessionEnvironment(workspace.paths, workspace.cwd, theirs.modelId, outside),

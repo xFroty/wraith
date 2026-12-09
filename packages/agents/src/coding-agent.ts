@@ -39,7 +39,6 @@ import {
   readTrust,
   registryFromConfig,
   sessionSideDir,
-  subagentSessionStore,
   toPosix,
   webToolSource,
   type AppPaths,
@@ -302,9 +301,7 @@ export async function createCodingAgent(options: CodingAgentOptions): Promise<Co
       // Asked at each start, so agents started after a model switch run on the new model.
       model: currentModel,
       models: providers,
-      ...(typeof options.sessions === "string"
-        ? { store: subagentSessionStore({ dir: options.sessions, parentId: session.id }) }
-        : {}),
+      ...(store === undefined ? {} : { store }),
       // Given, not left out: absent, they would get `createAgent`'s limit.
       maxSteps,
       compaction: config.compaction.enabled ? { model: config.compaction.model } : false,

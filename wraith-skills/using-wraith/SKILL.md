@@ -257,13 +257,13 @@ Each of these compiles either way. Only one way works.
     If you cancel a turn while a card is open, refuse the card too.
 18. **The handler's second argument says who asks.** `context` holds the
     `sessionId` and `runId` of the run that asks, and its `messages`. A
-    sub-agent asks through the same handler, and its session id is its id, so
-    a card can name it:
+    sub-agent asks through the same handler with its own session's id, so a
+    card can name it:
 
     ```ts
     let agent: CodingAgent | undefined;
     const approve: ApprovalHandler = async (request, context) => {
-      const sub = agent?.subagents.list().find((one) => one.id === context.sessionId);
+      const sub = agent?.subagents.list().find((one) => one.sessionId === context.sessionId);
       return askOnSlack(sub === undefined ? request.summary : `${sub.agent}: ${request.summary}`);
     };
     agent = await createCodingAgent({ cwd, model, approve });
@@ -281,7 +281,10 @@ Each of these compiles either way. Only one way works.
     the history.
 20. **A session store writes by `append` only; there is no `save`.** For another
     database, write a `SessionBackend` for `createSessionStore`, and test it with
-    `sessionBackendContract` from `@wraith-ai/testing`.
+    `sessionBackendContract` from `@wraith-ai/testing`. Give `createSubagents`
+    the conversation's store: an agent's session goes into it with a `parent`,
+    which `list()` leaves out and `delete` takes along. The backend does
+    nothing for it.
 21. **History only grows at the end.** Never insert, reorder or rewrite earlier
     messages. Keep the `providerOptions.turn` stamps on stored answers.
 22. **A resumed session continues with what it ran on:
