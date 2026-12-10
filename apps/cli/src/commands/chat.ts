@@ -31,7 +31,6 @@ import { settingsWriter } from "../settings";
 import type { Scope } from "../trust";
 import {
   displayPath,
-  legacyConsole,
   nativeSelectKey,
   tmuxMouseNotice,
   underWsl,
@@ -136,9 +135,6 @@ export async function chatCommand(io: CliIO, options: ChatOptions): Promise<numb
   const code = await startTui({
     cwd: options.cwd,
     location: displayPath(options.cwd),
-    // Legacy conhost substitutes no glyphs, and `TERM_PROGRAM`/`WT_SESSION`
-    // are the only hint we get that something better is drawing.
-    glyphs: legacyConsole() ? "ascii" : "unicode",
     version: CORE_VERSION,
     mode: frame.mode,
     ...(frame.fallback === undefined ? {} : { frameFallback: frame.fallback }),

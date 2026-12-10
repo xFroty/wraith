@@ -16,7 +16,7 @@ import type {
   ToolDescriber,
 } from "@wraith-ai/core";
 import type { ColourDepth, ErrorHint } from "@wraith-ai/ui-kit";
-import type { ApprovalMode, FrameMode, GlyphSet } from "./state";
+import type { ApprovalMode, FrameMode } from "./state";
 
 /**
  * The shape the front end needs from whoever starts it, which the CLI satisfies
@@ -272,8 +272,6 @@ export interface TuiDeps {
   cwd: string;
   /** The same, as the top bar should show it — `~` collapsed by the host. */
   location: string;
-  /** Which glyphs this terminal can be trusted with. The host decides. */
-  glyphs: GlyphSet;
   /** Reported by the CLI, which is the only side that knows it. */
   version: string;
   /** Which frame to draw at startup; `/tui` changes it later. */

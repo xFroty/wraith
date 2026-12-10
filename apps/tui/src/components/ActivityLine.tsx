@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Box, Text } from "ink";
 import { formatDuration } from "@wraith-ai/core";
-import { glyphsFor } from "../glyphs";
+import { GLYPHS } from "../glyphs";
 import type { Activity, TuiState } from "../state";
 import { type TextStyle, tuiTheme } from "../theme";
 
@@ -68,7 +68,7 @@ export function ActivityLine({ state }: ActivityLineProps) {
 
   const asking = state.approval !== undefined;
   const style = activityStyle(activity, asking);
-  const glyph = glyphsFor(state.glyphs).activity;
+  const glyph = GLYPHS.activity;
 
   // A blank row on either side, so the line reads apart from the transcript and the composer.
   return (

@@ -346,7 +346,6 @@ export async function fakeDeps(options: FakeDepsOptions = {}): Promise<FakeWorks
   const deps: TuiDeps = {
     cwd: "/workspace",
     location: "~/workspace",
-    glyphs: "unicode",
     version: "0.0.0-test",
     mode: "classic",
     colour: false,

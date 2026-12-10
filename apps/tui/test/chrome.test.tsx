@@ -7,7 +7,7 @@ import { Footer, footerHints } from "../src/components/Footer";
 import { MessageList } from "../src/components/MessageList";
 import { Scrollbar } from "../src/components/Scrollbar";
 import { TopBar } from "../src/components/TopBar";
-import { glyphsFor } from "../src/glyphs";
+import { GLYPHS as glyphs } from "../src/glyphs";
 import type { TranscriptLine, TuiState } from "../src/state";
 import { tuiTheme } from "../src/theme";
 
@@ -20,13 +20,10 @@ import { tuiTheme } from "../src/theme";
  * the widths, and which keys are offered.
  */
 
-const glyphs = glyphsFor("unicode");
-
 function state(patch: Partial<TuiState> = {}): TuiState {
   return {
     transcript: [],
     pending: [],
-    glyphs: "unicode",
     cwd: "~/projects/wraith",
     queue: [],
     status: "idle",

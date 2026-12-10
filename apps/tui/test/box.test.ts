@@ -1,15 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import stringWidth from "string-width";
 import { captionFill, rule } from "../src/box";
-import { glyphsFor } from "../src/glyphs";
+import { GLYPHS as unicode } from "../src/glyphs";
 
 /**
  * The composer's frame, built as strings because Ink has no caption in a
  * border and the model belongs in the bottom edge.
  */
-
-const unicode = glyphsFor("unicode");
-const ascii = glyphsFor("ascii");
 
 describe("a rule", () => {
   test("carries its corners and fills the rest", () => {
@@ -22,21 +19,12 @@ describe("a rule", () => {
       expect(rule("top", width, unicode)).toHaveLength(width);
     }
   });
-
-  test("a terminal without the glyphs gets the same widths in ASCII", () => {
-    expect(rule("top", 6, ascii)).toBe("+----+");
-  });
 });
 
 describe("the glyphs", () => {
-  /**
-   * The frame counts columns, so a fallback that changed a width would move the
-   * border rather than just look different.
-   */
-  test("both sets are one column per glyph", () => {
-    for (const set of [unicode, ascii]) {
-      for (const glyph of Object.values(set)) expect(stringWidth(glyph)).toBe(1);
-    }
+  /** The frame counts columns, so a wider glyph would move the border. */
+  test("each is one column wide", () => {
+    for (const glyph of Object.values(unicode)) expect(stringWidth(glyph)).toBe(1);
   });
 });
 

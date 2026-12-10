@@ -14,7 +14,6 @@ function baseState(patch: Partial<TuiState> = {}): TuiState {
   return {
     transcript: [],
     pending: [],
-    glyphs: "unicode",
     cwd: "~/project",
     queue: [],
     status: "idle",

@@ -11,7 +11,7 @@ import { OverlayPanel } from "../components/OverlayPanel";
 import { ReaderBar } from "../components/ReaderBar";
 import { Scrollbar } from "../components/Scrollbar";
 import { TopBar } from "../components/TopBar";
-import { glyphsFor } from "../glyphs";
+import { GLYPHS } from "../glyphs";
 import { highlightRow, selectionRange, type ViewportProbe } from "../selection";
 import type { TuiState, TuiStore } from "../state";
 import {
@@ -62,7 +62,6 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
   const cache = useRef(createWrapCache());
   // The rows the offset was last measured against, and at which width.
   const measured = useRef<{ total: number; width: number } | undefined>(undefined);
-  const glyphs = glyphsFor(state.glyphs);
 
   const frameRows = Math.max(1, window.rows - FRAME_MARGIN);
   const height = metrics.hasMeasured
@@ -168,9 +167,9 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
           justifyContent="flex-end"
           overflow="hidden"
         >
-          <MessageList rows={view.rows} width={blockWidth} glyphs={glyphs} marks={marks} />
+          <MessageList rows={view.rows} width={blockWidth} glyphs={GLYPHS} marks={marks} />
         </Box>
-        <Scrollbar total={view.total} height={height} above={view.above} glyphs={glyphs} />
+        <Scrollbar total={view.total} height={height} above={view.above} glyphs={GLYPHS} />
       </Box>
 
       {state.viewer === undefined ? (
@@ -179,7 +178,7 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
           <EntryField state={state} />
           <ApprovalCard state={state} />
           <ActivityLine state={state} />
-          <Composer state={state} width={blockWidth} glyphs={glyphs} />
+          <Composer state={state} width={blockWidth} glyphs={GLYPHS} />
           <Footer state={state} />
         </Box>
       ) : (

@@ -53,9 +53,6 @@ export interface TranscriptLine {
   readonly table?: { readonly block: TableBlock; readonly row: number } | undefined;
 }
 
-/** Which glyphs the terminal can be trusted with — settled by the host. */
-export type GlyphSet = "unicode" | "ascii";
-
 /**
  * Which of the two frames draws. The same value is a dependency, a setting
  * and a piece of runtime state.
@@ -230,8 +227,6 @@ export interface TuiState {
    * downstream could tell them apart afterwards.
    */
   pending: TranscriptLine[];
-  /** What the host says this terminal can draw. Fixed for the process. */
-  glyphs: GlyphSet;
   /** The directory the agent works in, for the top bar. */
   cwd: string;
   /**

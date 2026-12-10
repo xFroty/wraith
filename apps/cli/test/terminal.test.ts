@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   displayPath,
-  legacyConsole,
   nativeSelectKey,
   tmuxMouseNotice,
 } from "../src/terminal";
@@ -31,17 +30,6 @@ describe("the directory as a person writes it", () => {
   });
 });
 
-describe("whether the console can draw the glyphs", () => {
-  test("a terminal that announces itself is trusted", () => {
-    expect(legacyConsole({ WT_SESSION: "1" })).toBe(false);
-    expect(legacyConsole({ TERM_PROGRAM: "vscode" })).toBe(false);
-  });
-
-  test("elsewhere the question does not arise", () => {
-    // Everything but the legacy Windows console substitutes missing glyphs.
-    if (process.platform !== "win32") expect(legacyConsole({})).toBe(false);
-  });
-});
 
 describe("the key that gives a drag back to the terminal", () => {
   test("Shift, except in the two Apple terminals", () => {
