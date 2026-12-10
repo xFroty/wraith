@@ -66,7 +66,7 @@ import type {
   TuiBuild,
   TuiDeps,
 } from "./deps";
-import { glyphsFor } from "./glyphs";
+import { GLYPHS } from "./glyphs";
 import { standingGrant, type StandingGrant } from "./grant";
 import { contextMeter, contextPercent } from "./meter";
 import { effortLevels, effortRows, isEffortLevel, modelRows, PICKER_KEYS } from "./model-choices";
@@ -279,7 +279,6 @@ export async function createController(
   const store = createTuiStore({
     transcript: [],
     pending: [],
-    glyphs: deps.glyphs,
     cwd: deps.location,
     queue: [],
     status: "idle",
@@ -534,7 +533,7 @@ export async function createController(
    * row either side that the band paints with them.
    */
   const promptBlock = (prompt: UserInput, at?: number | undefined): TranscriptLine[] => {
-    const marker = `${glyphsFor(deps.glyphs).prompt} `;
+    const marker = `${GLYPHS.prompt} `;
     const rows = prompt.text.split("\n").map((row, index) => {
       const lead = index === 0 ? marker : "  ";
       // The marker and the indent are how the block looks, not what was asked,
@@ -566,7 +565,7 @@ export async function createController(
           : line.rows.map((text, row) => ({ text, table: { block: line, row } })),
       )
       .map(({ text, ...table }, index) => {
-        const lead = index === 0 && opensBlock ? `${glyphsFor(deps.glyphs).message} ` : "  ";
+        const lead = index === 0 && opensBlock ? `${GLYPHS.message} ` : "  ";
         return { text: `${lead}${text}`, role: "assistant" as const, lead: lead.length, ...table };
       });
 
@@ -575,7 +574,7 @@ export async function createController(
    * what came back arrives indented under it, so only the call needs marking.
    */
   const toolRows = (lines: readonly string[]): TranscriptLine[] => {
-    const mark = `${glyphsFor(deps.glyphs).message} `;
+    const mark = `${GLYPHS.message} `;
     return lines.map((text) =>
       /^\S/.test(stripAnsi(text))
         ? { text: `${mark}${text}`, role: "tool" as const, lead: mark.length }
@@ -696,7 +695,7 @@ export async function createController(
             ...REPLAY,
             changes,
             verdicts,
-            branch: glyphsFor(deps.glyphs).branch,
+            branch: GLYPHS.branch,
             ...(tools === undefined ? {} : { tools }),
           };
           if (run.role === "assistant") {
@@ -889,7 +888,7 @@ export async function createController(
     const format: FormatOptions = {
       approvalsPromptedElsewhere: true,
       tools: active.tools,
-      branch: glyphsFor(deps.glyphs).branch,
+      branch: GLYPHS.branch,
       ...(deps.hint === undefined ? {} : { hint: deps.hint }),
     };
     const toolStream = createToolStream({ ...format, theme });

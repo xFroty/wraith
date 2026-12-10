@@ -15,20 +15,6 @@ export function displayPath(cwd: string, home = homedir()): string {
 }
 
 /**
- * Whether the console draws from one font and substitutes nothing — the legacy
- * Windows one. Windows Terminal, VS Code and the rest announce themselves.
- */
-export function legacyConsole(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (process.platform !== "win32") return false;
-  return (
-    env["WT_SESSION"] === undefined &&
-    env["TERM_PROGRAM"] === undefined &&
-    env["ConEmuANSI"] === undefined &&
-    env["TERM"] === undefined
-  );
-}
-
-/**
  * The key that makes a drag the terminal's own selection while we hold the
  * mouse. The two Apple terminals are the exceptions; over ssh the variable
  * rarely travels, and `Shift` is the right guess almost everywhere.

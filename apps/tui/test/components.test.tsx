@@ -20,7 +20,6 @@ function state(patch: Partial<TuiState> = {}): TuiState {
   return {
     transcript: [],
     pending: [],
-    glyphs: "unicode",
     cwd: "~/project",
     queue: [],
     status: "idle",
@@ -122,10 +121,6 @@ describe("the activity line", () => {
     expect(of("working").color).toBeDefined();
     // The model answered long ago; it is a person who is being waited on.
     expect(of("waiting", true).color).toBeDefined();
-  });
-
-  test("a terminal without Unicode gets an ASCII star", () => {
-    expect(drawn(<ActivityLine state={busy({}, { glyphs: "ascii" })} />).trim()).toBe("* Waiting… (0s)");
   });
 
   test("the clock counts whole seconds, so it never says 0 ms", () => {

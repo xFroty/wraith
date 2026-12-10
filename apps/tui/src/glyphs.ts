@@ -1,7 +1,6 @@
-import type { GlyphSet } from "./state";
-
-// Legacy conhost draws from one font and substitutes nothing, so `❯` and `┃`
-// come out as tofu in cmd.exe. Which set to use is the host's answer.
+// One set on every terminal, Windows included: a console Windows Terminal took
+// over from conhost carries no `WT_SESSION`, so guessing from the environment
+// sent ASCII to the most common Windows setup.
 
 export interface Glyphs {
   readonly prompt: string;
@@ -22,7 +21,7 @@ export interface Glyphs {
   readonly activity: string;
 }
 
-const UNICODE: Glyphs = {
+export const GLYPHS: Glyphs = {
   prompt: "❯",
   message: "●",
   accent: "┃",
@@ -37,26 +36,3 @@ const UNICODE: Glyphs = {
   branch: "⎿",
   activity: "✻",
 };
-
-// Every glyph one column wide: the frame counts columns, and a fallback that
-// changed a width would move the border.
-const ASCII: Glyphs = {
-  prompt: ">",
-  message: "*",
-  accent: "|",
-  topLeft: "+",
-  topRight: "+",
-  bottomLeft: "+",
-  bottomRight: "+",
-  horizontal: "-",
-  track: "|",
-  thumb: "#",
-  down: "v",
-  // The one ASCII letter shaped like the corner: down, then right.
-  branch: "L",
-  activity: "*",
-};
-
-export function glyphsFor(set: GlyphSet): Glyphs {
-  return set === "ascii" ? ASCII : UNICODE;
-}
