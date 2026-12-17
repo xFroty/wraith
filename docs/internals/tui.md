@@ -36,6 +36,15 @@ Ink down and up would be a second place to break.
   own, also while no turn is running, and one switch set then covered every later call of every
   agent until the next turn. The card names the agent when the question is not the session's
   own agent's: it can open while the person reads something unrelated.
+- **An agent's conversation is drawn into `agentView`, never into `transcript`.** `Enter` on
+  its row in `/tasks` opens it in the full-screen frame; the session's turn goes on writing its
+  own transcript underneath. Whatever draws, selects or searches reads `onScreen(state)`, or it
+  shows the session while an agent is on screen. The view reads the agent's log, then follows
+  `subagents.subscribe`: a record is announced after it is written, so one announced during
+  the read sends the view back to read again. A step under way when the view opens streamed
+  part of its text already, so it is not drawn live: the view draws the log again when the
+  next step starts or the turn ends. Dropping that step's records instead loses an agent's
+  answer whenever the view opens while the agent writes it.
 
 ## Two frames
 

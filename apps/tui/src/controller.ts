@@ -84,8 +84,10 @@ import {
   createTuiStore,
   FRAME_MODES,
   nextApprovalMode,
+  onScreen,
   spaced,
   tag,
+  type Activity,
   type ActivityKind,
   type ApprovalMode,
   type FrameMode,
@@ -198,6 +200,21 @@ interface ListSpec {
   follow?(refresh: () => void): () => void;
 }
 
+type Drawn = Pick<TuiState, "transcript" | "pending" | "activity">;
+
+/**
+ * Where a turn is drawn: the session's own transcript, or that of an agent
+ * being watched. The session's goes on growing while an agent is on screen.
+ */
+interface Pane {
+  get(): Drawn;
+  set(patch: Partial<Drawn>): void;
+  /** The session's own, whose turn also owns the queue and the context meter. */
+  main: boolean;
+}
+
+const NOTHING_DRAWN: Drawn = { transcript: [], pending: [], activity: undefined };
+
 export interface Controller {
   store: TuiStore;
   /** The session the conversation is on; the one place it is kept. */
@@ -230,6 +247,10 @@ export interface Controller {
   /** `Ctrl+O`: the transcript reader, which is the alt screen's only way back. */
   openReader(): void;
   closeReader(): void;
+  /** An agent's conversation in place of the session's: `Enter` on its row in `/tasks`. */
+  watchAgent(id: string): Promise<void>;
+  /** `Esc` from it: the session's conversation again, scrolled where it was. */
+  closeAgent(): void;
   /** `/` inside the reader, and the keys that edit and settle the box. */
   openSearch(): void;
   typeSearch(typing: string): void;
@@ -552,6 +573,25 @@ export async function createController(
     }));
   };
 
+  const mainPane: Pane = { get: () => store.get(), set: (patch) => store.update(patch), main: true };
+
+  /** Writes land only while this agent is the one on screen; afterwards they go nowhere. */
+  const agentPane = (id: string): Pane => ({
+    get: () => {
+      const view = store.get().agentView;
+      return view?.id === id ? view : NOTHING_DRAWN;
+    },
+    set: (patch) =>
+      store.update((state) => {
+        const view = state.agentView;
+        if (view?.id !== id) return {};
+        // A new view object notifies even when nothing in it changed.
+        const same = Object.entries(patch).every(([key, value]) => Object.is(view[key as keyof Drawn], value));
+        return same ? {} : { agentView: { ...view, ...patch } };
+      }),
+    main: false,
+  });
+
   /**
    * The model's words as the frame shows them: a dot on the first line of a
    * block, the rest indented under it. The marks are not selectable. A table
@@ -583,11 +623,11 @@ export async function createController(
   };
 
   /** Settled tool lines, spaced by the rule everything else is. */
-  const sayTools = (lines: readonly string[]): void => {
+  const sayTools = (lines: readonly string[], pane: Pane = mainPane): void => {
     if (lines.length === 0) return;
-    const transcript = store.get().transcript;
+    const transcript = pane.get().transcript;
     const added = spaced(transcript[transcript.length - 1], toolRows(lines));
-    store.update({ transcript: [...transcript, ...added] });
+    pane.set({ transcript: [...transcript, ...added] });
   };
 
   /**
@@ -622,7 +662,8 @@ export async function createController(
     const range = state.selection === undefined ? undefined : selectionRange(state.selection);
     if (range === undefined) return false;
 
-    const text = selectedText([...state.transcript, ...state.pending], range);
+    const shown = onScreen(state);
+    const text = selectedText([...shown.transcript, ...shown.pending], range);
     if (text.trim() === "") return false;
 
     void copyToClipboard(text);
@@ -813,9 +854,9 @@ export async function createController(
   };
 
   /** The wait for a summary, in the live tail rather than the transcript. */
-  const showCompacting = (on: boolean): void => {
-    const transcript = store.get().transcript;
-    store.update({
+  const showCompacting = (on: boolean, pane: Pane = mainPane): void => {
+    const transcript = pane.get().transcript;
+    pane.set({
       pending: on
         ? spaced(transcript[transcript.length - 1], tag([theme.dim("compacting the conversation…")], "tool"))
         : [],
@@ -862,7 +903,14 @@ export async function createController(
     finish(): void;
   }
 
-  const openView = (active: TuiBuild): TurnView => {
+  const openView = (active: TuiBuild, pane: Pane = mainPane): TurnView => {
+    /** Lines added to this view's transcript, as `say` adds them to the session's. */
+    const write = (lines: readonly string[], role: TranscriptRole = "system"): void => {
+      if (lines.length === 0) return;
+      const transcript = pane.get().transcript;
+      pane.set({ transcript: [...transcript, ...spaced(transcript[transcript.length - 1], tag(lines, role))] });
+    };
+
     /**
      * Settled blocks go to the transcript as the CLI writes them. The block in
      * progress is redrawn as each of its lines finishes.
@@ -899,12 +947,10 @@ export async function createController(
 
     // Compared by value: a stream of deltas in one state must not buy a frame each.
     const doing = (kind: ActivityKind, tools: readonly string[] = []): void => {
-      store.update((state) => {
-        const now = state.activity;
-        if (now === undefined) return {};
-        if (now.kind === kind && now.tools.join("\n") === tools.join("\n")) return {};
-        return { activity: { since: now.since, kind, tools } };
-      });
+      const now = pane.get().activity;
+      if (now === undefined) return;
+      if (now.kind === kind && now.tools.join("\n") === tools.join("\n")) return;
+      pane.set({ activity: { since: now.since, kind, tools } });
     };
 
     /** What the line over the composer says. Every step fades it until the model answers. */
@@ -948,7 +994,7 @@ export async function createController(
 
     const flushInline = (): void => {
       if (inline === "") return;
-      say(inline.split("\n"), "tool");
+      write(inline.split("\n"), "tool");
       inline = "";
     };
 
@@ -959,39 +1005,45 @@ export async function createController(
       shownTail = undefined;
       shownWaiting = false;
       queued = [];
-      const transcript = store.get().transcript;
+      const transcript = pane.get().transcript;
       const added = proseAfter(transcript[transcript.length - 1], rest);
       proseMarked = false;
-      store.update({ transcript: [...transcript, ...added], pending: [] });
+      pane.set({ transcript: [...transcript, ...added], pending: [] });
     };
 
     /** Calls still waiting their turn, in the live tail rather than the transcript. */
     const showQueue = (open: readonly string[]): void => {
       if (open.length === queued.length && open.every((line, at) => line === queued[at])) return;
       queued = [...open];
-      const transcript = store.get().transcript;
-      store.update({ pending: spaced(transcript[transcript.length - 1], toolRows(queued)) });
+      const transcript = pane.get().transcript;
+      pane.set({ pending: spaced(transcript[transcript.length - 1], toolRows(queued)) });
     };
 
     /** Whatever the queue is still holding when a turn ends some other way. */
     const flushTools = (): void => {
       const abandoned = toolStream.flush();
       queued = [];
-      sayTools(abandoned);
+      sayTools(abandoned, pane);
     };
 
     /** What entered the turn from outside: a line typed during it, a task ending. */
     const delivered = (record: InboxRecord): void => {
       if (record.type === "task") {
         const line = formatTask(record, theme);
-        if (line !== undefined) say([line], "tool");
+        if (line !== undefined) write([line], "tool");
         return;
       }
       if (isHostMessage(record.message)) {
-        say(hostLines(record.message, theme), "tool");
+        write(hostLines(record.message, theme), "tool");
         return;
       }
       const prompt = userInputOf(record.message);
+      // An agent's prompts come from the session's agent, never from the queue.
+      if (!pane.main) {
+        const transcript = pane.get().transcript;
+        pane.set({ transcript: [...transcript, ...promptBlock(prompt, Date.now()), ...tag([""], "system")] });
+        return;
+      }
       // The line leaves the waiting list as it enters the conversation.
       store.update((state) => {
         const at = state.queue.findIndex((queued) => queued.text === prompt.text);
@@ -1017,12 +1069,12 @@ export async function createController(
         if (settled.length === 0 && tail === shownTail && waiting === shownWaiting) return;
         shownTail = tail;
         shownWaiting = waiting;
-        const before = store.get().transcript;
+        const before = pane.get().transcript;
         const added = proseAfter(before[before.length - 1], settled);
         if (added.length > 0) proseMarked = true;
         const transcript = added.length === 0 ? before : [...before, ...added];
         const live = waiting ? [theme.dim("…")] : tail;
-        store.update({ transcript, pending: proseAfter(transcript[transcript.length - 1], live) });
+        pane.set({ transcript, pending: proseAfter(transcript[transcript.length - 1], live) });
         return;
       }
 
@@ -1038,17 +1090,17 @@ export async function createController(
 
       // One remembered number, never a sum: the window holds this
       // conversation, not every request the session ever made.
-      if (event.type === "step-finish") {
+      if (event.type === "step-finish" && pane.main) {
         store.update({ lastInputTokens: event.stepUsage.inputTokens });
       }
 
       // Tens of silent seconds read as a hang, and a hang gets Esc.
       if (event.type === "compaction-start") {
-        showCompacting(true);
+        showCompacting(true, pane);
         return;
       }
       if (event.type === "compaction" || event.type === "compaction-failed") {
-        showCompacting(false);
+        showCompacting(false, pane);
       }
 
       /**
@@ -1058,7 +1110,7 @@ export async function createController(
       const tools = toolStream.push(event);
       if (tools.committed.length > 0) {
         flushInline();
-        sayTools(tools.committed);
+        sayTools(tools.committed, pane);
       }
       showQueue(tools.open);
       if (!tools.passthrough) return;
@@ -1067,10 +1119,11 @@ export async function createController(
       if (rendered.inline !== undefined) inline += rendered.inline;
       if (rendered.lines !== undefined && rendered.lines.length > 0) {
         flushInline();
-        say(rendered.lines, "tool");
+        write(rendered.lines, "tool");
       }
       // A sign-in that ended while we were running: the fix is one command away.
       if (
+        pane.main &&
         event.type === "error" &&
         event.error.code === "config/not-signed-in" &&
         deps.signIn !== undefined
@@ -1189,6 +1242,8 @@ export async function createController(
    * and the way out. The caller opens the next conversation.
    */
   const closeChat = async (): Promise<void> => {
+    // The agents go with the session, so does the one on screen.
+    closeAgent();
     runtime?.tasks.close();
     await chat.close();
     leaveChat?.();
@@ -1209,7 +1264,174 @@ export async function createController(
       ),
     }));
 
-  /** `/tasks`: what runs in the background, and `Enter` to stop one. */
+  /** What stops an agent's live conversation from reaching the frame. */
+  let watching: (() => void) | undefined;
+
+  /** `Esc` from an agent's conversation: the session's own comes back where it was. */
+  const closeAgent = (): void => {
+    watching?.();
+    watching = undefined;
+    const view = store.get().agentView;
+    if (view === undefined) return;
+    store.update({
+      agentView: undefined,
+      scroll: view.mainScroll,
+      selection: undefined,
+      viewer: undefined,
+      reveal: undefined,
+    });
+  };
+
+  /**
+   * An agent's conversation in the frame: its log as `/resume` draws one, then
+   * its events as they come. The session's own turn goes on underneath.
+   */
+  const watchAgent = async (id: string): Promise<void> => {
+    if (store.get().frame !== "fullscreen") {
+      say([theme.dim("the classic frame cannot show an agent's conversation — /tui fullscreen")]);
+      return;
+    }
+    const subagents = runtime?.subagents;
+    const agent = subagents?.list().find((candidate) => candidate.id === id);
+    if (subagents === undefined || agent === undefined || build === undefined) {
+      say([theme.dim(`no agent ${id} in this session`)]);
+      return;
+    }
+    const active = build;
+
+    let turn: TurnView | undefined;
+    // Events that came during a read, handled once it is drawn.
+    let reading: ConversationEvent[] | undefined = [];
+    // Records written that the screen does not show yet.
+    let behind = false;
+    let written = false;
+    let closed = false;
+    const off = subagents.subscribe(({ agentId, event }) => {
+      if (agentId === id) see(event);
+    });
+
+    // A record is announced once it is written, so one announced during the
+    // read may be missing from it, and is certainly in the log by now.
+    const readLog = async (): Promise<SessionRecord[]> => {
+      let records: SessionRecord[] | null = null;
+      for (let read = 0; read < 5; read += 1) {
+        written = false;
+        records = await deps.store.records(agent.sessionId);
+        if (!written) break;
+      }
+      return records ?? [];
+    };
+
+    let records: SessionRecord[];
+    try {
+      records = await readLog();
+    } catch (error) {
+      off();
+      say([theme.warning(`could not read agent ${id}'s log — ${problem(error)}`)]);
+      return;
+    }
+
+    closeAgent();
+    const working = subagents.list().find((candidate) => candidate.id === id)?.working === true;
+    const opened = (): Activity => ({ since: Date.now(), kind: "working", tools: [] });
+    store.update((state) => ({
+      agentView: {
+        id,
+        label: `${agent.agent} · ${agent.description}`,
+        transcript: replay(records, active.tools),
+        pending: [],
+        activity: working ? opened() : undefined,
+        mainScroll: state.scroll,
+      },
+      scroll: 0,
+      overlay: undefined,
+      selection: undefined,
+      viewer: undefined,
+      hint: undefined,
+    }));
+
+    const pane = agentPane(id);
+    const ended = (event: ConversationEvent): void => {
+      // A failed turn's `finish` record already drew its error.
+      if (event.type === "turn-error" && !behind) {
+        const transcript = pane.get().transcript;
+        const line = tag([formatError(event.error, theme, deps.hint)], "error");
+        pane.set({ transcript: [...transcript, ...spaced(transcript[transcript.length - 1], line)] });
+      }
+      pane.set({ activity: undefined, pending: [] });
+    };
+
+    /** The log drawn again, with what was written since; then `next`, then what came meanwhile. */
+    const catchUp = (next: () => void): void => {
+      reading = [];
+      readLog().then(
+        (records) => {
+          const queued = reading ?? [];
+          reading = undefined;
+          if (closed) return;
+          pane.set({ transcript: replay(records, active.tools) });
+          next();
+          behind = false;
+          for (const event of queued) see(event);
+        },
+        (error: unknown) => {
+          reading = undefined;
+          if (!closed) say([theme.warning(`could not read agent ${id}'s log — ${problem(error)}`)]);
+        },
+      );
+    };
+
+    function see(event: ConversationEvent): void {
+      if (reading !== undefined) {
+        if (event.type === "record") written = true;
+        reading.push(event);
+        return;
+      }
+      switch (event.type) {
+        case "turn-start":
+          turn = openView(active, pane);
+          behind = false;
+          pane.set({ activity: { since: Date.now(), kind: "waiting", tools: [] } });
+          return;
+        case "turn-end":
+        case "turn-error":
+          turn?.finish();
+          if (turn === undefined && behind) {
+            catchUp(() => ended(event));
+            return;
+          }
+          turn = undefined;
+          ended(event);
+          return;
+        default:
+          if (turn === undefined) {
+            // Opened mid-step: what the step streamed so far is gone, but its
+            // records are written when it ends, and drawn from the log then.
+            if (event.type === "record") behind = true;
+            if (event.type !== "step-start") return;
+            const open = (): void => {
+              turn = openView(active, pane);
+              if (pane.get().activity === undefined) pane.set({ activity: opened() });
+              turn.handle(event);
+            };
+            if (behind) catchUp(open);
+            else open();
+            return;
+          }
+          turn.handle(event);
+      }
+    }
+
+    const queued = reading;
+    reading = undefined;
+    for (const event of queued) see(event);
+    watching = () => {
+      closed = true;
+      off();
+    };
+  };
+
+  /** `/tasks`: what runs in the background; `Enter` opens an agent, `Ctrl+X` stops a task. */
   const openTasks = (): void => {
     if (taskRows().length === 0) {
       say([theme.dim("no background tasks")]);
@@ -1220,13 +1442,23 @@ export async function createController(
       title: "background tasks",
       rows: taskRows,
       modal: true,
-      // Taking a row stops a process, and its rows carry no numbers.
+      // Its rows carry no numbers to pick them by.
       digits: false,
-      keys: "↑↓ choose · Enter stops · Esc closes",
+      keys: "↑↓ choose · Enter opens an agent · Ctrl+X stops · Esc closes",
       accept: (row) => {
-        if (runtime?.tasks.stop(row.value, "user") === true) say([theme.dim(`stopped task ${row.value}`)]);
-        // The panel stays open, so the row shows what became of the task.
-        refreshList();
+        // An agent's task id is the agent's.
+        if (runtime?.subagents?.list().some((agent) => agent.id === row.value) === true) {
+          void watchAgent(row.value);
+          return;
+        }
+        say([theme.dim(`task ${row.value} is not an agent, so it has no conversation — Ctrl+X stops it`)]);
+      },
+      ctrl: {
+        x: (row) => {
+          if (runtime?.tasks.stop(row.value, "user") === true) say([theme.dim(`stopped task ${row.value}`)]);
+          // The panel stays open, so the row shows what became of the task.
+          refreshList();
+        },
       },
       // The rows tick, and follow the list when a task ends.
       follow: (refresh) => {
@@ -1746,7 +1978,7 @@ export async function createController(
     if (viewer === undefined || viewer.typing === undefined) return;
 
     const query = viewer.typing;
-    const matches = findMatches(state.transcript, query);
+    const matches = findMatches(onScreen(state).transcript, query);
     const first = matches[0];
     store.update({
       viewer: { query, typing: undefined, matches, match: first === undefined ? -1 : 0 },
@@ -2960,6 +3192,9 @@ export async function createController(
     closeReader() {
       store.update({ viewer: undefined });
     },
+
+    watchAgent,
+    closeAgent,
 
     openSearch() {
       withViewer((viewer) => ({ viewer: { ...viewer, typing: "" } }));

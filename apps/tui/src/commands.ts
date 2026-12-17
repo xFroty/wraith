@@ -34,7 +34,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { name: "resume", args: "[id]", summary: "pick up another session in this project" },
   { name: "rename", args: "[text]", summary: "name this session, or say what it is called" },
   { name: "session-info", summary: "id, title, model, cost and age of this session" },
-  { name: "tasks", summary: "background tasks: what is running, and stop one" },
+  { name: "tasks", summary: "background tasks: watch an agent, or stop one" },
   { name: "mcp", summary: "MCP servers: how each is doing, reconnect, turn one off here" },
   { name: "copy", summary: "copy the last answer, as the model wrote it" },
   { name: "quit", summary: "leave" },

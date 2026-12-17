@@ -1,5 +1,5 @@
 import { stripAnsi } from "@wraith-ai/ui-kit";
-import type { TuiState } from "./state";
+import { type TuiState, onScreen } from "./state";
 import { rowsOf } from "./viewport";
 
 /**
@@ -12,7 +12,8 @@ import { rowsOf } from "./viewport";
  * one they come at their natural width, which is what an editor wants.
  */
 export function transcriptLines(state: TuiState, width?: number): string[] {
-  return [...state.transcript, ...state.pending].flatMap((line) =>
+  const { transcript, pending } = onScreen(state);
+  return [...transcript, ...pending].flatMap((line) =>
     line.table === undefined || width === undefined
       ? [line.text]
       : rowsOf(line, width, 0).map((row) => row.text),

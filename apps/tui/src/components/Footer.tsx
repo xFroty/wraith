@@ -28,6 +28,16 @@ export function footerHints(state: TuiState): Hint[] {
     (state.selection !== undefined && selectionRange(state.selection) !== undefined) ||
     (composed !== undefined && composed.anchor !== composed.focus);
 
+  // Only the way back and the way to read: nothing typed reaches an agent.
+  if (state.agentView !== undefined) {
+    return [
+      ...scrolled,
+      ...(selecting ? [{ key: "Ctrl+C", label: "copy" }] : []),
+      { key: "Esc", label: "back" },
+      { key: "Ctrl+O", label: "transcript" },
+    ];
+  }
+
   if (state.status === "running") {
     return [
       ...scrolled,

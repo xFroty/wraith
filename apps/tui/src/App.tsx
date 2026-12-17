@@ -30,7 +30,7 @@ import {
   type SelectionUnit,
   type ViewportProbe,
 } from "./selection";
-import type { Entry, FrameMode, TuiState } from "./state";
+import { type Entry, type FrameMode, type TuiState, onScreen } from "./state";
 
 /** What the composer's selection covers, in either direction. */
 function composerText(state: TuiState): string {
@@ -79,6 +79,7 @@ type KeyboardOwner =
   | { kind: "entry"; entry: Entry }
   | { kind: "search"; typing: string }
   | { kind: "reader" }
+  | { kind: "agent" }
   | { kind: "picker" }
   | { kind: "composer" };
 
@@ -89,6 +90,7 @@ function keyboardOwner(state: TuiState): KeyboardOwner {
     const typing = state.viewer.typing;
     return typing === undefined ? { kind: "reader" } : { kind: "search", typing };
   }
+  if (state.agentView !== undefined) return { kind: "agent" };
   if (state.overlay?.modal === true) return { kind: "picker" };
   return { kind: "composer" };
 }
@@ -259,7 +261,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     if (drawn === undefined) return;
     const edge =
       row < at.top ? 0 : row >= at.top + at.height ? Number.MAX_SAFE_INTEGER : column;
-    const lines = [...current.transcript, ...current.pending];
+    const shown = onScreen(current);
+    const lines = [...shown.transcript, ...shown.pending];
     store.update({ selection: { ...selection, focus: cellAt(drawn, lines, edge), moved: true } });
   };
 
@@ -290,7 +293,7 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       draft: current.draft,
       cursor: current.cursor,
       hint: current.hint !== undefined,
-      activity: current.activity !== undefined,
+      activity: onScreen(current).activity !== undefined,
       ...(overlay === undefined
         ? {}
         : {
@@ -381,7 +384,8 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
     const drawn = rowAt(at, mouse.row);
     if (drawn === undefined) return true;
 
-    const lines = [...current.transcript, ...current.pending];
+    const shown = onScreen(current);
+    const lines = [...shown.transcript, ...shown.pending];
     const cell = cellAt(drawn, lines, mouse.column);
 
     // Shift-click extends, on the terminals that let Shift through at all.
@@ -447,7 +451,9 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
         mouse.kind === "press" &&
         current.approval === undefined &&
         current.entry === undefined &&
-        current.viewer === undefined
+        current.viewer === undefined &&
+        // Nor does an agent being watched: no composer is drawn.
+        current.agentView === undefined
       ) {
         const hit = hitTest(frameLayout(current), mouse);
 
@@ -616,6 +622,22 @@ export function App({ controller, mode, scrollSpeed, copyOnSelect = true }: AppP
       }
       if (input === "[") return void controller.dumpTranscript();
       if (input === "e") return void controller.editTranscript();
+      return;
+    }
+
+    // An agent being watched: no composer, so the arrows scroll, and only
+    // `Esc` and the reader lead anywhere.
+    if (owner.kind === "agent") {
+      const rows = Math.max(1, (current.viewportRows ?? 1) - 1);
+
+      if (key.escape) return void controller.closeAgent();
+      if (key.ctrl && input === "o") return void controller.openReader();
+      if (key.upArrow) return void scrollBy(1);
+      if (key.downArrow) return void scrollBy(-1);
+      if (key.pageUp) return void scrollBy(rows);
+      if (key.pageDown) return void scrollBy(-rows);
+      if (key.home) return void store.update({ scroll: current.maxScroll ?? 0 });
+      if (key.end) return void store.update({ scroll: 0 });
       return;
     }
 
