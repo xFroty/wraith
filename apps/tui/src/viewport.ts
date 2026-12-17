@@ -75,15 +75,17 @@ export interface WrapCache {
 export function createWrapCache(): WrapCache {
   let width = -1;
   let consumed = 0;
+  let first: TranscriptLine | undefined;
   let rows: Row[] = [];
   let starts: number[] = [];
 
   return {
     rows(lines, nextWidth) {
-      // The app never shrinks the transcript, but a cache that did not check
-      // the length would show the previous conversation's lines.
-      if (nextWidth !== width || lines.length < consumed) {
+      // A transcript only grows, but the frame can be handed another one: the
+      // next conversation, or an agent's, which may well be the longer.
+      if (nextWidth !== width || lines.length < consumed || lines[0] !== first) {
         width = nextWidth;
+        first = lines[0];
         consumed = 0;
         rows = [];
         starts = [];

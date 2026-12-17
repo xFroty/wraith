@@ -11,7 +11,7 @@ import type {
   SessionPermissions,
   SessionRecordInput,
   SessionStore,
-  SubagentSnapshot,
+  Subagents,
   TaskRegistry,
   ToolDescriber,
 } from "@wraith-ai/core";
@@ -341,12 +341,13 @@ export interface TuiDeps {
    * background tasks, and lines typed mid-turn still steer.
    *
    * `subagents` is the agents the session's agent started, when it can start
-   * any: asked for who is behind a permission question.
+   * any: asked for who is behind a permission question, and followed while
+   * someone watches one.
    */
   runtime?(session: Session): {
     inbox: InboxQueue;
     tasks: TaskRegistry;
-    subagents?: { list(): SubagentSnapshot[] };
+    subagents?: Pick<Subagents, "list" | "subscribe">;
   };
   /**
    * A name for the session, written by a model after the first turn. Absent

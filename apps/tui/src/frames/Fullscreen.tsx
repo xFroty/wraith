@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Box, useBoxMetrics, useWindowSize } from "ink";
 import type { DOMElement } from "ink";
 import { ActivityLine } from "../components/ActivityLine";
+import { AgentBar } from "../components/AgentBar";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Composer } from "../components/Composer";
 import { EntryField } from "../components/EntryField";
@@ -13,7 +14,7 @@ import { Scrollbar } from "../components/Scrollbar";
 import { TopBar } from "../components/TopBar";
 import { GLYPHS } from "../glyphs";
 import { highlightRow, selectionRange, type ViewportProbe } from "../selection";
-import type { TuiState, TuiStore } from "../state";
+import { type TuiState, type TuiStore, onScreen } from "../state";
 import {
   SCROLLBAR_COLUMNS,
   createWrapCache,
@@ -61,7 +62,9 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
   const metrics = useBoxMetrics(viewRef);
   const cache = useRef(createWrapCache());
   // The rows the offset was last measured against, and at which width.
-  const measured = useRef<{ total: number; width: number } | undefined>(undefined);
+  const measured = useRef<{ total: number; width: number; source: string | undefined } | undefined>(
+    undefined,
+  );
 
   const frameRows = Math.max(1, window.rows - FRAME_MARGIN);
   const height = metrics.hasMeasured
@@ -78,30 +81,34 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
   // is required: `useBoxMetrics` sets state from an effect, so Ink commits this
   // component twice per keystroke, and the same `rows` array must come back so
   // the memoised `MessageList` bails out.
+  const { transcript, pending } = onScreen(state);
+  // The agent watched, if any: rows counted for one transcript move nothing in another.
+  const source = state.agentView?.id;
   const view = useMemo(() => {
-    const settled = cache.current.rows(state.transcript, text);
+    const settled = cache.current.rows(transcript, text);
     // Numbered after the transcript, so a selection can reach into the tail
     // with the same kind of place it uses everywhere else.
-    const tail = state.pending.flatMap((line, index) =>
-      rowsOf(line, text, state.transcript.length + index),
-    );
+    const tail = pending.flatMap((line, index) => rowsOf(line, text, transcript.length + index));
     // Copied only when there is a tail to append: while somebody is typing,
     // this is every keystroke, and the transcript is the whole conversation.
     const rows = tail.length === 0 ? settled : [...settled, ...tail];
     // Scrolled up, rows added or taken below move the window by as much, since
     // the offset counts from the bottom. A new width re-wraps, it adds nothing.
     const before = measured.current;
-    const moved = before !== undefined && before.width === text ? rows.length - before.total : 0;
+    const moved =
+      before !== undefined && before.width === text && before.source === source
+        ? rows.length - before.total
+        : 0;
     const scroll = state.scroll > 0 ? Math.max(0, state.scroll + moved) : 0;
     return { ...slice(rows, height, scroll), scroll };
-  }, [state.transcript, state.pending, text, height, state.scroll]);
+  }, [transcript, pending, source, text, height, state.scroll]);
 
   // A layout effect, so no key can read the old offset in between: the wheel
   // would scroll from where the window no longer is.
   useLayoutEffect(() => {
-    measured.current = { total: view.total, width: text };
+    measured.current = { total: view.total, width: text, source };
     if (view.scroll !== state.scroll) store.update({ scroll: view.scroll });
-  }, [view, text, state.scroll, store]);
+  }, [view, text, source, state.scroll, store]);
 
   // Keyed on the selection itself, so a keystroke with nothing selected hands
   // `MessageList` the same `undefined` and its memo holds.
@@ -178,7 +185,12 @@ export function Fullscreen({ state, store, probe }: FullscreenProps) {
           <EntryField state={state} />
           <ApprovalCard state={state} />
           <ActivityLine state={state} />
-          <Composer state={state} width={blockWidth} glyphs={GLYPHS} />
+          {/* Watching is not talking: what is typed here would go to the session's agent. */}
+          {state.agentView === undefined ? (
+            <Composer state={state} width={blockWidth} glyphs={GLYPHS} />
+          ) : (
+            <AgentBar state={state} width={blockWidth} />
+          )}
           <Footer state={state} />
         </Box>
       ) : (

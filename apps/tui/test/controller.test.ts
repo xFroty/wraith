@@ -10,12 +10,15 @@ import {
   instructionsMessage,
   onDemandNotice,
   type McpServerStatus,
+  type SessionStore,
   type TaskRegistry,
   userMessage,
 } from "@wraith-ai/core";
+import type { ScriptedStep } from "@wraith-ai/testing";
 import { plainTheme, stripAnsi } from "@wraith-ai/ui-kit";
 import { createController, type Controller } from "../src/controller";
 import type { TuiDeps } from "../src/deps";
+import { fakeAgent, type FakeAgent } from "./fake-agent";
 import { fakeDeps, titleAs, type FakeWorkspace } from "./fake-deps";
 
 /**
@@ -439,6 +442,7 @@ describe("approvals", () => {
               working: true,
             },
           ],
+          subscribe: () => () => undefined,
         },
       }),
     });
@@ -1624,7 +1628,7 @@ describe("background tasks", () => {
     await controller.close();
   });
 
-  test("/tasks lists what runs, and Enter stops it", async () => {
+  test("/tasks lists what runs, and Ctrl+X stops it", async () => {
     const { tasks, runtime } = pair();
     const workspace = await fakeDeps({ runtime });
     const controller = await createController(workspace.deps, OPTIONS);
@@ -1639,7 +1643,12 @@ describe("background tasks", () => {
     expect(overlay?.rows[0]?.label).toBe("npm run dev");
     expect(stripAnsi(overlay?.rows[0]?.hint ?? "")).toMatch(/· running$/);
 
+    // `Enter` opens an agent; a task that is none says so and goes on running.
     controller.acceptOverlay();
+    expect(transcript(controller)).toContain(`task ${task.id} is not an agent`);
+    expect(tasks.list().find((entry) => entry.id === task.id)?.status).toBe("running");
+
+    expect(controller.overlayKey("x")).toBe(true);
     expect(transcript(controller)).toContain(`stopped task ${task.id}`);
     expect(tasks.list().find((entry) => entry.id === task.id)?.status).toBe("stopped");
     // How long it ran, not a count that goes on from its start.
@@ -1684,6 +1693,232 @@ describe("background tasks", () => {
     expect(records.some((entry) => entry.type === "task" && entry.id === "k3f9qa" && entry.state === "lost")).toBe(
       true,
     );
+    await controller.close();
+  });
+});
+
+describe("watching an agent", () => {
+  /** What the frame draws, and what the session itself holds underneath. */
+  const shown = (controller: Controller): string =>
+    (controller.store.get().agentView?.transcript ?? []).map((line) => stripAnsi(line.text)).join("\n");
+
+  async function watched(
+    agentSteps: readonly ScriptedStep[],
+    options: { steps?: readonly ScriptedStep[]; store?: SessionStore; tasks?: TaskRegistry } = {},
+  ) {
+    const store = options.store ?? createMemorySessionStore();
+    const session = await store.create({ meta: { source: "chat" } });
+    const agent = await fakeAgent({ store, parent: session.id, steps: agentSteps });
+    const inbox = createInbox();
+    const tasks = options.tasks ?? createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-agents"), inbox });
+    const workspace = await fakeDeps({
+      store,
+      session,
+      steps: options.steps ?? [{ text: "hello" }],
+      runtime: () => ({ inbox, tasks, subagents: agent.subagents }),
+    });
+    const controller = await createController({ ...workspace.deps, mode: "fullscreen" }, OPTIONS);
+    return { agent, controller, workspace };
+  }
+
+  test("a finished agent opens in place of the session, and Esc gives the session back", async () => {
+    const { agent, controller } = await watched([{ text: "The parser is fine." }]);
+    await agent.conversation.send("read the parser");
+
+    controller.submit("zebra crossing");
+    await idle(controller);
+    controller.store.update({ scroll: 3 });
+
+    await controller.watchAgent(agent.id);
+    const view = controller.store.get().agentView;
+    expect(view?.label).toBe("explore · read the parser");
+    expect(shown(controller)).toContain("read the parser");
+    expect(shown(controller)).toContain("The parser is fine.");
+    // Drawn from the agent's log only: the session's lines stay the session's.
+    expect(shown(controller)).not.toContain("zebra crossing");
+    expect(transcript(controller)).not.toContain("The parser is fine.");
+    expect(controller.store.get().scroll).toBe(0);
+
+    controller.closeAgent();
+    expect(controller.store.get().agentView).toBeUndefined();
+    expect(controller.store.get().scroll).toBe(3);
+    await controller.close();
+  });
+
+  test("an agent's turn is drawn live, while the session's own turn writes to its own transcript", async () => {
+    const { agent, controller } = await watched([{ text: "first answer" }, { text: "live answer" }], {
+      steps: [{ text: "the session's answer" }],
+    });
+    await agent.conversation.send("start");
+    await controller.watchAgent(agent.id);
+
+    const working: boolean[] = [];
+    const off = controller.store.subscribe(() => {
+      working.push(controller.store.get().agentView?.activity !== undefined);
+    });
+    controller.submit("meanwhile");
+    await agent.conversation.send("go on");
+    await idle(controller);
+    off();
+
+    expect(shown(controller)).toContain("live answer");
+    expect(shown(controller)).not.toContain("the session's answer");
+    expect(transcript(controller)).toContain("the session's answer");
+    expect(transcript(controller)).not.toContain("live answer");
+    // The activity line followed the agent, and stopped with its turn.
+    expect(working).toContain(true);
+    expect(controller.store.get().agentView?.activity).toBeUndefined();
+    await controller.close();
+  });
+
+  /**
+   * A record is announced after it is written. One written while the log was
+   * read can be missing from what came back, and its event already gone by the
+   * time the view follows the agent: the answer would be nowhere on screen.
+   */
+  test("a turn that ends while the log is read is read again, not lost", async () => {
+    const inner = createMemorySessionStore();
+    let agent: FakeAgent | undefined;
+    let reads = 0;
+    const store: SessionStore = {
+      ...inner,
+      records: async (id) => {
+        const before = await inner.records(id);
+        if (!id.endsWith(".agent-1")) return before;
+        reads += 1;
+        if (reads === 1) await agent?.conversation.send("read the parser");
+        return before;
+      },
+    };
+    const setup = await watched([{ text: "The parser is fine." }], { store });
+    agent = setup.agent;
+
+    await setup.controller.watchAgent(setup.agent.id);
+    expect(shown(setup.controller)).toContain("The parser is fine.");
+    await setup.controller.close();
+  });
+
+  test("a step under way when the view opens is drawn once it is written", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const store = createMemorySessionStore();
+    const session = await store.create({ meta: { source: "chat" } });
+    const agent = await fakeAgent({
+      store,
+      parent: session.id,
+      hold,
+      steps: [
+        { text: "Looking first.", toolCalls: [{ toolCallId: "c1", toolName: "probe", input: {} }] },
+        { text: "All done." },
+      ],
+    });
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-agents"), inbox });
+    const workspace = await fakeDeps({
+      store,
+      session,
+      runtime: () => ({ inbox, tasks, subagents: agent.subagents }),
+    });
+    const controller = await createController({ ...workspace.deps, mode: "fullscreen" }, OPTIONS);
+
+    let started = false;
+    agent.subagents.subscribe(({ event }) => {
+      if (event.type === "step-start") started = true;
+    });
+    const turn = agent.conversation.send("look around");
+    await until(() => started, "the agent's first step");
+    await controller.watchAgent(agent.id);
+    release();
+    await turn;
+
+    expect(shown(controller)).toContain("Looking first.");
+    expect(shown(controller)).toContain("probe");
+    expect(shown(controller)).toContain("All done.");
+    // Drawn once: from the log, not again from the events that announced it.
+    expect(shown(controller).split("Looking first.").length).toBe(2);
+    await controller.close();
+  });
+
+  /** The same, when the step under way is the last: no next step to start drawing from. */
+  test("an answer under way when the view opens is drawn when the turn ends", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const store = createMemorySessionStore();
+    const session = await store.create({ meta: { source: "chat" } });
+    const agent = await fakeAgent({ store, parent: session.id, hold, steps: [{ text: "The parser is fine." }] });
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-agents"), inbox });
+    const workspace = await fakeDeps({
+      store,
+      session,
+      runtime: () => ({ inbox, tasks, subagents: agent.subagents }),
+    });
+    const controller = await createController({ ...workspace.deps, mode: "fullscreen" }, OPTIONS);
+
+    let started = false;
+    agent.subagents.subscribe(({ event }) => {
+      if (event.type === "step-start") started = true;
+    });
+    const turn = agent.conversation.send("read the parser");
+    await until(() => started, "the agent's step");
+    await controller.watchAgent(agent.id);
+    release();
+    await turn;
+
+    await until(() => shown(controller).includes("The parser is fine."), "the answer");
+    expect(shown(controller)).toContain("stop");
+    expect(controller.store.get().agentView?.activity).toBeUndefined();
+    await controller.close();
+  });
+
+  test("Enter on an agent's row in /tasks opens it, and the list closes", async () => {
+    const inbox = createInbox();
+    const tasks = createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-agents"), inbox });
+    const task = tasks.open({ toolName: "subagent", toolCallId: "c1", label: "explore", log: false });
+    task.background(new Promise(() => undefined));
+    const store = createMemorySessionStore();
+    const session = await store.create({ meta: { source: "chat" } });
+    const agent = await fakeAgent({ store, parent: session.id, steps: [{ text: "found it" }], id: task.id });
+    await agent.conversation.send("look");
+    const workspace = await fakeDeps({
+      store,
+      session,
+      runtime: () => ({ inbox, tasks, subagents: agent.subagents }),
+    });
+    const controller = await createController({ ...workspace.deps, mode: "fullscreen" }, OPTIONS);
+
+    controller.submit("/tasks");
+    controller.acceptOverlay();
+    await until(() => controller.store.get().agentView !== undefined, "the agent's conversation");
+    expect(controller.store.get().agentView?.id).toBe(task.id);
+    expect(controller.store.get().overlay).toBeUndefined();
+    expect(shown(controller)).toContain("found it");
+    // Opening is not stopping.
+    expect(tasks.list()[0]?.status).toBe("running");
+    await controller.close();
+  });
+
+  test("the classic frame says it cannot show an agent, and shows nothing", async () => {
+    const { agent, controller } = await watched([{ text: "The parser is fine." }]);
+    controller.store.update({ frame: "classic" });
+
+    await controller.watchAgent(agent.id);
+    expect(controller.store.get().agentView).toBeUndefined();
+    expect(transcript(controller)).toContain("the classic frame cannot show an agent's conversation");
+    await controller.close();
+  });
+
+  test("a new session closes the agent on screen", async () => {
+    const { agent, controller } = await watched([{ text: "The parser is fine." }]);
+    await controller.watchAgent(agent.id);
+    expect(controller.store.get().agentView).toBeDefined();
+
+    controller.submit("/new");
+    await until(() => controller.store.get().agentView === undefined, "the agent to close");
     await controller.close();
   });
 });

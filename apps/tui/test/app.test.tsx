@@ -30,6 +30,7 @@ const UP = `${ESCAPE}[A`;
 const DOWN = `${ESCAPE}[B`;
 const TAB = "\t";
 const BACKSPACE = String.fromCharCode(127);
+const CTRL_X = String.fromCharCode(24);
 
 async function until(predicate: () => boolean, what: string): Promise<void> {
   for (let attempt = 0; attempt < 600; attempt += 1) {
@@ -651,7 +652,7 @@ describe("the menus over the composer", () => {
     expect(await leave(running)).toBe(0);
   });
 
-  test("/tasks says Enter stops, and a digit stops nothing", async () => {
+  test("/tasks says Ctrl+X stops, and neither a digit nor Enter stops a task", async () => {
     const inbox = createInbox();
     const tasks = createTaskRegistry({ dir: join(tmpdir(), "wraith-tui-tasks"), inbox });
     tasks.open({ toolName: "bash", toolCallId: "c1", label: "npm run dev", log: false }).background(
@@ -660,14 +661,18 @@ describe("the menus over the composer", () => {
     const running = await open(await fakeDeps({ runtime: () => ({ inbox, tasks }) }));
 
     await press(running, "/tasks", RETURN);
-    await until(() => running.frame().includes("Enter stops"), "the tasks panel");
+    await until(() => running.frame().includes("Ctrl+X stops"), "the tasks panel");
     expect(running.frame()).not.toContain("1-9 picks");
 
     await press(running, "1");
     expect(tasks.list()[0]?.status).toBe("running");
 
+    // `Enter` opens an agent, and this task is a command.
     await press(running, RETURN);
-    await until(() => tasks.list()[0]?.status === "stopped", "Enter to stop the task");
+    expect(tasks.list()[0]?.status).toBe("running");
+
+    await press(running, CTRL_X);
+    await until(() => tasks.list()[0]?.status === "stopped", "Ctrl+X to stop the task");
 
     expect(await leave(running)).toBe(0);
   });

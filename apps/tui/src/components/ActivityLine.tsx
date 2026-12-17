@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Box, Text } from "ink";
 import { formatDuration } from "@wraith-ai/core";
 import { GLYPHS } from "../glyphs";
-import type { Activity, TuiState } from "../state";
+import { type Activity, type TuiState, onScreen } from "../state";
 import { type TextStyle, tuiTheme } from "../theme";
 
 /**
@@ -53,7 +53,7 @@ export function clockText(ms: number): string {
 }
 
 export function ActivityLine({ state }: ActivityLineProps) {
-  const activity = state.activity;
+  const activity = onScreen(state).activity;
   const since = activity?.since;
   const [, setTick] = useState(0);
 

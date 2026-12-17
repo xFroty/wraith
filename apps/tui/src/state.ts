@@ -204,6 +204,29 @@ export interface Activity {
   readonly tools: readonly string[];
 }
 
+/**
+ * An agent's conversation, drawn in place of the session's own. The session
+ * keeps writing to its `transcript` meanwhile; only the frame looks here.
+ */
+export interface AgentView {
+  /** The agent's id, which is also its task's. */
+  id: string;
+  /** Its type and what it was asked to do. */
+  label: string;
+  transcript: TranscriptLine[];
+  pending: TranscriptLine[];
+  activity?: Activity | undefined;
+  /** The session's own scroll, given back on the way out. */
+  mainScroll: number;
+}
+
+/** What the frame draws: the session's conversation, or the agent's being watched. */
+export function onScreen(
+  state: TuiState,
+): Pick<TuiState, "transcript" | "pending" | "activity"> {
+  return state.agentView ?? state;
+}
+
 /** How the model reads in the chrome: the id, and the effort when one is set. */
 export function modelCaption(model: ModelIdentity): string {
   const id = `${model.provider}:${model.id}`;
@@ -292,6 +315,8 @@ export interface TuiState {
   entry?: Entry | undefined;
   /** The transcript reader, when it has the frame. Never open beside a card. */
   viewer?: Viewer | undefined;
+  /** An agent being watched, in place of the conversation. Full screen only. */
+  agentView?: AgentView | undefined;
   /**
    * A transcript line to bring into view, cleared by the frame that obeys it.
    *
