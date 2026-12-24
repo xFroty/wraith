@@ -1150,11 +1150,6 @@ export async function createController(
   /** Asked when a turn starts: after it there is a user message either way. */
   let firstTurn = false;
 
-  const refreshTasks = (): void => {
-    const running = runtime?.tasks.list().filter((task) => task.status === "running").length ?? 0;
-    if ((store.get().tasksRunning ?? 0) !== running) store.update({ tasksRunning: running });
-  };
-
   const beginTurn = (prompt: UserInput | undefined): void => {
     const active = build;
     if (active === undefined) return;
@@ -1228,10 +1223,33 @@ export async function createController(
       ...(runtime === undefined ? {} : { inbox: runtime.inbox }),
     });
     const offEvents = next.subscribe(onChatEvent);
+    // A late message can start another turn of the same task. Warn once until that task ends.
+    const warned = new Set<string>();
+    const refreshTasks = (): void => {
+      let running = 0;
+      for (const task of runtime?.tasks.list() ?? []) {
+        if (task.status === "running") running++;
+        else warned.delete(task.id);
+      }
+      if ((store.get().tasksRunning ?? 0) !== running) store.update({ tasksRunning: running });
+    };
     const offTasks = runtime?.tasks.subscribe(refreshTasks);
+    const offAgents = runtime?.subagents?.subscribe(({ agentId, event }) => {
+      if (event.type === "compaction-failed" && event.error.code === "compaction/unknown-window") {
+        if (warned.has(agentId)) return;
+        warned.add(agentId);
+        say([theme.warning(`⚠ ${agentId} · compaction unavailable · unknown context window`)]);
+      } else if ((event.type === "turn-end" || event.type === "turn-error") && warned.has(agentId)) {
+        // A foreground call never enters the task list.
+        if (!runtime?.tasks.list().some((task) => task.id === agentId && task.status === "running")) {
+          warned.delete(agentId);
+        }
+      }
+    });
     leaveChat = () => {
       offEvents();
       offTasks?.();
+      offAgents?.();
     };
     refreshTasks();
     return next;
