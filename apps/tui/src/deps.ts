@@ -340,9 +340,8 @@ export interface TuiDeps {
    * registry. Asked at the start, after `/new` and after `/resume`. Absent: no
    * background tasks, and lines typed mid-turn still steer.
    *
-   * `subagents` is the agents the session's agent started, when it can start
-   * any: asked for who is behind a permission question, and followed while
-   * someone watches one.
+   * The TUI uses `subagents` to identify who asked for permission, warn
+   * about unavailable compaction and show an agent's conversation live.
    */
   runtime?(session: Session): {
     inbox: InboxQueue;

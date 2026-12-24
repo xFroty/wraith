@@ -219,6 +219,7 @@ interface Ended {
   text: string;
   reason: FinishReason;
   error?: SerializedError;
+  unknownWindow: boolean;
 }
 
 export function createSubagents(options: SubagentsOptions): Subagents {
@@ -415,15 +416,18 @@ export function createSubagents(options: SubagentsOptions): Subagents {
     new Promise((resolve) => {
       let text = "";
       let error: SerializedError | undefined;
+      let unknownWindow = false;
       const off = child.conversation.subscribe((event) => {
         if (event.type === "run-finish") text = event.text;
         else if (event.type === "error") error = event.error;
-        else if (event.type === "turn-end") {
+        else if (event.type === "compaction-failed" && event.error.code === "compaction/unknown-window") {
+          unknownWindow = true;
+        } else if (event.type === "turn-end") {
           off();
-          resolve({ text, reason: event.result.reason, ...(error === undefined ? {} : { error }) });
+          resolve({ text, reason: event.result.reason, unknownWindow, ...(error === undefined ? {} : { error }) });
         } else if (event.type === "turn-error") {
           off();
-          resolve({ text, reason: "error", error: event.error });
+          resolve({ text, reason: "error", error: event.error, unknownWindow });
         }
       });
       child.conversation.wake();
@@ -436,14 +440,19 @@ export function createSubagents(options: SubagentsOptions): Subagents {
         details: { taskId: child.id },
       });
     }
+    const notes: string[] = [];
+    if (ended.unknownWindow) {
+      const model = child.model.ref ?? child.model.modelId;
+      notes.push(`The agent ran without compaction because the context window of ${model} is unknown.`);
+    }
     if (ended.reason === "error") {
-      throw new AgentError("tool/failed", `Agent ${child.id} failed: ${ended.error?.message ?? "unknown error"}`, {
+      const failure = `Agent ${child.id} failed: ${ended.error?.message ?? "unknown error"}`;
+      throw new AgentError("tool/failed", [failure, ...notes].join("\n\n"), {
         details: { taskId: child.id, ...(ended.error === undefined ? {} : { code: ended.error.code }) },
       });
     }
 
     const said = ended.text.trim() === "" ? "(The agent ended without a written answer.)" : ended.text;
-    const notes: string[] = [];
     let body = said;
 
     const bytes = Buffer.byteLength(said, "utf8");
@@ -497,11 +506,13 @@ export function createSubagents(options: SubagentsOptions): Subagents {
       // The other agent's words, stamped so the approval classifier does not read them as the user's.
       child.inbox.push({ type: "message", message: hostMessage(text) }, { wake: true });
       let ended: Ended;
+      let unknownWindow = false;
       do {
         ended = await turn(child);
+        unknownWindow ||= ended.unknownWindow;
         // A message that arrived after the turn's last request starts another.
       } while (child.inbox.wakes() && !context.signal.aborted && ended.reason !== "error");
-      return reportOf(child, ended, context);
+      return reportOf(child, { ...ended, unknownWindow }, context);
     } finally {
       context.signal.removeEventListener("abort", onAbort);
       child.working = false;

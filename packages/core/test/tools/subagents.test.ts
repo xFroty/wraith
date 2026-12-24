@@ -165,6 +165,7 @@ function toolResults(request: unknown): string {
 }
 
 const sent = (request: unknown): string => JSON.stringify(request);
+const windowNote = "The agent ran without compaction because the context window of child/model is unknown.";
 
 describe("starting an agent", () => {
   test("returns at once with the agent's id, and the report follows as a task's end", async () => {
@@ -188,6 +189,7 @@ describe("starting an agent", () => {
     const woken = sent(h.parent.calls[2]);
     expect(woken).toContain("Background task task-1 finished");
     expect(woken).toContain("It is in src/auth.ts:42.");
+    expect(woken).toContain(windowNote);
     expect(h.subagents.list()).toMatchObject([{ id: "task-1", working: false }]);
   });
 
@@ -519,6 +521,7 @@ describe("stopping and limits", () => {
     await h.chat.send("go");
 
     expect(toolResults(h.parent.calls[1])).toContain("Agent task-1 failed: ");
+    expect(toolResults(h.parent.calls[1])).toContain(windowNote);
   });
 
   test("a report too long to return comes back by its start, with the whole in a file", async () => {
@@ -839,7 +842,7 @@ describe("an agent's compaction", () => {
   const unknownWindow = (events: { agentId: string; event: { type: string; error?: { code: string } } }[]) =>
     events.filter(({ event }) => event.type === "compaction-failed" && event.error?.code === "compaction/unknown-window");
 
-  test("on a model with no known window, the agent's own run says so, as any run does", async () => {
+  test("an unknown window is reported to the parent as well as on the agent's own run", async () => {
     const h = await harness({ parent: [spawnCall(), { text: "Done." }], child: [{ text: "ok" }], graceMs: 5_000 });
     const seen: { agentId: string; event: { type: string; error?: { code: string } } }[] = [];
     h.subagents.subscribe((update) => seen.push(update));
@@ -848,6 +851,25 @@ describe("an agent's compaction", () => {
 
     expect(unknownWindow(seen)).toHaveLength(1);
     expect(unknownWindow(seen)[0]?.agentId).toBe("task-1");
+    expect(toolResults(h.parent.calls[1])).toContain(windowNote);
+  });
+
+  test("a failed background task keeps the error and the note about its window", async () => {
+    const held = gate();
+    const h = await harness({
+      parent: [spawnCall(), { text: "Started." }, { text: "It failed." }],
+      child: [{ toolCalls: [{ toolCallId: "h1", toolName: "hold", input: {} }] }, { finishReason: "error" }],
+      tools: [held.tool],
+    });
+
+    await h.chat.send("go");
+    held.open();
+    await until(() => h.turns() === 2, "the failed report");
+
+    expect(h.tasks.list()).toMatchObject([{ id: "task-1", status: "failed" }]);
+    const report = sent(h.parent.calls[2]);
+    expect(report).toContain("tool/failed: Agent task-1 failed: ");
+    expect(report).toContain(windowNote);
   });
 
   test("on a model with a window, nothing is said", async () => {
@@ -864,6 +886,7 @@ describe("an agent's compaction", () => {
 
     expect(seen.some(({ event }) => event.type === "run-finish")).toBe(true);
     expect(unknownWindow(seen)).toHaveLength(0);
+    expect(toolResults(h.parent.calls[1])).not.toContain("without compaction");
   });
 
   test("switched off, there is no compactor to report anything", async () => {
@@ -879,5 +902,6 @@ describe("an agent's compaction", () => {
     await h.chat.send("go");
 
     expect(unknownWindow(seen)).toHaveLength(0);
+    expect(toolResults(h.parent.calls[1])).not.toContain("without compaction");
   });
 });
