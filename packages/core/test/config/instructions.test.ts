@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { makeTempDir } from "@wraith-ai/testing";
+import { PROJECT_DIR_NAME } from "../../src/app";
 import { type InstructionSource, instructionDirs, loadInstructions } from "../../src/config/instructions";
 
 /**
@@ -9,12 +11,15 @@ import { type InstructionSource, instructionDirs, loadInstructions } from "../..
  * nobody trusted.
  */
 
+const userDir = resolve("/home/dev", PROJECT_DIR_NAME);
+const checkoutRoot = resolve("/work");
+
 function source(overrides: Partial<InstructionSource> & { files?: string[]; maxBytes?: number } = {}) {
   return {
     config: {
       instructions: { files: overrides.files ?? ["AGENTS.md"], maxBytes: overrides.maxBytes ?? 32_768 },
     },
-    paths: overrides.paths ?? { userDir: "/home/dev/.wraith", checkoutRoot: "/work" },
+    paths: overrides.paths ?? { userDir, checkoutRoot },
     project: overrides.project ?? "trusted",
   } satisfies InstructionSource;
 }
@@ -25,92 +30,86 @@ function reading(contents: Record<string, string>) {
 
 describe("instructionDirs", () => {
   test("from the checkout's root down to cwd", () => {
-    expect(instructionDirs("/work", "/work/a/b")).toEqual(["/work", "/work/a", "/work/a/b"]);
-    expect(instructionDirs("/work", "/work")).toEqual(["/work"]);
+    const cwd = join(checkoutRoot, "a", "b");
+    expect(instructionDirs(checkoutRoot, cwd)).toEqual([checkoutRoot, join(checkoutRoot, "a"), cwd]);
+    expect(instructionDirs(checkoutRoot, checkoutRoot)).toEqual([checkoutRoot]);
   });
 
   test("only cwd when it is outside the checkout", () => {
-    expect(instructionDirs("/work", "/elsewhere/x")).toEqual(["/elsewhere/x"]);
+    const cwd = resolve("/elsewhere/x");
+    expect(instructionDirs(checkoutRoot, cwd)).toEqual([cwd]);
   });
 });
 
 describe("loadInstructions", () => {
+  const cwd = join(checkoutRoot, "pkg");
+  const userFile = join(userDir, "AGENTS.md");
+  const rootFile = join(checkoutRoot, "AGENTS.md");
+  const packageFile = join(cwd, "AGENTS.md");
+  const alternateFile = join(cwd, "CLAUDE.md");
   const contents = {
-    "/home/dev/.wraith/AGENTS.md": "Answer in English.",
-    "/work/AGENTS.md": "Use bun.",
-    "/work/pkg/AGENTS.md": "This package has no React.\n\n",
-    "/work/pkg/CLAUDE.md": "never read: not a configured name",
+    [userFile]: "Answer in English.",
+    [rootFile]: "Use bun.",
+    [packageFile]: "This package has no React.\n\n",
+    [alternateFile]: "Use the alternate instructions.",
   };
+  const options = { cwd, readFile: reading(contents) };
 
   test("the user's file, then the project's outermost first, each naming its path", async () => {
-    const found = await loadInstructions(source(), { cwd: "/work/pkg", readFile: reading(contents) });
+    const found = await loadInstructions(source(), options);
     expect(found?.files).toEqual([
-      { path: "/home/dev/.wraith/AGENTS.md", scope: "user", bytes: 18, truncated: false },
-      { path: "/work/AGENTS.md", scope: "project", bytes: 8, truncated: false },
-      { path: "/work/pkg/AGENTS.md", scope: "project", bytes: 28, truncated: false },
+      { path: userFile, scope: "user", bytes: 18, truncated: false },
+      { path: rootFile, scope: "project", bytes: 8, truncated: false },
+      { path: packageFile, scope: "project", bytes: 28, truncated: false },
     ]);
     expect(found?.text).toBe(
       [
-        "The working directory is /work/pkg. The user's own file comes first, then the project's from its root down; where two disagree, the later one wins.",
-        '<file path="/home/dev/.wraith/AGENTS.md">\nAnswer in English.\n</file>',
-        '<file path="/work/AGENTS.md">\nUse bun.\n</file>',
-        '<file path="/work/pkg/AGENTS.md">\nThis package has no React.\n</file>',
+        `The working directory is ${cwd}. The user's own file comes first, then the project's from its root down; where two disagree, the later one wins.`,
+        `<file path="${userFile}">\nAnswer in English.\n</file>`,
+        `<file path="${rootFile}">\nUse bun.\n</file>`,
+        `<file path="${packageFile}">\nThis package has no React.\n</file>`,
       ].join("\n\n"),
     );
   });
 
   test("an untrusted project gives only the user's own file", async () => {
-    const found = await loadInstructions(source({ project: "untrusted" }), {
-      cwd: "/work/pkg",
-      readFile: reading(contents),
-    });
-    expect(found?.files.map((file) => file.path)).toEqual(["/home/dev/.wraith/AGENTS.md"]);
+    const found = await loadInstructions(source({ project: "untrusted" }), options);
+    expect(found?.files.map((file) => file.path)).toEqual([userFile]);
   });
 
   test("in each directory the first configured name that exists wins", async () => {
-    const found = await loadInstructions(source({ files: ["CLAUDE.md", "AGENTS.md"] }), {
-      cwd: "/work/pkg",
-      readFile: reading(contents),
-    });
-    expect(found?.files.map((file) => file.path)).toEqual([
-      "/home/dev/.wraith/AGENTS.md",
-      "/work/AGENTS.md",
-      "/work/pkg/CLAUDE.md",
-    ]);
+    const found = await loadInstructions(source({ files: ["CLAUDE.md", "AGENTS.md"] }), options);
+    expect(found?.files.map((file) => file.path)).toEqual([userFile, rootFile, alternateFile]);
   });
 
   test("nothing found, no names or no bytes read nothing", async () => {
-    const options = { cwd: "/work/pkg", readFile: reading(contents) };
-    expect(await loadInstructions(source(), { cwd: "/work/pkg", readFile: reading({}) })).toBeUndefined();
+    expect(await loadInstructions(source(), { cwd, readFile: reading({}) })).toBeUndefined();
     expect(await loadInstructions(source({ files: [] }), options)).toBeUndefined();
     expect(await loadInstructions(source({ maxBytes: 0 }), options)).toBeUndefined();
   });
 
   test("the budget covers every file together, and a cut is said to the model", async () => {
-    const found = await loadInstructions(source({ maxBytes: 22 }), {
-      cwd: "/work/pkg",
-      readFile: reading(contents),
-    });
+    const found = await loadInstructions(source({ maxBytes: 22 }), options);
     expect(found?.files.map((file) => file.truncated)).toEqual([false, true, true]);
-    expect(found?.text).toContain('<file path="/work/AGENTS.md">\nUse\n[The rest of this file');
-    expect(found?.text).toContain('<file path="/work/pkg/AGENTS.md">\n\n[The rest of this file');
+    expect(found?.text).toContain(`<file path="${rootFile}">\nUse\n[The rest of this file`);
+    expect(found?.text).toContain(`<file path="${packageFile}">\n\n[The rest of this file`);
   });
 
   test("a cut never leaves half a character", async () => {
     const found = await loadInstructions(source({ maxBytes: 3 }), {
-      cwd: "/work",
-      readFile: reading({ "/work/AGENTS.md": "zażółć" }),
+      cwd: checkoutRoot,
+      readFile: reading({ [rootFile]: "zażółć" }),
     });
     // "za" is two bytes, "ż" two more: three bytes hold only "za".
-    expect(found?.text).toContain('<file path="/work/AGENTS.md">\nza\n[The rest');
+    expect(found?.text).toContain(`<file path="${rootFile}">\nza\n[The rest`);
   });
 
   test("a byte order mark is not part of the text", async () => {
     const found = await loadInstructions(source(), {
-      cwd: "/work",
-      readFile: reading({ "/work/AGENTS.md": "\uFEFFUse bun." }),
+      cwd: checkoutRoot,
+      readFile: reading({ [rootFile]: "\uFEFFUse bun." }),
     });
-    expect(found?.text).toContain('<file path="/work/AGENTS.md">\nUse bun.\n');
+    expect(found?.text).toContain(`<file path="${rootFile}">\nUse bun.\n`);
   });
 
   test("reads the real disk, and a directory named like the file is not one", async () => {
